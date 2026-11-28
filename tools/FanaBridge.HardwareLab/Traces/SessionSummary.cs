@@ -10,8 +10,9 @@ namespace FanaBridge.HardwareLab.Traces
     /// <summary>
     /// What one session measured, step by step: the answers given, the identity
     /// readings the base pushed (with how long it reported no wheel during a
-    /// swap), ITM pushes that arrived after the attachment changed, and every
-    /// send that was not delivered. This is the readout for a hardware-facts
+    /// swap), ITM pushes that arrived after the attachment changed, every write
+    /// attempt that failed, was refused or was short, and steps in which more
+    /// than one transport sent or read reports. This is the readout for a hardware-facts
     /// session; the diff is the readout for a parity session.
     /// </summary>
     internal static class SessionSummary
@@ -37,6 +38,9 @@ namespace FanaBridge.HardwareLab.Traces
             public int ItmPushes { get; set; }
             public List<string> NotDelivered { get; } = new List<string>();
             public int Sent { get; set; }
+
+            /// <summary>The transport instances that sent or read reports in the step.</summary>
+            public SortedSet<int> Transports { get; } = new SortedSet<int>();
         }
 
         public static List<StepFacts> Analyse(TraceSet set)
@@ -51,11 +55,15 @@ namespace FanaBridge.HardwareLab.Traces
                 foreach (var r in seg.Events)
                 {
                     double ms = seg.OffsetMs(r);
+                    if (r.IsHid && r.Instance is int instance) facts.Transports.Add(instance);
                     if (r.Kind == "out")
                     {
                         facts.Sent++;
-                        if (r.Result != "delivered")
-                            facts.NotDelivered.Add(ReportClassifier.Channel(r) + " " + r.Result + (r.Error != null ? " (" + r.Error + ")" : "") + " @+" + ReportRun.Ms(ms));
+                        if (r.Outcome != "delivered")
+                            facts.NotDelivered.Add(ReportClassifier.Channel(r) + " " + r.Outcome
+                                                   + (r.Via != null ? " via " + r.Via : "")
+                                                   + (r.Short ? " (" + r.Written + " of " + HexUtil.FromHex(r.Hex).Length + " bytes)" : "")
+                                                   + (r.Error != null ? " (" + r.Error + ")" : "") + " @+" + ReportRun.Ms(ms));
                         continue;
                     }
                     if (r.Family == "itm")
@@ -118,6 +126,8 @@ namespace FanaBridge.HardwareLab.Traces
                     sb.AppendLine("     ITM pushes after the attachment changed: " + string.Join(", ", f.ItmAfterChange.Select(ms => "+" + ReportRun.Ms(ms))));
                 else if (f.ItmPushes > 0)
                     sb.AppendLine("     ITM pushes: " + f.ItmPushes);
+                if (f.Transports.Count > 1)
+                    sb.AppendLine("     reports from transports " + string.Join(", ", f.Transports) + " (more than one transport was live)");
                 foreach (var nd in f.NotDelivered.Take(10))
                     sb.AppendLine("     not delivered: " + nd);
                 if (f.NotDelivered.Count > 10) sb.AppendLine("     … and " + (f.NotDelivered.Count - 10) + " more not delivered");

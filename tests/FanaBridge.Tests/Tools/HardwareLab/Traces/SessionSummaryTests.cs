@@ -38,6 +38,26 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
         }
 
         [Fact]
+        public void Lists_each_failed_or_short_write_attempt_and_overlapping_transports()
+        {
+            var f = new TraceFixture()
+                .Step(0, "paint", "set")
+                .Out(10, "col01", "01F8090102000000", "failed")
+                .Out(11, "col01", "01F8090102000000", via: "writefile", written: 5)
+                .Out(20, "col03", "FF0100", instance: 2)
+                .Finish(100);
+
+            var paint = SessionSummary.Analyse(f.Set()).Single(x => x.Segment.Id == "paint");
+            Assert.Equal(2, paint.NotDelivered.Count);
+            Assert.Equal(new[] { 1, 2 }, paint.Transports.ToArray());
+
+            string text = SessionSummary.ToText(f.Set());
+            Assert.Contains("not delivered: display.7seg failed via stream", text);
+            Assert.Contains("not delivered: display.7seg short via writefile (5 of 8 bytes)", text);
+            Assert.Contains("reports from transports 1, 2", text);
+        }
+
+        [Fact]
         public void Shows_the_answers_given()
         {
             var f = new TraceFixture()

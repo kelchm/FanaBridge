@@ -133,7 +133,7 @@ It needs SimHub installed, because it uses the HidSharp and Newtonsoft.Json that
 ### Two modes
 
 - **Standalone** answers what the hardware does by itself. SimHub is closed. The lab opens the base through FanaBridge.Core's own transport, connection monitor, encoders and ITM lifecycle, sets known output states, and records everything in one trace file in the HID trace format, with the step events in the same file. The lab never repaints on its own: after a reseat, swap or reconnect it sends nothing until the scenario says so, because that is the thing being measured.
-- **SimHub** answers whether a build changes what FanaBridge sends. The lab does not open the base. It closes SimHub, starts it again with `FANABRIDGE_TRACE` pointing at the session folder, and records only step events, stamped with the same clock as the plugin's trace. The diff merges the files by time.
+- **SimHub** answers whether a build changes what FanaBridge sends. The lab does not open the base. It closes SimHub, starts it again with `FANABRIDGE_TRACE` pointing at the session folder, and records only step events, stamped with the same QPC clock as the plugin's trace. The diff merges the files by `qpc` (see [Time](#time)). Files that do not share one QPC timeline, such as traces in the older format without `qpc`, are merged by UTC time instead, with a warning.
 
 ### The runner
 
@@ -253,13 +253,13 @@ A step is:
 - **TIMING** when the reports match but one moved by more than the tolerance (50 ms by default), in a step nobody touches;
 - **ONLY IN A** or **ONLY IN B** when the other session has no such step.
 
-Steps paced by a person never get TIMING or ORDER, because how long the person took is not FanaBridge's doing. Reports received from the device are listed but do not count unless `--strict-input` is given, because they mostly show when the hardware was moved. A `dropped` record, or a file without its footer, is reported as a warning: that comparison cannot be trusted.
+Each write attempt is compared by its bytes and outcome, and a short write counts as a different outcome from a full one. Steps paced by a person never get TIMING or ORDER, because how long the person took is not FanaBridge's doing. Reports received from the device are listed but do not count unless `--strict-input` is given, because they mostly show when the hardware was moved. A `dropped` record, or a file without its footer, is reported as a warning: that comparison cannot be trusted.
 
 Exit code 0 means the sessions are the same, 1 different, 2 an error. `--json` writes the same result for an agent to read. When a PR's parity session is SAME, the hardware saw what it saw on main, and nobody needs to watch the wheel.
 
 ### Reading a hardware-facts session
 
-`summary` prints each step with its answers and what the trace shows: the identity readings and changes, how long the base reported no wheel during a swap, ITM pushes that arrived after the attachment changed, and every send that was not delivered.
+`summary` prints each step with its answers and what the trace shows: the identity readings and changes, how long the base reported no wheel during a swap, ITM pushes that arrived after the attachment changed, every write attempt that failed, was refused or was short, with the write call it used, and any step in which reports came from more than one transport instance.
 
 ### Bundled scenarios
 

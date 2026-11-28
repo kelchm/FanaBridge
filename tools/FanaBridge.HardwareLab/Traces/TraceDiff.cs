@@ -221,7 +221,7 @@ namespace FanaBridge.HardwareLab.Traces
                 string channel = ReportClassifier.Channel(r);
                 if (!byChannel.TryGetValue(channel, out var runs))
                     byChannel[channel] = runs = new List<ReportRun>();
-                string hex = r.Hex ?? "", result = r.Result ?? "";
+                string hex = r.Hex ?? "", result = r.Outcome;
                 double ms = seg.OffsetMs(r);
                 var lastRun = runs.Count > 0 ? runs[runs.Count - 1] : null;
                 if (lastRun != null && lastRun.Hex == hex && lastRun.Result == result)
@@ -291,7 +291,7 @@ namespace FanaBridge.HardwareLab.Traces
                 if (r.Kind != "out") continue;
                 string channel = ReportClassifier.Channel(r);
                 if (ReportClassifier.IsPeriodic(channel)) continue;
-                string key = channel + " " + HexUtil.Trim(r.Hex ?? "") + (r.Result == "delivered" ? "" : " (" + r.Result + ")");
+                string key = channel + " " + HexUtil.Trim(r.Hex ?? "") + (r.Outcome == "delivered" ? "" : " (" + r.Outcome + ")");
                 if (seen.Add(key)) seq.Add(key);
             }
             return seq;

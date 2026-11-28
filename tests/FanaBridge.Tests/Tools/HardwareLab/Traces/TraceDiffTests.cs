@@ -150,6 +150,49 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
         }
 
         [Fact]
+        public void Files_on_one_QPC_timeline_merge_by_QPC_even_when_their_UTC_anchors_disagree()
+        {
+            // The lab's anchor is 20 ms early, so by "t" the second step starts
+            // before the plugin's blank; by QPC the blank came first.
+            var steps = new TraceFixture("lab-steps", utcSkewMs: -20).Step(0, "pull", "instruct", true).Step(1000, "settle").Finish(3000);
+            var plugin = new TraceFixture("plugin").Out(990, "col01", SegBlank).Finish(3000);
+            var set = TraceFixture.Merge(("lab.jsonl", steps), ("plugin.jsonl", plugin));
+
+            Assert.True(set.MergedByQpc);
+            Assert.Empty(set.Warnings);
+            var segs = StepSegments.Split(set);
+            Assert.Single(segs.Single(s => s.Id == "pull").Events);
+            Assert.Empty(segs.Single(s => s.Id == "settle").Events);
+        }
+
+        [Fact]
+        public void Files_without_QPC_merge_by_UTC_time_and_say_so()
+        {
+            var steps = new TraceFixture("lab-steps", legacy: true).Step(0, "pull", "instruct", true).Step(1000, "settle").Finish(3000);
+            var plugin = new TraceFixture("plugin", legacy: true).Out(1500, "col03", Rev).Finish(3000);
+            var set = TraceFixture.Merge(("lab.jsonl", steps), ("plugin.jsonl", plugin));
+
+            Assert.False(set.MergedByQpc);
+            Assert.Contains(set.Warnings, w => w.Contains("do not share one QPC timeline"));
+            Assert.Single(StepSegments.Split(set).Single(s => s.Id == "settle").Events);
+        }
+
+        [Fact]
+        public void A_short_write_is_a_difference_from_a_full_one()
+        {
+            TraceFixture With(int written) => new TraceFixture()
+                .Step(0, "paint", "set")
+                .Out(10, "col01", SegBlank, "failed")
+                .Out(11, "col01", SegBlank, via: "writefile", written: written)
+                .Finish(100);
+
+            Assert.True(TraceDiff.Compare(With(8).Set("a"), With(8).Set("b")).Identical);
+            var diff = TraceDiff.Compare(With(8).Set("a"), With(5).Set("b"));
+            Assert.False(diff.Identical);
+            Assert.Contains("(short)", diff.ToText(verbose: true));
+        }
+
+        [Fact]
         public void A_trace_written_by_Core_reads_back_with_its_markers_and_reports()
         {
             var writer = new TraceSessionTests.GatedWriter(open: true);
@@ -163,6 +206,8 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
             set.Add("core.jsonl", writer.Text);
             set.Sort();
             Assert.Empty(set.Warnings);
+            Assert.True(set.MergedByQpc);
+            Assert.All(set.Records, r => Assert.NotNull(r.Qpc));
             var seg = StepSegments.Split(set).Single();
             Assert.Equal("set-rev", seg.Id);
             Assert.Equal(new[] { "led.rev", "in.itm" }, seg.Events.Select(ReportClassifier.Channel).ToArray());
