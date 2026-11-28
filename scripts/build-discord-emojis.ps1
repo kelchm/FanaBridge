@@ -4,12 +4,13 @@
 
 .DESCRIPTION
     Generates 128x128 transparent PNGs (< 256 KB each, suitable for Discord Server Settings -> Emoji)
-    from three sources:
+    from four sources:
       1. Device logo cutouts in src/FanaBridge/Resources/DeviceLogos/*.png
          (adds a subtle light outer rim so dark carbon wheels stay legible on Discord dark mode,
           then trims and fits edge-to-edge into 128x128)
       2. Custom vector icons in assets/discord/emojis/*.svg
-      3. SimHub's application icon from the local SimHub install (<SimHubDir>/Web/favicons/ms-icon-310x310.png),
+      3. FanaBridge's own logo in docs/images/fanabridge.png
+      4. SimHub's application icon from the local SimHub install (<SimHubDir>/Web/favicons/ms-icon-310x310.png),
          if present (keeps third-party SimHub branding out of the repository)
 
     Writes generated PNGs to dist/discord-emojis/ by default (gitignored).
@@ -146,7 +147,28 @@ foreach ($Src in $SvgFiles) {
     Write-Host "  :$EmojiName`: ($([math]::Round($Bytes / 1KB, 1)) KB) <- $($Src.Name)" -ForegroundColor DarkGray
 }
 
-# 3. Build SimHub emoji from local SimHub installation (not checked into repo)
+# 3. Build FanaBridge logo emoji from docs/images/fanabridge.png
+$FanaBridgeLogoSrc = Join-Path $RepoRoot 'docs\images\fanabridge.png'
+if (Test-Path $FanaBridgeLogoSrc) {
+    $Dest = Join-Path $OutputDir 'fanabridge.png'
+    & magick $FanaBridgeLogoSrc -trim +repage -resize 128x128 -unsharp 0x0.6+0.4+0.02 `
+        -background none -gravity center -extent 128x128 `
+        -strip "PNG32:$Dest"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Failed to build FanaBridge emoji from $FanaBridgeLogoSrc"
+        exit 1
+    }
+
+    $Bytes = (Get-Item $Dest).Length
+    if ($Bytes -gt $MaxDiscordBytes) {
+        Write-Warning "fanabridge.png exceeds Discord's 256 KB limit ($([math]::Round($Bytes / 1KB, 1)) KB)"
+    }
+
+    $Generated.Add([PSCustomObject]@{ Name = 'fanabridge'; Kind = 'brand'; Path = $Dest; SizeKB = [math]::Round($Bytes / 1KB, 1) })
+    Write-Host "  :fanabridge: ($([math]::Round($Bytes / 1KB, 1)) KB) <- docs\images\fanabridge.png" -ForegroundColor DarkGray
+}
+
+# 4. Build SimHub emoji from local SimHub installation (not checked into repo)
 $SimHubIconSrc = Join-Path $SimHubDir 'Web\favicons\ms-icon-310x310.png'
 if (Test-Path $SimHubIconSrc) {
     $Dest = Join-Path $OutputDir 'simhub.png'
@@ -169,7 +191,7 @@ if (Test-Path $SimHubIconSrc) {
     Write-Warning "SimHub icon not found at $SimHubIconSrc — skipping :simhub: (pass -SimHubDir to specify install path)"
 }
 
-# 4. Optional Discord dark-mode preview contact sheets (placed in preview/ subfolder so OutputDir stays upload-ready)
+# 5. Optional Discord dark-mode preview contact sheets (placed in preview/ subfolder so OutputDir stays upload-ready)
 if ($Preview) {
     $PreviewDir = Join-Path $OutputDir 'preview'
     New-Item -ItemType Directory -Path $PreviewDir -Force | Out-Null
