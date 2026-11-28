@@ -73,9 +73,11 @@ The snapshot's connected flag is the **published** connection: what the plugin u
 
 The transport's own health is a different thing: whether the streams are open and the reader thread is alive. It can turn false while the snapshot still says connected, and that difference is how a dead stream is found. Only the connection turn reads it, through `IWheelbaseConnection.IsConnected`, which stays backed by the transport and does not forward to the snapshot. When the heartbeat finds the transport unhealthy it disconnects, and that is what changes the snapshot.
 
+**Not yet (step 4):** device attachment, device output, the settings display test, the diagnostics probe, the tuning panel and the wizard's `Device.IsConnected` still read live transport health directly.
+
 ### How readers take state
 
-A reader captures the snapshot once per decision and uses only that copy. A device frame captures it once at the top and takes the attachment check, the capabilities and its lease from the same copy. Whatever the frame builds, including an LED driver SimHub asks for part-way through, is built from that copy and not from a second read. Readers never take a lock.
+A reader captures the snapshot once per decision and uses only that copy. A device frame captures it once at the top and takes the attachment check, the capabilities and its lease from the same copy. Whatever the frame builds, including an LED driver SimHub asks for part-way through, is built from that copy and not from a second read. Capturing a view is lock-free, while a decision may later take locks for other state (such as the device list lock or a Control Mapper lock).
 
 A device remembers which core and attachment epoch its drivers and leases were built for. When a frame's snapshot shows a different core or a different epoch, the device rebinds, whether or not it ever saw an unstable frame: it takes a lease on the new epoch, discards its drivers' caches and starts ITM cold, and it releases any channel it will no longer drive. A device thread can be blocked for longer than a settle lasts, so it cannot count on seeing the unstable snapshot in between.
 
@@ -92,7 +94,7 @@ A **decision** is everything from the first state a piece of code reads to the l
 3. **A decision that waits keeps its subject.** When a decision spans time (a page rendered and clicked later, an open dialog, a frame SimHub calls back into), the subject it acts on is the one in the view it started with, carried with the control, the dialog or the frame. The code that finishes the decision does not look up the current wheel again to find out what it is acting on.
 4. **A late effect is valid for its subject or it is refused.** Either the effect names its subject and is right whatever is attached now, such as an override stored under the attachment key the picker showed. Or it is checked where the actors meet, which for output is the gate, and refused when stale. A second read on the reader's own thread is not such a check.
 5. **A write keyed by attachment takes its key and its value from one view.** This covers the override map and the Control Mapper name.
-6. **The update thread's readers get no exemption.** Control Mapper reconcile runs on the plugin update thread outside the connection turn. It follows rule 1 and does not rely on being the thread that publishes.
+6. **The update thread's readers get no exemption.** Control Mapper reconcile runs on the plugin update thread outside the connection turn. It follows rule 1 and does not rely on being the thread that publishes. The connection turn reading its own publishes within a tick is exempt.
 
 **Not yet (step 4):** a device frame still re-reads the plugin singleton inside its own output lock to guard against plugin teardown, and the wizard and display test check connection flags before writing directly to the encoders instead of presenting a hold at the gate.
 
@@ -110,7 +112,7 @@ Only the connection turn changes either epoch. A capability refresh never does.
 
 ### Inputs
 
-Capability resolution runs under the state lock, so it must be pure: memory only, with no events, host callbacks, or delegates that came from outside the wheelbase (injected, stored in a field or passed in); local LINQ predicates under the lock are fine. Its inputs are immutable.
+Capability resolution runs under the state lock, so it must be pure: memory only, with no events, host callbacks, or delegates that came from outside the wheelbase (injected, stored in a field or passed in by a caller outside the wheelbase); local LINQ predicates under the lock are fine. Its inputs are immutable.
 
 - **Profile overrides** are an immutable map. An edit builds a new map and swaps the reference; nobody changes a map another thread may be reading.
 - **The profile catalog** is the profile store's own immutable snapshot. It is loaded before the first state change, and a reload swaps it whole. File I/O happens outside the lock.
@@ -134,7 +136,7 @@ Events carry no state. A handler reads the snapshot again. Events raised by diff
 
 | Lock | Guards | Allowed while holding | Never while holding |
 |------|--------|-----------------------|---------------------|
-| **State lock** (wheelbase) | Computing and publishing the next snapshot. The retired mark. | Reading inputs, resolving capabilities in memory, allocating. | HID or disk I/O, logging, events, host callbacks, and delegates that came from outside the wheelbase (injected, stored in a field or passed in), waits, any other lock. |
+| **State lock** (wheelbase) | Computing and publishing the next snapshot. The retired mark. | Reading inputs, resolving capabilities in memory, allocating. | HID or disk I/O, logging, events, host callbacks, and delegates that came from outside the wheelbase (injected, stored in a field or passed in by a caller outside the wheelbase), waits, any other lock. |
 | **ITM staging lock** (wheelbase) | The staged ITM reports and the epoch they belong to. | List operations. | Anything else, logging included. |
 | **Device frame lock** (one per device instance) | That instance's drivers and frame state. One frame, or `End`, at a time. | Everything a frame does, including the output gate. | Another instance's frame lock. Waiting on the UI thread. |
 | **Output gate** (core) | Admission and one whole output operation. Channel owners, holds, lit records, pending cleanup, output revisions. | Encoder calls and the HID writes of that one operation. The ITM staging lock. Logging. | Waiting on a task, a thread, an event or a timer. Elicited reads (tuning, diagnostics). Events and host callbacks. UI dispatch. |
@@ -320,7 +322,7 @@ The col03 reader thread routes ITM reports to their queue. The plugin update thr
 
 Before a new epoch's snapshot is published, the plugin update thread flushes the raw queue as well as the staging buffer, and restamps the buffer with the new epoch. A report that was queued under the old epoch can then never be staged under the new one.
 
-Staged input is cleared exactly where its consumer's restart signal changes: on a committed identity change until step 4, on every new attachment epoch from step 4. A stage does not land one without the other.
+The identity-change clear of staged input is paired with its consumer's restart signal: on a committed identity change (paired with `WheelChangeCount`) until step 4, and on every new attachment epoch from step 4. A stage does not land one without the other. Disconnect also clears the staging buffer, and an unstable frame can stop and later restart ITM while `WheelChangeCount` stays the same.
 
 The device that owns the ITM channel collects staged reports by presenting its lease. Collecting is an ordinary ITM operation at the gate: the core is open, the snapshot is connected and stable, the epochs match, no hold has the channel, and the channel is free or already this device's. The first valid lease to collect or write in an epoch owns the channel, so ownership is settled before anything is consumed.
 
@@ -350,6 +352,8 @@ The connection turn takes the next connection epoch, opens the transport's strea
 
 Nothing blanks the outgoing wheel. It is unpowered or reset, and the first changed reading can arrive after the new hardware is already on the connection. If the settle ends where it began, the lit records survive: a device that returns repaints, and one that does not leaves a pending cleanup.
 
+**Not yet (step 4):** today, a device frame that sees an unstable snapshot hits its loss-of-connection edge (`StopDrivingHardware`) and blanks unconditionally on its own thread while the transport is still open, and a settle that ends unchanged does not rebind devices via `AttachmentEpoch` (a returning device simply resumes once stability returns).
+
 ### Profile change
 
 1. The UI thread writes or deletes the profile file and reloads the profile store. No lock is held.
@@ -369,7 +373,7 @@ The connection turn publishes a disconnected snapshot in a new connection epoch 
 
 A reconnect requested from the UI is posted and carried out by the connection turn, because it opens and closes HID streams. It disconnects and connects within one tick, so the gate may see only the result: a later connection epoch. A disconnect that is not followed by a connect shows the gate a later connection epoch too.
 
-**Not yet (step 4):** `Disconnect` closes the transport before publishing the disconnected snapshot, matching `main` until session-bound delivery and gated blanks land.
+**Not yet (step 4):** today, `Disconnect` closes the transport before publishing the disconnected snapshot, matching `main` until session-bound delivery and gated blanks land. Any device hitting its loss-of-connection edge runs its unconditional blank on its own thread (which fails against an already-closed stream on `Disconnect`, or blanks while a stream is still open if live transport health drops on a faulted col03 reader).
 
 ### Plugin manager restart
 
@@ -429,11 +433,12 @@ A finding that depends on host behaviour nobody has observed is recorded as a qu
 
 Recorded findings go under [Known limits](#known-limits), one line each.
 
-Three rules apply to every fix:
+Four rules apply to every fix:
 
 - A fix for a finding that crosses actors does not add a flag, latch, counter or lock to one of them. Per-actor state is new shared surface for the next review. The fix goes where the actors meet: the snapshot, the gate or the transport. If no such place fits, change the contract.
 - A race test must force its interleaving. A test that can pass without the two sides ever overlapping proves nothing, and making it deterministic counts as a fix.
 - A change that adds a lock, a thread, or a field read from more than one thread updates this page in the same pull request.
+- **Every stage lists its hardware-visible changes.** A pull request that implements a step lists every change it makes to what reaches the hardware, or when it reaches it, compared with main: each report or blank sent or no longer sent, and each change in its timing around connect, settle, swap, reconnect, plugin restart and teardown. The default is none. Each listed change is a decision for the maintainer and is checked on a real rig before merge. The real hardware's behaviour, not the contract's model of it, is the reference.
 
 ### Known limits
 
@@ -469,7 +474,7 @@ Against `main`. Each row is removed by the step that closes it.
 | The LED manager cannot tell "no profile" from "nothing seen yet". The LED colour notice reads capabilities once. | Step 3 |
 | No output gate in Core. Encoders are public on the plugin, and every writer decides for itself whether it may write. | Step 4 |
 | Both epochs are on the snapshot, but nothing consumes them yet and the connection epoch does not yet number a transport session. Writes are not checked against the attachment they were computed for, and multi-report operations are not ordered against transitions. | Step 4 |
-| A device's attachment check also reads live transport health directly. | Step 4 |
+| Device attachment, device output, the settings display test, the diagnostics probe, the tuning panel and the wizard's `Device.IsConnected` still read live transport health directly. | Step 4 |
 | A device frame re-reads the plugin singleton inside its own output lock to guard against teardown, and the wizard and display test check connection flags before writing directly to encoders instead of presenting a hold at the gate. | Step 4 |
 | A send is not tied to the connection it was meant for: an operation can continue onto the streams of a later connection. `Disconnect` closes the transport before publishing the disconnected snapshot so loss-edge blanks do not hit an open stream before the gate owns them. | Step 4 |
 | A device that loses its attachment blanks unconditionally, possibly onto different hardware. Blank retries are latches held by each device. | Step 4 |
@@ -482,8 +487,9 @@ Against `main`. Each row is removed by the step that closes it.
 
 ## Steps
 
-1a. **State snapshot and state lock.** One immutable snapshot including the connection and both epochs, published through one publish function under a leaf state lock; copy-on-write overrides; pure resolution; instability published before the ITM and SRM drains; single-view readers across device frames, LED driver construction, settings, diagnostics and Control Mapper ([#147](https://github.com/kelchm/FanaBridge/pull/147)). Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
-1b. **Connection turn and retirement.** Connection work fenced by the core's connection turn so overlapping update threads after a manager restart cannot race, and core retirement in `FinalizePlugin` so a late update call cannot publish or reopen the transport afterwards. Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
+1. **State snapshot, state lock, connection turn and retirement.**
+   - **1a. State snapshot and state lock.** One immutable snapshot including the connection and both epochs, published through one publish function under a leaf state lock; copy-on-write overrides; pure resolution; instability published before the ITM and SRM drains; single-view readers across device frames, LED driver construction, settings, diagnostics and Control Mapper ([#147](https://github.com/kelchm/FanaBridge/pull/147)). Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
+   - **1b. Connection turn and retirement.** Connection work fenced by the core's connection turn so overlapping update threads after a manager restart cannot race, and core retirement in `FinalizePlugin` so a late update call cannot publish or reopen the transport afterwards. Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
 2. **Synchronous LED driver.** LED frames are written on the device's update thread, and nothing but that device's frames and `End` touches its drivers.
 3. **Empty capabilities.** A device whose attachment has no profile, or fewer channels, stops driving instead of falling back. The step removes writes and adds none. Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
 4. **Output gate.** Leases, both epochs, whole-operation admission, sends bound to their connection, publishing the disconnected snapshot before closing the transport, lit records and pending cleanup, epoch-checked ITM input, teardown through the gate, and the encoders off the plugin's public surface. A channel a device's capabilities drop is released, which blanks it. The wizard and the display test write through the gate from here on, with holds that have no token yet. Fixes [#137](https://github.com/kelchm/FanaBridge/issues/137).
