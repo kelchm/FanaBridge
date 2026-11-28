@@ -341,5 +341,35 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             Assert.Null(unpublishingProvider.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
             Assert.Equal(2, pluginReads);
         }
+
+        [Fact]
+        public void ControlMapperVariantDelegate_ResolvesLivePublishedInstance_ReturnsEmptyWhenUnpublished()
+        {
+            // Main's FanaBridge.ControlMapperVariant delegate resolved FanatecPlugin.Instance
+            // rather than capturing the owning plugin. Once teardown clears Instance, it must
+            // return "" even while the old plugin's wheelbase is still connected.
+            var transport = new FakeTransport();
+            long now = 0;
+            var wheelbase = new FanatecWheelbase(transport, new FakeBus(0x0020), () => now);
+            Assert.True(wheelbase.AutoConnect());
+            transport.Identity.Enqueue(HubFrame("PHUB", "PBMR"));
+            now += 10;
+            wheelbase.UpdateIdentity();
+            now += 250;
+            Assert.True(wheelbase.UpdateIdentity());
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: false);
+
+            FanatecPlugin? published = plugin;
+            plugin.PublishedInstanceResolver = () => published!;
+            var propertyDelegate = plugin.CreateControlMapperVariantDelegate();
+            Assert.False(string.IsNullOrEmpty(propertyDelegate()));
+
+            // Unpublish while the old wheelbase is still live.
+            published = null;
+            Assert.True(wheelbase.IsConnected);
+            Assert.Equal("", propertyDelegate());
+        }
     }
 }

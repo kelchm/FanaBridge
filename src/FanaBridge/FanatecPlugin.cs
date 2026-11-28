@@ -189,6 +189,20 @@ namespace FanaBridge
         internal static string FormatBaseName(PluginView view) =>
             view.IsTransportConnected ? (view.Snapshot?.BaseCode ?? "Unknown") : "Not connected";
 
+        // Test seam for the live-singleton lookup used by FanaBridge.ControlMapperVariant.
+        // Production resolves FanatecPlugin.Instance so teardown cannot report the old wheel.
+        internal Func<FanatecPlugin> PublishedInstanceResolver = () => Instance;
+
+        /// <summary>
+        /// Builds the delegate registered for <c>FanaBridge.ControlMapperVariant</c>.
+        /// Resolves the live published instance (matching main's singleton lookup)
+        /// rather than capturing <c>this</c>, so teardown cannot report the old wheel
+        /// after <see cref="Instance"/> is cleared.
+        /// </summary>
+        internal Func<string> CreateControlMapperVariantDelegate() =>
+            () => FanaBridgeVariantProvider.ComputeFriendlyName(
+                PublishedInstanceResolver()?.CaptureView() ?? default) ?? "";
+
         /// <summary>Name of the connected device (for UI binding).</summary>
         public string DeviceName => _wheelbase?.ProductName ?? "Not connected";
 
@@ -617,8 +631,7 @@ namespace FanaBridge
             // when no wheel is detected. Lets a user watch per-rim identity live on a
             // dashboard while testing the experimental Control Mapper integration.
             // Cheap (no reflection) — it only reads live wheel state.
-            this.AttachDelegate("FanaBridge.ControlMapperVariant",
-                () => FanaBridgeVariantProvider.ComputeFriendlyName(CaptureView()) ?? "");
+            this.AttachDelegate("FanaBridge.ControlMapperVariant", CreateControlMapperVariantDelegate());
 
             // --- Events ---
             this.AddEvent("DeviceConnected");

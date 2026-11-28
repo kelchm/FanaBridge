@@ -392,12 +392,16 @@ namespace FanaBridge.ControlMapper
         /// <summary>
         /// Stamps Control Mapper's <c>CustomName</c> from a <see cref="PluginView"/>
         /// captured inside <see cref="_sync"/>, as close to the write as possible,
-        /// so a same-attachment profile change while waiting on the bridge lock
-        /// is observed rather than stamping an older profile's name.
+        /// requiring <paramref name="plugin"/> to still be the published instance so
+        /// teardown cannot persist a name after <see cref="FanatecPlugin.Instance"/>
+        /// has been cleared.
         /// </summary>
         internal void StampFriendlyNames(FanatecPlugin plugin)
         {
-            StampFriendlyNames(() => plugin?.CaptureView() ?? default);
+            StampFriendlyNames(() =>
+                plugin != null && ReferenceEquals(PluginResolver(), plugin)
+                    ? plugin.CaptureView()
+                    : default);
         }
 
         /// <summary>

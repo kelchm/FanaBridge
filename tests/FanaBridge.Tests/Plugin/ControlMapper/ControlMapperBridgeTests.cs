@@ -993,5 +993,70 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             bridge.StampFriendlyNames(preFaultView);
             Assert.Null(bmwMapping.CustomName);
         }
+
+        [Fact]
+        public void StampFriendlyNames_PluginUnpublishedWhileWaitingOnBridgeLock_DoesNotStamp()
+        {
+            // If FinalizePlugin clears FanatecPlugin.Instance while a reconcile
+            // waits on _sync (or holds _sync), StampFriendlyNames(plugin) must see
+            // that the owner is no longer the published instance and skip stamping.
+            var transport = new FakeTransport();
+            long clock = 0;
+            var wb = new FanatecWheelbase(transport, new FakeBus(0x0020), () => clock);
+            Assert.True(wb.AutoConnect());
+            CommitWheel(wb, transport, ref clock, "PSWBMW");
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: false);
+
+            FanatecPlugin? published = plugin;
+            var (bridge, pm, _, _) = NewSetup(stock: new FakeStockProvider("x"));
+            bridge.PluginResolver = () => published!;
+            Assert.True(bridge.EnsureRegistered(pm));
+
+            var cm = (IFakeControlMapper)pm.Plugin!;
+            var bmwMapping = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId,
+                ProductId = 0x0020,
+                Variant = "FS_WHEEL_SWTYPE_PSWBMW",
+                CustomName = null,
+            };
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = bmwMapping });
+
+            Exception? stampError = null;
+            using var started = new System.Threading.ManualResetEventSlim(false);
+            var stampThread = new System.Threading.Thread(() =>
+            {
+                started.Set();
+                try { bridge.StampFriendlyNames(plugin); }
+                catch (Exception ex) { stampError = ex; }
+            })
+            { IsBackground = true };
+
+            using (bridge.HoldSyncForTest())
+            {
+                stampThread.Start();
+                Assert.True(started.Wait(5000));
+                Assert.True(
+                    System.Threading.SpinWait.SpinUntil(
+                        () => (stampThread.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 5000),
+                    "Stamp thread did not block on _sync");
+
+                // Unpublish the plugin while its wheelbase is still connected (teardown window).
+                published = null;
+                Assert.True(wb.IsConnected);
+            }
+
+            Assert.True(stampThread.Join(5000), "Stamp thread did not finish after releasing _sync");
+            Assert.Null(stampError);
+            Assert.Null(bmwMapping.CustomName);
+
+            // Replacing the published instance with a newer generation must also
+            // prevent the old owner from stamping.
+            published = new FanatecPlugin();
+            bridge.StampFriendlyNames(plugin);
+            Assert.Null(bmwMapping.CustomName);
+        }
     }
 }
