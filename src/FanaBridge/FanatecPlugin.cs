@@ -182,6 +182,13 @@ namespace FanaBridge
         /// </summary>
         public string StatusDetail => GetStatusDetail(IsDeviceConnected);
 
+        /// <summary>
+        /// Formats <c>FanaBridge.BaseName</c> from one captured view, respecting
+        /// live transport health as main did until step 4.
+        /// </summary>
+        internal static string FormatBaseName(PluginView view) =>
+            view.IsTransportConnected ? (view.Snapshot?.BaseCode ?? "Unknown") : "Not connected";
+
         /// <summary>Name of the connected device (for UI binding).</summary>
         public string DeviceName => _wheelbase?.ProductName ?? "Not connected";
 
@@ -309,21 +316,23 @@ namespace FanaBridge
 
         /// <summary>
         /// The SimHub device display name for the wheel attached in
-        /// <paramref name="snap"/> — the user's device rename if they set one,
+        /// <paramref name="view"/> — the user's device rename if they set one,
         /// otherwise the same short name shown elsewhere in FanaBridge
         /// (<c>DeviceDescriptor.Name</c> = caps.ShortName). Null when no device
-        /// instance matches that snapshot.
+        /// instance matches that view (respecting live transport health as main did).
         /// </summary>
-        internal string GetConnectedWheelDisplayName(WheelbaseSnapshot snap)
+        internal string GetConnectedWheelDisplayName(PluginView view)
         {
-            if (snap == null || !snap.Connected || !snap.WheelDetected) return null;
+            var snap = view.Snapshot;
+            if (!view.IsTransportConnected || snap == null || !snap.Connected || !snap.WheelDetected)
+                return null;
             lock (_deviceInstancesLock)
             {
                 foreach (var inst in _deviceInstances)
                 {
                     try
                     {
-                        if (FanatecWheelDeviceInstance.IsAttached(snap, inst.Config))
+                        if (FanatecWheelDeviceInstance.IsAttached(view, inst.Config))
                         {
                             string name = inst.MainDisplayName;
                             if (!string.IsNullOrEmpty(name)) return name;
@@ -343,7 +352,7 @@ namespace FanaBridge
         /// controller is labelled consistently with the Devices view.
         /// </summary>
         public string GetConnectedWheelDisplayName()
-            => GetConnectedWheelDisplayName(_wheelbase?.Snapshot);
+            => GetConnectedWheelDisplayName(CaptureView());
 
         /// <summary>
         /// The registration capabilities of the added FanaBridge device for the
@@ -562,11 +571,7 @@ namespace FanaBridge
             // --- Properties ---
             this.AttachDelegate("FanaBridge.Connected", () => _connectionMonitor.IsConnected);
             this.AttachDelegate("FanaBridge.DeviceName", () => _wheelbase.ProductName ?? "Not connected");
-            this.AttachDelegate("FanaBridge.BaseName", () =>
-            {
-                var snap = _wheelbase.Snapshot;
-                return snap.Connected ? (snap.BaseCode ?? "Unknown") : "Not connected";
-            });
+            this.AttachDelegate("FanaBridge.BaseName", () => FormatBaseName(CaptureView()));
             this.AttachDelegate("FanaBridge.WheelName", () => _wheelbase.DisplayName);
             this.AttachDelegate("FanaBridge.ModuleName", () => _wheelbase.ModuleCode ?? "None");
             this.AttachDelegate("FanaBridge.DisplayName", () => _wheelbase.DisplayName);
@@ -587,7 +592,7 @@ namespace FanaBridge
             // dashboard while testing the experimental Control Mapper integration.
             // Cheap (no reflection) — it only reads live wheel state.
             this.AttachDelegate("FanaBridge.ControlMapperVariant",
-                () => FanaBridgeVariantProvider.ComputeFriendlyName(_wheelbase.Snapshot) ?? "");
+                () => FanaBridgeVariantProvider.ComputeFriendlyName(CaptureView()) ?? "");
 
             // --- Events ---
             this.AddEvent("DeviceConnected");

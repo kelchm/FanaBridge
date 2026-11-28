@@ -345,7 +345,7 @@ namespace FanaBridge.Devices
         /// </summary>
         internal static bool IsAttached(PluginView view, DeviceConfig config)
         {
-            if (view.Wheelbase == null || !view.Wheelbase.IsConnected)
+            if (!view.IsTransportConnected)
                 return false;
 
             return IsAttached(view.Snapshot, config);

@@ -428,14 +428,14 @@ namespace FanaBridge.ControlMapper
                     string id, friendly;
                     try
                     {
-                        id = FanaBridgeVariantProvider.ComputeCurrentVariant(snap);
+                        id = FanaBridgeVariantProvider.ComputeCurrentVariant(view);
                         // Prefer the SimHub device's own name — the user's rename if they set
                         // one, otherwise its short name — so the Control Mapper controller
                         // matches what's shown in the Devices view. Fall back to the computed
                         // short/friendly name if no device instance is connected.
-                        friendly = view.Plugin?.GetConnectedWheelDisplayName(snap);
+                        friendly = view.Plugin?.GetConnectedWheelDisplayName(view);
                         if (string.IsNullOrEmpty(friendly))
-                            friendly = FanaBridgeVariantProvider.ComputeFriendlyName(snap);
+                            friendly = FanaBridgeVariantProvider.ComputeFriendlyName(view);
                     }
                     catch { return; }
                     if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(friendly)) return;
@@ -505,10 +505,9 @@ namespace FanaBridge.ControlMapper
             sb.AppendLine("Control Mapper integration (diagnostic)");
             sb.AppendLine("  Mode: gap-filler — SimHub wins where it recognizes a wheel; FanaBridge fills the rest.");
 
-            var snap = view.Snapshot;
             string ours = null, friendly = null;
-            try { ours = FanaBridgeVariantProvider.ComputeCurrentVariant(snap); } catch { }
-            try { friendly = FanaBridgeVariantProvider.ComputeFriendlyName(snap); } catch { }
+            try { ours = FanaBridgeVariantProvider.ComputeCurrentVariant(view); } catch { }
+            try { friendly = FanaBridgeVariantProvider.ComputeFriendlyName(view); } catch { }
             sb.AppendLine("  FanaBridge would emit (id): " + (ours ?? "(none — no wheel detected)"));
             sb.AppendLine("  Friendly name (-> CustomName): " + (friendly ?? "(none)"));
             sb.AppendLine("  Bridge state: registered=" + _registered + ", givenUp=" + _giveUpLogged);
@@ -529,7 +528,7 @@ namespace FanaBridge.ControlMapper
                     object rw = _rwField.GetValue(cm);
                     object vh = rw != null ? _vhField.GetValue(rw) : null;
 
-                    int pid = ResolveFanatecPid(cm, snap);
+                    int pid = ResolveFanatecPid(cm, view);
                     sb.AppendLine("  Live wheel PID: 0x" + pid.ToString("X4"));
 
                     // Snapshot the provider list under the same monitor Start()/Stop() use,
@@ -559,11 +558,11 @@ namespace FanaBridge.ControlMapper
                             string v = null, err = null;
                             try
                             {
-                                // Resolve FanaBridge's own provider from the captured snapshot
-                                // so the provider list and winning-variant line never split
-                                // from the header fields above if the live wheel moves.
+                                // Resolve FanaBridge's own provider from the captured view
+                                // so the provider list and header fields stay consistent
+                                // if the live wheel moves.
                                 v = p is FanaBridgeVariantProvider fb
-                                    ? fb.GetVariantForSnapshot(snap, FanaBridgeVariantProvider.FanatecVendorId, pid)
+                                    ? fb.GetVariantForView(view, FanaBridgeVariantProvider.FanatecVendorId, pid)
                                     : p.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, pid);
                             }
                             catch (Exception ex) { err = ex.GetBaseException().Message; }
@@ -743,10 +742,12 @@ namespace FanaBridge.ControlMapper
         // ---- diagnostic reflection (read-only) -----------------------------
 
         /// <summary>Best-effort live wheel PID: prefer FanaBridge's own captured
-        /// snapshot, else the first committed Fanatec controller's PID, else 0.</summary>
-        private static int ResolveFanatecPid(object cm, FanaBridge.Core.Devices.WheelbaseSnapshot snap)
+        /// view (respecting live transport health as main did), else the first
+        /// committed Fanatec controller's PID, else 0.</summary>
+        private static int ResolveFanatecPid(object cm, PluginView view)
         {
-            if (snap != null && snap.Connected && snap.ProductId != 0)
+            var snap = view.Snapshot;
+            if (view.IsTransportConnected && snap != null && snap.Connected && snap.ProductId != 0)
                 return snap.ProductId;
 
             try

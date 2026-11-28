@@ -38,12 +38,9 @@ namespace FanaBridge.Devices
         {
             SimHub.Logging.Current.Info("FanatecDevicesRegistry: GetDevices() called");
 
-            // Capture one view at entry so every descriptor in this GetDevices
-            // pass sees the same attachment state (at most one device gets a USB ID).
-            PluginView entryView = default;
-            try { entryView = resolvePlugin?.Invoke()?.CaptureView() ?? default; }
-            catch (Exception) { }
-
+            // At most one device per call, even if the attachment changes mid-loop.
+            // Each descriptor's detection decision captures its own coherent view,
+            // matching main's per-descriptor read point.
             bool detected = false;
 
             foreach (var config in BuildConfigs())
@@ -68,7 +65,7 @@ namespace FanaBridge.Devices
                     IsDeprecated = false,
                 };
                 if (!detected)
-                    detected = ApplyDetection(descriptor, capturedConfig, entryView, resolvePlugin);
+                    detected = ApplyDetection(descriptor, capturedConfig, resolvePlugin);
                 yield return descriptor;
             }
         }
@@ -87,15 +84,6 @@ namespace FanaBridge.Devices
             try { view = resolvePlugin?.Invoke()?.CaptureView() ?? default; }
             catch (Exception) { return false; }
 
-            return ApplyDetection(descriptor, config, view, resolvePlugin);
-        }
-
-        internal static bool ApplyDetection(
-            DeviceDescriptor descriptor,
-            DeviceConfig config,
-            PluginView view,
-            Func<FanatecPlugin> resolvePlugin)
-        {
             if (!FanatecWheelDeviceInstance.IsAttached(view, config))
                 return false;
 

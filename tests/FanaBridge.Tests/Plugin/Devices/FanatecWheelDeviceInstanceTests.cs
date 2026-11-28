@@ -942,6 +942,32 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
+        public void Registration_CapturesViewPerDescriptor_MatchingWheelArrivingMidLoopIsDetected()
+        {
+            // Main re-reads the plugin per descriptor in GetDevices rather than
+            // capturing one view up front for the entire enumeration. A wheel that
+            // attaches after earlier descriptors were checked must be detected when
+            // its own descriptor is visited.
+            var configs = FanatecDevicesRegistry.BuildConfigs().ToList();
+            var secondWheel = configs
+                .Where(c => c.ModuleCode == null && FanatecDeviceTables.Wheels.Values.Contains(c.WheelCode))
+                .Skip(1).First();
+            int targetIndex = configs.FindIndex(c => c.DeviceTypeId == secondWheel.DeviceTypeId);
+            Assert.True(targetIndex > 0);
+
+            var empty = PluginWithWheel(null, out _);
+            var attached = PluginWithWheel(secondWheel.WheelCode, out _);
+            int calls = 0;
+
+            var descriptors = new FanatecDevicesRegistry()
+                .GetDevices(() => calls++ < targetIndex ? empty : attached).ToList();
+
+            Assert.True(calls > 1);
+            var withUsbId = Assert.Single(descriptors, d => d.DetectionDescriptors.Any());
+            Assert.Equal(secondWheel.DeviceTypeId, withUsbId.DeviceTypeID);
+        }
+
+        [Fact]
         public void Registration_WithoutAPlugin_ListsNothing()
         {
             var descriptors = new FanatecDevicesRegistry().GetDevices(() => null).ToList();

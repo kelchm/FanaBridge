@@ -136,23 +136,36 @@ namespace FanaBridge.ControlMapper
         }
 
         /// <summary>
-        /// Evaluates this provider against a pre-captured <see cref="WheelbaseSnapshot"/>
-        /// (respecting <see cref="IsActive"/> and any test <see cref="ResolveVariant"/>
-        /// override) so diagnostics can probe this provider from the same view as the
-        /// rest of the report without re-reading the live wheelbase.
+        /// Evaluates this provider against a pre-captured <see cref="PluginView"/>
+        /// (respecting <see cref="IsActive"/>, live transport health as captured in
+        /// the view, and any test <see cref="ResolveVariant"/> override) so
+        /// diagnostics can probe this provider from the same view as the rest of
+        /// the report without re-reading the live wheelbase.
         /// </summary>
-        internal string GetVariantForSnapshot(WheelbaseSnapshot snap, int vendorid, int productid)
+        internal string GetVariantForView(PluginView view, int vendorid, int productid)
         {
             if (!_isActive)
                 return null;
             if (!ReferenceEquals(ResolveVariant, _defaultResolveVariant))
                 return ResolveVariant(vendorid, productid);
-            return ResolveForSnapshot(snap, vendorid, productid);
+            return ResolveForView(view, vendorid, productid);
         }
 
         private string ResolveForConnectedWheel(int vendorid, int productid)
         {
             var view = PluginResolver()?.CaptureView() ?? default;
+            return ResolveForView(view, vendorid, productid);
+        }
+
+        /// <summary>
+        /// Single-view resolution for <see cref="GetVariant"/>: respects live
+        /// transport health (matching main until step 4) and reads connection
+        /// state, product id, and wheel/module identity from the view's snapshot.
+        /// </summary>
+        internal static string ResolveForView(PluginView view, int vendorid, int productid)
+        {
+            if (!view.IsTransportConnected)
+                return null;
             return ResolveForSnapshot(view.Snapshot, vendorid, productid);
         }
 
@@ -189,6 +202,17 @@ namespace FanaBridge.ControlMapper
         }
 
         /// <summary>
+        /// The variant id FanaBridge emits for <paramref name="view"/>, respecting
+        /// live transport health as main did until step 4.
+        /// </summary>
+        internal static string ComputeCurrentVariant(PluginView view)
+        {
+            if (!view.IsTransportConnected)
+                return null;
+            return ComputeCurrentVariant(view.Snapshot);
+        }
+
+        /// <summary>
         /// The variant id FanaBridge emits for the wheel in <paramref name="snap"/> —
         /// stock-compatible <c>"FS_WHEEL_SWTYPE_&lt;code&gt;"</c> — or <c>null</c>
         /// when no base/wheel is present. Shared by <see cref="GetVariant"/> and the bridge.
@@ -205,6 +229,17 @@ namespace FanaBridge.ControlMapper
             if (!snap.WheelDetected)
                 return null;
             return FormatStockVariant(snap.WheelCode, snap.ModuleCode);
+        }
+
+        /// <summary>
+        /// The human-readable name for <paramref name="view"/>, respecting live
+        /// transport health as main did until step 4.
+        /// </summary>
+        internal static string ComputeFriendlyName(PluginView view)
+        {
+            if (!view.IsTransportConnected)
+                return null;
+            return ComputeFriendlyName(view.Snapshot);
         }
 
         /// <summary>
@@ -294,7 +329,7 @@ namespace FanaBridge.ControlMapper
         internal void Poll()
         {
             var view = PluginResolver()?.CaptureView() ?? default;
-            string current = ComputeCurrentVariant(view.Snapshot);
+            string current = ComputeCurrentVariant(view);
             if (current == _lastVariant)
                 return;
             _lastVariant = current;

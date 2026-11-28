@@ -235,5 +235,45 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             wheelbase.Disconnect();
             Assert.Null(provider.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
         }
+
+        [Fact]
+        public void ReaderFault_LiveTransportUnhealthy_DropsVariantFriendlyNameAndBaseName()
+        {
+            // Main's BaseName and Control Mapper variant paths read live transport
+            // health (wheelbase.IsConnected). When the col03 reader faults before the
+            // heartbeat disconnects (snapshot still Connected=true), GetVariant,
+            // ComputeCurrentVariant, ComputeFriendlyName, and BaseName must all
+            // treat the device as disconnected.
+            var transport = new FakeTransport();
+            long now = 0;
+            var wheelbase = new FanatecWheelbase(transport, new FakeBus(0x0020), () => now);
+            Assert.True(wheelbase.AutoConnect());
+            transport.Identity.Enqueue(HubFrame("PHUB", "PBMR"));
+            now += 10;
+            wheelbase.UpdateIdentity();
+            now += 250;
+            Assert.True(wheelbase.UpdateIdentity());
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: false);
+            var provider = new FanaBridgeVariantProvider(() => plugin);
+
+            var healthyView = plugin.CaptureView();
+            Assert.Equal("FS_WHEEL_SWTYPE_PHUB_PBMR", provider.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
+            Assert.Equal("FS_WHEEL_SWTYPE_PHUB_PBMR", FanaBridgeVariantProvider.ComputeCurrentVariant(healthyView));
+            Assert.False(string.IsNullOrEmpty(FanaBridgeVariantProvider.ComputeFriendlyName(healthyView)));
+            Assert.NotEqual("Not connected", FanatecPlugin.FormatBaseName(healthyView));
+
+            // Fault the transport while the published snapshot still reports Connected=true.
+            transport.Connected = false;
+            Assert.True(wheelbase.Snapshot.Connected);
+            Assert.False(wheelbase.IsConnected);
+
+            var faultedView = plugin.CaptureView();
+            Assert.Null(provider.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
+            Assert.Null(FanaBridgeVariantProvider.ComputeCurrentVariant(faultedView));
+            Assert.Null(FanaBridgeVariantProvider.ComputeFriendlyName(faultedView));
+            Assert.Equal("Not connected", FanatecPlugin.FormatBaseName(faultedView));
+        }
     }
 }

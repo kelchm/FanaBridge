@@ -15,6 +15,7 @@ namespace FanaBridge
         public FanatecWheelbase Wheelbase { get; }
         public WheelbaseSnapshot Snapshot { get; }
         public bool IsDeviceConnected { get; }
+        public bool IsTransportConnected { get; }
 
         public bool HasPlugin => Plugin != null;
 
@@ -22,12 +23,14 @@ namespace FanaBridge
             FanatecPlugin plugin,
             FanatecWheelbase wheelbase,
             WheelbaseSnapshot snapshot,
-            bool isDeviceConnected)
+            bool isDeviceConnected,
+            bool isTransportConnected)
         {
             Plugin = plugin;
             Wheelbase = wheelbase;
             Snapshot = snapshot;
             IsDeviceConnected = isDeviceConnected;
+            IsTransportConnected = isTransportConnected;
         }
 
         internal static PluginView Capture(FanatecPlugin plugin)
@@ -36,7 +39,9 @@ namespace FanaBridge
                 return default;
             bool isDeviceConnected = plugin.IsDeviceConnected;
             var wheelbase = plugin.Wheelbase;
-            return new PluginView(plugin, wheelbase, wheelbase?.Snapshot, isDeviceConnected);
+            var snapshot = wheelbase?.Snapshot;
+            bool isTransportConnected = wheelbase != null && wheelbase.IsConnected;
+            return new PluginView(plugin, wheelbase, snapshot, isDeviceConnected, isTransportConnected);
         }
     }
 }
