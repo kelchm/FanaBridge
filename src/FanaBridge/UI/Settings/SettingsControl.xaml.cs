@@ -1216,8 +1216,8 @@ namespace FanaBridge.UI.Settings
 
         private void BtnCreateProfile_Click(object sender, RoutedEventArgs e)
         {
-            var view = Plugin?.CaptureView() ?? default;
-            if (!view.HasPlugin || !view.IsDeviceConnected)
+            var plugin = Plugin;
+            if (plugin == null || !plugin.IsDeviceConnected)
             {
                 MessageBox.Show(
                     "Please connect a Fanatec device first.",
@@ -1227,7 +1227,7 @@ namespace FanaBridge.UI.Settings
                 return;
             }
 
-            var dialog = new WheelProfileWizardDialog(view);
+            var dialog = new WheelProfileWizardDialog(plugin);
             dialog.Owner = Window.GetWindow(this);
             bool saved = dialog.ShowDialog() == true;
 
@@ -1238,7 +1238,7 @@ namespace FanaBridge.UI.Settings
             UpdateStatus();
             if (saved)
                 PromptRestartForSubject(
-                    dialog.SavedWheelCode, dialog.SavedModuleCode, Plugin.Settings?.ProfileOverrides);
+                    dialog.SavedWheelCode, dialog.SavedModuleCode, plugin.Settings?.ProfileOverrides);
         }
 
         // =====================================================================

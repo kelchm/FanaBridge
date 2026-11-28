@@ -59,15 +59,19 @@ namespace FanaBridge.UI.Wizard
         // ─────────────────────────────────────────────────────────────────
 
         public WheelProfileWizardDialog(FanatecPlugin plugin)
-            : this(plugin != null ? plugin.CaptureView() : throw new ArgumentNullException(nameof(plugin)))
+            : this(plugin, afterInitializeForTest: null)
         {
         }
 
-        internal WheelProfileWizardDialog(PluginView view)
+        internal WheelProfileWizardDialog(FanatecPlugin plugin, Action afterInitializeForTest)
         {
-            InitializeComponent();
+            if (plugin == null)
+                throw new ArgumentNullException(nameof(plugin));
 
-            _plugin = view.Plugin ?? throw new ArgumentNullException(nameof(view));
+            InitializeComponent();
+            afterInitializeForTest?.Invoke();
+
+            _plugin = plugin;
 
             _panels = new Dictionary<WizardSection, UIElement>
             {
@@ -82,8 +86,10 @@ namespace FanaBridge.UI.Wizard
                 { WizardSection.Summary,              stepSummary },
             };
 
-            // Pre-populate identity from the view captured when opening the wizard
-            var snap = view.Snapshot ?? Core.Devices.WheelbaseSnapshot.Empty;
+            // Pre-populate identity from one snapshot captured at main's original
+            // pre-fill point (after WPF initialization), so a reseat that commits
+            // while controls are built is observed rather than pre-filling the old wheel.
+            var snap = _plugin.CaptureView().Snapshot ?? Core.Devices.WheelbaseSnapshot.Empty;
             _state.WheelType = snap.WheelCode;
             _state.ModuleType = snap.ModuleCode;
 

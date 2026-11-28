@@ -2612,5 +2612,46 @@ namespace FanaBridge.Tests.Plugin.Devices
             ArmReopenOnNextHealthCheck();
             Assert.Equal("Unknown", FanatecPlugin.FormatBaseName(plugin.CaptureView()));
         }
+
+        [Fact]
+        public void Wizard_CapturesIdentityAtPreFillPointAfterWpfInitialization()
+        {
+            // Main reads the wheel identity inside the wizard constructor AFTER
+            // InitializeComponent(), right at the pre-fill point. A reseat that
+            // commits while WPF builds the controls must pre-fill the new wheel's
+            // identity rather than saving the new wheel under the old identity.
+            var t = new FakeTransport();
+            var clock = new Clock();
+            var wb = new FanatecWheelbase(t, new FakeBus(), clock.Now);
+            Assert.True(wb.AutoConnect());
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            clock.T += 10;
+            wb.UpdateIdentity();
+            clock.T += 250;
+            Assert.True(wb.UpdateIdentity());
+            Assert.Equal("PSWBMW", wb.WheelCode);
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: false);
+
+            RunOnSta(() =>
+            {
+                var dialog = new FanaBridge.UI.Wizard.WheelProfileWizardDialog(
+                    plugin,
+                    afterInitializeForTest: () =>
+                    {
+                        // Simulate a reseat committing while WPF initializes the dialog.
+                        t.Identity.Enqueue(Ff08(0x0C, WheelWire("CSSWFORMV2")));
+                        clock.T += 10;
+                        wb.UpdateIdentity();
+                        clock.T += 250;
+                        Assert.True(wb.UpdateIdentity());
+                    });
+
+                Assert.Equal("CSSWFORMV2", dialog.txtWizWheelType.Text);
+                Assert.Equal("CSSWFORMV2", dialog.txtProfileName.Text);
+                plugin.WizardActive = false;
+            });
+        }
     }
 }
