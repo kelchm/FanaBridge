@@ -116,8 +116,8 @@ namespace FanaBridge.Tests.Plugin.Devices
             transport = t;
             var clock = new Clock();
             wheelbase = new FanatecWheelbase(t, new FakeBus(), clock.Now);
-            if (overrideProfileId != null)
-                wheelbase.ProfileOverrideResolver = _ => overrideProfileId;
+            if (overrideProfileId != null && wheelCode != null)
+                wheelbase.SetProfileOverrides(new Dictionary<string, string> { { wheelCode, overrideProfileId } });
             Assert.True(wheelbase.AutoConnect());
 
             if (wheelCode != null)
@@ -1622,6 +1622,70 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             var blank = Assert.Single(DisplayFrames(transport));
             Assert.Equal(SevenSegment.Blank, blank[5]);
+        }
+
+        // ── Snapshot-based capability & attachment resolution ────────────
+
+        [Fact]
+        public void ResolveCapsFor_Snapshot_ReturnsLiveCapsOnlyWhenConnectedAndMatching()
+        {
+            var bmwProfile = WheelProfileStore.FindByWheelType("PSWBMW");
+            Assert.NotNull(bmwProfile);
+            var registrationCaps = new WheelCapabilities(bmwProfile);
+            var config = new DeviceConfig { Profile = bmwProfile, Capabilities = registrationCaps };
+
+            var liveProfile = new WheelProfile
+            {
+                Id = "custom-bmw",
+                Name = "Custom BMW",
+                Match = new ProfileMatch { WheelType = "PSWBMW" },
+            };
+            var liveCaps = new WheelCapabilities(liveProfile);
+
+            var matching = new WheelbaseSnapshot(
+                connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 1,
+                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
+                isHub: false, moduleCode: null, moduleWireCode: 0,
+                isSrmConverter: false, srmKitFirmware: null, capabilities: liveCaps);
+
+            Assert.Same(liveCaps, FanatecPlugin.ResolveCapsFor(config, matching));
+
+            var disconnected = new WheelbaseSnapshot(
+                connected: false, productId: 0, productName: null, wheelChangeCount: 1,
+                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
+                isHub: false, moduleCode: null, moduleWireCode: 0,
+                isSrmConverter: false, srmKitFirmware: null, capabilities: liveCaps);
+
+            Assert.Same(registrationCaps, FanatecPlugin.ResolveCapsFor(config, disconnected));
+
+            var otherWheel = new WheelbaseSnapshot(
+                connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 2,
+                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                wheelDetected: true, wheelCode: "GTSWX", wheelWireCode: 0x1A,
+                isHub: false, moduleCode: null, moduleWireCode: 0,
+                isSrmConverter: false, srmKitFirmware: null, capabilities: liveCaps);
+
+            Assert.Same(registrationCaps, FanatecPlugin.ResolveCapsFor(config, otherWheel));
+            Assert.Same(registrationCaps, FanatecPlugin.ResolveCapsFor(config, null));
+        }
+
+        [Fact]
+        public void IsAttached_Snapshot_RequiresConnectedStableAndMatchingAttachment()
+        {
+            var config = ConfigFor("PSWBMW");
+            var attached = new WheelbaseSnapshot(
+                connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 1,
+                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
+                isHub: false, moduleCode: null, moduleWireCode: 0,
+                isSrmConverter: false, srmKitFirmware: null, capabilities: WheelCapabilities.None);
+
+            Assert.True(FanatecWheelDeviceInstance.IsAttached(attached, config));
+            Assert.False(FanatecWheelDeviceInstance.IsAttached(attached.WithIdentityStable(false), config));
+            Assert.False(FanatecWheelDeviceInstance.IsAttached(WheelbaseSnapshot.Empty, config));
+            Assert.False(FanatecWheelDeviceInstance.IsAttached((WheelbaseSnapshot)null!, config));
         }
     }
 }

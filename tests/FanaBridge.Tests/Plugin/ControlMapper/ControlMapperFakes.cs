@@ -126,6 +126,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         public int VendorID { get; set; }
         public int ProductId { get; set; }
         public string? ControllerName { get; set; }
+        public string? CustomName { get; set; }
         public string? Variant { get; set; }
     }
 

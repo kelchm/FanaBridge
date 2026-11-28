@@ -18,7 +18,7 @@ namespace FanaBridge.Core.Devices
         private readonly Action<string> _logWarn;
         private readonly Action<string> _logInfo;
 
-        private bool _connected;
+        private volatile bool _connected;
         private int _frameCounter;
         private int _reconnectCooldown;
 
@@ -42,7 +42,12 @@ namespace FanaBridge.Core.Devices
         /// loss, stream drop, identity error), or null while connected. Surfaced
         /// so a dropped connection is diagnosable without opening the SimHub log.
         /// </summary>
-        public string LastDisconnectReason { get; private set; }
+        public string LastDisconnectReason
+        {
+            get => _lastDisconnectReason;
+            private set => _lastDisconnectReason = value;
+        }
+        private volatile string _lastDisconnectReason;
 
         /// <summary>Fired when a connection is established.</summary>
         public event Action Connected;

@@ -37,6 +37,10 @@ namespace FanaBridge.UI.Wizard
         private readonly FanatecPlugin _plugin;
         private IDeviceTransport Device => _plugin.Transport;
 
+        /// <summary>The attachment the wizard saved a profile for, when DialogResult is true.</summary>
+        internal string SavedWheelCode { get; private set; }
+        internal string SavedModuleCode { get; private set; }
+
         // ── State model (single source of truth) ─────────────────────────
         private readonly WizardState _state = new WizardState();
 
@@ -73,10 +77,11 @@ namespace FanaBridge.UI.Wizard
                 { WizardSection.Summary,              stepSummary },
             };
 
-            // Pre-populate identity from the wheelbase
-            var wheelbase = _plugin.Wheelbase;
-            _state.WheelType = wheelbase.WheelCode;
-            _state.ModuleType = wheelbase.ModuleCode;
+            // Pre-populate identity from one snapshot so WheelType and ModuleType
+            // always come from the same attachment.
+            var snap = _plugin.Wheelbase?.Snapshot ?? Core.Devices.WheelbaseSnapshot.Empty;
+            _state.WheelType = snap.WheelCode;
+            _state.ModuleType = snap.ModuleCode;
 
             txtWizWheelType.Text = _state.WheelType ?? "Unknown";
             txtWizModuleType.Text = _state.ModuleType ?? "(none)";
@@ -1275,14 +1280,20 @@ namespace FanaBridge.UI.Wizard
                 {
                     // This profile was just written to the user directory.
                     profile.Source = ProfileSource.User;
-                    _plugin.Settings.ProfileOverrides ??= new Dictionary<string, string>();
-                    _plugin.Settings.ProfileOverrides[matchKey] =
-                        WheelProfileStore.MakeOverrideKey(profile);
+                    var nextOverrides = Settings.ProfileOverrideRules.WithOverride(
+                        _plugin.Settings.ProfileOverrides, matchKey,
+                        WheelProfileStore.MakeOverrideKey(profile));
+                    _plugin.SetProfileOverrides(nextOverrides);
+                    // Persist before refreshing capabilities so a throwing
+                    // WheelChanged subscriber cannot skip saving the override.
                     _plugin.SaveSettings();
                 }
 
+                SavedWheelCode = profile.Match?.WheelType;
+                SavedModuleCode = profile.Match?.ModuleType;
+
                 // Re-resolve with the new override active.
-                // The settings UI handles restart prompting via UpdateRestartNotice()
+                // The settings UI handles restart prompting for the saved subject
                 // after this dialog closes.
                 _plugin.Wheelbase?.RefreshCapabilities();
 

@@ -1,4 +1,6 @@
 using FanaBridge.ControlMapper;
+using FanaBridge.Core.Devices;
+using FanaBridge.Core.Devices.Profiles;
 using Xunit;
 
 namespace FanaBridge.Tests.Plugin.ControlMapper
@@ -95,5 +97,74 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         [Fact]
         public void Poll_WithNoLiveWheel_DoesNotThrow()
             => new FanaBridgeVariantProvider().Poll();
+
+        // ── Snapshot-based resolution ────────────────────────────────────
+
+        private static WheelbaseSnapshot Snapshot(
+            bool connected, int pid, string? wheelCode, string? moduleCode = null, WheelCapabilities? caps = null) =>
+            new WheelbaseSnapshot(
+                connected: connected,
+                productId: pid,
+                productName: connected ? "ClubSport DD" : null,
+                wheelChangeCount: 1,
+                identityStable: true,
+                baseType: 0x0C,
+                baseCode: "CSDDPlus",
+                wheelDetected: wheelCode != null,
+                wheelCode: wheelCode,
+                wheelWireCode: wheelCode != null ? (byte)0x0B : (byte)0,
+                isHub: moduleCode != null,
+                moduleCode: moduleCode,
+                moduleWireCode: moduleCode != null ? (byte)0x02 : (byte)0,
+                isSrmConverter: false,
+                srmKitFirmware: null,
+                capabilities: caps ?? WheelCapabilities.None);
+
+        [Fact]
+        public void ResolveForSnapshot_UsesSingleSnapshotForPidGateAndVariant()
+        {
+            var hub = Snapshot(connected: true, pid: 0x0020, wheelCode: "PHUB", moduleCode: "PBMR");
+
+            Assert.Equal("FS_WHEEL_SWTYPE_PHUB_PBMR",
+                FanaBridgeVariantProvider.ResolveForSnapshot(hub, FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
+            Assert.Null(
+                FanaBridgeVariantProvider.ResolveForSnapshot(hub, FanaBridgeVariantProvider.FanatecVendorId, 0x0005));
+            Assert.Null(
+                FanaBridgeVariantProvider.ResolveForSnapshot(
+                    Snapshot(connected: false, pid: 0x0020, wheelCode: "PHUB", moduleCode: "PBMR"),
+                    FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
+        }
+
+        [Fact]
+        public void ComputeFriendlyName_And_IsDefaultName_UseSnapshotCapabilitiesAndIdentity()
+        {
+            var caps = new WheelCapabilities(new WheelProfile
+            {
+                Id = "PHUB_PBMR",
+                Name = "Podium Hub + Rally Full",
+                ShortName = "Podium Rally",
+            });
+            var snap = Snapshot(connected: true, pid: 0x0020, wheelCode: "PHUB", moduleCode: "PBMR", caps: caps);
+
+            Assert.Equal("Podium Rally", FanaBridgeVariantProvider.ComputeFriendlyName(snap));
+            Assert.True(FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, "Podium Rally"));
+            Assert.True(FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, "Podium Hub + Rally Full"));
+            Assert.True(FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, "Podium Hub + Button Module Rally"));
+            Assert.False(FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, "My Custom Name"));
+            Assert.Null(FanaBridgeVariantProvider.ComputeFriendlyName(WheelbaseSnapshot.Empty));
+        }
+
+        [Fact]
+        public void GetVariantForSnapshot_RespectsIsActiveGate()
+        {
+            var snap = Snapshot(connected: true, pid: 0x0020, wheelCode: "PSWBMW");
+            var provider = new FanaBridgeVariantProvider();
+
+            Assert.Equal("FS_WHEEL_SWTYPE_PSWBMW",
+                provider.GetVariantForSnapshot(snap, FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
+
+            provider.IsActive = false;
+            Assert.Null(provider.GetVariantForSnapshot(snap, FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
+        }
     }
 }
