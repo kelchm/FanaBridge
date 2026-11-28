@@ -14,22 +14,29 @@ namespace FanaBridge
         public FanatecPlugin Plugin { get; }
         public FanatecWheelbase Wheelbase { get; }
         public WheelbaseSnapshot Snapshot { get; }
+        public bool IsDeviceConnected { get; }
 
         public bool HasPlugin => Plugin != null;
 
-        private PluginView(FanatecPlugin plugin, FanatecWheelbase wheelbase, WheelbaseSnapshot snapshot)
+        private PluginView(
+            FanatecPlugin plugin,
+            FanatecWheelbase wheelbase,
+            WheelbaseSnapshot snapshot,
+            bool isDeviceConnected)
         {
             Plugin = plugin;
             Wheelbase = wheelbase;
             Snapshot = snapshot;
+            IsDeviceConnected = isDeviceConnected;
         }
 
         internal static PluginView Capture(FanatecPlugin plugin)
         {
             if (plugin == null)
                 return default;
+            bool isDeviceConnected = plugin.IsDeviceConnected;
             var wheelbase = plugin.Wheelbase;
-            return new PluginView(plugin, wheelbase, wheelbase?.Snapshot);
+            return new PluginView(plugin, wheelbase, wheelbase?.Snapshot, isDeviceConnected);
         }
     }
 }

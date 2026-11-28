@@ -163,15 +163,15 @@ namespace FanaBridge
         internal PluginView CaptureView() => PluginView.Capture(this);
 
         /// <summary>Whether the Fanatec device is currently connected (for UI binding).</summary>
-        public bool IsDeviceConnected => _wheelbase?.Snapshot.Connected == true;
+        public bool IsDeviceConnected => _connectionMonitor?.IsConnected == true;
 
         /// <summary>
-        /// When disconnected in <paramref name="snap"/>, a short reason for it
-        /// (the latest connect-attempt failure, else the latest runtime disconnect
-        /// reason); null while connected.
+        /// When disconnected according to <paramref name="isDeviceConnected"/>, a
+        /// short reason for it (the latest connect-attempt failure, else the latest
+        /// runtime disconnect reason); null while connected.
         /// </summary>
-        internal string GetStatusDetail(WheelbaseSnapshot snap) =>
-            snap?.Connected == true
+        internal string GetStatusDetail(bool isDeviceConnected) =>
+            isDeviceConnected
                 ? null
                 : (_wheelbase?.LastConnectError ?? _connectionMonitor?.LastDisconnectReason);
 
@@ -180,7 +180,7 @@ namespace FanaBridge
         /// failure, else the latest runtime disconnect reason); null while
         /// connected. Surfaced on the Status row and in the diagnostics capture.
         /// </summary>
-        public string StatusDetail => GetStatusDetail(_wheelbase?.Snapshot);
+        public string StatusDetail => GetStatusDetail(IsDeviceConnected);
 
         /// <summary>Name of the connected device (for UI binding).</summary>
         public string DeviceName => _wheelbase?.ProductName ?? "Not connected";
@@ -265,6 +265,16 @@ namespace FanaBridge
             if (_wheelbase == null) return;
             _leds = new LedEncoder(_wheelbase.Transport);
             _legacyLeds = new LegacyLedEncoder(_wheelbase.Transport);
+        }
+
+        /// <summary>
+        /// Test hook: installs a <see cref="ConnectionMonitor"/> so tests can
+        /// exercise <see cref="IsDeviceConnected"/>, <see cref="StatusDetail"/>,
+        /// settings UI, and diagnostics against the real monitor boundary.
+        /// </summary>
+        internal void InstallConnectionMonitorForTest(ConnectionMonitor monitor)
+        {
+            _connectionMonitor = monitor;
         }
 
         /// <summary>Called by each <see cref="FanatecWheelDeviceInstance"/> so the
@@ -421,12 +431,12 @@ namespace FanaBridge
                 log: msg => SimHub.Logging.Current.Warn("FanaBridge: " + msg));
 
         /// <summary>
-        /// The ITM display's lifecycle status line evaluated against a captured
-        /// <paramref name="snap"/>, or null when disconnected or not driving ITM.
+        /// The ITM display's lifecycle status line evaluated against the
+        /// connection monitor's flag, or null when disconnected or not driving ITM.
         /// </summary>
-        internal string GetItmStatus(WheelbaseSnapshot snap)
+        internal string GetItmStatus(bool isDeviceConnected)
         {
-            if (snap == null || !snap.Connected) return null;
+            if (!isDeviceConnected) return null;
             lock (_deviceInstancesLock)
             {
                 foreach (var inst in _deviceInstances)
@@ -445,7 +455,7 @@ namespace FanaBridge
         /// snapshot string the owning DataUpdate thread published, so this reads it (a
         /// volatile field) without touching live state-machine fields off-thread.
         /// </summary>
-        public string ItmStatus => GetItmStatus(_wheelbase?.Snapshot);
+        public string ItmStatus => GetItmStatus(IsDeviceConnected);
 
         /// <summary>
         /// A warning line when the Fanatec app/service is running alongside FanaBridge
@@ -539,7 +549,7 @@ namespace FanaBridge
             // every Init, against the stable core built above.
 
             // --- Properties ---
-            this.AttachDelegate("FanaBridge.Connected", () => _wheelbase.Snapshot.Connected);
+            this.AttachDelegate("FanaBridge.Connected", () => _connectionMonitor.IsConnected);
             this.AttachDelegate("FanaBridge.DeviceName", () => _wheelbase.ProductName ?? "Not connected");
             this.AttachDelegate("FanaBridge.BaseName", () =>
             {
@@ -937,17 +947,17 @@ namespace FanaBridge
             // ITM display lifecycle state + co-driver detection — independently
             // sampled live observations, labelled as such rather than as fields
             // of the committed snapshot.
-            string itmSection = FormatItmDiagnosticsSection(view.Snapshot);
+            string itmSection = FormatItmDiagnosticsSection(view);
 
             var report = DiagnosticsReport.Build(
-                view, GetStatusDetail(view.Snapshot), BuildIdentity.Full, controlMapperSection, itmSection);
+                view, GetStatusDetail(view.IsDeviceConnected), BuildIdentity.Full, controlMapperSection, itmSection);
 
             return report;
         }
 
-        internal string FormatItmDiagnosticsSection(WheelbaseSnapshot snap)
+        internal string FormatItmDiagnosticsSection(PluginView view)
         {
-            var itmStatus = GetItmStatus(snap);
+            var itmStatus = GetItmStatus(view.IsDeviceConnected);
             if (itmStatus == null)
                 return null;
 

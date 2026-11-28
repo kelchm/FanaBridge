@@ -73,7 +73,7 @@ The snapshot's connected flag is the **published** connection: what the plugin u
 
 The transport's own health is a different thing: whether the streams are open and the reader thread is alive. It can turn false while the snapshot still says connected, and that difference is how a dead stream is found. Only the connection turn reads it, through `IWheelbaseConnection.IsConnected`, which stays backed by the transport and does not forward to the snapshot. When the heartbeat finds the transport unhealthy it disconnects, and that is what changes the snapshot.
 
-**Not yet (step 4):** device attachment, device output, the settings display test, the diagnostics probe, the tuning panel and the wizard's `Device.IsConnected` still read live transport health directly.
+**Not yet (step 4):** device attachment, device output, the diagnostics probe, the tuning panel and the wizard's `Device.IsConnected` still read live transport health directly.
 
 ### How readers take state
 
@@ -474,7 +474,7 @@ Against `main`. Each row is removed by the step that closes it.
 | The LED manager cannot tell "no profile" from "nothing seen yet". The LED colour notice reads capabilities once. | Step 3 |
 | No output gate in Core. Encoders are public on the plugin, and every writer decides for itself whether it may write. | Step 4 |
 | Both epochs are on the snapshot, but nothing consumes them yet and the connection epoch does not yet number a transport session. Writes are not checked against the attachment they were computed for, and multi-report operations are not ordered against transitions. | Step 4 |
-| Device attachment, device output, the settings display test, the diagnostics probe, the tuning panel and the wizard's `Device.IsConnected` still read live transport health directly. | Step 4 |
+| Device attachment, device output, the diagnostics probe, the tuning panel and the wizard's `Device.IsConnected` still read live transport health directly. | Step 4 |
 | A device frame re-reads the plugin singleton inside its own output lock to guard against teardown, and the wizard and display test check connection flags before writing directly to encoders instead of presenting a hold at the gate. | Step 4 |
 | A send is not tied to the connection it was meant for: an operation can continue onto the streams of a later connection. `Disconnect` closes the transport before publishing the disconnected snapshot so loss-edge blanks do not hit an open stream before the gate owns them. | Step 4 |
 | A device that loses its attachment blanks unconditionally, possibly onto different hardware. Blank retries are latches held by each device. | Step 4 |

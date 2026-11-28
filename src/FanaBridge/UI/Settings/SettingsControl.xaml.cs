@@ -290,9 +290,9 @@ namespace FanaBridge.UI.Settings
                 };
                 _itmStatusTimer.Tick += (s, a) =>
                 {
-                    var snap = Plugin?.CaptureView().Snapshot;
-                    UpdateItmStatus(snap);
-                    RefreshRestartNoticeIfStale(snap);
+                    var view = Plugin?.CaptureView() ?? default;
+                    UpdateItmStatus(view);
+                    RefreshRestartNoticeIfStale(view);
                 };
             }
             _itmStatusTimer.Start();
@@ -319,7 +319,7 @@ namespace FanaBridge.UI.Settings
 
         // ITM display row + co-driver warning. Self-contained (hides itself when no ITM
         // display is being driven), safe on every connection state.
-        private void UpdateItmStatus(WheelbaseSnapshot snap)
+        private void UpdateItmStatus(PluginView view)
         {
             if (Plugin == null || panelItmStatus == null) return;
 
@@ -327,7 +327,7 @@ namespace FanaBridge.UI.Settings
             string warn = null;
             try
             {
-                itm = Plugin.GetItmStatus(snap);
+                itm = Plugin.GetItmStatus(view.IsDeviceConnected);
                 warn = itm != null ? Plugin.ItmCoDriverWarning : null;
             }
             catch { }
@@ -351,7 +351,8 @@ namespace FanaBridge.UI.Settings
 
             // Capture one view for the entire page refresh so the add-device
             // prompt, restart notice, ITM row, device chain, status detail,
-            // and profile picker all render from the same snapshot.
+            // and profile picker all render from the same snapshot and monitor
+            // connection state.
             var view = Plugin.CaptureView();
             var snap = view.Snapshot;
 
@@ -361,15 +362,15 @@ namespace FanaBridge.UI.Settings
 
             // Also self-contained (hides itself while disconnected), so it runs
             // ahead of the early returns below and stays correct on every path.
-            UpdateAddDevicePrompt(snap);
-            UpdateRestartNotice(snap, prompt: false);
-            UpdateItmStatus(snap);
+            UpdateAddDevicePrompt(view);
+            UpdateRestartNotice(view, prompt: false);
+            UpdateItmStatus(view);
 
-            if (snap == null || !snap.Connected)
+            if (!view.IsDeviceConnected)
             {
                 _displayedCaps = null;
                 ShowBaseOnly(LinkState.Disconnected, "Not Connected", null);
-                SetStatusDetail(Plugin.GetStatusDetail(snap));
+                SetStatusDetail(Plugin.GetStatusDetail(view.IsDeviceConnected));
                 txtCapabilities.Text = "—";
                 borderUnverifiedAlert.Visibility = Visibility.Collapsed;
                 UpdateProfilePicker(false, null, null, null);
@@ -379,7 +380,7 @@ namespace FanaBridge.UI.Settings
             // Connected, but the FF 08 identity hasn't been committed yet (the base
             // is still being read). Show the transitional state rather than a
             // misleading "Unknown Base" flash.
-            if (!snap.HasIdentity)
+            if (snap == null || !snap.HasIdentity)
             {
                 _displayedCaps = null;
                 ShowBaseOnly(LinkState.Connecting, "Connecting…", null);
@@ -424,11 +425,12 @@ namespace FanaBridge.UI.Settings
         // page is visible.
         // =====================================================================
 
-        private void UpdateAddDevicePrompt(WheelbaseSnapshot snap)
+        private void UpdateAddDevicePrompt(PluginView view)
         {
             _promptDeviceTypeId = null;
+            var snap = view.Snapshot;
 
-            if (snap == null || !snap.Connected || !snap.HasIdentity || !snap.WheelDetected)
+            if (!view.IsDeviceConnected || snap == null || !snap.HasIdentity || !snap.WheelDetected)
             {
                 // Every way out of these states (connect/disconnect, identity
                 // commit) raises StateChanged, so no re-poll is needed.
@@ -543,9 +545,9 @@ namespace FanaBridge.UI.Settings
                 _promptRetryTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
                 _promptRetryTimer.Tick += (s, e) =>
                 {
-                    var snap = Plugin?.CaptureView().Snapshot;
-                    UpdateAddDevicePrompt(snap);
-                    UpdateRestartNotice(snap, prompt: false);
+                    var view = Plugin?.CaptureView() ?? default;
+                    UpdateAddDevicePrompt(view);
+                    UpdateRestartNotice(view, prompt: false);
                 };
             }
 
@@ -593,9 +595,9 @@ namespace FanaBridge.UI.Settings
         {
             Dispatcher.BeginInvoke(new Action(() =>
             {
-                var snap = Plugin?.CaptureView().Snapshot;
-                UpdateAddDevicePrompt(snap);
-                UpdateRestartNotice(snap, prompt: false);
+                var view = Plugin?.CaptureView() ?? default;
+                UpdateAddDevicePrompt(view);
+                UpdateRestartNotice(view, prompt: false);
             }));
         }
 
@@ -789,27 +791,22 @@ namespace FanaBridge.UI.Settings
         /// </summary>
         internal void UpdateRestartNotice(bool prompt = false)
         {
-            WheelbaseSnapshot snap = null;
-            WheelCapabilities caps = null;
-            WheelCapabilities registered = null;
-            if (Plugin != null)
-                Plugin.GetRestartNoticeCapabilities(out snap, out caps, out registered);
-
-            UpdateRestartNotice(snap, caps, registered, prompt);
+            var view = Plugin?.CaptureView() ?? default;
+            UpdateRestartNotice(view, prompt);
         }
 
-        private void UpdateRestartNotice(WheelbaseSnapshot snap, bool prompt)
+        private void UpdateRestartNotice(PluginView view, bool prompt)
         {
             WheelCapabilities caps = null;
             WheelCapabilities registered = null;
             if (Plugin != null)
-                Plugin.GetRestartNoticeCapabilities(snap, out caps, out registered);
+                Plugin.GetRestartNoticeCapabilities(view.Snapshot, out caps, out registered);
 
-            UpdateRestartNotice(snap, caps, registered, prompt);
+            UpdateRestartNotice(view, caps, registered, prompt);
         }
 
         private void UpdateRestartNotice(
-            WheelbaseSnapshot snap,
+            PluginView view,
             WheelCapabilities caps,
             WheelCapabilities registered,
             bool prompt)
@@ -830,7 +827,7 @@ namespace FanaBridge.UI.Settings
                 // this profile's device to add yet, e.g. the first profile for
                 // a wheel, made in the wizard this session. Otherwise the
                 // add-device prompt covers it.
-                string awaiting = DeviceAwaitingRestart(snap);
+                string awaiting = DeviceAwaitingRestart(view);
                 if (awaiting == null)
                 {
                     txtRestartNotice.Visibility = Visibility.Collapsed;
@@ -875,16 +872,16 @@ namespace FanaBridge.UI.Settings
         /// changed since it last ran. Neither raises an event of its own when a
         /// device first registers with the plugin, so the status timer calls this.
         /// </summary>
-        private void RefreshRestartNoticeIfStale(WheelbaseSnapshot snap)
+        private void RefreshRestartNoticeIfStale(PluginView view)
         {
             if (Plugin == null)
                 return;
 
-            Plugin.GetRestartNoticeCapabilities(snap, out var caps, out var registered);
+            Plugin.GetRestartNoticeCapabilities(view.Snapshot, out var caps, out var registered);
             if (!ReferenceEquals(caps, _noticeCaps)
                 || !ReferenceEquals(registered, _noticeRegistered))
             {
-                UpdateRestartNotice(snap, caps, registered, prompt: false);
+                UpdateRestartNotice(view, caps, registered, prompt: false);
                 return;
             }
 
@@ -951,9 +948,10 @@ namespace FanaBridge.UI.Settings
         /// Evaluated against the same <paramref name="snap"/> already captured by
         /// <see cref="UpdateRestartNotice"/>.
         /// </summary>
-        private string DeviceAwaitingRestart(WheelbaseSnapshot snap)
+        private string DeviceAwaitingRestart(PluginView view)
         {
-            if (Plugin == null || snap == null || !snap.Connected || !snap.IdentityStable
+            var snap = view.Snapshot;
+            if (Plugin == null || !view.IsDeviceConnected || snap == null || !snap.IdentityStable
                 || !snap.WheelDetected)
                 return null;
 
@@ -1219,7 +1217,7 @@ namespace FanaBridge.UI.Settings
         private void BtnCreateProfile_Click(object sender, RoutedEventArgs e)
         {
             var view = Plugin?.CaptureView() ?? default;
-            if (!view.HasPlugin || view.Snapshot?.Connected != true)
+            if (!view.HasPlugin || !view.IsDeviceConnected)
             {
                 MessageBox.Show(
                     "Please connect a Fanatec device first.",
@@ -1539,11 +1537,8 @@ namespace FanaBridge.UI.Settings
             return Math.Max(SCROLL_SPEED_MIN, Math.Min(SCROLL_SPEED_MAX, ms));
         }
 
-        // Until step 4 routes the display test through a hold at the output
-        // gate, also check live transport health so a faulted col03 reader
-        // stops display-test writes immediately, matching main.
-        private bool IsDisplayTestConnected() =>
-            Plugin != null && Plugin.IsDeviceConnected && Plugin.Wheelbase?.IsConnected == true;
+        internal bool IsDisplayTestConnected() =>
+            Plugin != null && Plugin.IsDeviceConnected;
 
         private void BtnSendDisplay_Click(object sender, RoutedEventArgs e)
         {

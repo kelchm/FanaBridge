@@ -142,6 +142,9 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             var plugin = new FanatecPlugin();
             plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder);
+            var monitor = new ConnectionMonitor(wheelbase, () => true);
+            Assert.True(monitor.TryInitialConnect());
+            plugin.InstallConnectionMonitorForTest(monitor);
             return plugin;
         }
 
@@ -2101,6 +2104,9 @@ namespace FanaBridge.Tests.Plugin.Devices
             int saves = 0;
             plugin.SaveSettingsForTest = () => saves++;
             plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: false);
+            var monitor = new ConnectionMonitor(wheelbase, () => true);
+            Assert.True(monitor.TryInitialConnect());
+            plugin.InstallConnectionMonitorForTest(monitor);
 
             RunOnSta(() =>
             {
@@ -2188,6 +2194,9 @@ namespace FanaBridge.Tests.Plugin.Devices
             };
             plugin.SaveSettingsForTest = () => { };
             plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: false);
+            var monitor = new ConnectionMonitor(wheelbase, () => true);
+            Assert.True(monitor.TryInitialConnect());
+            plugin.InstallConnectionMonitorForTest(monitor);
             plugin.SetProfileOverrides(plugin.Settings.ProfileOverrides);
             wheelbase.RefreshCapabilities();
 
@@ -2266,6 +2275,9 @@ namespace FanaBridge.Tests.Plugin.Devices
             };
             plugin.SaveSettingsForTest = () => { };
             plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: false);
+            var monitor = new ConnectionMonitor(wheelbase, () => true);
+            Assert.True(monitor.TryInitialConnect());
+            plugin.InstallConnectionMonitorForTest(monitor);
             plugin.SetProfileOverrides(plugin.Settings.ProfileOverrides);
 
             t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
@@ -2343,6 +2355,89 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             Assert.Equal(new[] { "save", "refresh" }, order);
             Assert.Equal("PSWBMW_PERSIST:User", plugin.Settings.ProfileOverrides["PSWBMW"]);
+        }
+
+        [Fact]
+        public void DisplayTest_UsesMonitorBoundary_NotLiveTransportHealth()
+        {
+            // Main gates the settings display test on FanatecPlugin.IsDeviceConnected
+            // (_connectionMonitor.IsConnected), not on live transport health. During a
+            // col03 reader fault before the stream heartbeat runs, IsDisplayTestConnected
+            // stays true and only turns false once the monitor disconnects.
+            var t = new FakeTransport();
+            var clock = new Clock();
+            var wb = new FanatecWheelbase(t, new FakeBus(), clock.Now);
+            var monitor = new ConnectionMonitor(wb, wb.AutoConnect);
+            Assert.True(monitor.TryInitialConnect());
+
+            var plugin = new FanatecPlugin { Settings = new FanatecPluginSettings() };
+            plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: true);
+            plugin.InstallConnectionMonitorForTest(monitor);
+
+            RunOnSta(() =>
+            {
+                var control = new SettingsControl(plugin);
+                Assert.True(control.IsDisplayTestConnected());
+
+                // Fault the transport while the monitor has not yet disconnected.
+                t.Connected = false;
+                Assert.False(wb.IsConnected);
+                Assert.True(monitor.IsConnected);
+                Assert.True(plugin.IsDeviceConnected);
+                Assert.True(control.IsDisplayTestConnected());
+
+                // Pump through the 60-frame stream heartbeat check.
+                for (int i = 0; i < 60; i++)
+                    monitor.Update();
+
+                Assert.False(monitor.IsConnected);
+                Assert.False(plugin.IsDeviceConnected);
+                Assert.False(control.IsDisplayTestConnected());
+            });
+        }
+
+        [Fact]
+        public void SettingsAndPluginConnectionStatus_StayFalseUntilTryConnectReturnsToMonitor()
+        {
+            // Main's host and settings connection status follow ConnectionMonitor.IsConnected,
+            // which only flips true once TryConnect returns to the monitor — not as soon as
+            // Adopt publishes the connected snapshot inside TryConnect.
+            var t = new FakeTransport();
+            var clock = new Clock();
+            var wb = new FanatecWheelbase(t, new FakeBus(), clock.Now);
+            var plugin = new FanatecPlugin { Settings = new FanatecPluginSettings() };
+            plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: false);
+
+            bool observedSnapshotConnected = false;
+            bool observedPluginConnected = true;
+            string? observedBaseTextBeforeReturn = null;
+            string? observedBaseTextAfterReturn = null;
+
+            RunOnSta(() =>
+            {
+                var control = new SettingsControl(plugin);
+                ConnectionMonitor? monitor = null;
+                monitor = new ConnectionMonitor(wb, () =>
+                {
+                    bool ok = wb.AutoConnect();
+                    observedSnapshotConnected = wb.Snapshot.Connected;
+                    observedPluginConnected = plugin.IsDeviceConnected;
+                    control.UpdateStatus();
+                    observedBaseTextBeforeReturn = control.txtBaseName.Text;
+                    return ok;
+                });
+                plugin.InstallConnectionMonitorForTest(monitor);
+
+                Assert.True(monitor.TryInitialConnect());
+                Assert.True(plugin.IsDeviceConnected);
+                control.UpdateStatus();
+                observedBaseTextAfterReturn = control.txtBaseName.Text;
+            });
+
+            Assert.True(observedSnapshotConnected);
+            Assert.False(observedPluginConnected);
+            Assert.Equal("Not Connected", observedBaseTextBeforeReturn);
+            Assert.Equal("Connecting…", observedBaseTextAfterReturn);
         }
     }
 }

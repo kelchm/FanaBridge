@@ -18,7 +18,7 @@ namespace FanaBridge.Core.Devices
         private readonly Action<string> _logWarn;
         private readonly Action<string> _logInfo;
 
-        private bool _connected;
+        private volatile bool _connected;
         private int _frameCounter;
         private int _reconnectCooldown;
 

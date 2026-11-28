@@ -78,6 +78,9 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
 
             var plugin = new FanatecPlugin();
             plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: false);
+            var monitor = new ConnectionMonitor(wb, () => true);
+            Assert.True(monitor.TryInitialConnect());
+            plugin.InstallConnectionMonitorForTest(monitor);
             var viewBmw = plugin.CaptureView();
 
             // Commit a different wheel (with distinct firmware bytes) on the live
@@ -143,6 +146,9 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
 
             var plugin = new FanatecPlugin();
             plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: false);
+            var monitor = new ConnectionMonitor(wb, () => true);
+            Assert.True(monitor.TryInitialConnect());
+            plugin.InstallConnectionMonitorForTest(monitor);
 
             // Install an ITM-capable device instance with a live status snapshot.
             var gtswxProfile = FanaBridge.Core.Devices.Profiles.WheelProfileStore.FindByWheelType("GTSWX");
@@ -164,7 +170,7 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
                 .SetValue(inst, "Synced — page 1, 6 params");
             plugin.RegisterDeviceInstance(inst);
 
-            string? section = plugin.FormatItmDiagnosticsSection(wb.Snapshot);
+            string? section = plugin.FormatItmDiagnosticsSection(plugin.CaptureView());
 
             Assert.NotNull(section);
             Assert.Contains("ITM display (live observation)", section);

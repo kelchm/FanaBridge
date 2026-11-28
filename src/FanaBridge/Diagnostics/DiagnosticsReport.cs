@@ -88,7 +88,7 @@ namespace FanaBridge.Diagnostics
         internal static void AppendConverterProbe(StringBuilder sb, PluginView view)
         {
             var wb = view.Wheelbase;
-            bool connected = view.Snapshot?.Connected == true;
+            bool connected = view.IsDeviceConnected;
             sb.AppendLine("Converter identity probe (live observation — active engage, read-only):");
             if (!connected || wb?.Transport == null || !wb.Transport.IsConnected)
             {
@@ -410,13 +410,12 @@ namespace FanaBridge.Diagnostics
         internal static void AppendSystemReport(
             StringBuilder sb, PluginView view, string statusDetail)
         {
-            AppendSystemReport(sb, view.Snapshot, view.Wheelbase?.LastRawReport, statusDetail);
+            AppendSystemReport(sb, view.Snapshot, view.IsDeviceConnected, view.Wheelbase?.LastRawReport, statusDetail);
         }
 
         internal static void AppendSystemReport(
-            StringBuilder sb, WheelbaseSnapshot snap, byte[] raw, string statusDetail)
+            StringBuilder sb, WheelbaseSnapshot snap, bool isConnected, byte[] raw, string statusDetail)
         {
-            bool isConnected = snap != null && snap.Connected;
             sb.AppendLine("FF 08 system report (col03 — identity + firmware):");
             sb.AppendLine(Kv("Connected", isConnected.ToString()));
             if (!string.IsNullOrEmpty(statusDetail))
