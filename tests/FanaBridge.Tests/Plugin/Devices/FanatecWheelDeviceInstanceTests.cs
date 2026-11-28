@@ -506,15 +506,63 @@ namespace FanaBridge.Tests.Plugin.Devices
             var inst = InstanceWithHost("PSWBMW", host);
             var plugin = PluginWithWheel("PSWBMW", out _);
 
-            // Alive for the frame's top-of-frame capture, unpublished by the
-            // _outputGate revalidation.
+            // Alive for the frame's first two reads (top-of-frame capture and
+            // the Enabled announcement), unpublished by the revalidation.
             int calls = 0;
-            inst.PluginResolver = () => ++calls == 1 ? plugin : null;
+            inst.PluginResolver = () => ++calls <= 2 ? plugin : null;
 
             var data = new GameData();
             inst.DataUpdate(null, ref data);
 
+            Assert.Equal(true, host.ReportedConnected);
+            Assert.Equal(3, calls);
             Assert.Equal(0, host.DisplayCount);
+        }
+
+        [Fact]
+        public void AnnounceEnabled_PluginUnpublishedBeforeNotifyThenRepublishedBeforeNextFrame_NotifiesEnabled()
+        {
+            // If the plugin is unpublished between top-of-frame capture and
+            // AnnounceEnabled, then a new plugin is published before the next
+            // frame, AnnounceEnabled must re-read Enabled at notification time
+            // rather than caching top-of-frame presence; otherwise the binding
+            // reads false on frame 1 and frame 2 sees no change, leaving the
+            // device stuck greyed out.
+            var inst = InstanceFor("PSWBMW");
+            var pluginA = PluginWithWheel("PSWBMW", out _);
+            var pluginB = PluginWithWheel("PSWBMW", out _);
+
+            FanatecPlugin? live = pluginA;
+            int topOfFrameReads = 0;
+            inst.PluginResolver = () =>
+            {
+                if (++topOfFrameReads == 1)
+                {
+                    // Frame 1 captures pluginA at the top, then pluginA is unpublished
+                    // before AnnounceEnabled runs.
+                    live = null;
+                    return pluginA;
+                }
+                return live;
+            };
+
+            var uiObservedEnabled = new List<bool>();
+            ((System.ComponentModel.INotifyPropertyChanged)inst).PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName == nameof(FanatecWheelDeviceInstance.Enabled))
+                    uiObservedEnabled.Add(inst.Enabled);
+            };
+
+            var data = new GameData();
+            inst.DataUpdate(null, ref data);
+
+            Assert.Equal(new[] { false }, uiObservedEnabled);
+
+            // A new plugin generation is published before frame 2.
+            live = pluginB;
+            inst.DataUpdate(null, ref data);
+
+            Assert.Equal(new[] { false, true }, uiObservedEnabled);
         }
 
         [Fact]

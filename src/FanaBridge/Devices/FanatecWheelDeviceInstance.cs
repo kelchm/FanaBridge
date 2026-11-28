@@ -282,11 +282,10 @@ namespace FanaBridge.Devices
             {
                 // Only WPF's toggle binding reaches this setter. A click the UI
                 // refuses to show must not rewrite the stored choice.
-                bool hasPlugin = PluginResolver() != null;
-                if (hasPlugin)
+                if (PluginResolver() != null)
                     base.Enabled = value;
 
-                AnnounceEnabled(hasPlugin, force: true);   // declined or no-op clicks spring back
+                AnnounceEnabled(force: true);   // declined or no-op clicks spring back
             }
         }
 
@@ -307,13 +306,11 @@ namespace FanaBridge.Devices
 
         /// <summary>
         /// Tells the UI to re-read <see cref="Enabled"/> when the answer has
-        /// moved (or unconditionally, when the user just acted on it). Takes
-        /// <paramref name="pluginPresent"/> from the caller's view rather than
-        /// re-reading <see cref="PluginResolver"/>.
+        /// moved (or unconditionally, when the user just acted on it).
         /// </summary>
-        private void AnnounceEnabled(bool pluginPresent, bool force = false)
+        private void AnnounceEnabled(bool force = false)
         {
-            int now = (base.Enabled && pluginPresent) ? 1 : 0;
+            int now = Enabled ? 1 : 0;
             if (System.Threading.Interlocked.Exchange(ref _announcedEnabled, now) == now && !force)
                 return;
 
@@ -447,7 +444,7 @@ namespace FanaBridge.Devices
             }
 
             // Nothing else tells the UI when plugin availability moves.
-            AnnounceEnabled(currentPlugin != null);
+            AnnounceEnabled();
 
             // SimHub calls DataUpdate regardless of the device's own switch —
             // honouring it is our job. ShouldBeRunning() is the SDK's gate and
