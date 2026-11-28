@@ -8,10 +8,10 @@ namespace FanaBridge.Core.Tracing
     /// <summary>
     /// Wall-clock UTC with sub-microsecond resolution. .NET Framework's
     /// <see cref="DateTime.UtcNow"/> follows the system tick (about a
-    /// millisecond, up to 15.6 ms on some machines), which is too coarse to
-    /// order HID reports. <c>GetSystemTimePreciseAsFileTime</c> reads the same
-    /// clock at QPC resolution, so two processes on one machine (SimHub and the
-    /// hardware lab) stamp events on one timeline that can be merged by time.
+    /// millisecond, up to 15.6 ms on some machines).
+    /// <c>GetSystemTimePreciseAsFileTime</c> reads the same clock at QPC
+    /// resolution. The trace stamps events with QPC itself, which never steps;
+    /// this clock only supplies the UTC half of each session's anchor pair.
     /// Falls back to <see cref="DateTime.UtcNow"/> where the call is missing.
     /// </summary>
     public static class PreciseClock

@@ -13,10 +13,10 @@ namespace FanaBridge.Core.Tracing
         Col03,
     }
 
-    /// <summary>How a send ended at the transport.</summary>
+    /// <summary>How one write attempt ended at the transport.</summary>
     public enum TraceOutcome
     {
-        /// <summary>The report was written to the device.</summary>
+        /// <summary>The write call succeeded.</summary>
         Delivered,
 
         /// <summary>The write was attempted and failed on the wire.</summary>
@@ -24,6 +24,19 @@ namespace FanaBridge.Core.Tracing
 
         /// <summary>Nothing was written: the transport refused the send (not open, wrong length).</summary>
         Refused,
+    }
+
+    /// <summary>Which write call an attempt used.</summary>
+    public enum TraceWritePath
+    {
+        /// <summary>No write call was made (a refused send).</summary>
+        None,
+
+        /// <summary>HidSharp's stream (interrupt OUT).</summary>
+        Stream,
+
+        /// <summary>The Win32 <c>WriteFile</c> fallback on col01.</summary>
+        WriteFile,
     }
 
     internal enum TraceEventKind
@@ -34,18 +47,33 @@ namespace FanaBridge.Core.Tracing
     }
 
     /// <summary>
-    /// One queued event. Built on the calling thread from a private copy of
-    /// the report, then formatted and written on the trace writer's thread.
+    /// One recorded event. Built on the calling thread from a private copy of
+    /// the report; the writer assigns its sequence number and formats it.
     /// </summary>
     internal sealed class TraceEvent
     {
         public TraceEventKind Kind;
-        public long UtcTicks;
-        public long Seq;
+
+        /// <summary>
+        /// The event's time on the shared QPC timeline: for a send, just before
+        /// the write call; for a received report, just after the read returned;
+        /// for a refused send or a marker, when it was recorded.
+        /// </summary>
+        public long Qpc;
+
+        /// <summary>For a send that made a write call, just after the call returned; otherwise 0.</summary>
+        public long QpcEnd;
+
         public int Thread;
+        public int Instance;
         public TraceChannel Channel;
         public byte[]? Data;
         public TraceOutcome Outcome;
+        public TraceWritePath Via;
+
+        /// <summary>Bytes the write call reported, or -1 when it reports none.</summary>
+        public int Written = -1;
+
         public string? Error;
         public string? Name;
         public IReadOnlyList<KeyValuePair<string, object?>>? Fields;

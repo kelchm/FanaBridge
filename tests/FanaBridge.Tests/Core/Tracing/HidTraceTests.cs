@@ -24,7 +24,7 @@ namespace FanaBridge.Tests.Core.Tracing
         public HidTraceTests()
         {
             HidTrace.ResetForTest();
-            _session = new TraceSession("test", () => _writer, null);
+            _session = new TraceSession("test", () => _writer);
         }
 
         public void Dispose()
@@ -79,6 +79,22 @@ namespace FanaBridge.Tests.Core.Tracing
         }
 
         [Fact]
+        public void A_bad_trace_directory_cannot_stop_a_transport_from_being_built()
+        {
+            // Path.Combine throws on a quote in .NET Framework. The writer
+            // thread builds the path, so the failure stays inside the trace.
+            HidTrace.StartFromEnvironment("C:\\traces\\\"quoted\"");
+            var session = HidTrace.Session;
+            Assert.NotNull(session);
+
+            var transport = new FanatecTransport();
+            Assert.False(((IDeviceTransport)transport).SendCol03(new byte[] { 0xFF, 0x01 }));
+            transport.Dispose();
+            Assert.True(TraceSessionTests.Eventually(() => session!.Faulted));
+            Assert.True(HidTrace.Stop(Wait));
+        }
+
+        [Fact]
         public void Start_refuses_a_second_session()
         {
             string dir = Path.Combine(Path.GetTempPath(), "fanabridge-trace-test-" + Guid.NewGuid().ToString("N"));
@@ -110,13 +126,88 @@ namespace FanaBridge.Tests.Core.Tracing
             var outs = lines.Where(l => (string)l["kind"]! == "out").ToList();
             Assert.Equal(3, outs.Count);
             Assert.All(outs, o => Assert.Equal("refused", (string)o["result"]!));
+            Assert.All(outs, o => Assert.Null(o["via"]));
+            Assert.All(outs, o => Assert.Null(o["qpcEnd"]));
             Assert.Equal("col03", (string)outs[0]["ch"]!);
             Assert.Equal("FF010012", (string)outs[0]["hex"]!);
             Assert.Equal("not connected", (string)outs[1]["error"]!);
             Assert.Equal("length 2", (string)outs[2]["error"]!);
 
+            int instance = (int)lines.First(l => (string?)l["name"] == "transport.created")["fields"]!["instance"]!;
+            Assert.All(outs, o => Assert.Equal(instance, (int)o["instance"]!));
+
             var marks = lines.Where(l => (string)l["kind"]! == "mark").Select(l => (string)l["name"]!).ToList();
             Assert.Equal(new[] { "transport.created", "transport.disposed" }, marks);
+        }
+
+        [Fact]
+        public void Disposing_a_transport_twice_releases_the_trace_once()
+        {
+            HidTrace.Install(_session);
+            var transport = new FanatecTransport();
+            transport.Dispose();
+            transport.Dispose();
+            var names = CloseAndRead().Where(l => (string)l["kind"]! == "mark").Select(l => (string)l["name"]!).ToList();
+            Assert.Equal(new[] { "transport.created", "transport.disposed" }, names);
+        }
+
+        [Fact]
+        public void A_col01_fallback_records_each_write_attempt_with_its_own_outcome()
+        {
+            HidTrace.Install(_session);
+            var transport = new FanatecTransport();
+            var report = new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x02, 0x00, 0x00, 0x00 };
+
+            // The return values are what the transport returned before tracing.
+            Assert.True(transport.SendDisplayReport(report, new FakeCol01 { StreamError = new IOException("stream broke") }));
+            Assert.True(transport.SendDisplayReport(report, new FakeCol01 { StreamError = new IOException("stream broke"), HandleWritten = 5 }));
+            Assert.False(transport.SendDisplayReport(report, new FakeCol01 { HasStream = false, HandleOk = false, HandleError = 31 }));
+            Assert.False(transport.SendDisplayReport(report, new FakeCol01 { HasStream = false, HasHandle = false }));
+            transport.Dispose();
+
+            var outs = CloseAndRead().Where(l => (string)l["kind"]! == "out").ToList();
+            Assert.Equal(6, outs.Count);
+
+            // A failed stream write followed by a WriteFile is two attempts.
+            Assert.Equal("stream", (string)outs[0]["via"]!);
+            Assert.Equal("failed", (string)outs[0]["result"]!);
+            Assert.Equal("stream broke", (string)outs[0]["error"]!);
+            Assert.Equal("writefile", (string)outs[1]["via"]!);
+            Assert.Equal("delivered", (string)outs[1]["result"]!);
+            Assert.Equal(8, (int)outs[1]["written"]!);
+            Assert.Null(outs[1]["short"]);
+            Assert.Null(outs[1]["error"]);
+            Assert.True((long)outs[1]["qpc"]! >= (long)outs[0]["qpcEnd"]!);
+
+            // A WriteFile that wrote less than the report is marked short.
+            Assert.Equal("failed", (string)outs[2]["result"]!);
+            Assert.Equal("delivered", (string)outs[3]["result"]!);
+            Assert.Equal(5, (int)outs[3]["written"]!);
+            Assert.True((bool)outs[3]["short"]!);
+
+            Assert.Equal("writefile", (string)outs[4]["via"]!);
+            Assert.Equal("failed", (string)outs[4]["result"]!);
+            Assert.Equal("WriteFile error 31", (string)outs[4]["error"]!);
+
+            Assert.Equal("refused", (string)outs[5]["result"]!);
+            Assert.Equal("not connected", (string)outs[5]["error"]!);
+        }
+
+        [Fact]
+        public void A_failure_to_record_a_delivered_col01_write_does_not_trigger_the_fallback()
+        {
+            HidTrace.Install(_session);
+            var transport = new FanatecTransport();
+            _session.TestHook = s => { if (s == TraceStage.Admitted) throw new InvalidOperationException("trace broke"); };
+            var sink = new FakeCol01();
+
+            Assert.True(transport.SendDisplayReport(new byte[8], sink));
+            Assert.Equal(1, sink.StreamWrites);
+            Assert.Equal(0, sink.HandleWrites);
+            Assert.Equal(1, _session.Dropped);
+
+            _session.TestHook = null;
+            transport.Dispose();
         }
 
         [Fact]
@@ -136,6 +227,7 @@ namespace FanaBridge.Tests.Core.Tracing
             var ins = CloseAndRead().Where(l => (string)l["kind"]! == "in").ToList();
             Assert.Equal(new[] { "identity", "itm", "other" }, ins.Select(l => (string)l["family"]!).ToArray());
             Assert.All(ins, l => Assert.Equal(128, ((string)l["hex"]!).Length));
+            Assert.Single(ins.Select(l => (int)l["instance"]!).Distinct());
         }
 
         [Fact]
@@ -183,6 +275,31 @@ namespace FanaBridge.Tests.Core.Tracing
                 var f = _frames.Dequeue();
                 Array.Copy(f, buffer, f.Length);
                 return f.Length;
+            }
+        }
+
+        private sealed class FakeCol01 : FanatecTransport.ICol01Sink
+        {
+            public bool HasStream { get; set; } = true;
+            public bool HasHandle { get; set; } = true;
+            public Exception? StreamError;
+            public bool HandleOk = true;
+            public uint HandleWritten = 8;
+            public int HandleError;
+            public int StreamWrites, HandleWrites;
+
+            public void WriteStream(byte[] data)
+            {
+                StreamWrites++;
+                if (StreamError != null) throw StreamError;
+            }
+
+            public bool WriteHandle(byte[] data, out uint written, out int win32Error)
+            {
+                HandleWrites++;
+                written = HandleOk ? HandleWritten : 0;
+                win32Error = HandleOk ? 0 : HandleError;
+                return HandleOk;
             }
         }
 

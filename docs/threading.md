@@ -35,6 +35,7 @@ These host behaviours shape the model. They were observed with SimHub 9.13.7, th
 | **UI workers** (the display-test scroll timer, the wizard's blink workers) | Nothing. They write only through the hold their owner took. | Assume the hold is still theirs: every write is checked again. |
 | **Control Mapper thread** | Nothing. It reads one snapshot. | Read connection, product id and wheel identity separately. |
 | **Updater tasks and timer** | The self-updater's own state. | Touch the core. |
+| **Trace writer thread** (FanaBridge, one per process when `FANABRIDGE_TRACE` is set) | Formatting, file I/O and trace shutdown for the [HID trace](hardware-testing.md#the-hid-trace). | Take any FanaBridge lock or call into live core state. Only process exit may join it, for up to one second. Plugin teardown requests a drain and close asynchronously when the last transport is disposed. |
 
 The **core** is the hardware core of one plugin object: the wheelbase, its transport, the encoders and the output gate. It is built once per plugin object and survives plugin manager restarts.
 
@@ -133,6 +134,8 @@ Events carry no state. A handler reads the snapshot again. Events raised by diff
 | **Control Mapper locks** (the bridge's and the integration's) | Provider registration with SimHub's Control Mapper. | SimHub's own Control Mapper lock. The device list lock. | A UI dispatch, an event, any other lock on this page. |
 
 The **connection turn** is not in the table because nothing ever waits for it.
+
+Recording to the HID trace is permitted under any lock on this page, the state lock and the ITM staging lock included. The caller uses bounded in-memory operations to copy, timestamp and publish the event. Recording takes no lock, performs no I/O, and counts a drop whenever it cannot enqueue without waiting.
 
 **Order:** device frame lock, then the output gate, then either an encoder lock and the transport write lock, or the ITM staging lock. Those are two separate paths below the gate and they never meet. The state lock and the ITM staging lock are leaves: nothing is taken while holding them, and they are never taken together. The gate reads the snapshot through its volatile field and never takes the state lock.
 

@@ -15,7 +15,7 @@ namespace FanaBridge.Core.Transport
     /// <see cref="IDeviceTransport"/> interface used by protocol encoders
     /// (LEDs, display, tuning).
     /// </summary>
-    public class FanatecTransport : IDisposable, IDeviceTransport, IConnectableTransport
+    public class FanatecTransport : IDisposable, IDeviceTransport, IConnectableTransport, FanatecTransport.ICol01Sink
     {
         private const int DISPLAY_REPORT_LENGTH = 8;
 
@@ -68,17 +68,25 @@ namespace FanaBridge.Core.Transport
         private readonly FamilyStream _srmReports;
         private readonly FamilyStream _tuningReports;
 
-        // Numbers transport objects in trace markers: a new plugin object builds a
-        // new wheelbase and transport, so a trace shows a plugin generation swap.
+        // Numbers transport objects in the trace: a new plugin object builds a
+        // new wheelbase and transport, so a trace shows a plugin generation swap,
+        // and every report says which transport sent or read it.
         private static int s_instances;
         private readonly int _instance = System.Threading.Interlocked.Increment(ref s_instances);
+
+        // The trace session this transport registered with, so disposing it
+        // releases that session's file and no other.
+        private readonly TraceSession _traceRegistration;
+        private int _disposed;
 
         public FanatecTransport()
         {
             // The HID trace is off unless FANABRIDGE_TRACE names a directory
-            // (docs/hardware-testing.md). Reads the variable once per process.
+            // (docs/hardware-testing.md). Reads the variable once per process,
+            // never throws, and does no I/O here.
             HidTrace.StartFromEnvironment();
-            HidTrace.Session?.Mark("transport.created", ("instance", _instance));
+            _traceRegistration = HidTrace.Session;
+            _traceRegistration?.TransportCreated(_instance);
 
             _identityReports = new FamilyStream(this, Col03Family.Identity);
             _itmReports = new FamilyStream(this, Col03Family.Itm);
@@ -351,91 +359,138 @@ namespace FanaBridge.Core.Transport
         /// </summary>
         private bool SendLedReport(byte[] data)
         {
+            // Recording stays outside the write's exception handler and never
+            // throws, so tracing cannot change what this returns.
             var trace = HidTrace.Session;
             if (_ledStream == null)
             {
-                trace?.Sent(TraceChannel.Col03, data, data?.Length ?? 0, TraceOutcome.Refused, "not connected");
+                trace?.Sent(TraceChannel.Col03, data, data?.Length ?? 0, TraceOutcome.Refused, "not connected",
+                    instance: _instance);
                 return false;
             }
 
+            long started = trace == null ? 0 : TraceSession.Timestamp();
+            Exception error = null;
             try
             {
                 _ledStream.Write(data);
-                trace?.Sent(TraceChannel.Col03, data, data.Length, TraceOutcome.Delivered);
-                _lastLedWriteWarn = null;
-                return true;
             }
             catch (Exception ex)
             {
-                trace?.Sent(TraceChannel.Col03, data, data?.Length ?? 0, TraceOutcome.Failed, ex.Message);
-                if (ex.Message != _lastLedWriteWarn)
-                {
-                    _lastLedWriteWarn = ex.Message;
-                    Log.Warn(
-                        "FanatecTransport: LED write error: " + ex.Message + " (suppressing repeats)");
-                }
-                return false;
+                error = ex;
             }
+            trace?.Sent(TraceChannel.Col03, data, data?.Length ?? 0,
+                error == null ? TraceOutcome.Delivered : TraceOutcome.Failed, error?.Message,
+                started, _instance, TraceWritePath.Stream);
+
+            if (error == null)
+            {
+                _lastLedWriteWarn = null;
+                return true;
+            }
+            if (error.Message != _lastLedWriteWarn)
+            {
+                _lastLedWriteWarn = error.Message;
+                Log.Warn(
+                    "FanatecTransport: LED write error: " + error.Message + " (suppressing repeats)");
+            }
+            return false;
         }
 
         /// <summary>
         /// Sends an 8-byte report on the display interface (col01).
         /// Uses HidStream (interrupt OUT) as primary, WriteFile as fallback.
         /// </summary>
-        private bool SendDisplayReport(byte[] data)
+        private bool SendDisplayReport(byte[] data) => SendDisplayReport(data, this);
+
+        /// <summary>
+        /// The col01 send against <paramref name="sink"/>, so tests can drive
+        /// both write paths. Each write call is its own trace event with its own
+        /// outcome; recording stays outside the exception handler and never
+        /// throws, so tracing cannot trigger the fallback or change the result.
+        /// </summary>
+        internal bool SendDisplayReport(byte[] data, ICol01Sink sink)
         {
             var trace = HidTrace.Session;
             if (data.Length != DISPLAY_REPORT_LENGTH)
             {
-                trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Refused, "length " + data.Length);
+                trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Refused, "length " + data.Length,
+                    instance: _instance);
                 return false;
             }
 
-            string streamError = null;
-            if (_displayStream != null)
+            bool attempted = false;
+            if (sink.HasStream)
             {
+                attempted = true;
+                long started = trace == null ? 0 : TraceSession.Timestamp();
+                Exception error = null;
                 try
                 {
-                    _displayStream.Write(data);
-                    trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Delivered);
-                    _lastDisplayWriteWarn = null;
-                    return true;
+                    sink.WriteStream(data);
                 }
                 catch (Exception ex)
                 {
-                    streamError = ex.Message;
-                    if (ex.Message != _lastDisplayWriteWarn)
-                    {
-                        _lastDisplayWriteWarn = ex.Message;
-                        Log.Warn(
-                            "FanatecTransport: Display stream write failed: " + ex.Message + " (suppressing repeats)");
-                    }
+                    error = ex;
                 }
-            }
+                trace?.Sent(TraceChannel.Col01, data, data.Length,
+                    error == null ? TraceOutcome.Delivered : TraceOutcome.Failed, error?.Message,
+                    started, _instance, TraceWritePath.Stream);
 
-            if (_displayHandle != null && !_displayHandle.IsInvalid)
-            {
-                uint written;
-                if (WriteFile(_displayHandle, data, (uint)data.Length, out written, IntPtr.Zero))
+                if (error == null)
                 {
-                    trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Delivered,
-                        streamError == null ? null : "stream failed (" + streamError + "), delivered by WriteFile");
+                    _lastDisplayWriteWarn = null;
                     return true;
                 }
-                trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Failed,
-                    "WriteFile error " + Marshal.GetLastWin32Error()
-                    + (streamError == null ? "" : "; stream: " + streamError));
-                return false;
+                if (error.Message != _lastDisplayWriteWarn)
+                {
+                    _lastDisplayWriteWarn = error.Message;
+                    Log.Warn(
+                        "FanatecTransport: Display stream write failed: " + error.Message + " (suppressing repeats)");
+                }
             }
 
-            if (trace != null)
+            if (sink.HasHandle)
             {
-                if (streamError != null)
-                    trace.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Failed, streamError);
-                else
-                    trace.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Refused, "not connected");
+                long started = trace == null ? 0 : TraceSession.Timestamp();
+                bool ok = sink.WriteHandle(data, out uint written, out int win32Error);
+                trace?.Sent(TraceChannel.Col01, data, data.Length,
+                    ok ? TraceOutcome.Delivered : TraceOutcome.Failed, ok ? null : "WriteFile error " + win32Error,
+                    started, _instance, TraceWritePath.WriteFile, (int)written);
+                return ok;
             }
+
+            if (!attempted)
+                trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Refused, "not connected",
+                    instance: _instance);
             return false;
+        }
+
+        /// <summary>The two col01 write calls, as a seam for tests.</summary>
+        internal interface ICol01Sink
+        {
+            bool HasStream { get; }
+
+            /// <summary>Writes through HidSharp; throws on failure.</summary>
+            void WriteStream(byte[] data);
+
+            bool HasHandle { get; }
+
+            /// <summary>Writes through WriteFile; on failure reports the Win32 error.</summary>
+            bool WriteHandle(byte[] data, out uint written, out int win32Error);
+        }
+
+        bool ICol01Sink.HasStream => _displayStream != null;
+
+        void ICol01Sink.WriteStream(byte[] data) => _displayStream.Write(data);
+
+        bool ICol01Sink.HasHandle => _displayHandle != null && !_displayHandle.IsInvalid;
+
+        bool ICol01Sink.WriteHandle(byte[] data, out uint written, out int win32Error)
+        {
+            bool ok = WriteFile(_displayHandle, data, (uint)data.Length, out written, IntPtr.Zero);
+            win32Error = ok ? 0 : Marshal.GetLastWin32Error();
+            return ok;
         }
 
         // ── IDeviceTransport implementation ──────────────────────────────
@@ -598,7 +653,7 @@ namespace FanaBridge.Core.Transport
 
                 if (n > 0)
                 {
-                    HidTrace.Session?.Received(TraceChannel.Col03, buf, n);
+                    HidTrace.Session?.Received(TraceChannel.Col03, buf, n, _instance);
                     queues.Route(buf, n);
                 }
             }
@@ -636,12 +691,11 @@ namespace FanaBridge.Core.Transport
                 if (stream == null) return -1;
 
                 int saved = stream.ReadTimeout;
+                int n;
                 try
                 {
                     stream.ReadTimeout = timeoutMs;
-                    int n = stream.Read(buffer, 0, buffer.Length);
-                    if (n > 0) HidTrace.Session?.Received(TraceChannel.Col01, buffer, n);
-                    return n;
+                    n = stream.Read(buffer, 0, buffer.Length);
                 }
                 catch
                 {
@@ -651,6 +705,8 @@ namespace FanaBridge.Core.Transport
                 {
                     try { stream.ReadTimeout = saved; } catch { }
                 }
+                if (n > 0) HidTrace.Session?.Received(TraceChannel.Col01, buffer, n, _instance);
+                return n;
             }
         }
 
@@ -748,14 +804,11 @@ namespace FanaBridge.Core.Transport
         {
             Disconnect();
 
-            // Plugin teardown disposes the transport. Ask the trace writer to
-            // write out what is queued; this does not wait for it.
-            var trace = HidTrace.Session;
-            if (trace != null)
-            {
-                trace.Mark("transport.disposed", ("instance", _instance));
-                trace.Flush();
-            }
+            // Plugin teardown disposes the transport. When it is the trace's last
+            // live transport, this asks the writer to write out what is recorded
+            // and close the file; it does not wait for it.
+            if (Interlocked.Exchange(ref _disposed, 1) == 0)
+                _traceRegistration?.TransportDisposed(_instance);
         }
     }
 }
