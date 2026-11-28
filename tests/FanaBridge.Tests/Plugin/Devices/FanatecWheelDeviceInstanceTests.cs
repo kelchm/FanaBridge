@@ -2133,16 +2133,27 @@ namespace FanaBridge.Tests.Plugin.Devices
             })
             { IsBackground = true };
 
-            frameThread.Start();
-            Assert.True(inNotification.Wait(5000), "DataUpdate did not enter AnnounceEnabled notification");
+            bool frameStarted = false;
+            try
+            {
+                frameStarted = true;
+                frameThread.Start();
+                Assert.True(inNotification.Wait(5000), "DataUpdate did not enter AnnounceEnabled notification");
 
-            // Publish an unstable snapshot while DataUpdate is paused in PropertyChanged.
-            transport.Identity.Enqueue(Ff08(0x0C, WheelWire("CSSWFORMV2")));
-            Assert.False(wheelbase.UpdateIdentity());
-            Assert.False(wheelbase.Snapshot.IdentityStable);
+                // Publish an unstable snapshot while DataUpdate is paused in PropertyChanged.
+                transport.Identity.Enqueue(Ff08(0x0C, WheelWire("CSSWFORMV2")));
+                Assert.False(wheelbase.UpdateIdentity());
+                Assert.False(wheelbase.Snapshot.IdentityStable);
 
-            releaseNotification.Set();
-            Assert.True(frameThread.Join(5000), "DataUpdate did not finish after releasing notification");
+                releaseNotification.Set();
+                Assert.True(frameThread.Join(5000), "DataUpdate did not finish after releasing notification");
+            }
+            finally
+            {
+                releaseNotification.Set();
+                if (frameStarted && frameThread.IsAlive)
+                    frameThread.Join(5000);
+            }
 
             Assert.Null(frameError);
             Assert.True(notificationHit);
