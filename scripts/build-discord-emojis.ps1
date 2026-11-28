@@ -58,8 +58,8 @@ $WheelEmojiNames = @{
     'Fanatec_CSSWFORMV3'  = 'wheel_formula_v3'
     'Fanatec_CSSWF1ESV2'  = 'wheel_f1_esports_v2'
     'Fanatec_CSSWFORM'    = 'wheel_formula_carbon'
-    'Fanatec_Module_PBME' = 'wheel_pbme'
-    'Fanatec_Module_PBMR' = 'wheel_pbmr'
+    'Fanatec_Module_PBME' = 'module_pbme'
+    'Fanatec_Module_PBMR' = 'module_pbmr'
     'Fanatec_PSWBMW'      = 'wheel_bmw_m4_gt3'
     'Fanatec_PSWBENT'     = 'wheel_bentley_gt3'
     'Fanatec_GTSWX'       = 'wheel_gt_extreme'
@@ -86,6 +86,9 @@ foreach ($Src in $LogoFiles) {
     $Stem = [System.IO.Path]::GetFileNameWithoutExtension($Src.Name)
     $EmojiName = if ($WheelEmojiNames.ContainsKey($Stem)) {
         $WheelEmojiNames[$Stem]
+    } elseif ($Stem -match '^Fanatec_Module_') {
+        $Clean = ($Stem -replace '^Fanatec_Module_', '' -replace '[^a-zA-Z0-9]+', '_').ToLowerInvariant().Trim('_')
+        "module_$Clean"
     } else {
         $Clean = ($Stem -replace '^Fanatec_', '' -replace '[^a-zA-Z0-9]+', '_').ToLowerInvariant().Trim('_')
         "wheel_$Clean"
@@ -147,7 +150,7 @@ if ($Preview) {
         @{ Name = 'led_rgb_rev_flag'; Label = 'RGB Rev + Flag' }
         @{ Name = 'led_basic_rev';    Label = 'Basic / Legacy LEDs' }
         @{ Name = 'wheel_bmw_m4_gt3'; Label = 'BMW M4 GT3' }
-        @{ Name = 'wheel_pbmr';       Label = 'PBMR' }
+        @{ Name = 'module_pbmr';      Label = 'PBMR' }
         @{ Name = 'wheel_gt_extreme'; Label = 'GT Extreme' }
         @{ Name = 'itm_display';      Label = 'ITM Display' }
     ) | Where-Object { Test-Path (Join-Path $OutputDir "$($_.Name).png") }
