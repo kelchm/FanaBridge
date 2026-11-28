@@ -246,7 +246,7 @@ namespace FanaBridge.Core.Devices
                 Capabilities);
         }
 
-        internal WheelbaseSnapshot WithSettleEndedUnchanged(WheelCapabilities capabilities) =>
+        internal WheelbaseSnapshot WithSettleEndedUnchanged() =>
             new WheelbaseSnapshot(
                 Connected,
                 ProductId,
@@ -265,7 +265,7 @@ namespace FanaBridge.Core.Devices
                 ModuleWireCode,
                 IsSrmConverter,
                 SrmKitFirmware,
-                capabilities);
+                Capabilities);
 
         internal WheelbaseSnapshot WithCapabilities(WheelCapabilities capabilities) =>
             new WheelbaseSnapshot(

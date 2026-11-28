@@ -795,26 +795,20 @@ namespace FanaBridge.Core.Devices
 
         // End a settle window that reverted to the previously committed identity:
         // bump AttachmentEpoch and restore stability under _stateLock without
-        // bumping WheelChangeCount or raising WheelChanged. Staged ITM reports
-        // stay put until Stage 4 moves the ITM lifecycle restart to every new
-        // attachment epoch.
+        // re-resolving capabilities, bumping WheelChangeCount, or raising
+        // WheelChanged. Carrying previous.Capabilities forward prevents a catalog
+        // reload during a flap from silently changing capabilities with no event
+        // (an explicit RefreshCapabilities during the settle already updated
+        // previous.Capabilities). Staged ITM reports stay put until Stage 4 moves
+        // the ITM lifecycle restart to every new attachment epoch.
         private void CommitUnchangedSettle()
         {
-            WheelProfileStore.EnsureLoaded();
-
-            ResolutionOutcome resolution = default;
-            if (PublishSnapshot((previous, overrides) =>
-            {
-                if (!previous.Connected || previous.IdentityStable)
-                    return previous;
-
-                resolution = ResolveCapabilities(
-                    overrides, previous.WheelDetected, previous.WheelCode, previous.ModuleCode);
-                return previous.WithSettleEndedUnchanged(resolution.Capabilities);
-            }, out _))
-            {
-                LogIgnoredOverride(resolution);
-            }
+            PublishSnapshot(
+                (previous, _) =>
+                    (!previous.Connected || previous.IdentityStable)
+                        ? previous
+                        : previous.WithSettleEndedUnchanged(),
+                out _);
         }
 
         // Commit a fixed SRM converter identity from the DE FA channel (a one-shot — no settler). Rim +

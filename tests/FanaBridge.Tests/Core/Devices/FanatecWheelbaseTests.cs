@@ -1041,6 +1041,85 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
+        public void UnchangedSettle_AfterCatalogReloadDuringFlap_CarriesPreviousCapabilitiesForward()
+        {
+            // A catalog reload during a flap that settles back unchanged must not
+            // silently swap capabilities with no WheelChanged event; main keeps the
+            // previous capabilities until an explicit RefreshCapabilities().
+            using var profiles = new TempUserProfiles();
+            profiles.Write("fb137-flap-reload.json", "PSWBMW_FLAP", "PSWBMW", revLeds: 4, name: "BMW Flap V1");
+            profiles.Reload();
+
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+            wb.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["PSWBMW"] = "PSWBMW_FLAP:User",
+            });
+            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
+
+            var before = wb.Snapshot;
+            Assert.Equal("BMW Flap V1", before.Capabilities.Name);
+            Assert.Equal(4, before.Capabilities.AllLedCount);
+
+            int wheelChanged = 0;
+            wb.WheelChanged += () => wheelChanged++;
+
+            // Start a flap to another wheel.
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("CSSWFORMV2")));
+            clock.T += 50;
+            Assert.False(wb.UpdateIdentity());
+            Assert.False(wb.Snapshot.IdentityStable);
+
+            // Rewrite and reload the profile on disk during the flap (no RefreshCapabilities).
+            profiles.Write("fb137-flap-reload.json", "PSWBMW_FLAP", "PSWBMW", revLeds: 8, name: "BMW Flap V2");
+            profiles.Reload();
+
+            // Flap back to PSWBMW and settle unchanged.
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            clock.T += 50;
+            Assert.False(wb.UpdateIdentity());
+            clock.T += 250;
+            Assert.False(wb.UpdateIdentity());
+
+            var afterFlap = wb.Snapshot;
+            Assert.True(afterFlap.IdentityStable);
+            Assert.Equal(before.AttachmentEpoch + 1, afterFlap.AttachmentEpoch);
+            Assert.Equal(before.WheelChangeCount, afterFlap.WheelChangeCount);
+            Assert.Equal(0, wheelChanged);
+            Assert.Same(before.Capabilities, afterFlap.Capabilities);
+            Assert.Equal("BMW Flap V1", afterFlap.Capabilities.Name);
+            Assert.Equal(4, afterFlap.Capabilities.AllLedCount);
+
+            // Now flap again, call RefreshCapabilities() explicitly during the settle,
+            // and verify the unchanged settle preserves those refreshed V2 capabilities.
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("CSSWFORMV2")));
+            clock.T += 50;
+            Assert.False(wb.UpdateIdentity());
+            Assert.False(wb.Snapshot.IdentityStable);
+
+            wb.RefreshCapabilities();
+            Assert.Equal(1, wheelChanged);
+            var refreshed = wb.Snapshot;
+            Assert.False(refreshed.IdentityStable);
+            Assert.Equal("BMW Flap V2", refreshed.Capabilities.Name);
+            Assert.Equal(8, refreshed.Capabilities.AllLedCount);
+
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            clock.T += 50;
+            Assert.False(wb.UpdateIdentity());
+            clock.T += 250;
+            Assert.False(wb.UpdateIdentity());
+
+            var afterRefreshedFlap = wb.Snapshot;
+            Assert.True(afterRefreshedFlap.IdentityStable);
+            Assert.Same(refreshed.Capabilities, afterRefreshedFlap.Capabilities);
+            Assert.Equal("BMW Flap V2", afterRefreshedFlap.Capabilities.Name);
+            Assert.Equal(8, afterRefreshedFlap.Capabilities.AllLedCount);
+        }
+
+        [Fact]
         public void ChangedIdentityReading_PublishesUnstableBeforeItmDrainInSameTick()
         {
             var wb = Make(out var t, out var bus, out var clock);
