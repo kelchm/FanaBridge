@@ -713,6 +713,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             Assert.Equal("CSSWFORMV2", wb.WheelCode);
 
             var (bridge, pm, _, _) = NewSetup(stock: new FakeStockProvider("x"));
+            bridge.PluginResolver = () => plugin;
             Assert.True(bridge.EnsureRegistered(pm));
 
             var cm = (IFakeControlMapper)pm.Plugin!;
@@ -1056,6 +1057,50 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             // prevent the old owner from stamping.
             published = new FanatecPlugin();
             bridge.StampFriendlyNames(plugin);
+            Assert.Null(bmwMapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_PluginUnpublishedAfterCaptureBeforeWrite_DoesNotStamp()
+        {
+            // Even after StampFriendlyNames captures a valid view from the published
+            // plugin, teardown can unpublish FanatecPlugin.Instance while the stamp
+            // runs GetConnectedWheelDisplayName (waiting on _deviceInstancesLock) or
+            // right before SetCustomName. Both re-checks must skip the write.
+            var transport = new FakeTransport();
+            long clock = 0;
+            var wb = new FanatecWheelbase(transport, new FakeBus(0x0020), () => clock);
+            Assert.True(wb.AutoConnect());
+            CommitWheel(wb, transport, ref clock, "PSWBMW");
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: false);
+
+            var (bridge, pm, _, _) = NewSetup(stock: new FakeStockProvider("x"));
+            Assert.True(bridge.EnsureRegistered(pm));
+
+            var cm = (IFakeControlMapper)pm.Plugin!;
+            var bmwMapping = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId,
+                ProductId = 0x0020,
+                Variant = "FS_WHEEL_SWTYPE_PSWBMW",
+                CustomName = null,
+            };
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = bmwMapping });
+
+            // 1. Unpublished after capture, caught by the post-lookup check.
+            int calls = 0;
+            bridge.PluginResolver = () => ++calls == 1 ? plugin : null;
+            bridge.StampFriendlyNames(plugin);
+            Assert.Equal(2, calls);
+            Assert.Null(bmwMapping.CustomName);
+
+            // 2. Unpublished after the post-lookup check, caught immediately before SetCustomName.
+            calls = 0;
+            bridge.PluginResolver = () => ++calls <= 2 ? plugin : null;
+            bridge.StampFriendlyNames(plugin);
+            Assert.Equal(3, calls);
             Assert.Null(bmwMapping.CustomName);
         }
     }

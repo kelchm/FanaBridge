@@ -448,6 +448,7 @@ namespace FanaBridge.ControlMapper
                     }
                     catch { return; }
                     if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(friendly)) return;
+                    if (!ReferenceEquals(PluginResolver(), view.Plugin)) return;
 
                     foreach (object csm in maps)
                     {
@@ -465,6 +466,7 @@ namespace FanaBridge.ControlMapper
                             || FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, current);
                         if (!oursToSet) continue;
                         if (string.Equals(current, friendly, StringComparison.Ordinal)) continue; // already correct
+                        if (!ReferenceEquals(PluginResolver(), view.Plugin)) return;
                         if (SetCustomName(desc, friendly))
                             SimHub.Logging.Current.Debug(
                                 "FanaBridge: set Control Mapper display name \"" + friendly + "\" for " + id);
