@@ -536,10 +536,10 @@ namespace FanaBridge.Devices
 
             // Switched away from ITM (e.g. override to a basic-display profile,
             // or capabilities went empty after deleting the wheel's last profile):
-            // stop the session so the next Itm selection re-runs bring-up. ITM is
-            // intentionally left showing its last frame rather than turning ITM
-            // mode off (which persists across power cycles) or resetting an
-            // unconfigured display id.
+            // stop the session so the next Itm selection re-runs bring-up. By
+            // choice we leave the OLED on its last frame (matching existing
+            // switch-away-from-ITM behavior and avoiding persistent SetItmMode(false))
+            // rather than issuing DisplayReset.
             if (displayType != DisplayType.Itm && _itmDisplay != null)
             {
                 _itmDisplay.Stop();

@@ -194,12 +194,12 @@ namespace FanaBridge.Leds
 
                 Close();
             }
-            else if (_noDriverReported && nextProfile != null && currentCaps.AllLedCount > 0)
+            else if (nextProfile != null && currentCaps.AllLedCount > 0)
             {
-                // A prior GetDriver() returned null (e.g. while capabilities were
-                // empty), leaving the base manager in reconnect backoff — reset
-                // backoff so the new profile starts immediately.
-                Close();
+                // A prior GetDriver() may have returned null (e.g. while capabilities
+                // were empty), leaving the base manager in reconnect backoff — reset
+                // detection so the new profile starts immediately.
+                ResetDetection();
             }
         }
 
