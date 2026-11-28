@@ -988,11 +988,19 @@ namespace FanaBridge.Core.Devices
         // ── Lifecycle ────────────────────────────────────────────────────
 
         /// <summary>
-        /// Publishes the disconnected snapshot first, then closes the owned HID
-        /// transport and resets update-thread identity state.
+        /// Closes the owned HID transport first, resets update-thread identity
+        /// state, and then publishes the disconnected snapshot (matching main
+        /// until step 4 binds sends to a session and gates loss-edge blanks).
         /// </summary>
         public void Disconnect()
         {
+            _transport.Disconnect();
+            _settler.Reset();
+            _lastReading = default;
+            _pendingSrm = null;
+            lock (_itmLock) _itmReports.Clear();
+            LastRawReport = null;
+
             PublishSnapshot(
                 (previous, _) =>
                     previous.Connected
@@ -1002,13 +1010,6 @@ namespace FanaBridge.Core.Devices
                             wheelChangeCount: previous.WheelChangeCount)
                         : previous,
                 out _);
-
-            _transport.Disconnect();
-            _settler.Reset();
-            _lastReading = default;
-            _pendingSrm = null;
-            lock (_itmLock) _itmReports.Clear();
-            LastRawReport = null;
             // LastConnectError is intentionally left intact — it reflects the most
             // recent connect attempt and is cleared on the next successful connect.
         }

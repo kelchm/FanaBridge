@@ -1005,8 +1005,12 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
-        public void Disconnect_PublishesDisconnectedSnapshotBeforeClosingTransport()
+        public void Disconnect_ClosesTransportBeforePublishingDisconnectedSnapshot()
         {
+            // Until step 4 binds sends to a session and moves blanks behind the
+            // output gate, Disconnect closes the transport before publishing the
+            // disconnected snapshot (matching main so a loss-edge blank does not
+            // hit a still-open stream on reconnect).
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "ClubSport DD"));
             Assert.True(wb.AutoConnect());
@@ -1020,15 +1024,17 @@ namespace FanaBridge.Tests.Core.Devices
 
             wb.Disconnect();
 
-            Assert.NotNull(observedDuringTransportDisconnect);
-            Assert.False(observedDuringTransportDisconnect!.Connected);
-            Assert.Equal(0, observedDuringTransportDisconnect.ProductId);
-            Assert.Null(observedDuringTransportDisconnect.ProductName);
-            Assert.False(observedDuringTransportDisconnect.WheelDetected);
-            Assert.Same(WheelCapabilities.None, observedDuringTransportDisconnect.Capabilities);
-            Assert.Equal(before.ConnectionEpoch + 1, observedDuringTransportDisconnect.ConnectionEpoch);
-            Assert.Equal(before.AttachmentEpoch + 1, observedDuringTransportDisconnect.AttachmentEpoch);
-            Assert.Equal(before.WheelChangeCount, observedDuringTransportDisconnect.WheelChangeCount);
+            Assert.Same(before, observedDuringTransportDisconnect);
+
+            var after = wb.Snapshot;
+            Assert.False(after.Connected);
+            Assert.Equal(0, after.ProductId);
+            Assert.Null(after.ProductName);
+            Assert.False(after.WheelDetected);
+            Assert.Same(WheelCapabilities.None, after.Capabilities);
+            Assert.Equal(before.ConnectionEpoch + 1, after.ConnectionEpoch);
+            Assert.Equal(before.AttachmentEpoch + 1, after.AttachmentEpoch);
+            Assert.Equal(before.WheelChangeCount, after.WheelChangeCount);
         }
 
         private sealed class LockCheckingLogSink : ILogSink

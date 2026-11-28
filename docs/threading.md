@@ -369,6 +369,8 @@ The connection turn publishes a disconnected snapshot in a new connection epoch 
 
 A reconnect requested from the UI is posted and carried out by the connection turn, because it opens and closes HID streams. It disconnects and connects within one tick, so the gate may see only the result: a later connection epoch. A disconnect that is not followed by a connect shows the gate a later connection epoch too.
 
+**Not yet (step 4):** `Disconnect` closes the transport before publishing the disconnected snapshot, matching `main` until session-bound delivery and gated blanks land.
+
 ### Plugin manager restart
 
 SimHub calls `End` and later `Init` on the same plugin object. `End` saves settings. The core stays open, device threads keep running and leases stay valid. While no update thread is running the identity is not serviced; a settle in progress finishes when one resumes, and output stays suspended until then.
@@ -469,7 +471,7 @@ Against `main`. Each row is removed by the step that closes it.
 | Both epochs are on the snapshot, but nothing consumes them yet and the connection epoch does not yet number a transport session. Writes are not checked against the attachment they were computed for, and multi-report operations are not ordered against transitions. | Step 4 |
 | A device's attachment check also reads live transport health directly. | Step 4 |
 | A device frame re-reads the plugin singleton inside its own output lock to guard against teardown, and the wizard and display test check connection flags before writing directly to encoders instead of presenting a hold at the gate. | Step 4 |
-| A send is not tied to the connection it was meant for: an operation can continue onto the streams of a later connection. | Step 4 |
+| A send is not tied to the connection it was meant for: an operation can continue onto the streams of a later connection. `Disconnect` closes the transport before publishing the disconnected snapshot so loss-edge blanks do not hit an open stream before the gate owns them. | Step 4 |
 | A device that loses its attachment blanks unconditionally, possibly onto different hardware. Blank retries are latches held by each device. | Step 4 |
 | Staged ITM reports are collected without a lease, are not epoch-stamped, and are cleared only on committed identity changes. The raw ITM queue is not flushed at a transition. The ITM encoder's buffer is unlocked. | Step 4 |
 | The ITM lifecycle adopts handles from any push, including one that arrived before its bring-up began. | Step 4 |
@@ -480,9 +482,9 @@ Against `main`. Each row is removed by the step that closes it.
 
 ## Steps
 
-1a. **State snapshot and state lock.** One immutable snapshot including the connection and both epochs, published through one publish function under a leaf state lock; copy-on-write overrides; pure resolution; the disconnected snapshot published before the transport closes; instability published before the ITM and SRM drains; single-view readers across device frames, LED driver construction, settings, diagnostics and Control Mapper ([#147](https://github.com/kelchm/FanaBridge/pull/147)). Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
+1a. **State snapshot and state lock.** One immutable snapshot including the connection and both epochs, published through one publish function under a leaf state lock; copy-on-write overrides; pure resolution; instability published before the ITM and SRM drains; single-view readers across device frames, LED driver construction, settings, diagnostics and Control Mapper ([#147](https://github.com/kelchm/FanaBridge/pull/147)). Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
 1b. **Connection turn and retirement.** Connection work fenced by the core's connection turn so overlapping update threads after a manager restart cannot race, and core retirement in `FinalizePlugin` so a late update call cannot publish or reopen the transport afterwards. Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
 2. **Synchronous LED driver.** LED frames are written on the device's update thread, and nothing but that device's frames and `End` touches its drivers.
 3. **Empty capabilities.** A device whose attachment has no profile, or fewer channels, stops driving instead of falling back. The step removes writes and adds none. Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
-4. **Output gate.** Leases, both epochs, whole-operation admission, sends bound to their connection, lit records and pending cleanup, epoch-checked ITM input, teardown through the gate, and the encoders off the plugin's public surface. A channel a device's capabilities drop is released, which blanks it. The wizard and the display test write through the gate from here on, with holds that have no token yet. Fixes [#137](https://github.com/kelchm/FanaBridge/issues/137).
+4. **Output gate.** Leases, both epochs, whole-operation admission, sends bound to their connection, publishing the disconnected snapshot before closing the transport, lit records and pending cleanup, epoch-checked ITM input, teardown through the gate, and the encoders off the plugin's public surface. A channel a device's capabilities drop is released, which blanks it. The wizard and the display test write through the gate from here on, with holds that have no token yet. Fixes [#137](https://github.com/kelchm/FanaBridge/issues/137).
 5. **Holds.** The wizard and the display test take tokened holds with a gated release; drivers repaint on an output revision change; device frames stop polling flags.
