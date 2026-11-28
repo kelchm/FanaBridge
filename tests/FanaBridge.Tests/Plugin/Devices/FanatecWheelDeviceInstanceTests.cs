@@ -1888,6 +1888,69 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Same(expectedSnap, ledHost.LastDisplaySnapshot);
         }
 
+        [Fact]
+        public void DataUpdate_UnstablePublishedDuringAnnounceEnabled_ProducesNoOutput()
+        {
+            // Hold DataUpdate inside the AnnounceEnabled PropertyChanged callback,
+            // publish an unstable snapshot (rim swap settling), then release the
+            // callback. Because the output view is captured after callbacks at the
+            // attachment admission point, neither 7-segment nor LED output may run.
+            var plugin = PluginWithWheel("PSWBMW", out var wheelbase, out var transport,
+                withDisplayEncoder: true);
+            var ledHost = new FakeLedModuleHost();
+            var inst = InstanceWithHost("PSWBMW", ledHost);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "PSWBMW",
+                ["displayMode"] = "Gear",
+            }, isDefault: false);
+
+            using var inNotification = new ManualResetEventSlim(false);
+            using var releaseNotification = new ManualResetEventSlim(false);
+            bool notificationHit = false;
+
+            inst.PropertyChanged += (_, e) =>
+            {
+                if (e.PropertyName != nameof(FanatecWheelDeviceInstance.Enabled))
+                    return;
+                notificationHit = true;
+                inNotification.Set();
+                Assert.True(releaseNotification.Wait(5000));
+            };
+
+            Exception? frameError = null;
+            var frameThread = new Thread(() =>
+            {
+                try
+                {
+                    var data = RunningData("3");
+                    inst.DataUpdate(null, ref data);
+                }
+                catch (Exception ex)
+                {
+                    frameError = ex;
+                }
+            })
+            { IsBackground = true };
+
+            frameThread.Start();
+            Assert.True(inNotification.Wait(5000), "DataUpdate did not enter AnnounceEnabled notification");
+
+            // Publish an unstable snapshot while DataUpdate is paused in PropertyChanged.
+            transport.Identity.Enqueue(Ff08(0x0C, WheelWire("CSSWFORMV2")));
+            Assert.False(wheelbase.UpdateIdentity());
+            Assert.False(wheelbase.Snapshot.IdentityStable);
+
+            releaseNotification.Set();
+            Assert.True(frameThread.Join(5000), "DataUpdate did not finish after releasing notification");
+
+            Assert.Null(frameError);
+            Assert.True(notificationHit);
+            Assert.Equal(0, ledHost.DisplayCount);
+            Assert.Empty(DisplayFrames(transport));
+        }
+
         private static void RunOnSta(Action action)
         {
             Exception? failure = null;

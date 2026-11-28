@@ -428,12 +428,10 @@ namespace FanaBridge.Devices
 
         public override void DataUpdate(PluginManager pluginManager, ref GameData data)
         {
-            // Capture one view at the top of the frame: plugin generation,
-            // wheelbase, attachment check, display/ITM/LED capabilities,
-            // wheel-change counter, and any LED driver built during this frame
-            // all come from this copy.
-            var view = PluginResolver()?.CaptureView() ?? default;
-            var currentPlugin = view.Plugin;
+            // Generation guard: if the plugin was replaced since our drivers were
+            // built, drop them so they rebuild against the current hardware core
+            // (see _boundPlugin). Must run before anything below touches them.
+            var currentPlugin = PluginResolver();
             if (currentPlugin != null && _boundPlugin != null
                 && !ReferenceEquals(_boundPlugin, currentPlugin))
             {
@@ -449,13 +447,18 @@ namespace FanaBridge.Devices
             }
 
             // Nothing else tells the UI when plugin availability moves.
-            AnnounceEnabled(view.HasPlugin);
+            AnnounceEnabled(currentPlugin != null);
 
             // SimHub calls DataUpdate regardless of the device's own switch —
             // honouring it is our job. ShouldBeRunning() is the SDK's gate and
             // reads the base Enabled (the user's real choice).
             bool switchedOn = ShouldBeRunning();
 
+            // Capture the frame's output view AFTER callbacks, at the attachment
+            // admission point: a snapshot transition while PropertyChanged ran
+            // must be observed here rather than starting display, ITM, or LED
+            // output from a stale pre-callback view.
+            var view = currentPlugin?.CaptureView() ?? default;
             bool isConnected =
                 switchedOn && GetDeviceStateFor(view) == DeviceState.Connected;
 
