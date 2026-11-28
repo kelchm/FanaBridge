@@ -569,6 +569,118 @@ namespace FanaBridge.Tests.Core.Tracing
             }
         }
 
+        /// <summary>Opens a plugin session, records one generation and lets teardown close the file.</summary>
+        private static (TraceSession Session, string Path) FirstGenerationClosed(string dir)
+        {
+            var session = TraceSession.ForDirectory("plugin", dir, null, openOnlyWhileTransportsLive: true, pollMs: LongPollMs);
+            session.TransportCreated(1);
+            session.Mark("first");
+            session.Flush();
+            Assert.True(Eventually(() => session.Path != null && ReadShared(session.Path).Contains("\"first\"")));
+            session.TransportDisposed(1);
+            Assert.True(Eventually(() => IsClosed(session.Path!)));
+            return (session, session.Path!);
+        }
+
+        private static void NextGeneration(TraceSession session)
+        {
+            session.TransportCreated(2);
+            session.Mark("second");
+            session.Flush();
+        }
+
+        [Fact]
+        public void A_session_file_moved_while_closed_faults_instead_of_starting_a_new_file()
+        {
+            string dir = NewTempDir();
+            var (session, path) = FirstGenerationClosed(dir);
+            try
+            {
+                string moved = path + ".moved";
+                File.Move(path, moved);
+                NextGeneration(session);
+
+                Assert.True(Eventually(() => session.Faulted), "the session kept recording after its file was moved");
+                Assert.Contains("moved or deleted", session.FaultReason);
+                Assert.True(session.Close(Wait));
+                Assert.False(File.Exists(path), "a replacement file was created");
+                string text = File.ReadAllText(moved);
+                Assert.DoesNotContain("second", text);
+                Assert.DoesNotContain("footer", text);
+            }
+            finally
+            {
+                session.Close(Wait);
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void A_session_file_truncated_while_closed_faults_and_says_so_in_the_file()
+        {
+            string dir = NewTempDir();
+            var (session, path) = FirstGenerationClosed(dir);
+            try
+            {
+                using (var fs = new FileStream(path, FileMode.Open, FileAccess.Write))
+                    fs.SetLength(fs.Length / 2);
+                NextGeneration(session);
+
+                Assert.True(Eventually(() => session.Faulted));
+                Assert.True(session.Close(Wait));
+                string text = File.ReadAllText(path);
+                Assert.DoesNotContain("second", text);
+                Assert.DoesNotContain("footer", text);
+                var last = Lines(text.Substring(text.LastIndexOf("{\"kind\":\"fault\"", StringComparison.Ordinal))).Single();
+                Assert.Contains("changed size", (string)last["reason"]!);
+            }
+            finally
+            {
+                session.Close(Wait);
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void A_session_file_replaced_while_closed_faults_and_is_left_alone()
+        {
+            string dir = NewTempDir();
+            var (session, path) = FirstGenerationClosed(dir);
+            try
+            {
+                File.Move(path, path + ".moved");
+                File.WriteAllText(path, "someone else's file\n");
+                NextGeneration(session);
+
+                Assert.True(Eventually(() => session.Faulted));
+                Assert.Contains("replaced", session.FaultReason);
+                Assert.True(session.Close(Wait));
+                Assert.Equal("someone else's file\n", File.ReadAllText(path));
+            }
+            finally
+            {
+                session.Close(Wait);
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+
+        [Fact]
+        public void A_completion_time_taken_at_the_I_O_boundary_is_the_one_recorded()
+        {
+            var writer = new GatedWriter(open: true);
+            var session = NewSession(writer);
+            long started = TraceSession.Timestamp();
+            long completed = started + 5;
+            session.Sent(TraceChannel.Col03, new byte[] { 0xFF, 0x01 }, 2, TraceOutcome.Failed, "late text",
+                started, via: TraceWritePath.Stream, completed: completed);
+            session.Received(TraceChannel.Col03, new byte[] { 0xFF, 0x08 }, 2, completed: completed + 1);
+            Assert.True(session.Close(Wait));
+
+            var events = Lines(writer.Text).Where(l => l["seq"] != null).ToList();
+            Assert.Equal(completed, (long)events[0]["qpcEnd"]!);
+            Assert.Equal(completed + 1, (long)events[1]["qpc"]!);
+        }
+
         [Fact]
         public void A_path_the_writer_cannot_build_faults_the_trace_and_nothing_else()
         {

@@ -27,7 +27,7 @@ Recording never does I/O, takes no lock, never waits and never throws on the thr
 
 The ring holds 65,536 events. Whenever an event cannot be published without waiting (the ring is full, or recording failed), it is dropped and counted. The file then gets a `dropped` record: an aggregate loss notice that says how many events were lost since the previous one, not which. A trace with a `dropped` record is incomplete and should not be used for a comparison.
 
-When the plugin is torn down and its last transport is disposed, the transport asks the writer to write out what is recorded and close the file, and does not wait. A transport built later (a re-enabled plugin) reopens the same file and appends to it; anything recorded in between waits in the ring until then. When SimHub exits, the trace stops admitting events, waits for any recording already under way, and writes out the ring and a footer, reopening the file if teardown closed it. SimHub's exit waits at most a second for that. A file without a footer was cut short: SimHub was killed, or the writer could not finish within that second.
+When the plugin is torn down and its last transport is disposed, the transport asks the writer to write out what is recorded and close the file, and does not wait. A transport built later (a re-enabled plugin) reopens the same file and appends to it; anything recorded in between waits in the ring until then. It resumes only the original file, exactly as it was left. If the file was moved, deleted, replaced or truncated while closed, the trace stops instead of starting a file whose `seq`, events and footer would not match: it logs `FanaBridge: HID trace stopped: <reason>`, writes no footer, and, when the original file is still there but shorter, ends it with a `{"kind":"fault","reason":…}` record. When SimHub exits, the trace stops admitting events, waits for any recording already under way, and writes out the ring and a footer, reopening the file if teardown closed it. SimHub's exit waits at most a second for that. A file without a footer was cut short: SimHub was killed, or the writer could not finish within that second.
 
 ### What is in it
 
@@ -94,9 +94,9 @@ What `qpc` marks, per kind:
 
 | Kind | `qpc` | `qpcEnd` |
 |------|-------|----------|
-| `out` with a write call | Submission: just before the write call. | Completion: just after it returned. |
+| `out` with a write call | Submission: just before the write call. | Completion: as soon as it returned or threw, before anything else, the error text included. |
 | `out` refused | When the send was refused. | none |
-| `in` | Completion: just after the read returned the report. | none |
+| `in` | Completion: as soon as the read returned the report, before the reader does anything else. | none |
 | `mark` | When it was recorded. | none |
 
 A device cannot answer a request it has not been sent, so a reply's `qpc` is always later than the `qpc` of the request that triggered it, even when the reader records the reply before the write call returns. Sort by `qpc`, then by `seq`, to get event order. File order (`seq`) is the order events were published: it matches `qpc` order within one thread, but events from different threads can appear in either order.

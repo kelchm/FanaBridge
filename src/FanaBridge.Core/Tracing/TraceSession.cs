@@ -113,8 +113,11 @@ namespace FanaBridge.Core.Tracing
         /// <summary>Events written so far, not counting the header, footer and loss notices.</summary>
         public long Written => Interlocked.Read(ref _written);
 
-        /// <summary>True once the writer could not open or write its file; the session then records nothing.</summary>
+        /// <summary>True once the writer could not open, resume or write its file; the session then records nothing.</summary>
         public bool Faulted => _faulted;
+
+        /// <summary>Why the session faulted, once it has.</summary>
+        public string? FaultReason { get; private set; }
 
         /// <summary>Reads the counter every event is stamped with (QPC; see <see cref="Stopwatch.GetTimestamp"/>).</summary>
         public static long Timestamp() => Stopwatch.GetTimestamp();
@@ -124,13 +127,16 @@ namespace FanaBridge.Core.Tracing
         /// <summary>
         /// Records one write attempt. <paramref name="started"/> is
         /// <see cref="Timestamp"/> read just before the write call, or 0 for a
-        /// refused send that made none; the end time is read here.
-        /// <paramref name="written"/> is the byte count the call reported, or -1.
+        /// refused send that made none. <paramref name="completed"/> is
+        /// <see cref="Timestamp"/> read as soon as the call returned or threw;
+        /// 0 means now. <paramref name="written"/> is the byte count the call
+        /// reported, or -1.
         /// </summary>
         public void Sent(TraceChannel channel, byte[] data, int length, TraceOutcome outcome, string? error = null,
-            long started = 0, int instance = 0, TraceWritePath via = TraceWritePath.None, int written = -1)
+            long started = 0, int instance = 0, TraceWritePath via = TraceWritePath.None, int written = -1,
+            long completed = 0)
         {
-            long now = Timestamp();
+            long now = completed != 0 ? completed : Timestamp();
             if (!TryAdmit()) return;
             try
             {
@@ -155,10 +161,13 @@ namespace FanaBridge.Core.Tracing
             finally { Release(); }
         }
 
-        /// <summary>Records a report just read from the device.</summary>
-        public void Received(TraceChannel channel, byte[] data, int length, int instance = 0)
+        /// <summary>
+        /// Records a report read from the device. <paramref name="completed"/>
+        /// is <see cref="Timestamp"/> read as soon as the read returned; 0 means now.
+        /// </summary>
+        public void Received(TraceChannel channel, byte[] data, int length, int instance = 0, long completed = 0)
         {
-            long now = Timestamp();
+            long now = completed != 0 ? completed : Timestamp();
             if (!TryAdmit()) return;
             try
             {
@@ -309,6 +318,7 @@ namespace FanaBridge.Core.Tracing
         private TextWriter? _out;
         private JsonTextWriter? _json;
         private bool _headerWritten;
+        private FileIdentity? _fileIdentity;   // the session file, as it was when last closed
         private long _seq;
         private long _reportedDropped;
 
@@ -360,6 +370,7 @@ namespace FanaBridge.Core.Tracing
             }
             catch (Exception ex)
             {
+                FaultReason = ex.Message;
                 _faulted = true;
                 try { Log.Warn("FanaBridge: HID trace stopped: " + ex.Message); } catch { }
             }
@@ -379,9 +390,7 @@ namespace FanaBridge.Core.Tracing
                 if (_path == null)
                     _path = System.IO.Path.Combine(_directory,
                         HidTrace.FileName(_source, new DateTime(_anchorUtcTicks, DateTimeKind.Utc), SafePid()));
-                var stream = OpenFile(_path, append: reopen);
-                _out = stream;
-                if (stream.BaseStream.Length == 0) _headerWritten = false;   // moved or deleted while closed
+                _out = reopen ? Resume(_path) : OpenFile(_path);
             }
             else
             {
@@ -408,7 +417,68 @@ namespace FanaBridge.Core.Tracing
             _json = null;
             if (w == null) return;
             try { w.Flush(); } catch { }
+            if (w is StreamWriter sw && sw.BaseStream is FileStream fs)
+            {
+                try { _fileIdentity = FileIdentity.Of(fs); } catch { _fileIdentity = null; }
+            }
             try { w.Dispose(); } catch { }
+        }
+
+        /// <summary>
+        /// Reopens the session file a later transport generation appends to. It
+        /// must be the same file, exactly as it was left: a file moved, replaced
+        /// or truncated while closed would leave a file whose seq, events and
+        /// footer describe a trace it does not hold. Then the session faults
+        /// instead, and records why in what is left of the original file.
+        /// </summary>
+        private StreamWriter Resume(string path)
+        {
+            FileStream stream;
+            try
+            {
+                stream = new FileStream(path, FileMode.Open, FileAccess.Write, FileShare.Read, 1 << 16);
+            }
+            catch (FileNotFoundException)
+            {
+                throw new TraceResumeException("the session file " + path + " was moved or deleted while it was closed; nothing after that was recorded");
+            }
+
+            string? problem = null;
+            FileIdentity? now = null;
+            try { now = FileIdentity.Of(stream); } catch { }
+            var then = _fileIdentity;
+            if (then != null && now != null && !then.SameFile(now))
+                problem = "the session file " + path + " was replaced while it was closed; nothing after that was recorded";
+            else if (then != null && stream.Length != then.Length)
+            {
+                problem = "the session file " + path + " changed size while it was closed (" + then.Length + " bytes, now " + stream.Length +
+                          "); nothing after that was recorded";
+                // Still the session's own file: say so in it, after what is left.
+                try
+                {
+                    stream.Seek(0, SeekOrigin.End);
+                    using (var w = new StreamWriter(stream, new UTF8Encoding(false), 1 << 10, leaveOpen: true))
+                    {
+                        var json = new JsonTextWriter(w) { Formatting = Formatting.None, CloseOutput = false };
+                        long t = Timestamp();
+                        json.WriteStartObject();
+                        json.WritePropertyName("kind"); json.WriteValue("fault");
+                        json.WritePropertyName("t"); json.WriteValue(FormatTime(UtcTicksAt(t)));
+                        json.WritePropertyName("qpc"); json.WriteValue(t);
+                        json.WritePropertyName("reason"); json.WriteValue(problem);
+                        json.WriteEndObject();
+                        w.Write('\n');
+                    }
+                }
+                catch { }
+            }
+            if (problem != null)
+            {
+                stream.Dispose();
+                throw new TraceResumeException(problem);
+            }
+            stream.Seek(0, SeekOrigin.End);
+            return new StreamWriter(stream, new UTF8Encoding(false), 1 << 16);
         }
 
         private void Drain()
@@ -668,18 +738,58 @@ namespace FanaBridge.Core.Tracing
             catch { return 0; }
         }
 
-        /// <summary>
-        /// Opens a session file, shared for reading so it can be tailed live.
-        /// The first open creates it; a later transport generation appends.
-        /// </summary>
-        internal static StreamWriter OpenFile(string path, bool append = false)
+        /// <summary>Creates a session file, shared for reading so it can be tailed live.</summary>
+        internal static StreamWriter OpenFile(string path)
         {
             string? dir = System.IO.Path.GetDirectoryName(path);
             if (!string.IsNullOrEmpty(dir)) Directory.CreateDirectory(dir);
-            var stream = new FileStream(path, append ? FileMode.Append : FileMode.CreateNew,
-                FileAccess.Write, FileShare.Read, 1 << 16);
+            var stream = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read, 1 << 16);
             return new StreamWriter(stream, new UTF8Encoding(false), 1 << 16);
         }
+
+        private sealed class TraceResumeException : IOException
+        {
+            public TraceResumeException(string message) : base(message) { }
+        }
+
+        /// <summary>Which file a handle is (volume and file index), and its length.</summary>
+        private sealed class FileIdentity
+        {
+            public uint Volume;
+            public ulong Index;
+            public long Length;
+
+            public bool SameFile(FileIdentity other) => Volume == other.Volume && Index == other.Index;
+
+            public static FileIdentity? Of(FileStream stream)
+            {
+                var id = new FileIdentity { Length = stream.Length };
+                if (GetFileInformationByHandle(stream.SafeFileHandle, out var info))
+                {
+                    id.Volume = info.VolumeSerialNumber;
+                    id.Index = ((ulong)info.FileIndexHigh << 32) | info.FileIndexLow;
+                }
+                return id;
+            }
+        }
+
+        [System.Runtime.InteropServices.StructLayout(System.Runtime.InteropServices.LayoutKind.Sequential)]
+        private struct ByHandleFileInformation
+        {
+            public uint FileAttributes;
+            public System.Runtime.InteropServices.ComTypes.FILETIME CreationTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME LastAccessTime;
+            public System.Runtime.InteropServices.ComTypes.FILETIME LastWriteTime;
+            public uint VolumeSerialNumber;
+            public uint FileSizeHigh;
+            public uint FileSizeLow;
+            public uint NumberOfLinks;
+            public uint FileIndexHigh;
+            public uint FileIndexLow;
+        }
+
+        [System.Runtime.InteropServices.DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool GetFileInformationByHandle(Microsoft.Win32.SafeHandles.SafeFileHandle file, out ByHandleFileInformation info);
     }
 
     /// <summary>Points on the recording path where tests can pause a producer.</summary>

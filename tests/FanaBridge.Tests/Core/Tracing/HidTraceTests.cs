@@ -194,6 +194,36 @@ namespace FanaBridge.Tests.Core.Tracing
         }
 
         [Fact]
+        public void A_failed_write_is_stamped_when_it_threw_not_when_its_error_text_was_built()
+        {
+            HidTrace.Install(_session);
+            var transport = new FanatecTransport();
+            var error = new SlowMessageException();
+            Assert.False(transport.SendDisplayReport(new byte[8], new FakeCol01 { StreamError = error, HasHandle = false }));
+            transport.Dispose();
+
+            var failed = CloseAndRead().Single(l => (string)l["kind"]! == "out");
+            Assert.True(error.ReadAt > 0);
+            Assert.True((long)failed["qpcEnd"]! < error.ReadAt, "qpcEnd was sampled after the error text was evaluated");
+        }
+
+        [Fact]
+        public void A_col01_read_is_stamped_before_its_timeout_is_restored()
+        {
+            HidTrace.Install(_session);
+            var transport = new FanatecTransport();
+            var source = new Col01Source(_session);
+            Assert.Equal(8, transport.ReadCol01(new byte[8], 100, source));
+            transport.Dispose();
+
+            var lines = CloseAndRead();
+            var read = lines.Single(l => (string)l["kind"]! == "in");
+            var restored = lines.Single(l => (string?)l["name"] == "test.timeout-restored");
+            Assert.True((long)read["qpc"]! < (long)restored["qpc"]!, "the read sorts after something that happened once it had returned");
+            Assert.Equal(new[] { 100, 7 }, source.TimeoutsSet);
+        }
+
+        [Fact]
         public void A_failure_to_record_a_delivered_col01_write_does_not_trigger_the_fallback()
         {
             HidTrace.Install(_session);
@@ -275,6 +305,52 @@ namespace FanaBridge.Tests.Core.Tracing
                 var f = _frames.Dequeue();
                 Array.Copy(f, buffer, f.Length);
                 return f.Length;
+            }
+        }
+
+        /// <summary>An exception whose message takes a while to build, and notes when it was read.</summary>
+        private sealed class SlowMessageException : IOException
+        {
+            public long ReadAt;
+
+            public override string Message
+            {
+                get
+                {
+                    System.Threading.Thread.Sleep(5);
+                    if (ReadAt == 0) ReadAt = TraceSession.Timestamp();
+                    return "slow";
+                }
+            }
+        }
+
+        /// <summary>A col01 stream whose timeout restore records a marker, as other work after the read would.</summary>
+        private sealed class Col01Source : FanatecTransport.ICol01Source
+        {
+            private readonly TraceSession _session;
+            private int _timeout = 7;
+            public readonly List<int> TimeoutsSet = new List<int>();
+            public Col01Source(TraceSession session) { _session = session; }
+
+            public int Read(byte[] buffer, int offset, int count)
+            {
+                buffer[0] = 0x01;
+                return 8;
+            }
+
+            public int ReadTimeout
+            {
+                get => _timeout;
+                set
+                {
+                    TimeoutsSet.Add(value);
+                    if (TimeoutsSet.Count == 2)
+                    {
+                        System.Threading.Thread.Sleep(2);
+                        _session.Mark("test.timeout-restored");
+                    }
+                    _timeout = value;
+                }
             }
         }
 

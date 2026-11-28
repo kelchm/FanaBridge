@@ -379,9 +379,12 @@ namespace FanaBridge.Core.Transport
             {
                 error = ex;
             }
+            // Sampled as soon as the call returns or throws, before the error
+            // text or anything else is evaluated.
+            long completed = trace == null ? 0 : TraceSession.Timestamp();
             trace?.Sent(TraceChannel.Col03, data, data?.Length ?? 0,
                 error == null ? TraceOutcome.Delivered : TraceOutcome.Failed, error?.Message,
-                started, _instance, TraceWritePath.Stream);
+                started, _instance, TraceWritePath.Stream, completed: completed);
 
             if (error == null)
             {
@@ -433,9 +436,10 @@ namespace FanaBridge.Core.Transport
                 {
                     error = ex;
                 }
+                long completed = trace == null ? 0 : TraceSession.Timestamp();
                 trace?.Sent(TraceChannel.Col01, data, data.Length,
                     error == null ? TraceOutcome.Delivered : TraceOutcome.Failed, error?.Message,
-                    started, _instance, TraceWritePath.Stream);
+                    started, _instance, TraceWritePath.Stream, completed: completed);
 
                 if (error == null)
                 {
@@ -454,9 +458,10 @@ namespace FanaBridge.Core.Transport
             {
                 long started = trace == null ? 0 : TraceSession.Timestamp();
                 bool ok = sink.WriteHandle(data, out uint written, out int win32Error);
+                long completed = trace == null ? 0 : TraceSession.Timestamp();
                 trace?.Sent(TraceChannel.Col01, data, data.Length,
                     ok ? TraceOutcome.Delivered : TraceOutcome.Failed, ok ? null : "WriteFile error " + win32Error,
-                    started, _instance, TraceWritePath.WriteFile, (int)written);
+                    started, _instance, TraceWritePath.WriteFile, (int)written, completed);
                 return ok;
             }
 
@@ -613,9 +618,11 @@ namespace FanaBridge.Core.Transport
             while (true)
             {
                 int n;
+                long completed;
                 try
                 {
                     n = stream.Read(buf, 0, buf.Length);
+                    completed = TraceSession.Timestamp();   // the read's completion, before anything else runs
                     consecutiveErrors = 0;
                 }
                 catch (TimeoutException)
@@ -653,7 +660,7 @@ namespace FanaBridge.Core.Transport
 
                 if (n > 0)
                 {
-                    HidTrace.Session?.Received(TraceChannel.Col03, buf, n, _instance);
+                    HidTrace.Session?.Received(TraceChannel.Col03, buf, n, _instance, completed);
                     queues.Route(buf, n);
                 }
             }
@@ -689,25 +696,51 @@ namespace FanaBridge.Core.Transport
                 // under the same lock, so a non-null local stays valid here.
                 var stream = _displayStream;
                 if (stream == null) return -1;
-
-                int saved = stream.ReadTimeout;
-                int n;
-                try
-                {
-                    stream.ReadTimeout = timeoutMs;
-                    n = stream.Read(buffer, 0, buffer.Length);
-                }
-                catch
-                {
-                    return -1;
-                }
-                finally
-                {
-                    try { stream.ReadTimeout = saved; } catch { }
-                }
-                if (n > 0) HidTrace.Session?.Received(TraceChannel.Col01, buffer, n, _instance);
-                return n;
+                return ReadCol01(buffer, timeoutMs, new HidStreamCol01(stream));
             }
+        }
+
+        /// <summary>
+        /// The col01 read against <paramref name="stream"/>, so tests can drive
+        /// it. The trace's completion time is sampled as soon as the read
+        /// returns, before the timeout is restored.
+        /// </summary>
+        internal int ReadCol01(byte[] buffer, int timeoutMs, ICol01Source stream)
+        {
+            int saved = stream.ReadTimeout;
+            int n;
+            long completed;
+            try
+            {
+                stream.ReadTimeout = timeoutMs;
+                n = stream.Read(buffer, 0, buffer.Length);
+                completed = TraceSession.Timestamp();
+            }
+            catch
+            {
+                return -1;
+            }
+            finally
+            {
+                try { stream.ReadTimeout = saved; } catch { }
+            }
+            if (n > 0) HidTrace.Session?.Received(TraceChannel.Col01, buffer, n, _instance, completed);
+            return n;
+        }
+
+        /// <summary>The col01 read stream, as a seam for tests.</summary>
+        internal interface ICol01Source
+        {
+            int Read(byte[] buffer, int offset, int count);
+            int ReadTimeout { get; set; }
+        }
+
+        private sealed class HidStreamCol01 : ICol01Source
+        {
+            private readonly HidStream _stream;
+            public HidStreamCol01(HidStream stream) { _stream = stream; }
+            public int Read(byte[] buffer, int offset, int count) => _stream.Read(buffer, offset, count);
+            public int ReadTimeout { get => _stream.ReadTimeout; set => _stream.ReadTimeout = value; }
         }
 
         int IDeviceTransport.Col01MaxInputReportLength
