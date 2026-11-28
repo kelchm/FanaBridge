@@ -110,6 +110,8 @@ Only the connection turn changes either epoch. A capability refresh never does.
 
 **Not yet (step 1b):** the publish function does not check a retired mark yet; retirement arrives with the connection turn.
 
+**Not yet (step 4):** settle-start is published where `main` set `_identityStable`, after the identity, ITM and SRM drains and after any SRM commit, rather than straight after the identity drain.
+
 ### Inputs
 
 Capability resolution runs under the state lock, so it must be pure: memory only, with no events, host callbacks, or delegates that came from outside the wheelbase (injected, stored in a field or passed in by a caller outside the wheelbase); local LINQ predicates under the lock are fine. Its inputs are immutable.
@@ -466,6 +468,7 @@ Against `main`. Each row is removed by the step that closes it.
 | Gap | Closed by |
 |-----|-----------|
 | Nothing fences connection work or retires the core: a late update call can reconnect a disposed wheelbase, and two update threads can overlap after a manager restart. | Step 1b |
+| Settle-start instability is published after the identity, ITM and SRM drains and any SRM commit rather than straight after the identity drain. | Step 4 |
 | The LED driver writes from a thread-pool task, remembers a frame before it is accepted, and waits up to two seconds for the task on clear and dispose. | Step 2 |
 | The settings-change handler updates a live display driver from the UI thread. | Step 2 |
 | A device's lock covers only the drawing part of a frame; its `End` and its stop-driving path run outside it. | Step 2 |
@@ -488,7 +491,7 @@ Against `main`. Each row is removed by the step that closes it.
 ## Steps
 
 1. **State snapshot, state lock, connection turn and retirement.**
-   - **1a. State snapshot and state lock.** One immutable snapshot including the connection and both epochs, published through one publish function under a leaf state lock; copy-on-write overrides; pure resolution; instability published before the ITM and SRM drains; single-view readers across device frames, LED driver construction, settings, diagnostics and Control Mapper ([#147](https://github.com/kelchm/FanaBridge/pull/147)). Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
+   - **1a. State snapshot and state lock.** One immutable snapshot including the connection and both epochs, published through one publish function under a leaf state lock; copy-on-write overrides; pure resolution; single-view readers across device frames, LED driver construction, settings, diagnostics and Control Mapper ([#147](https://github.com/kelchm/FanaBridge/pull/147)). Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
    - **1b. Connection turn and retirement.** Connection work fenced by the core's connection turn so overlapping update threads after a manager restart cannot race, and core retirement in `FinalizePlugin` so a late update call cannot publish or reopen the transport afterwards. Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).
 2. **Synchronous LED driver.** LED frames are written on the device's update thread, and nothing but that device's frames and `End` touches its drivers.
 3. **Empty capabilities.** A device whose attachment has no profile, or fewer channels, stops driving instead of falling back. The step removes writes and adds none. Part of [#137](https://github.com/kelchm/FanaBridge/issues/137).

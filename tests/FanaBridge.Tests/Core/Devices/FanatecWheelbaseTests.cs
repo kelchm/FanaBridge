@@ -1130,8 +1130,11 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
-        public void ChangedIdentityReading_PublishesUnstableBeforeItmDrainInSameTick()
+        public void ChangedIdentityReading_PublishesUnstableAfterDrainsAtMainPosition()
         {
+            // Until step 4, settle-start publishes where main assigned _identityStable:
+            // after the identity, ITM, and SRM drains and after any SRM commit, rather
+            // than immediately after DrainIdentity.
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
             Assert.True(wb.AutoConnect());
@@ -1147,7 +1150,7 @@ namespace FanaBridge.Tests.Core.Devices
 
             Assert.False(wb.UpdateIdentity());
             Assert.NotEmpty(observedStableDuringItmDrain);
-            Assert.All(observedStableDuringItmDrain, stable => Assert.False(stable));
+            Assert.All(observedStableDuringItmDrain, stable => Assert.True(stable));
             Assert.False(wb.Snapshot.IdentityStable);
             Assert.Equal("PSWBMW", wb.Snapshot.WheelCode);
         }
