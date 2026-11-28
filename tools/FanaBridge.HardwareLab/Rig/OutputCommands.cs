@@ -1,0 +1,262 @@
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Linq;
+using FanaBridge.Core.Display.Protocol;
+using FanaBridge.Core.Leds;
+using FanaBridge.Core.Transport;
+using FanaBridge.HardwareLab.Scenarios;
+
+namespace FanaBridge.HardwareLab.Rig
+{
+    /// <summary>
+    /// Turns set and blank steps into encoder calls. Every call is sent, even
+    /// when it repeats the last state: the encoders' dirty tracking is forced
+    /// first, because a lab step that silently sends nothing would measure
+    /// nothing. ITM is not here; it needs a running lifecycle (see <see cref="LabItm"/>).
+    /// </summary>
+    internal sealed class OutputCommands
+    {
+        private const int ButtonColorSlots = 12;
+        private const int DefaultRevCount = 9;
+        private const int DefaultFlagCount = 6;
+
+        private readonly IDeviceTransport _io;
+        private readonly LedEncoder _leds;
+        private readonly LegacyLedEncoder _legacy;
+        private readonly DisplayEncoder _display;
+        private readonly HashSet<string> _touched = new HashSet<string>();
+        private readonly Dictionary<string, int> _lastCount = new Dictionary<string, int>();
+        private string _buttonFormat = "rgb565";
+
+        public OutputCommands(IDeviceTransport io)
+        {
+            _io = io ?? throw new ArgumentNullException(nameof(io));
+            _leds = new LedEncoder(io);
+            _legacy = new LegacyLedEncoder(io);
+            _display = new DisplayEncoder(io);
+        }
+
+        /// <summary>Outputs written since the last full blank, for "blank all".</summary>
+        public IReadOnlyCollection<string> Touched => _touched;
+
+        /// <summary>Sends a set step. Returns false when a report was not delivered.</summary>
+        public bool Set(Step s)
+        {
+            Validate(s);
+            string output = s.Output!;
+            bool ok;
+            switch (output)
+            {
+                case "revLeds":
+                {
+                    var colors = Colors(s, DefaultRevCount, "rgb565");
+                    _leds.ForceDirty();
+                    ok = _leds.SetRevLedColors(colors);
+                    _lastCount[output] = colors.Length;
+                    break;
+                }
+                case "flagLeds":
+                {
+                    var colors = Colors(s, DefaultFlagCount, "rgb565");
+                    _leds.ForceDirty();
+                    ok = _leds.SetFlagLedColors(colors);
+                    _lastCount[output] = colors.Length;
+                    break;
+                }
+                case "buttonLeds":
+                {
+                    _buttonFormat = s.ColorFormat ?? "rgb565";
+                    var colors = Colors(s, ButtonColorSlots, _buttonFormat);
+                    _leds.ForceDirty();
+                    ok = _leds.SetButtonLedState(colors, Intensities(s));
+                    break;
+                }
+                case "legacyRev":
+                    _legacy.ForceDirty();
+                    ok = _legacy.SetLegacyRevOnOff(s.Leds!.ToArray());
+                    break;
+                case "baseRev":
+                    ok = _io.SendCol01(BaseRevReport(s.Leds!));
+                    break;
+                case "display":
+                    ok = _display.DisplayText(s.Text ?? "");
+                    break;
+                case "displayOwnership":
+                    ok = _io.SendCol01(new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x18, (byte)(s.Host == false ? 0x01 : 0x02), 0x00, 0x00 });
+                    break;
+                case "raw":
+                {
+                    var bytes = RawReport(s);
+                    ok = s.Ch == "col01" ? _io.SendCol01(bytes) : _io.SendCol03(bytes);
+                    break;
+                }
+                default:
+                    throw new ArgumentException("Output '" + output + "' is not driven here.");
+            }
+            if (output != "raw" && output != "displayOwnership") _touched.Add(output);
+            return ok;
+        }
+
+        /// <summary>Blanks one output (not ITM, not "all"). Returns false when a report was not delivered.</summary>
+        public bool Blank(string output)
+        {
+            bool ok;
+            switch (output)
+            {
+                case "revLeds":
+                    _leds.ForceDirty();
+                    ok = _leds.SetRevLedColors(new ushort[Count(output, DefaultRevCount)]);
+                    break;
+                case "flagLeds":
+                    _leds.ForceDirty();
+                    ok = _leds.SetFlagLedColors(new ushort[Count(output, DefaultFlagCount)]);
+                    break;
+                case "buttonLeds":
+                    _leds.ForceDirty();
+                    ok = _leds.SetButtonLedState(new ushort[ButtonColorSlots], new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE]);
+                    break;
+                case "legacyRev":
+                    _legacy.ForceDirty();
+                    ok = _legacy.SetLegacyRevOnOff(new bool[9]);
+                    break;
+                case "baseRev":
+                    ok = _io.SendCol01(BaseRevReport(new bool[9]));
+                    break;
+                case "display":
+                    ok = _display.ClearDisplay();
+                    break;
+                default:
+                    throw new ArgumentException("Output '" + output + "' cannot be blanked here.");
+            }
+            _touched.Remove(output);
+            return ok;
+        }
+
+        private int Count(string output, int fallback) => _lastCount.TryGetValue(output, out int n) ? n : fallback;
+
+        // ── Parsing (also used by scenario validation) ───────────────────
+
+        /// <summary>Checks a set step's parameters. Throws <see cref="ArgumentException"/>.</summary>
+        public static void Validate(Step s)
+        {
+            switch (s.Output)
+            {
+                case "revLeds":
+                    Colors(s, DefaultRevCount, "rgb565");
+                    break;
+                case "flagLeds":
+                    Colors(s, DefaultFlagCount, "rgb565");
+                    break;
+                case "buttonLeds":
+                    if (s.ColorFormat != null && s.ColorFormat != "rgb565" && s.ColorFormat != "rgb555")
+                        throw new ArgumentException("colorFormat must be rgb565 or rgb555.");
+                    if (s.Colors == null && s.Color == null && s.Intensities == null && s.Intensity == null)
+                        throw new ArgumentException("buttonLeds needs colors, color or intensities.");
+                    if (s.Colors != null || s.Color != null) Colors(s, ButtonColorSlots, s.ColorFormat ?? "rgb565");
+                    Intensities(s);
+                    break;
+                case "legacyRev":
+                case "baseRev":
+                    if (s.Leds == null || s.Leds.Count == 0 || s.Leds.Count > 9)
+                        throw new ArgumentException(s.Output + " needs leds: 1 to 9 booleans.");
+                    break;
+                case "display":
+                    if (s.Text == null) throw new ArgumentException("display needs text (\"\" blanks it).");
+                    break;
+                case "displayOwnership":
+                    if (s.Host == null) throw new ArgumentException("displayOwnership needs host: true or false.");
+                    break;
+                case "itm":
+                    LabItm.Validate(s);
+                    break;
+                case "raw":
+                    RawReport(s);
+                    break;
+            }
+        }
+
+        internal static ushort[] Colors(Step s, int defaultCount, string format)
+        {
+            List<string> list;
+            if (s.Colors != null)
+                list = s.Colors;
+            else if (s.Color != null)
+                list = Enumerable.Repeat(s.Color, s.Count ?? defaultCount).ToList();
+            else if (s.Output == "buttonLeds")
+                return Array.Empty<ushort>();
+            else
+                throw new ArgumentException(s.Output + " needs colors, or color and count.");
+
+            if (list.Count == 0 || list.Count > 30)
+                throw new ArgumentException(s.Output + " needs 1 to 30 colors.");
+            if (s.Output == "buttonLeds" && list.Count > ButtonColorSlots)
+                throw new ArgumentException("buttonLeds takes at most " + ButtonColorSlots + " colors.");
+            return list.Select(c => ParseColor(c, format)).ToArray();
+        }
+
+        internal static ushort ParseColor(string color, string format)
+        {
+            string hex = (color ?? "").Trim().TrimStart('#');
+            if (hex.Length != 6 || !uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb))
+                throw new ArgumentException("'" + color + "' is not a #RRGGBB colour.");
+            byte r = (byte)(rgb >> 16), g = (byte)(rgb >> 8), b = (byte)rgb;
+            return format == "rgb555" ? ColorHelper.RgbToRgb555(r, g, b) : ColorHelper.RgbToRgb565(r, g, b);
+        }
+
+        internal static byte[] Intensities(Step s)
+        {
+            var payload = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            if (s.Intensities != null)
+            {
+                if (s.Intensities.Count > payload.Length)
+                    throw new ArgumentException("intensities takes at most " + payload.Length + " values.");
+                for (int i = 0; i < s.Intensities.Count; i++)
+                    payload[i] = CheckIntensity(s.Intensities[i]);
+            }
+            else
+            {
+                byte all = CheckIntensity(s.Intensity ?? 7);
+                for (int i = 0; i < payload.Length; i++) payload[i] = all;
+            }
+            return payload;
+        }
+
+        private static byte CheckIntensity(int v)
+        {
+            if (v < 0 || v > 7) throw new ArgumentException("Intensities run from 0 to 7.");
+            return (byte)v;
+        }
+
+        // 0x13 packs LEDs in natural order: byte 3 = LEDs 0-7, byte 4 bit 0 = LED 8.
+        internal static byte[] BaseRevReport(IReadOnlyList<bool> leds)
+        {
+            int bits = 0;
+            for (int i = 0; i < leds.Count && i < 9; i++)
+                if (leds[i]) bits |= 1 << i;
+            return new byte[] { 0x01, 0xF8, 0x13, (byte)(bits & 0xFF), (byte)(bits >> 8), 0x00, 0x00, 0x00 };
+        }
+
+        internal static byte[] RawReport(Step s)
+        {
+            if (s.Ch != "col01" && s.Ch != "col03") throw new ArgumentException("raw needs ch: col01 or col03.");
+            string hex = (s.Hex ?? "").Replace(" ", "");
+            if (hex.Length == 0 || hex.Length % 2 != 0) throw new ArgumentException("raw needs hex with whole bytes.");
+            var bytes = new byte[hex.Length / 2];
+            for (int i = 0; i < bytes.Length; i++)
+            {
+                if (!byte.TryParse(hex.Substring(i * 2, 2), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out bytes[i]))
+                    throw new ArgumentException("raw hex '" + s.Hex + "' is not hexadecimal.");
+            }
+            if (s.Ch == "col01")
+            {
+                if (bytes.Length != 8) throw new ArgumentException("A col01 report is exactly 8 bytes.");
+                return bytes;
+            }
+            if (bytes.Length > 64) throw new ArgumentException("A col03 report is at most 64 bytes.");
+            var padded = new byte[64];
+            Array.Copy(bytes, padded, bytes.Length);
+            return padded;
+        }
+    }
+}

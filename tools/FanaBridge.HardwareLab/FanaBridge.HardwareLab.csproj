@@ -1,0 +1,51 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- Developer tool for real-rig testing (docs/hardware-testing.md): a guided
+       step runner, a standalone hardware driver built on FanaBridge.Core, and a
+       trace diff. Never shipped: nothing in src/ references it, and the plugin
+       artifact is merged from src/ only (ArtifactSmoke checks that). -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <!-- A console exe that opens its WPF window: the diff and summary commands
+         print to the console, and the runner hides a console it was given. -->
+    <OutputType>Exe</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>FanaBridge.HardwareLab</RootNamespace>
+    <AssemblyName>FanaBridge.HardwareLab</AssemblyName>
+    <Description>FanaBridge hardware lab: guided rig scenarios, HID trace capture and trace diff</Description>
+    <Product>FanaBridge</Product>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Provides .NET Framework 4.8 reference assemblies for builds without VS -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\FanaBridge.Core\FanaBridge.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Core leaves these to its host (SimHub ships them). The lab is its own
+         host, so it copies them next to its exe. -->
+    <Reference Include="HidSharp">
+      <HintPath>$(SimHubDir)HidSharp.dll</HintPath>
+    </Reference>
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(SimHubDir)Newtonsoft.Json.dll</HintPath>
+    </Reference>
+    <Reference Include="System.Management" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="Scenarios\*.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FanaBridge.Tests" />
+  </ItemGroup>
+
+</Project>

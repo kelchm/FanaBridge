@@ -1,0 +1,133 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using FanaBridge.Core.Display.Protocol;
+using FanaBridge.HardwareLab.Rig;
+using FanaBridge.HardwareLab.Scenarios;
+using FanaBridge.Tests.TestDoubles;
+using Newtonsoft.Json.Linq;
+using Xunit;
+
+namespace FanaBridge.Tests.Tools.HardwareLab.Rig
+{
+    /// <summary>What the lab puts on the wire for each set and blank step.</summary>
+    public class OutputCommandsTests
+    {
+        private readonly GatedTransport _io = new GatedTransport();
+        private readonly OutputCommands _out;
+
+        public OutputCommandsTests() { _out = new OutputCommands(_io); }
+
+        private static Step Set(string output, Action<Step>? configure = null)
+        {
+            var s = new Step { Type = StepType.Set, Id = "s", Output = output };
+            configure?.Invoke(s);
+            return s;
+        }
+
+        private static string Hex(byte[] b, int n) => BitConverter.ToString(b, 0, n).Replace("-", "");
+
+        [Fact]
+        public void Rev_leds_go_out_on_col03_in_big_endian_bgr565()
+        {
+            Assert.True(_out.Set(Set("revLeds", s => s.Colors = new List<string> { "#FF0000", "#0000FF" })));
+            var w = Assert.Single(_io.Writes);
+            Assert.Equal("FF0100" + "001F" + "F800", Hex(w, 7));
+        }
+
+        [Fact]
+        public void Repeating_a_state_still_sends_it()
+        {
+            var step = Set("flagLeds", s => { s.Color = "#FF00FF"; s.Count = 6; });
+            _out.Set(step);
+            _out.Set(step);
+            Assert.Equal(2, _io.Writes.Length);
+        }
+
+        [Fact]
+        public void Button_leds_stage_colours_then_commit_intensities_in_the_requested_format()
+        {
+            _out.Set(Set("buttonLeds", s => { s.Color = "#00FF00"; s.Count = 12; s.ColorFormat = "rgb555"; s.Intensity = 5; }));
+            Assert.Equal(2, _io.Writes.Length);
+            var colors = _io.Writes[0];
+            Assert.Equal("FF0102", Hex(colors, 3));
+            Assert.Equal("03E0", Hex(colors, 5).Substring(6));     // green in 5 bits, bit 10 clear
+            Assert.Equal(0x00, colors[27]);                        // staged
+            var intensities = _io.Writes[1];
+            Assert.Equal("FF0103", Hex(intensities, 3));
+            Assert.All(intensities.Skip(3).Take(15), b => Assert.Equal(5, b));
+            Assert.Equal(0x01, intensities[18]);                   // commit
+        }
+
+        [Fact]
+        public void Base_rev_uses_the_0x13_natural_bit_order()
+        {
+            _out.Set(Set("baseRev", s => s.Leds = new List<bool> { true, false, false, false, false, false, false, false, true }));
+            Assert.Equal("01F8130101000000", Hex(_io.Writes[0], 8));
+        }
+
+        [Fact]
+        public void Legacy_rev_uses_the_0x08_bitmask()
+        {
+            _out.Set(Set("legacyRev", s => s.Leds = new List<bool> { true, true }));
+            var w = _io.Writes.Last();
+            Assert.Equal("01F80908", Hex(w, 4));
+            Assert.Equal(0x01, w[4]);
+            Assert.Equal(0x80, w[5]);
+        }
+
+        [Fact]
+        public void Display_text_ownership_and_raw_reports()
+        {
+            _out.Set(Set("display", s => s.Text = "222"));
+            _out.Set(Set("displayOwnership", s => s.Host = false));
+            _out.Set(Set("raw", s => { s.Ch = "col03"; s.Hex = "FF 08 02"; }));
+            Assert.Equal("01F8090102", Hex(_io.Writes[0], 5));
+            Assert.Equal("01F8090118010000", Hex(_io.Writes[1], 8));
+            Assert.Equal(64, _io.Writes[2].Length);
+            Assert.Equal("FF0802", Hex(_io.Writes[2], 3));
+        }
+
+        [Fact]
+        public void Blank_all_covers_what_was_lit_with_the_last_counts()
+        {
+            _out.Set(Set("revLeds", s => { s.Color = "#FFFFFF"; s.Count = 3; }));
+            _out.Set(Set("display", s => s.Text = "abc"));
+            Assert.Equal(new[] { "display", "revLeds" }, _out.Touched.OrderBy(t => t).ToArray());
+
+            foreach (var o in _out.Touched.ToList()) _out.Blank(o);
+            var rev = _io.Writes.Single(w => w.Length == 64 && w[2] == 0x00 && w.Skip(3).All(b => b == 0));
+            Assert.NotNull(rev);
+            Assert.Contains(_io.Writes, w => Hex(w, 8) == "01F8090102000000");
+            Assert.Empty(_out.Touched);
+        }
+
+        [Theory]
+        [InlineData("raw", "col01", "0102")]
+        [InlineData("raw", "col02", "01")]
+        [InlineData("legacyRev", null, null)]
+        [InlineData("display", null, null)]
+        public void Bad_parameters_are_rejected(string output, string? ch, string? hex)
+        {
+            Assert.Throws<ArgumentException>(() => OutputCommands.Validate(Set(output, s => { s.Ch = ch; s.Hex = hex; })));
+        }
+
+        [Fact]
+        public void Itm_values_follow_the_type_the_firmware_declared()
+        {
+            Assert.Equal(1, LabItm.ParamId("speed"));
+            Assert.Equal(505, LabItm.ParamId("Lap"));
+            Assert.Equal(777, LabItm.ParamId("777"));
+            Assert.Throws<ArgumentException>(() => LabItm.ParamId("Warp"));
+
+            var u8 = LabItm.Encode(1, new ItmSubscription(1, ItmParam.Gear, 0x12), new JValue(4));
+            Assert.Equal(1, u8.Size);
+            var text = LabItm.Encode(1, new ItmSubscription(1, ItmParam.Gear, 0x11), new JValue("4"));
+            Assert.Equal(1, text.Size);
+            Assert.Equal((uint)'4', text.Raw);
+            var i32 = LabItm.Encode(0, new ItmSubscription(0, ItmParam.Speed, 0x36), new JValue(123));
+            Assert.Equal(4, i32.Size);
+            Assert.Equal(123u, i32.Raw);
+        }
+    }
+}

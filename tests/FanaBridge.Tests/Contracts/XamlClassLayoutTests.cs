@@ -21,6 +21,7 @@ namespace FanaBridge.Tests.Contracts
             ("src/FanaBridge", "FanaBridge"),
             ("src/FanaBridge.Updater", "FanaBridge.Updater"),
             ("tests/FanaBridge.Tests", "FanaBridge.Tests"),
+            ("tools/FanaBridge.HardwareLab", "FanaBridge.HardwareLab"),
         };
 
         private static readonly XNamespace XamlNs = "http://schemas.microsoft.com/winfx/2006/xaml";

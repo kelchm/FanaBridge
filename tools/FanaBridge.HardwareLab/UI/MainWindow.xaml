@@ -1,0 +1,279 @@
+<Window x:Class="FanaBridge.HardwareLab.UI.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="FanaBridge Hardware Lab"
+        Width="1280" Height="820" MinWidth="900" MinHeight="600"
+        WindowStartupLocation="CenterScreen"
+        Background="{DynamicResource Bg}"
+        Foreground="{DynamicResource Text}"
+        FontFamily="Segoe UI"
+        PreviewKeyDown="Window_PreviewKeyDown"
+        Closing="Window_Closing">
+
+  <Window.Resources>
+    <SolidColorBrush x:Key="Bg" Color="#15171C" />
+    <SolidColorBrush x:Key="Panel" Color="#1E2129" />
+    <SolidColorBrush x:Key="PanelHi" Color="#272B35" />
+    <SolidColorBrush x:Key="Line" Color="#323744" />
+    <SolidColorBrush x:Key="Text" Color="#F2F4F8" />
+    <SolidColorBrush x:Key="Muted" Color="#9AA3B2" />
+    <SolidColorBrush x:Key="Accent" Color="#4F8CFF" />
+    <SolidColorBrush x:Key="AccentHi" Color="#6FA2FF" />
+    <SolidColorBrush x:Key="Good" Color="#3CCB7F" />
+    <SolidColorBrush x:Key="Warn" Color="#F5A524" />
+    <SolidColorBrush x:Key="Bad" Color="#F2555A" />
+
+    <Style x:Key="Key" TargetType="Border">
+      <Setter Property="Background" Value="#2E3340" />
+      <Setter Property="CornerRadius" Value="4" />
+      <Setter Property="Padding" Value="7,1" />
+      <Setter Property="Margin" Value="8,0,0,0" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+
+    <Style x:Key="LabButton" TargetType="Button">
+      <Setter Property="Foreground" Value="{StaticResource Text}" />
+      <Setter Property="Background" Value="{StaticResource PanelHi}" />
+      <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+      <Setter Property="FontSize" Value="18" />
+      <Setter Property="Padding" Value="20,10" />
+      <Setter Property="Margin" Value="0,0,12,0" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="Button">
+            <Border x:Name="b" Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
+                    BorderThickness="1" CornerRadius="8" Padding="{TemplateBinding Padding}">
+              <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource AccentHi}" />
+              </Trigger>
+              <Trigger Property="IsEnabled" Value="False">
+                <Setter TargetName="b" Property="Opacity" Value="0.4" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style x:Key="PrimaryButton" TargetType="Button" BasedOn="{StaticResource LabButton}">
+      <Setter Property="Background" Value="{StaticResource Accent}" />
+      <Setter Property="BorderBrush" Value="{StaticResource Accent}" />
+      <Setter Property="FontSize" Value="24" />
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Padding" Value="36,16" />
+    </Style>
+
+    <Style x:Key="Answer" TargetType="ToggleButton">
+      <Setter Property="Foreground" Value="{StaticResource Text}" />
+      <Setter Property="FontSize" Value="22" />
+      <Setter Property="Margin" Value="0,0,12,12" />
+      <Setter Property="Cursor" Value="Hand" />
+      <Setter Property="Focusable" Value="False" />
+      <Setter Property="Template">
+        <Setter.Value>
+          <ControlTemplate TargetType="ToggleButton">
+            <Border x:Name="b" Background="{StaticResource PanelHi}" BorderBrush="{StaticResource Line}"
+                    BorderThickness="2" CornerRadius="10" Padding="18,12" MinWidth="150">
+              <ContentPresenter HorizontalAlignment="Left" VerticalAlignment="Center" />
+            </Border>
+            <ControlTemplate.Triggers>
+              <Trigger Property="IsMouseOver" Value="True">
+                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource AccentHi}" />
+              </Trigger>
+              <Trigger Property="IsChecked" Value="True">
+                <Setter TargetName="b" Property="Background" Value="#24406E" />
+                <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}" />
+              </Trigger>
+            </ControlTemplate.Triggers>
+          </ControlTemplate>
+        </Setter.Value>
+      </Setter>
+    </Style>
+
+    <Style TargetType="TextBox">
+      <Setter Property="Background" Value="{StaticResource PanelHi}" />
+      <Setter Property="Foreground" Value="{StaticResource Text}" />
+      <Setter Property="CaretBrush" Value="{StaticResource Text}" />
+      <Setter Property="BorderBrush" Value="{StaticResource Line}" />
+      <Setter Property="FontSize" Value="18" />
+      <Setter Property="Padding" Value="10,6" />
+    </Style>
+  </Window.Resources>
+
+  <Grid>
+    <!-- ── Start ─────────────────────────────────────────────── -->
+    <Grid x:Name="StartPanel" Margin="48,40">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <StackPanel>
+        <TextBlock Text="FanaBridge Hardware Lab" FontSize="36" FontWeight="SemiBold" />
+        <TextBlock Text="Pick a scenario. Everything you do is timestamped next to the HID trace." FontSize="18" Foreground="{StaticResource Muted}" Margin="0,6,0,24" />
+      </StackPanel>
+
+      <ListBox x:Name="ScenarioList" Grid.Row="1" Background="Transparent" BorderThickness="0"
+               ScrollViewer.HorizontalScrollBarVisibility="Disabled" MouseDoubleClick="ScenarioList_MouseDoubleClick">
+        <ListBox.ItemContainerStyle>
+          <Style TargetType="ListBoxItem">
+            <Setter Property="Margin" Value="0,0,0,10" />
+            <Setter Property="Template">
+              <Setter.Value>
+                <ControlTemplate TargetType="ListBoxItem">
+                  <Border x:Name="b" Background="{StaticResource Panel}" BorderBrush="{StaticResource Line}" BorderThickness="2" CornerRadius="10" Padding="20,14">
+                    <ContentPresenter />
+                  </Border>
+                  <ControlTemplate.Triggers>
+                    <Trigger Property="IsSelected" Value="True">
+                      <Setter TargetName="b" Property="BorderBrush" Value="{StaticResource Accent}" />
+                      <Setter TargetName="b" Property="Background" Value="#1F2B44" />
+                    </Trigger>
+                  </ControlTemplate.Triggers>
+                </ControlTemplate>
+              </Setter.Value>
+            </Setter>
+          </Style>
+        </ListBox.ItemContainerStyle>
+        <ListBox.ItemTemplate>
+          <DataTemplate>
+            <StackPanel>
+              <DockPanel>
+                <Border DockPanel.Dock="Right" Background="#2E3340" CornerRadius="4" Padding="8,2" VerticalAlignment="Center">
+                  <TextBlock Text="{Binding Badge}" FontSize="14" Foreground="{StaticResource Muted}" />
+                </Border>
+                <TextBlock Text="{Binding Title}" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap" />
+              </DockPanel>
+              <TextBlock Text="{Binding Description}" FontSize="16" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" />
+              <TextBlock Text="{Binding Problem}" FontSize="15" Foreground="{StaticResource Bad}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="{Binding ProblemVisibility}" />
+            </StackPanel>
+          </DataTemplate>
+        </ListBox.ItemTemplate>
+      </ListBox>
+
+      <Grid Grid.Row="2" Margin="0,20,0,0">
+        <Grid.ColumnDefinitions>
+          <ColumnDefinition Width="Auto" />
+          <ColumnDefinition Width="320" />
+          <ColumnDefinition Width="*" />
+          <ColumnDefinition Width="Auto" />
+        </Grid.ColumnDefinitions>
+        <TextBlock Text="Build under test" FontSize="18" VerticalAlignment="Center" Margin="0,0,12,0" />
+        <TextBox x:Name="LabelBox" Grid.Column="1" VerticalContentAlignment="Center" ToolTip="main, pr-147 … names this session in the diff" />
+        <TextBlock x:Name="EnvironmentText" Grid.Column="2" FontSize="14" Foreground="{StaticResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="20,0" />
+        <Button x:Name="StartButton" Grid.Column="3" Style="{StaticResource PrimaryButton}" Margin="0" Click="StartButton_Click">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock Text="Start" />
+            <Border Style="{StaticResource Key}" Background="#3A6FD8"><TextBlock Text="Enter" FontSize="14" /></Border>
+          </StackPanel>
+        </Button>
+      </Grid>
+    </Grid>
+
+    <!-- ── Run ───────────────────────────────────────────────── -->
+    <Grid x:Name="RunPanel" Visibility="Collapsed">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="4" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+
+      <DockPanel Background="{StaticResource Panel}" LastChildFill="True">
+        <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="24,14">
+          <Ellipse x:Name="RigDot" Width="12" Height="12" Fill="{StaticResource Muted}" VerticalAlignment="Center" Margin="0,0,8,0" />
+          <TextBlock x:Name="RigText" FontSize="16" Foreground="{StaticResource Muted}" VerticalAlignment="Center" />
+        </StackPanel>
+        <StackPanel Orientation="Horizontal" Margin="24,14">
+          <TextBlock x:Name="StepCounter" FontSize="20" FontWeight="SemiBold" VerticalAlignment="Center" />
+          <TextBlock x:Name="ScenarioTitle" FontSize="16" Foreground="{StaticResource Muted}" VerticalAlignment="Center" Margin="16,0,0,0" />
+        </StackPanel>
+      </DockPanel>
+      <ProgressBar x:Name="Progress" Grid.Row="1" Minimum="0" Maximum="1" Height="4" BorderThickness="0"
+                   Background="{StaticResource Panel}" Foreground="{StaticResource Accent}" />
+
+      <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" Padding="64,40,64,24">
+        <StackPanel MaxWidth="1100" HorizontalAlignment="Left">
+          <TextBlock x:Name="StepKind" FontSize="15" FontWeight="SemiBold" Foreground="{StaticResource Accent}" />
+          <TextBlock x:Name="StepText" FontSize="40" FontWeight="SemiBold" TextWrapping="Wrap" Margin="0,8,0,0" LineHeight="52" />
+          <TextBlock x:Name="StepDetail" FontSize="22" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,14,0,0" />
+
+          <ProgressBar x:Name="WorkingBar" IsIndeterminate="True" Height="6" Width="360" HorizontalAlignment="Left" Margin="0,28,0,0"
+                       Background="{StaticResource Panel}" Foreground="{StaticResource Accent}" BorderThickness="0" />
+
+          <Border x:Name="ErrorBox" Background="#3A1F24" BorderBrush="{StaticResource Bad}" BorderThickness="1" CornerRadius="10" Padding="20,16" Margin="0,28,0,0">
+            <StackPanel>
+              <TextBlock x:Name="ErrorText" FontSize="20" TextWrapping="Wrap" />
+              <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                <Button Style="{StaticResource LabButton}" Click="Retry_Click">
+                  <StackPanel Orientation="Horizontal"><TextBlock Text="Retry" /><Border Style="{StaticResource Key}"><TextBlock Text="R" FontSize="14" /></Border></StackPanel>
+                </Button>
+                <Button Style="{StaticResource LabButton}" Click="Skip_Click">
+                  <StackPanel Orientation="Horizontal"><TextBlock Text="Skip" /><Border Style="{StaticResource Key}"><TextBlock Text="S" FontSize="14" /></Border></StackPanel>
+                </Button>
+              </StackPanel>
+            </StackPanel>
+          </Border>
+
+          <StackPanel x:Name="QuestionsPanel" Margin="0,28,0,0" />
+        </StackPanel>
+      </ScrollViewer>
+
+      <DockPanel Grid.Row="3" Background="{StaticResource Panel}" LastChildFill="True">
+        <!-- Done lives in the footer so it never scrolls out of sight. -->
+        <Button x:Name="DoneButton" DockPanel.Dock="Right" Style="{StaticResource PrimaryButton}" Margin="0,12,24,12" Padding="32,10" Click="Done_Click">
+          <StackPanel Orientation="Horizontal">
+            <TextBlock x:Name="DoneLabel" Text="Done" />
+            <Border Style="{StaticResource Key}" Background="#3A6FD8"><TextBlock Text="Space" FontSize="14" /></Border>
+          </StackPanel>
+        </Button>
+        <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" Margin="24,12">
+          <Button x:Name="BackButton" Style="{StaticResource LabButton}" Click="Back_Click">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="Redo previous step" /><Border Style="{StaticResource Key}"><TextBlock Text="Backspace" FontSize="14" /></Border></StackPanel>
+          </Button>
+          <Button x:Name="PauseButton" Style="{StaticResource LabButton}" Click="Pause_Click">
+            <StackPanel Orientation="Horizontal"><TextBlock x:Name="PauseLabel" Text="Pause" /><Border Style="{StaticResource Key}"><TextBlock Text="P" FontSize="14" /></Border></StackPanel>
+          </Button>
+          <Button x:Name="AbortButton" Style="{StaticResource LabButton}" Click="Abort_Click">
+            <StackPanel Orientation="Horizontal"><TextBlock Text="Abort" /><Border Style="{StaticResource Key}"><TextBlock Text="Esc" FontSize="14" /></Border></StackPanel>
+          </Button>
+        </StackPanel>
+        <TextBlock x:Name="LogLine" FontSize="14" Foreground="{StaticResource Muted}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" Margin="12,0,24,0" />
+      </DockPanel>
+
+      <!-- Paused overlay -->
+      <Border x:Name="PausedOverlay" Grid.Row="2" Background="#D915171C" Visibility="Collapsed">
+        <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
+          <TextBlock Text="Paused" FontSize="56" FontWeight="SemiBold" HorizontalAlignment="Center" />
+          <TextBlock Text="Press P to carry on. Nothing is sent while paused." FontSize="22" Foreground="{StaticResource Muted}" Margin="0,12,0,0" HorizontalAlignment="Center" />
+        </StackPanel>
+      </Border>
+    </Grid>
+
+    <!-- ── Finished ──────────────────────────────────────────── -->
+    <Grid x:Name="DonePanel" Visibility="Collapsed" Margin="48,40">
+      <Grid.RowDefinitions>
+        <RowDefinition Height="Auto" />
+        <RowDefinition Height="*" />
+        <RowDefinition Height="Auto" />
+      </Grid.RowDefinitions>
+      <StackPanel>
+        <TextBlock x:Name="DoneTitle" FontSize="36" FontWeight="SemiBold" />
+        <TextBlock x:Name="DonePath" FontSize="16" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,8,0,20" />
+      </StackPanel>
+      <Border Grid.Row="1" Background="{StaticResource Panel}" CornerRadius="10" Padding="16">
+        <TextBox x:Name="SummaryText" IsReadOnly="True" FontFamily="Cascadia Mono, Consolas" FontSize="14" Background="Transparent" BorderThickness="0"
+                 VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Auto" TextWrapping="NoWrap" />
+      </Border>
+      <StackPanel Grid.Row="2" Orientation="Horizontal" Margin="0,20,0,0">
+        <Button Style="{StaticResource LabButton}" Click="OpenFolder_Click" Content="Open session folder" />
+        <Button Style="{StaticResource LabButton}" Click="Another_Click" Content="Run another scenario" />
+      </StackPanel>
+    </Grid>
+  </Grid>
+</Window>

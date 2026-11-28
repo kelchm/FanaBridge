@@ -1,0 +1,63 @@
+{
+  "id": "parity-simhub",
+  "title": "Parity: what FanaBridge sends through the transitions in SimHub",
+  "description": "Runs the transitions a stage PR can change, with SimHub and the build under test: cold connect, rim reseat and module hot-plug during output, a wheel swap, a 7-segment value left showing while the wheel is pulled and a different one attached, Reconnect, a USB restart, disabling and re-enabling the plugin, an optional game exit, the wizard and the display test. Run it once on main and once on the PR, then diff the two session folders. Start with the Podium Hub and PBME on the base.",
+  "mode": "simHub",
+  "estimatedMinutes": 22,
+
+  "steps": [
+    { "type": "instruct", "id": "start", "text": "Put the Podium Hub with the PBME on the base. Install the build under test into SimHub.", "detail": "For example: dotnet build -p:InstallToSimHub=true. Use a SimHub LED profile that does not animate with no game running, so idle traffic is the same on both runs. The lab closes and starts SimHub itself." },
+    { "type": "software", "id": "stop-simhub", "action": "stopSimHub" },
+    { "type": "software", "id": "start-simhub", "action": "startSimHub", "title": "Cold connect" },
+    { "type": "instruct", "id": "wait-connected", "title": "Wait for the connection", "text": "Wait until SimHub shows the Fanatec device as connected, then press Done." },
+    { "type": "wait", "id": "idle", "ms": 10000, "detail": "Recording idle output." },
+
+    { "type": "instruct", "id": "reseat-hub", "title": "Rim pull and reseat", "text": "Pull the hub off the base, then put it straight back." },
+    { "type": "wait", "id": "after-reseat-hub", "ms": 10000 },
+
+    { "type": "instruct", "id": "plug-pbmr", "title": "Module hot-plug PBME → PBMR", "text": "Unplug the PBME from the hub and plug in the PBMR." },
+    { "type": "wait", "id": "after-plug-pbmr", "ms": 10000 },
+    { "type": "instruct", "id": "plug-pbme", "title": "Module hot-plug PBMR → PBME", "text": "Unplug the PBMR and plug the PBME back in." },
+    { "type": "wait", "id": "after-plug-pbme", "ms": 10000 },
+
+    { "type": "instruct", "id": "swap-pswbmw", "title": "Swap hub → PSWBMW", "text": "Take the hub off and mount the PSWBMW." },
+    { "type": "wait", "id": "after-swap-pswbmw", "ms": 10000 },
+
+    { "type": "instruct", "id": "segment-on", "title": "Put a value on the 7-segment", "text": "In SimHub, open FanaBridge's settings. In Display Test, type 777 and press Send.", "detail": "Leave the settings page open." },
+    { "type": "wait", "id": "segment-showing", "ms": 3000 },
+    { "type": "instruct", "id": "segment-pull", "title": "Pull the wheel with 777 showing", "text": "Pull the PSWBMW off the base and keep it off.", "detail": "The trace records which col01 writes FanaBridge sends while no wheel is attached." },
+    { "type": "wait", "id": "segment-no-wheel", "ms": 5000, "detail": "No wheel attached." },
+    { "type": "instruct", "id": "segment-attach-other", "title": "Attach a different wheel", "text": "Mount the hub with the PBME." },
+    { "type": "wait", "id": "segment-attached", "ms": 8000 },
+    {
+      "type": "observe", "id": "segment-look", "text": "Look at the PBME's screen.",
+      "questions": [ { "id": "screen", "prompt": "What does it show?", "answers": ["777", "Blank", "An ITM page"] } ]
+    },
+
+    { "type": "instruct", "id": "reconnect", "title": "Reconnect", "text": "In FanaBridge's settings, press Reconnect." },
+    { "type": "wait", "id": "after-reconnect", "ms": 10000 },
+
+    { "type": "software", "id": "usb-restart", "action": "usbRestart", "title": "USB restart", "detail": "If Windows asks for permission, approve it." },
+    { "type": "wait", "id": "after-usb-restart", "ms": 15000 },
+
+    { "type": "instruct", "id": "plugin-off", "title": "Disable the plugin", "text": "In SimHub's settings, open the plugin list and untick FanaBridge." },
+    { "type": "wait", "id": "plugin-disabled", "ms": 5000 },
+    { "type": "instruct", "id": "plugin-on", "title": "Enable the plugin", "text": "Tick FanaBridge again in the plugin list." },
+    { "type": "wait", "id": "after-plugin-on", "ms": 15000 },
+
+    {
+      "type": "observe", "id": "game", "text": "Optional: a game exit.",
+      "questions": [ { "id": "run", "prompt": "Run the game-exit step? It needs a game installed and takes about three minutes.", "answers": ["Yes", "Skip it"], "allowOther": false } ]
+    },
+    { "type": "instruct", "id": "game-run", "title": "Game exit", "text": "Start a game SimHub supports, get on track until SimHub shows live data, then quit the game to its desktop.", "when": { "answer": "game.run", "is": "Yes" } },
+    { "type": "wait", "id": "after-game", "ms": 10000, "when": { "answer": "game.run", "is": "Yes" } },
+
+    { "type": "instruct", "id": "wizard", "title": "Profile wizard", "text": "Open FanaBridge's New Profile Wizard. Answer yes to every display and LED it shows, keep the counts it suggests, then press Cancel.", "detail": "Use the same answers on both runs. If the wizard button is not offered for this wheel, press Done." },
+    { "type": "wait", "id": "after-wizard", "ms": 5000 },
+    { "type": "instruct", "id": "display-test", "title": "Display test", "text": "In Display Test, type HELLO and press Send. When it has scrolled once, press Stop, then Clear." },
+    { "type": "wait", "id": "after-display-test", "ms": 5000 },
+
+    { "type": "software", "id": "close-simhub", "action": "stopSimHub", "title": "SimHub exits" },
+    { "type": "instruct", "id": "end", "text": "That's the session. Press Done to save it.", "detail": "Then diff this folder against the other build's: FanaBridge.HardwareLab.exe diff <main session> <PR session>" }
+  ]
+}

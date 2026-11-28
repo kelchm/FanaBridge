@@ -1,6 +1,8 @@
 # Hardware Testing
 
-How to record exactly what FanaBridge sends to the hardware and receives from it, so that two builds can be compared without anyone watching the wheel.
+How to record exactly what FanaBridge sends to the hardware and receives from it, so that two builds can be compared without anyone watching the wheel, and how to measure what the hardware itself keeps across physical events.
+
+Two tools do this. The [HID trace](#the-hid-trace) is built into FanaBridge and records every report. The [hardware lab](#the-hardware-lab) is a developer tool: it walks the person at the rig through a scenario one step at a time, drives the hardware itself when SimHub is closed, and compares two sessions.
 
 ## The HID trace
 
@@ -116,3 +118,155 @@ Get-Content trace.jsonl | ConvertFrom-Json | Where-Object family -eq 'identity' 
 ```
 
 In an FF 08 report, byte `0x18` (characters 48–49 of `hex`, counting from zero, when the report starts with `FF`) is the wheel or hub code and byte `0x1F` is the module; see [the system report](reference/protocol.md#0x08--system-report-identity).
+
+## The hardware lab
+
+`tools/FanaBridge.HardwareLab` is a developer tool. It is built with the solution and tested in CI, but nothing in `src/` references it and it is never part of the plugin artifact.
+
+```powershell
+dotnet build FanaBridge.sln
+tools\FanaBridge.HardwareLab\bin\Debug\FanaBridge.HardwareLab.exe
+```
+
+It needs SimHub installed, because it uses the HidSharp and Newtonsoft.Json that SimHub ships, as the plugin does.
+
+### Two modes
+
+- **Standalone** answers what the hardware does by itself. SimHub is closed. The lab opens the base through FanaBridge.Core's own transport, connection monitor, encoders and ITM lifecycle, sets known output states, and records everything in one trace file in the HID trace format, with the step events in the same file. The lab never repaints on its own: after a reseat, swap or reconnect it sends nothing until the scenario says so, because that is the thing being measured.
+- **SimHub** answers whether a build changes what FanaBridge sends. The lab does not open the base. It closes SimHub, starts it again with `FANABRIDGE_TRACE` pointing at the session folder, and records only step events, stamped with the same clock as the plugin's trace. The diff merges the files by time.
+
+### The runner
+
+The runner shows one step at a time in large text. Every step start and end, every answer, redo, pause and abort is a marker in the session's trace.
+
+| Key | Does |
+|-----|------|
+| Space or Enter | Done, or submit the answers |
+| 1–9 | Answer the highlighted question; the highlight moves to the next unanswered one |
+| Up, Down, Tab | Move between questions |
+| N | Write a note on the highlighted question (Enter or Esc leaves the note) |
+| Backspace | Go back one step and do it again |
+| P | Pause or resume |
+| R, S | Retry or skip a failed automated step |
+| Esc | Abort, after a confirmation; what was recorded is kept |
+
+Choosing "Something else" puts the cursor in the note. When the session ends, the runner shows its summary.
+
+Sessions are saved under `Documents\FanaBridge Lab\sessions\<time>-<scenario>-<label>\`, with a copy of the scenario. The label names the build under test, such as `main` or `pr-147`.
+
+Command line:
+
+```text
+FanaBridge.HardwareLab.exe [run] [scenario.json] [--label <name>] [--out <dir>] [--simhub <SimHubWPF.exe>]
+FanaBridge.HardwareLab.exe diff <sessionA> <sessionB> [--tolerance-ms 50] [--strict-input] [--verbose] [--json <file>]
+FanaBridge.HardwareLab.exe summary <session>
+FanaBridge.HardwareLab.exe validate [scenario.json ...]
+```
+
+### Scenarios
+
+Scenarios are JSON files in `tools/FanaBridge.HardwareLab/Scenarios/`, so a new one needs no code. `validate` checks them, and so does the unit suite.
+
+```json
+{
+  "id": "my-scenario",
+  "title": "What the PBME keeps across a reseat",
+  "mode": "standalone",
+  "estimatedMinutes": 5,
+  "steps": [
+    { "type": "set", "id": "rev", "output": "revLeds", "color": "#FF0000", "count": 9 },
+    { "type": "instruct", "id": "reseat", "text": "Pull the hub off the base, then put it straight back." },
+    { "type": "readIdentity", "id": "back", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "observe", "id": "look", "questions": [
+      { "id": "rev", "prompt": "Rev LEDs", "answers": ["All red", "Dark"] }
+    ] }
+  ]
+}
+```
+
+Every step has a `type`, and should have an `id`: the diff pairs steps by id. `title`, `text` and `detail` are shown to the person. Unknown fields are errors, so a typo is caught rather than ignored.
+
+| Type | Fields | Does |
+|------|--------|------|
+| `instruct` | `text` | A physical action for the person. Waits for Done. |
+| `observe` | `questions`: each `id`, `prompt`, `answers`; `allowOther` (default true) | Questions with one-key answers. "Something else" is added unless `allowOther` is false. |
+| `set` | `output` and its fields, below | Puts an output into a known state. Standalone only. Always sends, even when it repeats the last state. |
+| `blank` | `output`: one of the outputs below, or `all` (everything set since it was last blanked) | Turns an output off. `itm` sends DisplayReset, which clears the fields to placeholders. Standalone only. |
+| `wait` | `ms` | Waits, showing the time left. |
+| `readIdentity` | `expect`: `wheel` and `module` codes, or `none`; `timeoutMs` (default 15000) | Waits for the base to be connected, asks for one FF 08 report and records it. Fails, for Retry or Skip, when the attachment is not the expected one. Standalone only. |
+| `software` | `action` | An event the lab causes itself; see below. |
+
+The outputs for `set`:
+
+| Output | Fields | Sends |
+|--------|--------|-------|
+| `revLeds`, `flagLeds` | `colors` (a list of `#RRGGBB`), or `color` and `count` | col03 `FF 01 00` / `FF 01 01` |
+| `buttonLeds` | `colors`, or `color` and `count` (at most 12); `intensities` (15 values 0–7) or `intensity` (default 7); `colorFormat`: `rgb565` (default) or `rgb555` for the PBMR | col03 `FF 01 02` staged, then `FF 01 03` committing |
+| `legacyRev` | `leds`: up to 9 booleans | col01 `0x08` bitmask |
+| `baseRev` | `leds`: up to 9 booleans | col01 `0x13`, the base's own strip |
+| `display` | `text` | col01 7-segment |
+| `displayOwnership` | `host`: true or false | col01 `0x18` |
+| `itm` | `page` (default 1); `values`: parameter name (as in `ItmParam`, such as `Speed`, `Lap`) or number → value | Brings ITM up through the product's lifecycle, waits for the page's push, then sends the values at the handles the firmware assigned, encoded by the type it declared |
+| `raw` | `ch`: `col01` or `col03`; `hex` | Exactly those bytes; a col03 report is padded to 64 |
+
+The `software` actions:
+
+| Action | Mode | Does |
+|--------|------|------|
+| `usbRestart` | both | `pnputil /restart-device` on the base's USB device, with the base still powered |
+| `usbDisable`, `usbEnable` | both | `pnputil /disable-device` and `/enable-device`. A base the lab disabled is enabled again when the session ends or is aborted. |
+| `labDisconnect`, `labReconnect` | standalone | The lab closes its HID handles and keeps them closed, as a host does when it exits, then reopens them |
+| `stopSimHub`, `startSimHub`, `restartSimHub` | SimHub | Closes SimHub's window and waits up to 45 s for it to exit; starts SimHub with `FANABRIDGE_TRACE` set to the session folder |
+
+`pnputil` needs administrator rights. The lab finds the base's USB device by the Fanatec vendor id and the product id that has the 64-byte control collection, and restarts the composite device, not one of its interfaces. Run as administrator, the lab calls `pnputil` directly. Otherwise Windows asks for permission at each USB step; if the prompt is declined, the step fails with that reason, for Retry. Starting the lab elevated also starts SimHub elevated from it, so for SimHub sessions approving the prompts is the closer match to normal use.
+
+A step or a question can depend on an earlier answer, with `"when": { "answer": "<step id>.<question id>", "is": "Yes" }` or `"not"`. A step whose condition fails is skipped and logged as skipped. The questions about the base's own rev LEDs use this, so a base without them is asked once.
+
+Templates keep repeated blocks short. A `templates` object maps names to step lists, and `{ "type": "use", "template": "name", "prefix": "after-swap", "with": { "when": "after the swap" } }` puts a copy in place, with `after-swap.` in front of each id and every `{{when}}` replaced.
+
+### Known output states in SimHub mode
+
+With no game running there is no telemetry, so FanaBridge sends little, and there is no general way to make it light a chosen state. The parity scenario uses what does exist:
+
+- **ITM** comes up by itself on connect and after each attachment change, and shows its placeholders.
+- **The 7-segment** is written only by FanaBridge's own display test, which the scenario uses to leave a known value showing. With no game, the display driver writes nothing.
+- **LEDs** show whatever the active SimHub LED profile draws with no game. Use a profile that does not animate when idle, or the two runs will differ by when the animation happened to be sampled.
+- **The wizard** lights the LEDs it probes.
+
+The parity scenario does not need a known state on the screen. It needs the same inputs on both runs; the trace is what is compared.
+
+A game exit cannot be simulated without a game, so that step asks first and is skipped if there is none to hand. A plugin manager restart between games does not rebuild the transport, so the trace shows it only through what FanaBridge sends around it.
+
+### Comparing two sessions
+
+```powershell
+FanaBridge.HardwareLab.exe diff <main session folder> <PR session folder> --json diff.json
+```
+
+The diff splits each session at its step markers and compares the steps by id. A redone step is compared by its last attempt. Within a step, every report is sorted into a channel (`led.rev`, `led.button-color`, `display.7seg`, `itm.page`, `itm.value`, `identity.enable`, `in.identity` and so on), times are taken from the step's start, and runs of identical reports are folded into one.
+
+A step is:
+
+- **SAME** when every channel sent the same reports in the same order;
+- **DIFFERENT** when a report, blanks included, was sent on one side only, or the same report repeats several times faster;
+- **ORDER** when every channel matches but the reports interleave differently across channels, in a step nobody touches;
+- **TIMING** when the reports match but one moved by more than the tolerance (50 ms by default), in a step nobody touches;
+- **ONLY IN A** or **ONLY IN B** when the other session has no such step.
+
+Steps paced by a person never get TIMING or ORDER, because how long the person took is not FanaBridge's doing. Reports received from the device are listed but do not count unless `--strict-input` is given, because they mostly show when the hardware was moved. A `dropped` record, or a file without its footer, is reported as a warning: that comparison cannot be trusted.
+
+Exit code 0 means the sessions are the same, 1 different, 2 an error. `--json` writes the same result for an agent to read. When a PR's parity session is SAME, the hardware saw what it saw on main, and nobody needs to watch the wheel.
+
+### Reading a hardware-facts session
+
+`summary` prints each step with its answers and what the trace shows: the identity readings and changes, how long the base reported no wheel during a swap, ITM pushes that arrived after the attachment changed, and every send that was not delivered.
+
+### Bundled scenarios
+
+| Scenario | Mode | About | Hardware |
+|----------|------|-------|----------|
+| `facts-1-leds-and-swaps` | Standalone | Rev, flag and button LEDs across a reseat, a swap and a module hot-plug; the 7-segment repaint in each swap direction; a 7-segment and LED write with no wheel attached; one re-check of the base-held 7-segment buffer and of the ITM cold drop; two fast swaps for the no-wheel window | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
+| `facts-2-usb-and-power` | Standalone | Every output across the host closing its handles, a USB restart with the base powered, ten seconds with the USB device disabled, the Fanatec app starting, and a power cycle; whether the base's own rev LEDs follow the legacy channel after power-up | DD+ base, Podium Hub with PBME, PSWBMW |
+| `parity-simhub` | SimHub | Cold connect, rim reseat and module hot-plug during output, a swap, a 7-segment value left showing while the wheel is pulled and another attached, Reconnect, USB restart, plugin disable and enable, an optional game exit, the wizard and the display test, SimHub exit | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
+
+Each takes about 20–25 minutes of the person's time.

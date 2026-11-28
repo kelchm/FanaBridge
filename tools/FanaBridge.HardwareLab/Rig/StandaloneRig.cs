@@ -1,0 +1,323 @@
+using System;
+using System.Collections.Concurrent;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using FanaBridge.Core.Devices;
+using FanaBridge.Core.Display.Protocol;
+using FanaBridge.HardwareLab.Engine;
+using FanaBridge.HardwareLab.Scenarios;
+using FanaBridge.HardwareLab.Traces;
+
+namespace FanaBridge.HardwareLab.Rig
+{
+    /// <summary>
+    /// The lab's own connection to the base, with SimHub closed. One rig
+    /// thread does all hardware work, as the plugin's update thread does: it
+    /// runs the product's <see cref="ConnectionMonitor"/> (connect, heartbeat,
+    /// reconnect, identity), the ITM lifecycle, and one queued job at a time.
+    /// Every report goes through FanaBridge.Core's transport, so the HID trace
+    /// records it like the plugin's.
+    ///
+    /// This is the part that has never run against hardware; it is kept to
+    /// wiring so that what it does is what Core does.
+    /// </summary>
+    internal sealed class StandaloneRig : IDisposable
+    {
+        private const int TickMs = 15;
+
+        private readonly Action<string> _log;
+        private readonly BlockingCollection<RigJob> _jobs = new BlockingCollection<RigJob>();
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+        private FanatecWheelbase? _wheelbase;
+        private ConnectionMonitor? _monitor;
+        private OutputCommands? _outputs;
+        private LabItm? _itm;
+        private Thread? _thread;
+        private volatile bool _stopping;
+        private volatile bool _labDisconnected;
+        private volatile string _status = "Not started";
+        private volatile int _productId;
+        private RigJob? _current;
+
+        public StandaloneRig(Action<string> log)
+        {
+            _log = log ?? (_ => { });
+        }
+
+        /// <summary>One line for the UI: connection and attachment.</summary>
+        public string Status => _status;
+
+        /// <summary>The connected base's USB product id, or 0.</summary>
+        public int ProductId => _productId;
+
+        public void Start()
+        {
+            if (_thread != null) return;
+            _thread = new Thread(Loop) { IsBackground = true, Name = "HardwareLab rig" };
+            _thread.Start();
+        }
+
+        public Task<StepResult> SetAsync(Step step, CancellationToken ct) =>
+            Enqueue(step.Output == "itm" ? (RigJob)new ItmJob(step) : new OnceJob(r => r.DoSet(step)), ct, 8000);
+
+        public Task<StepResult> BlankAsync(string output, CancellationToken ct) =>
+            Enqueue(new OnceJob(r => r.DoBlank(output)), ct, 3000);
+
+        public Task<StepResult> ReadIdentityAsync(Step step, CancellationToken ct) =>
+            Enqueue(new IdentityJob(step), ct, step.TimeoutMs ?? 15000);
+
+        /// <summary>Closes the lab's HID handles and keeps them closed (a host going away).</summary>
+        public Task<StepResult> DisconnectAsync(CancellationToken ct) =>
+            Enqueue(new OnceJob(r =>
+            {
+                r._labDisconnected = true;
+                r._itm?.Stop();
+                r._wheelbase?.Disconnect();
+                return StepResult.Success("lab closed its HID handles");
+            }), ct, 3000);
+
+        /// <summary>Reopens the HID handles through the connection monitor.</summary>
+        public Task<StepResult> ReconnectAsync(CancellationToken ct) =>
+            Enqueue(new ConnectJob(), ct, 15000);
+
+        private Task<StepResult> Enqueue(RigJob job, CancellationToken ct, int timeoutMs)
+        {
+            job.TimeoutMs = timeoutMs;
+            ct.Register(() => job.Tcs.TrySetCanceled());
+            _jobs.Add(job);
+            return job.Tcs.Task;
+        }
+
+        // ── Rig thread ───────────────────────────────────────────────────
+
+        private void Loop()
+        {
+            try
+            {
+                _wheelbase = new FanatecWheelbase();
+                _wheelbase.WheelChanged += _ => _itm?.Stop();
+                _outputs = new OutputCommands(_wheelbase.Transport);
+                _itm = new LabItm(new ItmEncoder(_wheelbase.Transport), () => _clock.ElapsedMilliseconds, _log);
+                _monitor = new ConnectionMonitor(_wheelbase, () => _wheelbase.AutoConnect(), _log, _log);
+                _monitor.Disconnected += () => _itm?.Stop();
+                _monitor.TryInitialConnect();
+            }
+            catch (Exception ex)
+            {
+                _status = "Could not start: " + ex.Message;
+                _log("Rig start failed: " + ex);
+                return;
+            }
+
+            while (!_stopping)
+            {
+                try
+                {
+                    TickOnce();
+                }
+                catch (Exception ex)
+                {
+                    _log("Rig tick failed: " + ex.Message);
+                    _current?.Tcs.TrySetResult(StepResult.Failure(ex.Message));
+                    _current = null;
+                }
+                Thread.Sleep(TickMs);
+            }
+
+            _itm?.Stop();
+            _wheelbase?.Dispose();
+        }
+
+        private void TickOnce()
+        {
+            var wb = _wheelbase!;
+            bool connected = false;
+            if (!_labDisconnected)
+                connected = _monitor!.Update();
+
+            if (connected)
+            {
+                wb.DrainItmReports(r => _itm!.OnReport(r));
+                _itm!.Tick();
+            }
+            _productId = connected ? wb.ConnectedProductId : 0;
+            _status = Describe(wb, connected);
+
+            if (_current == null && _jobs.TryTake(out var next))
+            {
+                _current = next;
+                _current.StartedMs = _clock.ElapsedMilliseconds;
+            }
+            if (_current == null) return;
+
+            if (_current.Tcs.Task.IsCompleted)
+            {
+                _current = null;
+                return;
+            }
+            var result = _current.Tick(this, connected);
+            if (result == null && _clock.ElapsedMilliseconds - _current.StartedMs > _current.TimeoutMs)
+                result = _current.TimedOut(this, connected);
+            if (result != null)
+            {
+                _current.Tcs.TrySetResult(result);
+                _current = null;
+            }
+        }
+
+        private string Describe(FanatecWheelbase wb, bool connected)
+        {
+            if (_labDisconnected) return "Lab disconnected (handles closed)";
+            if (!connected) return "Not connected" + (string.IsNullOrEmpty(wb.LastConnectError) ? "" : ": " + wb.LastConnectError);
+            string attach = IdentityReading.TryDecode(wb.LastRawReport, out var id) ? id.Attachment : "identifying…";
+            return (wb.ProductName ?? "Fanatec base") + " · " + attach;
+        }
+
+        private StepResult DoSet(Step step)
+        {
+            if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
+            bool ok = _outputs!.Set(step);
+            return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
+        }
+
+        private StepResult DoBlank(string output)
+        {
+            if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
+            bool ok = true;
+            if (output == "all")
+            {
+                foreach (var o in new System.Collections.Generic.List<string>(_outputs!.Touched))
+                    ok &= _outputs.Blank(o);
+                if (_itm!.Active) ok &= _itm.Reset();
+            }
+            else if (output == "itm")
+                ok = _itm!.Reset();
+            else
+                ok = _outputs!.Blank(output);
+            return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
+        }
+
+        public void Dispose()
+        {
+            _stopping = true;
+            _thread?.Join(3000);
+            while (_jobs.TryTake(out var job)) job.Tcs.TrySetCanceled();
+        }
+
+        // ── Jobs: multi-tick operations run on the rig thread ────────────
+
+        private abstract class RigJob
+        {
+            public readonly TaskCompletionSource<StepResult> Tcs =
+                new TaskCompletionSource<StepResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            public int TimeoutMs;
+            public long StartedMs;
+
+            /// <summary>Returns a result when done, or null to be called again next tick.</summary>
+            public abstract StepResult? Tick(StandaloneRig rig, bool connected);
+
+            public virtual StepResult TimedOut(StandaloneRig rig, bool connected) =>
+                StepResult.Failure(connected ? "Timed out." : "Timed out waiting for the base to connect.");
+        }
+
+        private sealed class OnceJob : RigJob
+        {
+            private readonly Func<StandaloneRig, StepResult> _run;
+            public OnceJob(Func<StandaloneRig, StepResult> run) { _run = run; }
+            public override StepResult? Tick(StandaloneRig rig, bool connected) => _run(rig);
+        }
+
+        private sealed class ConnectJob : RigJob
+        {
+            private bool _requested;
+
+            public override StepResult? Tick(StandaloneRig rig, bool connected)
+            {
+                if (!_requested)
+                {
+                    _requested = true;
+                    rig._labDisconnected = false;
+                    rig._monitor!.ForceReconnect();
+                    return null;
+                }
+                return connected ? StepResult.Success("connected: " + rig._status) : null;
+            }
+        }
+
+        private sealed class ItmJob : RigJob
+        {
+            private readonly Step _step;
+            private bool _begun;
+            public ItmJob(Step step) { _step = step; }
+
+            public override StepResult? Tick(StandaloneRig rig, bool connected)
+            {
+                if (!connected) return null;
+                var itm = rig._itm!;
+                if (!_begun)
+                {
+                    _begun = true;
+                    itm.Begin(_step);
+                    return null;
+                }
+                if (itm.Pending) return null;
+                return itm.NotOnPage.Count == 0
+                    ? StepResult.Success(itm.Describe())
+                    : StepResult.Success(itm.Describe() + "; not on this page: " + string.Join(", ", itm.NotOnPage),
+                        ("notOnPage", string.Join(",", itm.NotOnPage)));
+            }
+
+            public override StepResult TimedOut(StandaloneRig rig, bool connected) =>
+                StepResult.Failure("ITM did not confirm the page: " + rig._itm!.Describe());
+        }
+
+        /// <summary>
+        /// Waits for a connection, asks the base for one system report and waits
+        /// for a reading newer than the one held before asking.
+        /// </summary>
+        private sealed class IdentityJob : RigJob
+        {
+            private const int RetriggerMs = 1000;
+            private readonly Step _step;
+            private byte[]? _before;
+            private long _triggeredMs = -1;
+
+            public IdentityJob(Step step) { _step = step; }
+
+            public override StepResult? Tick(StandaloneRig rig, bool connected)
+            {
+                if (!connected) return null;
+                var wb = rig._wheelbase!;
+                long now = rig._clock.ElapsedMilliseconds;
+                if (_triggeredMs < 0 || now - _triggeredMs > RetriggerMs)
+                {
+                    _before = wb.LastRawReport;
+                    var trigger = new byte[64];
+                    trigger[0] = 0xFF; trigger[1] = 0x08; trigger[2] = 0x02;
+                    wb.Transport.SendCol03(trigger);
+                    _triggeredMs = now;
+                    return null;
+                }
+
+                var raw = wb.LastRawReport;
+                if (raw == null || ReferenceEquals(raw, _before)) return null;
+                if (!IdentityReading.TryDecode(raw, out var id)) return null;
+
+                var fields = new (string, object?)[]
+                {
+                    ("wheel", id.Wheel), ("module", id.Module), ("baseType", "0x" + id.BaseType.ToString("X2")),
+                    ("hex", HexUtil.ToHex(raw)),
+                };
+                var expect = _step.Expect;
+                if (expect != null && (!Matches(expect.Wheel, id.Wheel) || !Matches(expect.Module, id.Module)))
+                    return StepResult.Failure("Expected " + expect + ", but the base reports " + id.Attachment + ".",
+                        "found " + id.Attachment, fields);
+                return StepResult.Success("found " + id.Attachment, fields);
+            }
+
+            private static bool Matches(string? expected, string actual) =>
+                expected == null || string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}

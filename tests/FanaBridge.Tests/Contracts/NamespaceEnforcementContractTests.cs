@@ -25,6 +25,7 @@ namespace FanaBridge.Tests.Contracts
             ("src/FanaBridge.Updater", "FanaBridge.Updater"),
             ("tests/FanaBridge.Tests", "FanaBridge.Tests"),
             ("tests/FanaBridge.ArtifactSmoke", "FanaBridge.ArtifactSmoke"),
+            ("tools/FanaBridge.HardwareLab", "FanaBridge.HardwareLab"),
         };
 
         // Deliberate IDE0130 exceptions only. The scan matches actual #pragma

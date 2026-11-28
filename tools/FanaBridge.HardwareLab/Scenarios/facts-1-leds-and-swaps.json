@@ -1,0 +1,139 @@
+{
+  "id": "facts-1-leds-and-swaps",
+  "title": "Hardware facts 1: LEDs and the 7-segment across reseats, swaps and hot-plugs",
+  "description": "What each attachment keeps or is given back when it is reseated, swapped or hot-plugged: rev, flag and button LEDs (unknown on the DD+), the 7-segment repaint in each swap direction, a 7-segment write sent with no wheel attached, plus one re-check of the base-held 7-segment buffer and the ITM cold drop. Start with the Podium Hub and PBME on the base; keep the PBMR and the PSWBMW within reach.",
+  "mode": "standalone",
+  "estimatedMinutes": 24,
+
+  "templates": {
+    "paint-pbme": [
+      { "type": "set", "id": "rev", "output": "revLeds", "colors": ["#FF0000", "#00FF00", "#0000FF", "#FF0000", "#00FF00", "#0000FF", "#FF0000", "#00FF00", "#0000FF"] },
+      { "type": "set", "id": "flag", "output": "flagLeds", "color": "#FF00FF", "count": 6 },
+      { "type": "set", "id": "base", "output": "baseRev", "leds": [true, false, true, false, true, false, true, false, true], "when": { "answer": "base.leds", "is": "Yes" } }
+    ],
+    "observe-pbme": [
+      {
+        "type": "observe", "id": "look", "text": "Look at the PBME {{when}}.",
+        "questions": [
+          { "id": "rev", "prompt": "Rev LEDs (top row of nine)", "answers": ["Red-green-blue pattern", "All green", "Dark"] },
+          { "id": "flag", "prompt": "Flag LEDs (three each side)", "answers": ["All magenta", "Dark"] },
+          { "id": "screen", "prompt": "The screen", "answers": ["{{expect}}", "Blank", "An ITM page with values"] },
+          { "id": "base", "prompt": "The base's own rev LEDs", "answers": ["Alternate LEDs lit", "All lit", "Dark"], "when": { "answer": "base.leds", "is": "Yes" } }
+        ]
+      }
+    ],
+    "observe-pbmr": [
+      {
+        "type": "observe", "id": "look", "text": "Look at the PBMR {{when}}.",
+        "questions": [
+          { "id": "buttons", "prompt": "Button and encoder lights", "answers": ["All orange", "Dark", "Lit, another colour"] },
+          { "id": "screen", "prompt": "The small screen", "answers": ["{{expect}}", "Blank"] }
+        ]
+      }
+    ],
+    "observe-pswbmw": [
+      {
+        "type": "observe", "id": "look", "text": "Look at the PSWBMW {{when}}.",
+        "questions": [
+          { "id": "buttons", "prompt": "Button lights", "answers": ["All cyan", "Dark", "Lit, another colour"] },
+          { "id": "screen", "prompt": "The screen", "answers": ["{{expect}}", "Blank"] }
+        ]
+      }
+    ]
+  },
+
+  "steps": [
+    { "type": "instruct", "id": "start", "text": "Put the Podium Hub with the PBME on the base, and switch the base on.", "detail": "SimHub and the Fanatec app must be closed. Keep the PBMR and the PSWBMW within reach." },
+    { "type": "readIdentity", "id": "id-start", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    {
+      "type": "observe", "id": "base", "text": "One question about the base.",
+      "questions": [ { "id": "leds", "prompt": "Does the base itself have rev LEDs (a strip on the base, not on the wheel)?", "answers": ["Yes", "No"], "allowOther": false } ]
+    },
+
+    { "type": "use", "template": "paint-pbme", "prefix": "p1" },
+    { "type": "set", "id": "p1.screen", "output": "display", "text": "222" },
+    { "type": "set", "id": "p1.itm", "output": "itm", "page": 1, "values": { "Speed": 123, "Lap": 42 } },
+    {
+      "type": "observe", "id": "baseline", "text": "Check that the lab's state landed on the PBME.",
+      "questions": [
+        { "id": "rev", "prompt": "Rev LEDs", "answers": ["Red-green-blue pattern", "Dark"] },
+        { "id": "flag", "prompt": "Flag LEDs", "answers": ["All magenta", "Dark"] },
+        { "id": "screen", "prompt": "The screen", "answers": ["ITM page 1, speed 123, lap 42", "Blank", "222"] },
+        { "id": "base", "prompt": "The base's own rev LEDs", "answers": ["Alternate LEDs lit", "Dark"], "when": { "answer": "base.leds", "is": "Yes" } }
+      ]
+    },
+
+    { "type": "instruct", "id": "reseat-hub", "title": "Pull and reseat the hub", "text": "Pull the hub off the base, then put it straight back.", "detail": "The ITM page is expected to go cold; the LEDs are the unknown." },
+    { "type": "readIdentity", "id": "id-reseat-hub", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "wait", "id": "settle-reseat-hub", "ms": 3000, "detail": "Recording any ITM push or repaint." },
+    { "type": "use", "template": "observe-pbme", "prefix": "after-reseat-hub", "with": { "when": "after the reseat", "expect": "222" } },
+
+    { "type": "use", "template": "paint-pbme", "prefix": "p2" },
+    { "type": "set", "id": "p2.screen", "output": "display", "text": "222" },
+    { "type": "instruct", "id": "plug-pbmr", "title": "Hot-plug PBME → PBMR", "text": "Unplug the PBME from the hub and plug in the PBMR.", "detail": "Leave the hub on the base." },
+    { "type": "readIdentity", "id": "id-pbmr", "expect": { "wheel": "PHUB", "module": "PBMR" } },
+    { "type": "use", "template": "observe-pbmr", "prefix": "after-plug-pbmr", "with": { "when": "just after plugging it in", "expect": "222 (written while the PBME was on)" } },
+
+    { "type": "set", "id": "p3.buttons", "output": "buttonLeds", "color": "#FF8000", "count": 12, "colorFormat": "rgb555", "intensity": 7 },
+    { "type": "set", "id": "p3.screen", "output": "display", "text": "333" },
+    { "type": "use", "template": "observe-pbmr", "prefix": "baseline-pbmr", "with": { "when": "now", "expect": "333" } },
+    { "type": "instruct", "id": "reseat-pbmr", "title": "Pull and reseat the PBMR", "text": "Unplug the PBMR from the hub and plug the same PBMR straight back in." },
+    { "type": "readIdentity", "id": "id-reseat-pbmr", "expect": { "wheel": "PHUB", "module": "PBMR" } },
+    { "type": "use", "template": "observe-pbmr", "prefix": "after-reseat-pbmr", "with": { "when": "after the reseat", "expect": "333" } },
+
+    { "type": "set", "id": "p4.buttons", "output": "buttonLeds", "color": "#FF8000", "count": 12, "colorFormat": "rgb555", "intensity": 7 },
+    { "type": "set", "id": "p4.screen", "output": "display", "text": "333" },
+    { "type": "instruct", "id": "plug-pbme", "title": "Hot-plug PBMR → PBME", "text": "Unplug the PBMR and plug the PBME back in." },
+    { "type": "readIdentity", "id": "id-pbme", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "wait", "id": "settle-pbme", "ms": 2500, "detail": "Giving the base time for a deferred repaint." },
+    { "type": "use", "template": "observe-pbme", "prefix": "after-plug-pbme", "with": { "when": "after plugging it back in (its LEDs were last painted before it came off)", "expect": "333 (written while the PBMR was on)" } },
+
+    { "type": "set", "id": "p5.screen", "output": "display", "text": "444" },
+    { "type": "instruct", "id": "pull-hub", "title": "Pull the hub and keep it off", "text": "Pull the hub off the base and hold it. Don't put it back yet." },
+    { "type": "readIdentity", "id": "id-no-wheel", "expect": { "wheel": "none" } },
+    { "type": "set", "id": "nowheel.screen", "output": "display", "text": "555", "title": "7-segment write with no wheel" },
+    { "type": "set", "id": "nowheel.rev", "output": "revLeds", "color": "#00FF00", "count": 9, "title": "Rev LED write with no wheel" },
+    { "type": "set", "id": "nowheel.base", "output": "baseRev", "leds": [true, true, true, true, true, true, true, true, true], "when": { "answer": "base.leds", "is": "Yes" } },
+    { "type": "instruct", "id": "mount-hub", "title": "Put the hub back", "text": "Put the hub with the PBME back on the base." },
+    { "type": "readIdentity", "id": "id-hub-back", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "wait", "id": "settle-hub-back", "ms": 2500 },
+    {
+      "type": "observe", "id": "after-no-wheel", "text": "Look at the PBME. While it was off, the lab wrote 555 and all-green rev LEDs.",
+      "questions": [
+        { "id": "screen", "prompt": "The screen", "answers": ["555 (written with no wheel)", "444 (before the pull)", "Blank"] },
+        { "id": "rev", "prompt": "Rev LEDs", "answers": ["All green (written with no wheel)", "Red-green-blue pattern", "Dark"] },
+        { "id": "flag", "prompt": "Flag LEDs", "answers": ["All magenta", "Dark"] },
+        { "id": "base", "prompt": "The base's own rev LEDs", "answers": ["All lit (written with no wheel)", "Alternate LEDs lit", "Dark"], "when": { "answer": "base.leds", "is": "Yes" } }
+      ]
+    },
+
+    { "type": "use", "template": "paint-pbme", "prefix": "p6" },
+    { "type": "set", "id": "p6.screen", "output": "display", "text": "666" },
+    { "type": "instruct", "id": "swap-to-pswbmw", "title": "Swap hub → PSWBMW", "text": "Take the hub off and mount the PSWBMW." },
+    { "type": "readIdentity", "id": "id-pswbmw", "expect": { "wheel": "PSWBMW" } },
+    { "type": "wait", "id": "settle-pswbmw", "ms": 2500 },
+    { "type": "use", "template": "observe-pswbmw", "prefix": "after-swap-pswbmw", "with": { "when": "just after mounting it (the lab has not lit it this session)", "expect": "666 (written while the hub was on)" } },
+
+    { "type": "set", "id": "p7.buttons", "output": "buttonLeds", "color": "#00FFFF", "count": 12, "intensity": 7 },
+    { "type": "set", "id": "p7.screen", "output": "display", "text": "777" },
+    { "type": "use", "template": "observe-pswbmw", "prefix": "baseline-pswbmw", "with": { "when": "now", "expect": "777" } },
+    { "type": "instruct", "id": "reseat-pswbmw", "title": "Pull and reseat the PSWBMW", "text": "Pull the PSWBMW off the base, then put it straight back." },
+    { "type": "readIdentity", "id": "id-reseat-pswbmw", "expect": { "wheel": "PSWBMW" } },
+    { "type": "wait", "id": "settle-reseat-pswbmw", "ms": 2500 },
+    { "type": "use", "template": "observe-pswbmw", "prefix": "after-reseat-pswbmw", "with": { "when": "after the reseat", "expect": "777" } },
+
+    { "type": "set", "id": "p8.buttons", "output": "buttonLeds", "color": "#00FFFF", "count": 12, "intensity": 7 },
+    { "type": "set", "id": "p8.screen", "output": "display", "text": "777" },
+    { "type": "instruct", "id": "swap-to-hub", "title": "Swap PSWBMW → hub", "text": "Take the PSWBMW off and mount the hub with the PBME." },
+    { "type": "readIdentity", "id": "id-hub-again", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "wait", "id": "settle-hub-again", "ms": 2500 },
+    { "type": "use", "template": "observe-pbme", "prefix": "after-swap-hub", "with": { "when": "after the swap back (its LEDs were last painted before the swap)", "expect": "777 (written while the PSWBMW was on)" } },
+
+    { "type": "instruct", "id": "fast-swap-1", "title": "Fast swap", "text": "Swap to the PSWBMW and straight back to the hub, as fast as you can.", "detail": "The trace times how long the base reports no wheel." },
+    { "type": "readIdentity", "id": "id-fast-1", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "instruct", "id": "fast-swap-2", "title": "Fast swap again", "text": "Once more: PSWBMW and straight back to the hub." },
+    { "type": "readIdentity", "id": "id-fast-2", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "blank", "id": "end-blank", "output": "all" },
+    { "type": "instruct", "id": "end", "text": "That's the session. Press Done to save it." }
+  ]
+}
