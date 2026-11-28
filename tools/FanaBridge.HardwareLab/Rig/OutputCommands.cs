@@ -40,6 +40,21 @@ namespace FanaBridge.HardwareLab.Rig
         /// <summary>Outputs written since the last full blank, for "blank all".</summary>
         public IReadOnlyCollection<string> Touched => _touched;
 
+        /// <summary>The lab took the 7-segment from the firmware (displayOwnership host: true) and has not handed it back.</summary>
+        public bool HostOwnsDisplay { get; private set; }
+
+        /// <summary>Hands the 7-segment back to the firmware if the lab took it. Returns false when that report was not delivered.</summary>
+        public bool ReleaseDisplay()
+        {
+            if (!HostOwnsDisplay) return true;
+            bool ok = _io.SendCol01(OwnershipReport(host: false));
+            if (ok) HostOwnsDisplay = false;
+            return ok;
+        }
+
+        private static byte[] OwnershipReport(bool host) =>
+            new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x18, (byte)(host ? 0x02 : 0x01), 0x00, 0x00 };
+
         /// <summary>Sends a set step. Returns false when a report was not delivered.</summary>
         public bool Set(Step s)
         {
@@ -83,7 +98,8 @@ namespace FanaBridge.HardwareLab.Rig
                     ok = _display.DisplayText(s.Text ?? "");
                     break;
                 case "displayOwnership":
-                    ok = _io.SendCol01(new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x18, (byte)(s.Host == false ? 0x01 : 0x02), 0x00, 0x00 });
+                    ok = _io.SendCol01(OwnershipReport(host: s.Host != false));
+                    if (ok) HostOwnsDisplay = s.Host != false;
                     break;
                 case "raw":
                 {
@@ -171,10 +187,16 @@ namespace FanaBridge.HardwareLab.Rig
                     LabItm.Validate(s);
                     break;
                 case "raw":
-                    RawReport(s);
+                    var raw = RawReport(s);
+                    string? persistent = PersistentWrite(s.Ch!, raw);
+                    if (persistent != null && s.AllowPersistent != true)
+                        throw new ArgumentException("raw " + HexUtilShort(raw) + " writes " + persistent +
+                                                    ", which outlives the session. Add \"allowPersistent\": true to send it on purpose.");
                     break;
             }
         }
+
+        private static string HexUtilShort(byte[] b) => BitConverter.ToString(b, 0, Math.Min(4, b.Length)).Replace("-", " ");
 
         internal static ushort[] Colors(Step s, int defaultCount, string format)
         {
@@ -257,6 +279,25 @@ namespace FanaBridge.HardwareLab.Rig
             var padded = new byte[64];
             Array.Copy(bytes, padded, bytes.Length);
             return padded;
+        }
+
+        /// <summary>
+        /// Names the persistent setting a raw report would write, or null. These
+        /// outlive the session (and power cycles), so a raw step may send one
+        /// only with <c>"allowPersistent": true</c>.
+        /// </summary>
+        internal static string? PersistentWrite(string ch, byte[] b)
+        {
+            if (ch == "col03" && b.Length >= 3 && b[0] == 0xFF)
+            {
+                if (b[1] == 0x03 && (b[2] == 0x00 || b[2] == 0x03 || b[2] == 0x04))
+                    return b[2] == 0x00 ? "a tuning write (FF 03 00)" : b[2] == 0x03 ? "a tuning save (FF 03 03)" : "a tuning factory reset (FF 03 04)";
+                if (b[1] == 0x05 && b[2] == 0x02)
+                    return "the persistent ITM gate (FF 05 02)";
+            }
+            if (ch == "col01" && b.Length >= 4 && b[1] == 0xF8 && b[2] == 0x09 && b[3] == 0x06)
+                return "the RevStripe enable setting (01 F8 09 06)";
+            return null;
         }
     }
 }

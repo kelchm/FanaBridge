@@ -33,6 +33,7 @@ namespace FanaBridge.HardwareLab.Rig
         private ConnectionMonitor? _monitor;
         private OutputCommands? _outputs;
         private LabItm? _itm;
+        private ItmGateGuard? _gate;
         private Thread? _thread;
         private volatile bool _stopping;
         private volatile bool _labDisconnected;
@@ -98,7 +99,8 @@ namespace FanaBridge.HardwareLab.Rig
                 _wheelbase = new FanatecWheelbase();
                 _wheelbase.WheelChanged += _ => _itm?.Stop();
                 _outputs = new OutputCommands(_wheelbase.Transport);
-                _itm = new LabItm(new ItmEncoder(_wheelbase.Transport), () => _clock.ElapsedMilliseconds, _log);
+                _gate = new ItmGateGuard(_wheelbase.Transport);
+                _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
                 _monitor = new ConnectionMonitor(_wheelbase, () => _wheelbase.AutoConnect(), _log, _log);
                 _monitor.Disconnected += () => _itm?.Stop();
                 _monitor.TryInitialConnect();
@@ -125,8 +127,47 @@ namespace FanaBridge.HardwareLab.Rig
                 Thread.Sleep(TickMs);
             }
 
-            _itm?.Stop();
+            Cleanup();
             _wheelbase?.Dispose();
+        }
+
+        /// <summary>
+        /// Best effort on the way out (session end, abort, close): blank what
+        /// the lab lit, hand the 7-segment back to the firmware, and make sure
+        /// ITM is not left gated off.
+        /// </summary>
+        private void Cleanup()
+        {
+            bool connected = !_labDisconnected && (_wheelbase?.IsConnected ?? false);
+            try
+            {
+                if (connected) DoBlank("all");
+            }
+            catch (Exception ex)
+            {
+                _log("Blanking on exit failed: " + ex.Message);
+            }
+            ReleaseItm(connected);
+        }
+
+        /// <summary>
+        /// Stops the ITM lifecycle so no recovery rung keeps running, and when
+        /// the lab left the gate off (an interrupted gate cycle), turns it back on.
+        /// </summary>
+        private void ReleaseItm(bool connected)
+        {
+            _itm?.Stop();
+            if (!connected || _gate == null || !_gate.GatedOff) return;
+            _log("ITM was left gated off by an interrupted gate cycle; sending gate-on (FF 05 02 01).");
+            try
+            {
+                if (!new ItmEncoder(_gate).SetItmMode(true))
+                    _log("Gate-on was not delivered; ITM may stay gated off until FanaBridge or the Fanatec app turns it on.");
+            }
+            catch (Exception ex)
+            {
+                _log("Gate-on failed: " + ex.Message);
+            }
         }
 
         private void TickOnce()
@@ -153,12 +194,18 @@ namespace FanaBridge.HardwareLab.Rig
 
             if (_current.Tcs.Task.IsCompleted)
             {
+                // Cancelled from the runner (abort, redo): undo what it started.
+                if (_current.Begun) _current.Abandon(this, connected);
                 _current = null;
                 return;
             }
             var result = _current.Tick(this, connected);
+            _current.Begun = true;
             if (result == null && _clock.ElapsedMilliseconds - _current.StartedMs > _current.TimeoutMs)
+            {
                 result = _current.TimedOut(this, connected);
+                _current.Abandon(this, connected);
+            }
             if (result != null)
             {
                 _current.Tcs.TrySetResult(result);
@@ -195,6 +242,7 @@ namespace FanaBridge.HardwareLab.Rig
                 ok = _itm!.Reset();
             else
                 ok = _outputs!.Blank(output);
+            if (output == "all") ok &= _outputs!.ReleaseDisplay();
             return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
         }
 
@@ -213,6 +261,10 @@ namespace FanaBridge.HardwareLab.Rig
                 new TaskCompletionSource<StepResult>(TaskCreationOptions.RunContinuationsAsynchronously);
             public int TimeoutMs;
             public long StartedMs;
+            public bool Begun;
+
+            /// <summary>Called when the job times out or is cancelled after it started.</summary>
+            public virtual void Abandon(StandaloneRig rig, bool connected) { }
 
             /// <summary>Returns a result when done, or null to be called again next tick.</summary>
             public abstract StepResult? Tick(StandaloneRig rig, bool connected);
@@ -270,6 +322,10 @@ namespace FanaBridge.HardwareLab.Rig
 
             public override StepResult TimedOut(StandaloneRig rig, bool connected) =>
                 StepResult.Failure("ITM did not confirm the page: " + rig._itm!.Describe());
+
+            // A lifecycle left running would keep climbing its recovery ladder,
+            // gate cycles included, through the steps that follow.
+            public override void Abandon(StandaloneRig rig, bool connected) => rig.ReleaseItm(connected);
         }
 
         /// <summary>

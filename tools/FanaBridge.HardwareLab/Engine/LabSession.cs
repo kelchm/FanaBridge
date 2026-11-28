@@ -93,11 +93,17 @@ namespace FanaBridge.HardwareLab.Engine
             return new LabSession(dir, runner, rig, software, trace);
         }
 
+        /// <summary>Set by <see cref="Dispose"/> when a disabled base could not be re-enabled: what to show the person.</summary>
+        public string? RestoreProblem { get; private set; }
+
         public void Dispose()
         {
-            Rig?.Dispose();
-            Software.RestoreDevices();
-            HidTrace.Stop(TimeSpan.FromSeconds(5));
+            try { Rig?.Dispose(); }
+            finally
+            {
+                RestoreProblem = Software.RestoreDevices();
+                HidTrace.Stop(TimeSpan.FromSeconds(5));
+            }
         }
 
         internal static string Sanitize(string s)

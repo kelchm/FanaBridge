@@ -465,6 +465,7 @@ namespace FanaBridge.HardwareLab.UI
             _session = null;
             if (session == null) return;
             session.Dispose();   // closes the rig and the trace, so the files are complete
+            ShowRestoreProblem(session);
 
             RunPanel.Visibility = Visibility.Collapsed;
             DonePanel.Visibility = Visibility.Visible;
@@ -504,9 +505,17 @@ namespace FanaBridge.HardwareLab.UI
                     e.Cancel = true;
                     return;
                 }
-                _session?.Dispose();
+                var session = _session;
                 _session = null;
+                session?.Dispose();
+                if (session != null) ShowRestoreProblem(session);
             }
+        }
+
+        private static void ShowRestoreProblem(LabSession session)
+        {
+            if (session.RestoreProblem != null)
+                MessageBox.Show(session.RestoreProblem, "The base is still disabled", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 }

@@ -135,6 +135,16 @@ It needs SimHub installed, because it uses the HidSharp and Newtonsoft.Json that
 - **Standalone** answers what the hardware does by itself. SimHub is closed. The lab opens the base through FanaBridge.Core's own transport, connection monitor, encoders and ITM lifecycle, sets known output states, and records everything in one trace file in the HID trace format, with the step events in the same file. The lab never repaints on its own: after a reseat, swap or reconnect it sends nothing until the scenario says so, because that is the thing being measured.
 - **SimHub** answers whether a build changes what FanaBridge sends. The lab does not open the base. It closes SimHub, starts it again with `FANABRIDGE_TRACE` pointing at the session folder, and records only step events, stamped with the same QPC clock as the plugin's trace. The diff merges the files by `qpc` (see [Time](#time)). Files that do not share one QPC timeline, such as traces in the older format without `qpc`, are merged by UTC time instead, with a warning.
 
+### What the lab sends that is not fully understood
+
+Standalone sessions drive the base through FanaBridge.Core, so they send what the plugin sends, including commands whose meaning is not settled:
+
+- `FF 02 02 00`, ITM Enable, which the ITM lifecycle sends at bring-up to match the official software. In testing it has had no observable effect; its semantics are unresolved (see [the protocol reference](reference/protocol.md#0x02--itm-enable)).
+- The SRM query, `00 DE FA AD` on col03, which Core sends to identify an SRM kit. It is not documented by Fanatec.
+- `FF 05 02 01`, the ITM gate-on. The gate is persistent: it survives power cycles. The lifecycle's last recovery rung sends gate-off, a page set and gate-on, so the lab remembers a gate-off it sent without a delivered gate-on and sends gate-on when it lets ITM go, at a timeout, a cancel, an abort or the end of the session. There is no command to read the gate's state, so the lab never changes a gate it did not turn off itself.
+
+On the way out of a standalone session (the end, an abort or closing the window), the lab also blanks every output it lit, as best it can, and hands the 7-segment back to the firmware.
+
 ### The runner
 
 The runner shows one step at a time in large text. Every step start and end, every answer, redo, pause and abort is a marker in the session's trace.
@@ -207,20 +217,22 @@ The outputs for `set`:
 | `legacyRev` | `leds`: up to 9 booleans | col01 `0x08` bitmask |
 | `baseRev` | `leds`: up to 9 booleans | col01 `0x13`, the base's own strip |
 | `display` | `text` | col01 7-segment |
-| `displayOwnership` | `host`: true or false | col01 `0x18` |
+| `displayOwnership` | `host`: true or false | col01 `0x18`. If the lab took the 7-segment (`host: true`), `blank all` and the end of the session hand it back to the firmware |
 | `itm` | `page` (default 1); `values`: parameter name (as in `ItmParam`, such as `Speed`, `Lap`) or number → value | Brings ITM up through the product's lifecycle, waits for the page's push, then sends the values at the handles the firmware assigned, encoded by the type it declared |
-| `raw` | `ch`: `col01` or `col03`; `hex` | Exactly those bytes; a col03 report is padded to 64 |
+| `raw` | `ch`: `col01` or `col03`; `hex`; `allowPersistent` | Exactly those bytes; a col03 report is padded to 64. A report that writes a setting the base keeps (a tuning write `FF 03 00`, save `FF 03 03` or factory reset `FF 03 04`, the ITM gate `FF 05 02`, the RevStripe setting `01 F8 09 06`) is refused unless the step has `"allowPersistent": true` |
 
 The `software` actions:
 
 | Action | Mode | Does |
 |--------|------|------|
 | `usbRestart` | both | `pnputil /restart-device` on the base's USB device, with the base still powered |
-| `usbDisable`, `usbEnable` | both | `pnputil /disable-device` and `/enable-device`. A base the lab disabled is enabled again when the session ends or is aborted. |
+| `usbDisable`, `usbEnable` | both | `pnputil /disable-device` and `/enable-device`. A base the lab disabled is enabled again when the session ends, is aborted, or the lab crashes; see below. |
 | `labDisconnect`, `labReconnect` | standalone | The lab closes its HID handles and keeps them closed, as a host does when it exits, then reopens them |
 | `stopSimHub`, `startSimHub`, `restartSimHub` | SimHub | Closes SimHub's window and waits up to 45 s for it to exit; starts SimHub with `FANABRIDGE_TRACE` set to the session folder |
 
-`pnputil` needs administrator rights. The lab finds the base's USB device by the Fanatec vendor id and the product id that has the 64-byte control collection, and restarts the composite device, not one of its interfaces. Run as administrator, the lab calls `pnputil` directly. Otherwise Windows asks for permission at each USB step; if the prompt is declined, the step fails with that reason, for Retry. Starting the lab elevated also starts SimHub elevated from it, so for SimHub sessions approving the prompts is the closer match to normal use.
+`pnputil` needs administrator rights. The lab finds the base's USB device by the Fanatec vendor id and the product id that has the 64-byte control collection, and restarts the composite device, not one of its interfaces. It refuses to pick when more than one Fanatec base, or more than one matching USB device, is connected, and it restarts or disables only a device Windows reports as working. Run as administrator, the lab calls `pnputil` directly. Otherwise Windows asks for permission at each USB step; if the prompt is declined, the step fails with that reason, for Retry. Starting the lab elevated also starts SimHub elevated from it, so for SimHub sessions approving the prompts is the closer match to normal use.
+
+A disabled base drops off the HID bus, so the lab writes its instance id to `%LOCALAPPDATA%\FanaBridge Lab\disabled-device.txt` before disabling it, and deletes the file only once `/enable-device` succeeds. The lab re-enables it at the end of a session, on an abort, on an unhandled error and at process exit. On startup it offers to re-enable a device an earlier run left disabled. If re-enabling fails, the lab says so and shows the exact `pnputil /enable-device "<id>"` command to run in an administrator terminal.
 
 A step or a question can depend on an earlier answer, with `"when": { "answer": "<step id>.<question id>", "is": "Yes" }` or `"not"`. A step whose condition fails is skipped and logged as skipped. The questions about the base's own rev LEDs use this, so a base without them is asked once.
 

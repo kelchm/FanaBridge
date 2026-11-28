@@ -37,6 +37,9 @@ namespace FanaBridge.HardwareLab.Rig
             _traceDirectory = traceDirectory;
             _connectedPid = connectedPid;
             _log = log ?? (_ => { });
+            // A base an earlier run disabled is no longer on the HID bus, so the
+            // recovery file is the only way to find it again.
+            _disabledDevice = DeviceRecovery.Pending();
         }
 
         public static bool IsElevated
@@ -75,35 +78,58 @@ namespace FanaBridge.HardwareLab.Rig
             }
         }
 
-        /// <summary>Re-enables a base this session disabled. Called on abort and exit.</summary>
-        public void RestoreDevices()
+        /// <summary>
+        /// Re-enables a base this run, or an earlier one, disabled. Called on
+        /// every way out: the end of a session, an abort, an unhandled
+        /// exception and process exit. Returns null when nothing needed doing
+        /// or it worked, otherwise what failed and the command to run by hand.
+        /// </summary>
+        public string? RestoreDevices()
         {
-            if (_disabledDevice == null) return;
+            if (_disabledDevice == null) return null;
             _log("Re-enabling " + _disabledDevice + " before leaving.");
-            Pnp("/enable-device", "enabled");
+            var result = Pnp("/enable-device", "enabled");
+            return result.Ok ? null : DeviceRecovery.FailureText(_disabledDevice ?? "", result.Error);
         }
 
         // ── USB device ───────────────────────────────────────────────────
 
         private StepResult Pnp(string verb, string pastTense)
         {
+            bool enable = verb == "/enable-device";
             string why = "";
-            string? id = _disabledDevice != null && verb == "/enable-device" ? _disabledDevice : FindBaseInstanceId(out why);
+            string? id = enable && _disabledDevice != null ? _disabledDevice : FindBaseInstanceId(requireWorking: !enable, out why);
             if (id == null)
-                return StepResult.Failure("No Fanatec wheelbase USB device was found (" + why + "). Is the base on and plugged in?");
+                return StepResult.Failure("No single working Fanatec wheelbase USB device was found (" + why + "). Is the base on and plugged in?");
 
-            var (code, output, error) = RunPnputil(verb + " \"" + id + "\"");
-            if (error != null) return StepResult.Failure(error);
-            HidTrace.Session?.Mark("lab.pnputil", ("verb", verb), ("device", id), ("exit", code));
+            // Written before the device goes away, so a crash part-way through
+            // still leaves a way back.
+            if (verb == "/disable-device") DeviceRecovery.Record(id);
 
-            // 3010: done, but Windows wants a reboot to finish.
-            if (code != 0)
-                return StepResult.Failure("pnputil " + verb + " exited with " + code +
-                    (code == 3010 ? " (Windows wants a reboot to finish this)" : "") +
-                    (string.IsNullOrWhiteSpace(output) ? "" : ": " + output!.Trim()), null, ("device", id));
+            var run = RunPnputil(verb + " \"" + id + "\"");
+            if (!run.Ran)
+            {
+                // pnputil never started (the prompt was declined): nothing changed.
+                if (verb == "/disable-device" && _disabledDevice == null) DeviceRecovery.Clear();
+                return StepResult.Failure(run.Error!);
+            }
+            HidTrace.Session?.Mark("lab.pnputil", ("verb", verb), ("device", id), ("exit", run.Code));
 
+            // Once pnputil has run, a disable may have happened whatever it
+            // returned (3010: done, but Windows wants a reboot to finish; a
+            // timeout: unknown), so the recovery file stays.
             if (verb == "/disable-device") _disabledDevice = id;
-            if (verb == "/enable-device") _disabledDevice = null;
+            if (run.Error != null) return StepResult.Failure(run.Error, null, ("device", id));
+            if (run.Code != 0)
+                return StepResult.Failure("pnputil " + verb + " exited with " + run.Code +
+                    (run.Code == 3010 ? " (Windows wants a reboot to finish this)" : "") +
+                    (string.IsNullOrWhiteSpace(run.Output) ? "" : ": " + run.Output!.Trim()), null, ("device", id));
+
+            if (enable)
+            {
+                _disabledDevice = null;
+                DeviceRecovery.Clear();
+            }
             return StepResult.Success(pastTense + " " + id, ("device", id));
         }
 
@@ -112,11 +138,21 @@ namespace FanaBridge.HardwareLab.Rig
         /// <c>USB\VID_0EB7&amp;PID_0020\…</c>), whose restart re-enumerates every
         /// HID collection under it.
         /// </summary>
-        internal string? FindBaseInstanceId(out string why)
+        internal string? FindBaseInstanceId(bool requireWorking, out string why)
         {
             why = "";
             int pid = _connectedPid();
-            if (pid == 0) pid = FindBasePid();
+            if (pid == 0)
+            {
+                var pids = FindBasePids();
+                if (pids.Count > 1)
+                {
+                    why = "more than one Fanatec base is connected (product ids " + string.Join(", ", pids.Select(p => "0x" + p.ToString("X4"))) +
+                          "); connect only the one under test";
+                    return null;
+                }
+                pid = pids.FirstOrDefault();
+            }
             if (pid == 0)
             {
                 why = "no Fanatec device with a 64-byte control collection";
@@ -124,17 +160,17 @@ namespace FanaBridge.HardwareLab.Rig
             }
 
             string prefix = "USB\\VID_0EB7&PID_" + pid.ToString("X4");
-            var ids = new List<string>();
+            var devices = new List<(string Id, int ErrorCode)>();
             try
             {
                 using (var searcher = new ManagementObjectSearcher(
-                    "SELECT DeviceID FROM Win32_PnPEntity WHERE DeviceID LIKE 'USB\\\\VID_0EB7%'"))
+                    "SELECT DeviceID, ConfigManagerErrorCode FROM Win32_PnPEntity WHERE DeviceID LIKE 'USB\\\\VID_0EB7%'"))
                 using (var results = searcher.Get())
                 {
                     foreach (ManagementBaseObject o in results)
                     {
-                        string? id = o["DeviceID"] as string;
-                        if (id != null) ids.Add(id);
+                        if (o["DeviceID"] is string id)
+                            devices.Add((id, o["ConfigManagerErrorCode"] is uint code ? (int)code : -1));
                     }
                 }
             }
@@ -143,33 +179,55 @@ namespace FanaBridge.HardwareLab.Rig
                 why = "device query failed: " + ex.Message;
                 return null;
             }
-            string? found = PickInstanceId(ids, prefix);
-            if (found == null) why = "no USB device " + prefix;
-            return found;
+            return PickInstanceId(devices, prefix, requireWorking, out why);
         }
 
-        /// <summary>The composite parent with this prefix, not one of its MI_ interfaces.</summary>
-        internal static string? PickInstanceId(IEnumerable<string> ids, string prefix) =>
-            ids.Where(i => i.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase))
-               .OrderBy(i => i.Length)
-               .FirstOrDefault();
+        /// <summary>
+        /// The composite parent with this prefix, not one of its MI_ interfaces.
+        /// Refuses when more than one matches, and, when
+        /// <paramref name="requireWorking"/>, when the match is not working
+        /// (ConfigManagerErrorCode other than 0).
+        /// </summary>
+        internal static string? PickInstanceId(IEnumerable<(string Id, int ErrorCode)> devices, string prefix, bool requireWorking, out string why)
+        {
+            why = "";
+            var matches = devices.Where(d => d.Id.StartsWith(prefix + "\\", StringComparison.OrdinalIgnoreCase)).ToList();
+            if (matches.Count == 0)
+            {
+                why = "no USB device " + prefix;
+                return null;
+            }
+            if (matches.Count > 1)
+            {
+                why = "more than one USB device " + prefix + " (" + string.Join(", ", matches.Select(m => m.Id)) + "); connect only the base under test";
+                return null;
+            }
+            var only = matches[0];
+            if (requireWorking && only.ErrorCode != 0)
+            {
+                why = only.Id + " is not working (ConfigManagerErrorCode " + only.ErrorCode + ")";
+                return null;
+            }
+            return only.Id;
+        }
 
         // The base is the Fanatec device with a 64-byte output report (col03),
         // the same rule the wheelbase uses. Enumerating does not open anything,
         // so this is safe while SimHub holds the device.
-        private static int FindBasePid()
+        private static List<int> FindBasePids()
         {
+            var pids = new List<int>();
             try
             {
                 foreach (var d in DeviceList.Local.GetHidDevices().Where(d => d.VendorID == FanatecVid))
                 {
                     int len;
                     try { len = d.GetMaxOutputReportLength(); } catch { continue; }
-                    if (len == 64 || len == 65) return d.ProductID;
+                    if ((len == 64 || len == 65) && !pids.Contains(d.ProductID)) pids.Add(d.ProductID);
                 }
             }
             catch { }
-            return 0;
+            return pids;
         }
 
         /// <summary>
@@ -177,10 +235,17 @@ namespace FanaBridge.HardwareLab.Rig
         /// Not elevated, Windows asks for permission, and only the exit code
         /// comes back.
         /// </summary>
-        private (int Code, string? Output, string? Error) RunPnputil(string args)
+        private (bool Ran, int Code, string? Output, string? Error) RunPnputil(string args) => RunPnputil(args, _log);
+
+        /// <summary>
+        /// Runs pnputil. <c>Ran</c> is false when it never started (the prompt
+        /// was declined, or it could not be found); otherwise it ran, and
+        /// <c>Error</c> is set only when it did not finish in time.
+        /// </summary>
+        internal static (bool Ran, int Code, string? Output, string? Error) RunPnputil(string args, Action<string> log)
         {
             string exe = Path.Combine(Environment.SystemDirectory, "pnputil.exe");
-            _log("pnputil " + args + (IsElevated ? "" : " (asking Windows for permission)"));
+            log("pnputil " + args + (IsElevated ? "" : " (asking Windows for permission)"));
             var psi = new ProcessStartInfo(exe, args) { CreateNoWindow = true };
             if (IsElevated)
             {
@@ -195,24 +260,39 @@ namespace FanaBridge.HardwareLab.Rig
                 psi.WindowStyle = ProcessWindowStyle.Hidden;
             }
 
+            Process p;
             try
             {
-                using (var p = Process.Start(psi)!)
-                {
-                    string? output = IsElevated ? p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd() : null;
-                    if (!p.WaitForExit(60000))
-                        return (-1, output, "pnputil did not finish within a minute.");
-                    return (p.ExitCode, output, null);
-                }
+                p = Process.Start(psi)!;
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == 1223)
             {
-                return (-1, null, "Restarting a USB device needs administrator rights, and the Windows prompt was declined. " +
-                                  "Approve the prompt, or start the lab as administrator, then press Retry.");
+                return (false, -1, null, "Changing a USB device needs administrator rights, and the Windows prompt was declined. " +
+                                         "Approve the prompt, or start the lab as administrator, then press Retry.");
             }
             catch (Exception ex)
             {
-                return (-1, null, "pnputil could not run: " + ex.Message);
+                return (false, -1, null, "pnputil could not run: " + ex.Message);
+            }
+
+            using (p)
+            {
+                // Both streams are read as they arrive, so a full pipe cannot
+                // block pnputil and the timeout below always applies.
+                var output = new System.Text.StringBuilder();
+                if (psi.RedirectStandardOutput)
+                {
+                    p.OutputDataReceived += (s, e) => { if (e.Data != null) lock (output) output.AppendLine(e.Data); };
+                    p.ErrorDataReceived += (s, e) => { if (e.Data != null) lock (output) output.AppendLine(e.Data); };
+                    p.BeginOutputReadLine();
+                    p.BeginErrorReadLine();
+                }
+                if (!p.WaitForExit(60000))
+                    return (true, -1, null, "pnputil did not finish within a minute.");
+                if (psi.RedirectStandardOutput) p.WaitForExit();   // drain the stream callbacks
+                string? text;
+                lock (output) text = psi.RedirectStandardOutput ? output.ToString() : null;
+                return (true, p.ExitCode, text, null);
             }
         }
 

@@ -6,6 +6,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
 using FanaBridge.HardwareLab.Engine;
+using FanaBridge.HardwareLab.Rig;
 using FanaBridge.HardwareLab.Scenarios;
 using FanaBridge.HardwareLab.Traces;
 using FanaBridge.HardwareLab.UI;
@@ -81,7 +82,46 @@ A session is a folder from the runner, or a single .jsonl trace file.";
 
             HideOwnConsole();
             var app = new Application { ShutdownMode = ShutdownMode.OnMainWindowClose };
+
+            // A base the lab disabled must not stay disabled whatever ends the
+            // process. The recovery file outlives a crash; these re-enable it.
+            AppDomain.CurrentDomain.UnhandledException += (s, e) => RestoreQuietly();
+            AppDomain.CurrentDomain.ProcessExit += (s, e) => RestoreQuietly();
+            app.DispatcherUnhandledException += (s, e) =>
+            {
+                string? problem = RestoreQuietly();
+                MessageBox.Show("The lab hit an error and will close: " + e.Exception.Message +
+                                (problem != null ? Environment.NewLine + Environment.NewLine + problem : ""),
+                    "FanaBridge lab", MessageBoxButton.OK, MessageBoxImage.Error);
+            };
+            OfferRecovery();
             return app.Run(new MainWindow(options));
+        }
+
+        private static string? RestoreQuietly()
+        {
+            try { return DeviceRecovery.RestorePending(); }
+            catch (Exception ex) { return ex.Message; }
+        }
+
+        // An earlier run that crashed or was killed can leave the base disabled.
+        private static void OfferRecovery()
+        {
+            string? pending = DeviceRecovery.Pending();
+            if (pending == null) return;
+            var answer = MessageBox.Show(
+                "An earlier lab run disabled the Fanatec base's USB device and did not re-enable it:" + Environment.NewLine +
+                Environment.NewLine + pending + Environment.NewLine + Environment.NewLine + "Re-enable it now?",
+                "FanaBridge lab", MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.Yes);
+            if (answer != MessageBoxResult.Yes)
+            {
+                MessageBox.Show("It stays disabled. To re-enable it yourself, run this in an administrator terminal:" +
+                                Environment.NewLine + DeviceRecovery.Command(pending), "FanaBridge lab", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            string? problem = RestoreQuietly();
+            MessageBox.Show(problem ?? "The base's USB device is enabled again.", "FanaBridge lab", MessageBoxButton.OK,
+                problem != null ? MessageBoxImage.Error : MessageBoxImage.Information);
         }
 
         private static int Diff(string[] args)
