@@ -557,7 +557,15 @@ namespace FanaBridge.ControlMapper
                         foreach (var p in providers)
                         {
                             string v = null, err = null;
-                            try { v = p.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, pid); }
+                            try
+                            {
+                                // Resolve FanaBridge's own provider from the captured snapshot
+                                // so the provider list and winning-variant line never split
+                                // from the header fields above if the live wheel moves.
+                                v = p is FanaBridgeVariantProvider fb
+                                    ? fb.GetVariantForSnapshot(snap, FanaBridgeVariantProvider.FanatecVendorId, pid)
+                                    : p.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, pid);
+                            }
                             catch (Exception ex) { err = ex.GetBaseException().Message; }
                             if (winner == null && v != null) { winner = v; winnerIsOurs = p is FanaBridgeVariantProvider; }
                             sb.AppendLine("    - " + DescribeProvider(p) + " => "+ (err != null ? "ERROR: " + err : (v ?? "null")));

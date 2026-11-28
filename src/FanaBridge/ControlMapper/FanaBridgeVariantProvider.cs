@@ -121,6 +121,8 @@ namespace FanaBridge.ControlMapper
         /// </summary>
         internal Func<int, int, string> ResolveVariant { get; set; }
 
+        private readonly Func<int, int, string> _defaultResolveVariant;
+
         public FanaBridgeVariantProvider()
             : this(null)
         {
@@ -129,7 +131,23 @@ namespace FanaBridge.ControlMapper
         internal FanaBridgeVariantProvider(Func<FanatecPlugin> pluginResolver)
         {
             PluginResolver = pluginResolver ?? (() => FanatecPlugin.Instance);
-            ResolveVariant = ResolveForConnectedWheel;
+            _defaultResolveVariant = ResolveForConnectedWheel;
+            ResolveVariant = _defaultResolveVariant;
+        }
+
+        /// <summary>
+        /// Evaluates this provider against a pre-captured <see cref="WheelbaseSnapshot"/>
+        /// (respecting <see cref="IsActive"/> and any test <see cref="ResolveVariant"/>
+        /// override) so diagnostics can probe this provider from the same view as the
+        /// rest of the report without re-reading the live wheelbase.
+        /// </summary>
+        internal string GetVariantForSnapshot(WheelbaseSnapshot snap, int vendorid, int productid)
+        {
+            if (!_isActive)
+                return null;
+            if (!ReferenceEquals(ResolveVariant, _defaultResolveVariant))
+                return ResolveVariant(vendorid, productid);
+            return ResolveForSnapshot(snap, vendorid, productid);
         }
 
         private string ResolveForConnectedWheel(int vendorid, int productid)

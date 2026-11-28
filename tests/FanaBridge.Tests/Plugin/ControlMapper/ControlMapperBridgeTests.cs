@@ -842,7 +842,11 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             wb.Disconnect();
             Assert.False(wb.Snapshot.Connected);
 
-            var (bridge, pm, _, _) = NewSetup(stock: new FakeStockProvider("FS_WHEEL_SWTYPE_PSWBMW"));
+            // Stock returns null (gap-fill path), so FanaBridgeVariantProvider must
+            // resolve from viewBmw and win in the provider loop even though the live
+            // wheelbase has since disconnected.
+            var (bridge, pm, _, _) = NewSetup(stock: new FakeStockProvider(null!));
+            bridge.PluginResolver = () => plugin;
             Assert.True(bridge.EnsureRegistered(pm));
 
             string report = bridge.DescribeResolution(pm, viewBmw);
@@ -851,6 +855,9 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             Assert.Contains("Live wheel PID: 0x0020", report);
             string expectedFriendly = FanaBridgeVariantProvider.ComputeFriendlyName(viewBmw.Snapshot)!;
             Assert.Contains("Friendly name (-> CustomName): " + expectedFriendly, report);
+            Assert.Contains("- FanaBridgeVariantProvider => FS_WHEEL_SWTYPE_PSWBMW", report);
+            Assert.Contains("Resolved (winning) variant: FS_WHEEL_SWTYPE_PSWBMW", report);
+            Assert.Contains("FanaBridge is supplying the identity \"FS_WHEEL_SWTYPE_PSWBMW\"", report);
         }
     }
 }

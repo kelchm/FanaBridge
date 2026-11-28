@@ -934,21 +934,26 @@ namespace FanaBridge
                     + "  diagnostic error: " + ex.Message;
             }
 
-            // ITM display lifecycle state + co-driver detection — the flaky-display
-            // context a report is usually filed about.
-            string itmSection = null;
-            var itmStatus = GetItmStatus(view.Snapshot);
-            if (itmStatus != null)
-            {
-                itmSection = "ITM display" + Environment.NewLine
-                    + "  State:     " + itmStatus + Environment.NewLine
-                    + "  Co-driver: " + (ItmCoDriverWarning ?? "none detected (Fanatec app/service not running)");
-            }
+            // ITM display lifecycle state + co-driver detection — independently
+            // sampled live observations, labelled as such rather than as fields
+            // of the committed snapshot.
+            string itmSection = FormatItmDiagnosticsSection(view.Snapshot);
 
             var report = DiagnosticsReport.Build(
                 view, GetStatusDetail(view.Snapshot), BuildIdentity.Full, controlMapperSection, itmSection);
 
             return report;
+        }
+
+        internal string FormatItmDiagnosticsSection(WheelbaseSnapshot snap)
+        {
+            var itmStatus = GetItmStatus(snap);
+            if (itmStatus == null)
+                return null;
+
+            return "ITM display (live observation)" + Environment.NewLine
+                + "  State:     " + itmStatus + Environment.NewLine
+                + "  Co-driver: " + (ItmCoDriverWarning ?? "none detected (Fanatec app/service not running)");
         }
 
         /// <summary>Test seam overriding settings persistence so UI tests do not write to disk.</summary>

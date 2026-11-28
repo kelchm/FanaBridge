@@ -85,11 +85,11 @@ namespace FanaBridge.Diagnostics
         // handshake and dumps what the device volunteers on both surfaces (col01 records + the col03
         // FF 08 report) plus the SRM DE FA AD -> 0xDD channel, so a single report from an SRM Conversion
         // Kit user carries everything needed to identify it. Read-only; a genuine base answers no 0xDD.
-        private static void AppendConverterProbe(StringBuilder sb, PluginView view)
+        internal static void AppendConverterProbe(StringBuilder sb, PluginView view)
         {
             var wb = view.Wheelbase;
             bool connected = view.Snapshot?.Connected == true;
-            sb.AppendLine("Converter identity probe (active engage — read-only):");
+            sb.AppendLine("Converter identity probe (live observation — active engage, read-only):");
             if (!connected || wb?.Transport == null || !wb.Transport.IsConnected)
             {
                 sb.AppendLine("  (not connected — connect the device and re-capture)");
@@ -447,16 +447,7 @@ namespace FanaBridge.Diagnostics
                 return;
             }
 
-            var fw = DecodeFirmware(raw);
-            if (fw != null)
-                sb.AppendLine(Kv("SystemConfig", string.Format("0x{0:X4} ({1})",
-                    fw.SystemConfig, fw.Extended ? "extended" : "legacy")));
-            sb.AppendLine(Kv("Raw (latest)", BytesToHex(raw)));
-            string rawNote = DescribeRawFrameMismatch(raw, snap);
-            if (rawNote != null)
-                sb.AppendLine(Kv("Raw note", rawNote));
-
-            sb.AppendLine(Row("Wheelbase", snap.BaseCode ?? "Unknown", 0x02, snap.BaseType, fw?.Wheelbase));
+            sb.AppendLine(Row("Wheelbase", snap.BaseCode ?? "Unknown", 0x02, snap.BaseType));
 
             if (!snap.WheelDetected)
             {
@@ -469,15 +460,45 @@ namespace FanaBridge.Diagnostics
                     snap.WheelWireCode == 0xFF ? "EXT_INFO" :
                                                  "Unknown";
                 if (snap.IsHub) wheel += " [hub]";
-                sb.AppendLine(Row("Steering wheel", wheel, 0x18, snap.WheelWireCode, fw?.SteeringWheel));
+                sb.AppendLine(Row("Steering wheel", wheel, 0x18, snap.WheelWireCode));
 
                 if (snap.IsHub && (snap.ModuleCode != null || snap.ModuleWireCode != 0))
-                    sb.AppendLine(Row("Button module", snap.ModuleCode ?? "Unknown", 0x1F, snap.ModuleWireCode, fw?.ButtonModule));
+                    sb.AppendLine(Row("Button module", snap.ModuleCode ?? "Unknown", 0x1F, snap.ModuleWireCode));
             }
 
             sb.AppendLine(Kv("Identifier", BuildIdentifier(snap) + (snap.IdentityStable ? "" : "  (settling)")));
             if (!string.IsNullOrEmpty(snap.DisplayName))
                 sb.AppendLine(new string(' ', 18) + "(\"" + snap.DisplayName + "\")");
+
+            // Latest drained FF 08 frame and its decoded firmware are independently
+            // sampled live observations (not fields of the committed snapshot).
+            sb.AppendLine("  Live FF 08 (latest reading — live observation):");
+            sb.AppendLine(Kv("  Raw", BytesToHex(raw)));
+            string rawNote = DescribeRawFrameMismatch(raw, snap);
+            if (rawNote != null)
+                sb.AppendLine(Kv("  Raw note", rawNote));
+            var fw = DecodeFirmware(raw);
+            if (fw != null)
+            {
+                sb.AppendLine(Kv("  SystemConfig", string.Format("0x{0:X4} ({1})",
+                    fw.SystemConfig, fw.Extended ? "extended" : "legacy")));
+                sb.AppendLine(Kv("  Firmware", FormatLiveFirmware(fw, raw)));
+            }
+        }
+
+        private static string FormatLiveFirmware(FirmwareVersions fw, byte[] raw)
+        {
+            var parts = new System.Collections.Generic.List<string>(3);
+            if (!string.IsNullOrEmpty(fw.Wheelbase))
+                parts.Add("base=" + fw.Wheelbase);
+            if (FanatecIdentity.TryReadRawIdentityBytes(raw, out byte rawWire, out byte rawMod))
+            {
+                if (rawWire != 0 && !string.IsNullOrEmpty(fw.SteeringWheel))
+                    parts.Add("wheel=" + fw.SteeringWheel);
+                if (FanatecIdentity.IsHub(rawWire) && rawMod != 0 && !string.IsNullOrEmpty(fw.ButtonModule))
+                    parts.Add("module=" + fw.ButtonModule);
+            }
+            return parts.Count > 0 ? string.Join(", ", parts) : "(none)";
         }
 
         /// <summary>
@@ -504,13 +525,12 @@ namespace FanaBridge.Diagnostics
             return string.Format("  {0,-16}{1}", label + ":", value);
         }
 
-        // A component row: code (left-aligned), its FF 08 identity byte, and firmware.
+        // A committed component row: code (left-aligned) and its FF 08 identity byte.
         // Shares the Kv value column so codes line up under scalar values.
-        private static string Row(string label, string code, int offset, int wireByte, string fw)
+        private static string Row(string label, string code, int offset, int wireByte)
         {
-            string fwPart = string.IsNullOrEmpty(fw) ? "" : "  fw " + fw;
-            return string.Format("  {0,-16}{1,-11} [0x{2:X2}]=0x{3:X2}{4}",
-                label + ":", code, offset, wireByte, fwPart);
+            return string.Format("  {0,-16}{1,-11} [0x{2:X2}]=0x{3:X2}",
+                label + ":", code, offset, wireByte);
         }
 
         // The FanaBridge identifier — the single line that matters for mapping,
