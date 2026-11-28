@@ -1888,6 +1888,24 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
+        public void LedManager_GetDriver_ThrowingPluginResolver_ReturnsNullAndReportsUnavailability()
+        {
+            var bmwConfig = ConfigFor("PSWBMW");
+            var manager = new FanatecLedManager(bmwConfig, () => throw new InvalidOperationException("resolver boom"));
+            try
+            {
+                Assert.False(manager.IsNoDriverReportedForTest);
+                var driver = manager.GetDriver();
+                Assert.Null(driver);
+                Assert.True(manager.IsNoDriverReportedForTest);
+            }
+            finally
+            {
+                manager.Dispose();
+            }
+        }
+
+        [Fact]
         public void DriveHardware_SamplesCapabilitiesAtDisplayAndLedPaths_MatchesMainReadPoints()
         {
             // Main samples capabilities at the display path and again at the LED

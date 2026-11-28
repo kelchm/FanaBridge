@@ -49,6 +49,9 @@ namespace FanaBridge.Leds
         // unavailable/available transitions log once rather than per frame.
         private bool _noDriverReported;
 
+        /// <summary>Test hook: whether unavailability has been reported.</summary>
+        internal bool IsNoDriverReportedForTest => _noDriverReported;
+
         /// <summary>
         /// Keep asking for a driver forever. The base class otherwise stops
         /// after a handful of attempts, which for this late-bound manager would
@@ -90,7 +93,15 @@ namespace FanaBridge.Leds
         /// </summary>
         public override FanatecLedDriver GetDriver()
         {
-            return GetDriver(_pluginResolver()?.CaptureView() ?? default);
+            try
+            {
+                return BuildDriver(_pluginResolver()?.CaptureView() ?? default);
+            }
+            catch (Exception ex)
+            {
+                ReportNoDriver(ex.Message);
+                return null;
+            }
         }
 
         /// <summary>
@@ -102,49 +113,54 @@ namespace FanaBridge.Leds
         {
             try
             {
-                var plugin = view.Plugin;
-                var leds = plugin?.Leds;
-                var legacyLeds = plugin?.LegacyLeds;
-
-                if (plugin == null || leds == null || legacyLeds == null)
-                {
-                    // Nothing to drive yet. Returning null pauses output; the
-                    // driver constructor would otherwise throw, and this runs
-                    // outside the base class's guarded section.
-                    ReportNoDriver("no active plugin generation");
-                    return null;
-                }
-
-                var caps = FanatecPlugin.ResolveCapsFor(_config, view.Snapshot) ?? WheelCapabilities.None;
-                var driver = new FanatecLedDriver(caps, leds, legacyLeds);
-
-                _lastDriverProfile = caps.Profile;
-
-                if (_noDriverReported)
-                {
-                    _noDriverReported = false;
-                    SimHub.Logging.Current.Info(
-                        "FanatecLedManager: runtime available again for " +
-                        (caps.Name ?? "device") + " — LED output resuming");
-                }
-
-                SimHub.Logging.Current.Info(
-                    "FanatecLedManager: Created driver for " + (caps.Name ?? "unknown") +
-                    " (" + caps.AllLedCount + " LEDs: revRgb=" + caps.RevRgbCount +
-                    ", flagRgb=" + caps.FlagRgbCount + ", buttonRgb=" + caps.ButtonRgbCount +
-                    ", buttonAuxIntensity=" + caps.ButtonAuxIntensityCount +
-                    ", legacyRevOnOff=" + caps.LegacyRevOnOffCount +
-                    ", legacyRev3Bit=" + caps.LegacyRev3BitCount +
-                    ", legacyFlag3Bit=" + caps.LegacyFlag3BitCount +
-                    ", legacyRevStripe=" + caps.LegacyRevStripeCount + ")");
-
-                return driver;
+                return BuildDriver(view);
             }
             catch (Exception ex)
             {
                 ReportNoDriver(ex.Message);
                 return null;
             }
+        }
+
+        private FanatecLedDriver BuildDriver(PluginView view)
+        {
+            var plugin = view.Plugin;
+            var leds = plugin?.Leds;
+            var legacyLeds = plugin?.LegacyLeds;
+
+            if (plugin == null || leds == null || legacyLeds == null)
+            {
+                // Nothing to drive yet. Returning null pauses output; the
+                // driver constructor would otherwise throw, and this runs
+                // outside the base class's guarded section.
+                ReportNoDriver("no active plugin generation");
+                return null;
+            }
+
+            var caps = FanatecPlugin.ResolveCapsFor(_config, view.Snapshot) ?? WheelCapabilities.None;
+            var driver = new FanatecLedDriver(caps, leds, legacyLeds);
+
+            _lastDriverProfile = caps.Profile;
+
+            if (_noDriverReported)
+            {
+                _noDriverReported = false;
+                SimHub.Logging.Current.Info(
+                    "FanatecLedManager: runtime available again for " +
+                    (caps.Name ?? "device") + " — LED output resuming");
+            }
+
+            SimHub.Logging.Current.Info(
+                "FanatecLedManager: Created driver for " + (caps.Name ?? "unknown") +
+                " (" + caps.AllLedCount + " LEDs: revRgb=" + caps.RevRgbCount +
+                ", flagRgb=" + caps.FlagRgbCount + ", buttonRgb=" + caps.ButtonRgbCount +
+                ", buttonAuxIntensity=" + caps.ButtonAuxIntensityCount +
+                ", legacyRevOnOff=" + caps.LegacyRevOnOffCount +
+                ", legacyRev3Bit=" + caps.LegacyRev3BitCount +
+                ", legacyFlag3Bit=" + caps.LegacyFlag3BitCount +
+                ", legacyRevStripe=" + caps.LegacyRevStripeCount + ")");
+
+            return driver;
         }
 
         /// <summary>
