@@ -503,6 +503,12 @@ namespace FanaBridge.Devices
                 return;
 
             // ── Display ──────────────────────────────────────────────────
+            // Resolve THIS descriptor's caps override-aware from the frame's
+            // snapshot — shared by both display and LED paths so a mid-frame
+            // profile refresh or wheel swap cannot split them.
+            var frameCaps = FanatecPlugin.ResolveCapsFor(_config, snap);
+            var displayType = frameCaps.Display;
+
             // While the settings page's display test owns the 7-segment display,
             // skip the legacy col01 drive so the test text isn't overwritten each
             // frame (LEDs and the col03 ITM display are unaffected). On handback,
@@ -510,29 +516,37 @@ namespace FanaBridge.Devices
             // latches, so the live gear/speed repaints immediately instead of
             // waiting for the next value change.
             bool displayTest = plugin.DisplayTestActive;
-            if (!displayTest && _displayTestWasActive
-                && _displaySettings.DisplayMode != DisplaySettings.ModeNone)
+            if (!displayTest && _displayTestWasActive)
             {
-                // In mode "None" the blank-once path clears the test residue and
-                // releases ownership, with retry — clearing here would double the
-                // write and could release ownership on a declined clear.
-                _displayManager?.Clear();
+                if (displayType != DisplayType.None
+                    && _displaySettings.DisplayMode != DisplaySettings.ModeNone)
+                {
+                    _displayManager?.Clear();
+                }
+                else
+                {
+                    // In mode "None" (or when capabilities dropped the display)
+                    // re-arm the blank-once path so it clears the test residue
+                    // and releases ownership, with retry — even if the display
+                    // was already blanked and released before the test ran.
+                    _legacyBlanked = false;
+                }
             }
             _displayTestWasActive = displayTest;
 
-            // Resolve THIS descriptor's caps override-aware from the frame's
-            // snapshot — shared by both display and LED paths so a mid-frame
-            // profile refresh or wheel swap cannot split them.
-            var frameCaps = FanatecPlugin.ResolveCapsFor(_config, snap);
-            var displayType = frameCaps.Display;
-
-            // Switched away from ITM (e.g. override to a basic-display profile):
-            // stop the session so the next Itm selection re-runs bring-up.
+            // Switched away from ITM (e.g. override to a basic-display profile,
+            // or capabilities went empty after deleting the wheel's last profile):
+            // stop the session so the next Itm selection re-runs bring-up. ITM is
+            // intentionally left showing its last frame rather than turning ITM
+            // mode off (which persists across power cycles) or resetting an
+            // unconfigured display id.
             if (displayType != DisplayType.Itm && _itmDisplay != null)
             {
                 _itmDisplay.Stop();
                 _itmDisplay = null;
                 _itmWasRunning = false;
+                _itmStatusSnapshot = null;
+                _itmErrorLogged = false;
             }
 
             if (displayType == DisplayType.Itm)
@@ -645,18 +659,26 @@ namespace FanaBridge.Devices
                 // while FanaBridge keeps driving the LEDs.
                 UpdateSegmentDisplay(plugin, data, displayTest);
             }
+            else
+            {
+                // Capabilities dropped the display (e.g. last profile deleted or
+                // overridden to a no-display profile): blank the 7-segment display
+                // once and release ownership so it isn't left frozen on stale text.
+                BlankAndReleaseSegmentDisplay(plugin, displayTest);
+            }
 
             // ── LEDs ─────────────────────────────────────────────────────
-            // Hot-swap the driver if the active profile changed (e.g. user
-            // picked a different override in the settings dropdown).
-            if (frameCaps?.Profile != null)
-                _ledHost.HotSwapIfNeeded(frameCaps);
+            // Hot-swap (or stop) the driver if the active profile changed —
+            // including when capabilities go empty after profile deletion.
+            _ledHost.HotSwapIfNeeded(frameCaps);
 
             // Settings the module could not fully take leave it partially
             // populated, so driving LEDs from it would show something the user
             // never chose. Output resumes once a later load or a reset makes it
             // trustworthy again -- the same condition that unblocks saving.
-            if (!_settings.IsFaulted)
+            // Also skip Display() when live capabilities have no LEDs (deleted
+            // profile or bare override) so output stays stopped.
+            if (!_settings.IsFaulted && frameCaps.AllLedCount > 0)
                 _ledHost.Display();
         }
 
@@ -670,17 +692,19 @@ namespace FanaBridge.Devices
         {
             _ledHost.StopDriving();
 
-            // Skip the display blank in mode "None" — the display isn't ours, and
-            // on an identity transition the transport may still be live.
-            if (_displaySettings.DisplayMode != DisplaySettings.ModeNone)
+            // Skip the display blank in mode "None" or once already blanked and
+            // released — the display isn't ours, and on an identity transition
+            // the transport may still be live.
+            if (_displaySettings.DisplayMode != DisplaySettings.ModeNone && !_legacyBlanked)
                 _displayManager?.Clear();
             _itmDisplay?.Stop();
             _itmWasRunning = false;
             _itmStatusSnapshot = null;   // don't show a stale ITM row while disconnected
-            // Reset one-shot latches so a reconnect starts clean: errors can log again
-            // and the legacy page can re-blank when the mode is "None".
+            // Reset the one-shot error latch so a reconnect can log again. Leave
+            // _legacyBlanked intact: a display already blanked and released must
+            // stay released across disable/re-enable and End() (UpdateSegmentDisplay
+            // resets it once active display driving resumes).
             _itmErrorLogged = false;
-            _legacyBlanked = false;
         }
 
         /// <summary>
@@ -735,17 +759,29 @@ namespace FanaBridge.Devices
                     _displayManager?.Update(data);
                 _legacyBlanked = false;
             }
-            else if (_displayManager != null && !_legacyBlanked && !displayTest)
+            else
             {
-                // Switched to None — blank once. Only latch when the blanking write
-                // was accepted, so a transient transport failure gets retried instead
-                // of leaving the display frozen on its last value.
-                _legacyBlanked = _displayManager.Clear();
-                // The accepted blank hands the display off: release ownership so
-                // shutdown cleanup won't blank another application's content later.
-                if (_legacyBlanked)
-                    plugin.Display?.Release();
+                BlankAndReleaseSegmentDisplay(plugin, displayTest);
             }
+        }
+
+        /// <summary>
+        /// Blanks the 7-segment display once (retried until the write is accepted)
+        /// and releases encoder ownership, when this instance previously drove it.
+        /// </summary>
+        private void BlankAndReleaseSegmentDisplay(FanatecPlugin plugin, bool displayTest)
+        {
+            if (_displayManager == null || _legacyBlanked || displayTest)
+                return;
+
+            // Only latch when the blanking write was accepted, so a transient
+            // transport failure gets retried instead of leaving the display frozen
+            // on its last value.
+            _legacyBlanked = _displayManager.Clear();
+            // The accepted blank hands the display off: release ownership so
+            // shutdown cleanup won't blank another application's content later.
+            if (_legacyBlanked)
+                plugin.Display?.Release();
         }
 
         public override void End()
@@ -759,9 +795,9 @@ namespace FanaBridge.Devices
             try { PluginResolver()?.UnregisterDeviceInstance(this); }
             catch (Exception ex) { LogCleanupFailure("unregistering the device", ex); }
 
-            // Mode "None" means the display isn't ours — the exit blank would stomp
-            // whatever the firmware or another application has on it.
-            if (_displaySettings.DisplayMode != DisplaySettings.ModeNone)
+            // Mode "None" (or already blanked & released) means the display isn't
+            // ours — the exit blank would stomp whatever another app has on it.
+            if (_displaySettings.DisplayMode != DisplaySettings.ModeNone && !_legacyBlanked)
             {
                 try { _displayManager?.Clear(); }
                 catch (Exception ex) { LogCleanupFailure("clearing the display", ex); }

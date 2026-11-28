@@ -40,8 +40,10 @@ namespace FanaBridge.Leds
         // seen at the source. Kept apart because a driver that fails to rebuild
         // leaves _lastDriverProfile stale: comparing against that alone would
         // tear the driver down and log on every frame until the rebuild starts
-        // succeeding again.
+        // succeeding again. _hasObservedProfile distinguishes "not observed yet"
+        // from "observed null (deleted profile)".
         private WheelProfile _lastDriverProfile;
+        private bool _hasObservedProfile;
         private WheelProfile _lastObservedProfile;
 
         // Whether the "no driver" state has already been reported, so the
@@ -108,6 +110,12 @@ namespace FanaBridge.Leds
                 }
 
                 var caps = plugin.ResolveCapsFor(_config) ?? WheelCapabilities.None;
+                if (caps.Profile == null || caps.AllLedCount == 0)
+                {
+                    ReportNoDriver(caps.Profile == null ? "no active profile" : "active profile has no LEDs");
+                    return null;
+                }
+
                 var driver = new FanatecLedDriver(caps, leds, legacyLeds);
 
                 _lastDriverProfile = caps.Profile;
@@ -157,26 +165,42 @@ namespace FanaBridge.Leds
         }
 
         /// <summary>
-        /// If the active profile changed, tears down the current driver so
-        /// the base class recreates it via <see cref="GetDriver"/> on the
-        /// next frame.  Safe to call every frame — no-ops when unchanged.
+        /// If the active profile changed (including clearing to null when the
+        /// wheel's last profile is deleted), tears down the current driver so
+        /// LED output stops or rebuilds via <see cref="GetDriver"/> on the next
+        /// frame. Safe to call every frame — no-ops when unchanged.
         /// </summary>
         public void HotSwapIfNeeded(WheelCapabilities currentCaps)
         {
-            if (currentCaps?.Profile == null || currentCaps.Profile == _lastObservedProfile)
+            var nextProfile = currentCaps?.Profile;
+            if (_hasObservedProfile && ReferenceEquals(nextProfile, _lastObservedProfile))
                 return;
 
-            _lastObservedProfile = currentCaps.Profile;
+            _hasObservedProfile = true;
+            _lastObservedProfile = nextProfile;
 
-            if (currentCaps.Profile == _lastDriverProfile)
+            bool hasActiveDriver = GetDriverInstance() != null;
+            if (hasActiveDriver && ReferenceEquals(nextProfile, _lastDriverProfile))
                 return;
 
-            SimHub.Logging.Current.Info(
-                "FanatecLedManager: Active profile changed to '" +
-                (currentCaps.Name ?? "?") + "' — triggering driver rebuild");
+            if (hasActiveDriver)
+            {
+                SimHub.Logging.Current.Info(
+                    nextProfile != null && currentCaps.AllLedCount > 0
+                        ? "FanatecLedManager: Active profile changed to '" + (currentCaps.Name ?? "?") + "' — triggering driver rebuild"
+                        : nextProfile != null
+                            ? "FanatecLedManager: Active profile changed to '" + (currentCaps.Name ?? "?") + "' (no LEDs) — stopping LED driver"
+                            : "FanatecLedManager: Active profile cleared — stopping LED driver");
 
-            Close();
-            // _lastDriverProfile will be updated in the next GetDriver() call
+                Close();
+            }
+            else if (_noDriverReported && nextProfile != null && currentCaps.AllLedCount > 0)
+            {
+                // A prior GetDriver() returned null (e.g. while capabilities were
+                // empty), leaving the base manager in reconnect backoff — reset
+                // backoff so the new profile starts immediately.
+                Close();
+            }
         }
 
         // IsConnected() and GetPhysicalMapper() are sealed in the base class

@@ -51,7 +51,7 @@ namespace FanaBridge.Leds
                     // resolves capabilities when the tab is opened, so it reflects
                     // the wheel that is actually connected.
                     ExtraSettingsControlFactory =
-                        _ => new UI.Devices.LedColorLimitationNotice(currentCapabilities),
+                        _ => new UI.Devices.LedColorLimitationNotice(currentCapabilities, pluginResolver),
                 };
 
                 _module = new LedModuleSettings<FanatecLedManager>(options)

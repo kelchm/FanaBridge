@@ -135,7 +135,14 @@ namespace FanaBridge.Tests.TestDoubles
             CanDrive = canDrive;
             ReportedConnected = connected;
         }
-        public void HotSwapIfNeeded(WheelCapabilities currentCaps) { }
+        public int HotSwapCount { get; private set; }
+        public WheelCapabilities? LastHotSwapCaps { get; private set; }
+
+        public void HotSwapIfNeeded(WheelCapabilities currentCaps)
+        {
+            HotSwapCount++;
+            LastHotSwapCaps = currentCaps;
+        }
 
         public IEnumerable<DynamicButtonAction> GetDynamicActions() =>
             Enumerable.Empty<DynamicButtonAction>();
