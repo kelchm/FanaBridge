@@ -10,9 +10,21 @@ namespace FanaBridge.HardwareLab.Traces
     /// </summary>
     internal static class ReportClassifier
     {
-        /// <summary>Channels whose reports repeat on a timer, left out of the cross-channel order check.</summary>
+        /// <summary>
+        /// Channels the plugin sends on a timer whatever the step: the identity
+        /// keep-alive (every 10 s) and the SRM query (every second while
+        /// unidentified). They are left out of the steps and compared once per
+        /// session by rate. identity.trigger is not one: a connect or an action sends it.
+        /// </summary>
         public static bool IsPeriodic(string channel) =>
-            channel == "identity.enable" || channel == "identity.trigger" || channel == "srm.query";
+            channel == "identity.enable" || channel == "srm.query";
+
+        /// <summary>
+        /// Channels whose reports are re-sent on a timer while unchanged (ITM
+        /// values, every 500 ms). Their changes are compared in order; their
+        /// re-sends only by rate.
+        /// </summary>
+        public static bool IsRate(string channel) => channel == "itm.value";
 
         public static string Channel(TraceRecord r)
         {

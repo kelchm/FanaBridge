@@ -4,6 +4,7 @@ using System.Linq;
 using FanaBridge.Core.Tracing;
 using FanaBridge.HardwareLab.Traces;
 using FanaBridge.Tests.Core.Tracing;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace FanaBridge.Tests.Tools.HardwareLab.Traces
@@ -11,10 +12,21 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
     public class TraceDiffTests
     {
         private const string Rev = "FF0100F800F800";
+        private const string RevRed = "FF0100F800F800F800";
         private const string RevBlank = "FF0100";
         private const string Seg222 = "01F80901025B5B5B";
         private const string SegBlank = "01F8090102000000";
         private const string ItmValue = "FF050103000100341C";
+        private const string ItmValue2 = "FF050103000100351C";
+        private const string ButtonColorA = "FF0102F800F800";
+        private const string ButtonColorB = "FF01021F001F00";
+        private const string ButtonIntensity7 = "FF0103070707070707";
+        private const string ItmReset = "FF050501";
+        private const string ItmGateOn = "FF050201";
+        private const string ItmEnable = "FF0202";
+        private const string ItmPage1 = "FF05040301";
+        private const string ItmParamDefs = "FF0503030102";
+        private const string KeepAlive = "FF0801FF";
 
         private static TraceFixture Session(Action<TraceFixture> body)
         {
@@ -22,6 +34,9 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
             body(f);
             return f;
         }
+
+        private static TraceDiff Diff(TraceFixture a, TraceFixture b, DiffOptions? options = null) =>
+            TraceDiff.Compare(a.Set("a"), b.Set("b"), options);
 
         // A two-step session: a human pull, then an automated wait.
         private static TraceFixture Baseline(double pullMs = 4000, double segBlankAt = 50, bool blankRev = true) => Session(f =>
@@ -39,101 +54,318 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
         [Fact]
         public void Identical_traffic_is_the_same_even_when_the_human_took_longer()
         {
-            var diff = TraceDiff.Compare(Baseline(4000).Set("a"), Baseline(9000).Set("b"));
+            var diff = Diff(Baseline(4000), Baseline(9000));
             Assert.True(diff.Identical, diff.ToText());
             Assert.Contains("Verdict: SAME", diff.ToText());
             Assert.Equal("same", (string)diff.ToJson()["verdict"]!);
         }
 
         [Fact]
-        public void A_missing_blank_is_a_difference_on_its_channel()
+        public void A_missing_blank_is_a_difference()
         {
-            var diff = TraceDiff.Compare(Baseline().Set("a"), Baseline(blankRev: false).Set("b"));
+            var diff = Diff(Baseline(), Baseline(blankRev: false));
             Assert.False(diff.Identical);
             var step = diff.Steps.Single(s => s.Id == "pull");
             Assert.Equal(StepVerdict.Different, step.Verdict);
-            var rev = step.Channels.Single(c => c.Channel == "led.rev");
-            var edit = Assert.Single(rev.Edits);
+            var edit = Assert.Single(step.Sent, e => e.Differs);
             Assert.Equal(EditOp.OnlyA, edit.Op);
-            Assert.Equal("blank", edit.A!.Label);
+            Assert.Equal("led.rev", edit.A!.Channel);
+            Assert.Equal("blank", edit.A.Label);
             Assert.Equal(StepVerdict.Same, diff.Steps.Single(s => s.Id == "settle").Verdict);
-            Assert.Contains("- only in A: FF01… [blank]", diff.ToText());
+            Assert.Contains("- only in A: led.rev FF01… [blank]", diff.ToText());
+        }
+
+        // ── The review's fixtures: none of these may come out SAME ───────
+
+        [Fact]
+        public void A_staged_button_colour_reordered_across_a_repeated_commit_is_not_the_same()
+        {
+            var a = Session(f => f.Step(0, "swap", "instruct", true)
+                .Out(10, "col03", ButtonColorA).Out(11, "col03", ButtonIntensity7)
+                .Out(20, "col03", ButtonColorB).Out(21, "col03", ButtonIntensity7).Finish(100));
+            var b = Session(f => f.Step(0, "swap", "instruct", true)
+                .Out(10, "col03", ButtonColorA).Out(11, "col03", ButtonIntensity7)
+                .Out(20, "col03", ButtonIntensity7).Out(21, "col03", ButtonColorB).Finish(100));
+            var diff = Diff(a, b);
+            Assert.False(diff.Identical);
+            Assert.Equal(StepVerdict.Order, diff.Steps.Single().Verdict);
         }
 
         [Fact]
-        public void Timing_counts_only_in_steps_nobody_touches()
+        public void A_repeated_blank_moved_past_another_channel_is_not_the_same()
         {
-            var a = Session(f => f.Step(0, "auto").Out(100, "col03", Rev).Step(5000, "human", "instruct", true).Out(5100, "col01", Seg222).Finish(9000));
-            var b = Session(f => f.Step(0, "auto").Out(400, "col03", Rev).Step(5000, "human", "instruct", true).Out(7900, "col01", Seg222).Finish(9000));
-            var diff = TraceDiff.Compare(a.Set(), b.Set());
-            Assert.Equal(StepVerdict.Timing, diff.Steps.Single(s => s.Id == "auto").Verdict);
-            Assert.Equal(StepVerdict.Same, diff.Steps.Single(s => s.Id == "human").Verdict);
-
-            var loose = TraceDiff.Compare(a.Set(), b.Set(), new DiffOptions { ToleranceMs = 500 });
-            Assert.True(loose.Identical);
+            var a = Session(f => f.Step(0, "s", "instruct", true)
+                .Out(1, "col01", SegBlank).Out(2, "col03", RevRed).Out(3, "col01", Seg222).Out(4, "col01", SegBlank).Out(5, "col03", RevBlank).Finish(100));
+            var b = Session(f => f.Step(0, "s", "instruct", true)
+                .Out(1, "col01", SegBlank).Out(2, "col03", RevRed).Out(3, "col01", Seg222).Out(4, "col03", RevBlank).Out(5, "col01", SegBlank).Finish(100));
+            var diff = Diff(a, b);
+            Assert.False(diff.Identical);
+            Assert.Equal(StepVerdict.Order, diff.Steps.Single().Verdict);
+            Assert.Contains("different order", diff.ToText());
         }
 
         [Fact]
-        public void Repeats_fold_together_but_a_much_higher_rate_counts()
+        public void An_ITM_bring_up_reordered_inside_a_human_step_is_not_the_same()
         {
-            var a = Session(f =>
+            TraceFixture BringUp(params string[] order) => Session(f =>
             {
-                f.Step(0, "idle");
-                for (int i = 0; i < 3; i++) f.Out(100 + i * 500, "col03", ItmValue);
-                f.Finish(2000);
+                f.Step(0, "reseat", "instruct", true);
+                for (int i = 0; i < order.Length; i++) f.Out(100 + i, "col03", order[i]);
+                f.Finish(5000);
             });
-            var b = Session(f =>
-            {
-                f.Step(0, "idle");
-                for (int i = 0; i < 4; i++) f.Out(100 + i * 400, "col03", ItmValue);
-                f.Finish(2000);
-            });
-            Assert.True(TraceDiff.Compare(a.Set(), b.Set()).Identical);
+            var diff = Diff(BringUp(ItmReset, ItmGateOn, ItmEnable, ItmPage1), BringUp(ItmGateOn, ItmReset, ItmEnable, ItmPage1));
+            Assert.False(diff.Identical);
+            Assert.Equal(StepVerdict.Order, diff.Steps.Single().Verdict);
+        }
 
-            var flood = Session(f =>
+        [Theory]
+        [InlineData(ItmParamDefs, 2, 1)]
+        [InlineData(ItmPage1, 1, 3)]
+        public void A_control_report_sent_a_different_number_of_times_is_not_the_same(string hex, int timesA, int timesB)
+        {
+            TraceFixture Times(int n) => Session(f =>
             {
-                f.Step(0, "idle");
-                for (int i = 0; i < 100; i++) f.Out(100 + i * 16, "col03", ItmValue);
-                f.Finish(2000);
+                f.Step(0, "auto");
+                for (int i = 0; i < n; i++) f.Out(10 + i * 50, "col03", hex);
+                f.Finish(1000);
             });
-            var diff = TraceDiff.Compare(a.Set(), flood.Set());
-            var edit = diff.Steps.Single().Channels.Single().Edits.Single();
-            Assert.True(edit.RateChanged);
-            Assert.Equal(StepVerdict.Different, diff.Steps.Single().Verdict);
+            var diff = Diff(Times(timesA), Times(timesB));
+            Assert.False(diff.Identical);
+            var edit = Assert.Single(diff.Steps.Single().Sent);
+            Assert.True(edit.CountChanged);
+            Assert.Contains("repeats A ×" + timesA + ", B ×" + timesB, diff.ToText());
         }
 
         [Fact]
-        public void The_same_reports_in_a_different_order_across_channels_count_in_automated_steps()
+        public void Two_sessions_without_HID_traffic_are_invalid_not_the_same()
         {
-            var a = Session(f => f.Step(0, "auto").Out(10, "col01", SegBlank).Out(20, "col03", Rev).Finish(1000));
-            var b = Session(f => f.Step(0, "auto").Out(10, "col03", Rev).Out(20, "col01", SegBlank).Finish(1000));
-            var diff = TraceDiff.Compare(a.Set(), b.Set(), new DiffOptions { ToleranceMs = 1000 });
-            var step = diff.Steps.Single();
-            Assert.Equal(StepVerdict.Order, step.Verdict);
-            Assert.Contains("display.7seg", step.OrderNote);
+            var empty = Session(f => f.Step(0, "s").Finish(100));
+            var diff = Diff(empty, empty);
+            Assert.True(diff.Invalid);
+            Assert.False(diff.Identical);
+            Assert.Contains("Verdict: INVALID", diff.ToText());
+            Assert.Equal("invalid", (string)diff.ToJson()["verdict"]!);
+        }
+
+        [Fact]
+        public void A_dropped_record_makes_otherwise_matching_sessions_invalid()
+        {
+            var a = Session(f => f.Step(0, "s").Out(10, "col03", Rev).Finish(100));
+            var b = Session(f => f.Step(0, "s").Out(10, "col03", Rev).Dropped(50, 3).Finish(100));
+            var diff = Diff(a, b);
+            Assert.True(diff.Invalid);
+            Assert.False(diff.Identical);
+            Assert.Contains(diff.Problems, p => p.Contains("3 events were dropped"));
+        }
+
+        [Fact]
+        public void A_report_sharing_a_tick_with_two_step_starts_stays_in_the_first_step()
+        {
+            var a = Session(f => f.Step(100, "a", timed: true).Out(100, "col03", Rev).Step(100, "b", timed: true).Finish(1000));
+            var b = Session(f => f.Step(100, "a", timed: true).Step(100, "b", timed: true).Finish(1000));
+            var diff = Diff(a, b);
+            Assert.False(diff.Identical);
+            Assert.Equal(StepVerdict.Different, diff.Steps.Single(s => s.Id == "a").Verdict);
+            Assert.Equal(StepVerdict.Same, diff.Steps.Single(s => s.Id == "b").Verdict);
+        }
+
+        // ── Other rules ──────────────────────────────────────────────────
+
+        [Fact]
+        public void Different_scenarios_are_invalid()
+        {
+            var a = new TraceFixture(scenario: "one").Step(0, "s").Out(1, "col03", Rev).Finish(10);
+            var b = new TraceFixture(scenario: "two").Step(0, "s").Out(1, "col03", Rev).Finish(10);
+            Assert.True(Diff(a, b).Invalid);
+        }
+
+        [Fact]
+        public void Timing_counts_only_in_steps_marked_timed()
+        {
+            TraceFixture Make(double at, bool timed) => Session(f => f.Step(0, "auto", timed: timed).Out(at, "col03", Rev).Finish(9000));
+            Assert.Equal(StepVerdict.Timing, Diff(Make(100, true), Make(400, true)).Steps.Single().Verdict);
+            Assert.True(Diff(Make(100, false), Make(400, false)).Identical);
+            Assert.True(Diff(Make(100, true), Make(400, true), new DiffOptions { ToleranceMs = 500 }).Identical);
+        }
+
+        [Fact]
+        public void A_human_step_is_never_timed_even_when_marked()
+        {
+            var a = Session(f => f.Step(0, "human", "instruct", true, timed: true).Out(100, "col03", Rev).Finish(9000));
+            var b = Session(f => f.Step(0, "human", "instruct", true, timed: true).Out(4000, "col03", Rev).Finish(9000));
+            Assert.True(Diff(a, b).Identical);
+        }
+
+        [Fact]
+        public void ITM_value_re_sends_count_only_by_rate_but_a_changed_value_counts_in_order()
+        {
+            TraceFixture Refreshes(int n, int every, string? then = null) => Session(f =>
+            {
+                f.Step(0, "idle", "instruct", true);
+                for (int i = 0; i < n; i++) f.Out(100 + i * every, "col03", ItmValue);
+                if (then != null) f.Out(1900, "col03", then);
+                f.Finish(2000);
+            });
+            Assert.True(Diff(Refreshes(3, 500), Refreshes(4, 400)).Identical);
+
+            var flood = Diff(Refreshes(3, 500), Refreshes(100, 16));
+            Assert.False(flood.Identical);
+            Assert.True(flood.Steps.Single().Channels.Single(c => c.Channel == "itm.value").RateChanged);
+
+            var changed = Diff(Refreshes(3, 500, ItmValue2), Refreshes(3, 500));
+            Assert.Equal(StepVerdict.Different, changed.Steps.Single().Verdict);
+        }
+
+        [Fact]
+        public void Refresh_timing_does_not_split_the_sent_stream()
+        {
+            // An ITM refresh that lands between two LED writes on one side only
+            // does not make the stream differ: only value changes join it.
+            var a = Session(f => f.Step(0, "s", "instruct", true).Out(10, "col03", ItmValue).Out(20, "col03", Rev).Out(30, "col03", ItmValue).Out(40, "col03", RevBlank).Finish(100));
+            var b = Session(f => f.Step(0, "s", "instruct", true).Out(10, "col03", ItmValue).Out(20, "col03", Rev).Out(40, "col03", RevBlank).Out(50, "col03", ItmValue).Finish(100));
+            Assert.True(Diff(a, b).Identical);
+        }
+
+        [Fact]
+        public void Failed_retries_count_by_which_failed_and_their_rate()
+        {
+            TraceFixture Fails(int n) => Session(f =>
+            {
+                f.Step(0, "pulled", "instruct", true);
+                for (int i = 0; i < n; i++) f.Out(100 + i * 1000, "col03", Rev, "failed");
+                f.Finish(10000);
+            });
+            Assert.True(Diff(Fails(3), Fails(5)).Identical);
+            var diff = Diff(Fails(0), Fails(5));
+            Assert.False(diff.Identical);
+            Assert.Contains(diff.Steps.Single().Channels, c => c.Kind == ChannelKind.Failed && c.ContentDiffers);
         }
 
         [Fact]
         public void Received_reports_are_listed_but_count_only_when_strict()
         {
-            var a = Session(f => f.Step(0, "s").Identity(10, 0x0C, 1).Finish(1000));
-            var b = Session(f => f.Step(0, "s").Identity(10, 0x0C, 1).Identity(20, 0x00).Identity(900, 0x0C, 1).Finish(1000));
-            Assert.True(TraceDiff.Compare(a.Set(), b.Set()).Identical);
-            Assert.False(TraceDiff.Compare(a.Set(), b.Set(), new DiffOptions { StrictInput = true }).Identical);
+            var a = Session(f => f.Step(0, "s").Out(1, "col03", Rev).Identity(10, 0x0C, 1).Finish(1000));
+            var b = Session(f => f.Step(0, "s").Out(1, "col03", Rev).Identity(10, 0x0C, 1).Identity(20, 0x00).Identity(900, 0x0C, 1).Finish(1000));
+            Assert.True(Diff(a, b).Identical);
+            Assert.False(Diff(a, b, new DiffOptions { StrictInput = true }).Identical);
         }
 
         [Fact]
-        public void Unpaired_steps_redone_steps_and_dropped_events_are_reported()
+        public void Received_reports_before_the_first_step_do_not_make_a_step_of_their_own()
         {
-            var a = Session(f => f.Step(0, "x").Out(10, "col03", Rev).Step(100, "only-a").Finish(200));
-            var b = Session(f => f.Step(0, "x").Out(10, "col03", RevBlank).Redo(50, "x", 0).Out(60, "col03", Rev).Dropped(70, 12).Finish(200));
-            var diff = TraceDiff.Compare(a.Set(), b.Set(), new DiffOptions { ToleranceMs = 1000 });
+            var a = Session(f => f.Identity(5, 0x0C, 1).Step(10, "s").Out(20, "col03", Rev).Finish(100));
+            var b = Session(f => f.Step(10, "s").Out(20, "col03", Rev).Finish(100));
+            var diff = Diff(a, b);
+            Assert.True(diff.Identical, diff.ToText());
+            Assert.DoesNotContain(diff.Steps, s => s.Id == StepSegment.BeforeId);
+        }
 
+        [Fact]
+        public void Timer_driven_traffic_is_compared_per_session_not_per_step()
+        {
+            // The keep-alive lands in different steps on each side: no difference.
+            var a = Session(f => f.Step(0, "one").Out(1, "col03", Rev).Out(5000, "col03", KeepAlive).Step(10000, "two").Out(10001, "col03", RevBlank).Out(15000, "col03", KeepAlive).Finish(20000));
+            var b = Session(f => f.Step(0, "one").Out(1, "col03", Rev).Step(10000, "two").Out(10001, "col03", RevBlank).Out(11000, "col03", KeepAlive).Out(19000, "col03", KeepAlive).Finish(20000));
+            Assert.True(Diff(a, b).Identical, Diff(a, b).ToText());
+
+            // A keep-alive that stopped altogether is a difference.
+            var none = Session(f => f.Step(0, "one").Out(1, "col03", Rev).Step(10000, "two").Out(10001, "col03", RevBlank).Finish(20000));
+            var diff = Diff(a, none);
+            Assert.False(diff.Identical);
+            Assert.True(diff.Periodic.Single(p => p.Channel == "identity.enable").ContentDiffers);
+        }
+
+        [Fact]
+        public void A_redo_drops_a_step_it_did_not_reach_again()
+        {
+            // A answered so that "cond" ran, then went back, answered again,
+            // and "cond" was skipped. B never ran it. Only the last pass counts.
+            var a = Session(f => f.Step(0, "ask", "observe", true).Step(10, "cond").Out(20, "col03", Rev)
+                .Redo(30, "ask", 0, "observe", true).Step(40, "next", index: 2).Out(50, "col03", RevBlank).Finish(100));
+            var b = Session(f => f.Step(0, "ask", "observe", true).Step(40, "next", index: 2).Out(50, "col03", RevBlank).Finish(100));
+            var diff = Diff(a, b);
+            Assert.DoesNotContain(diff.Steps, s => s.Id == "cond");
+            Assert.True(diff.Identical, diff.ToText());
+        }
+
+        [Fact]
+        public void A_redone_step_compares_its_last_attempt()
+        {
+            var a = Session(f => f.Step(0, "x").Out(10, "col03", Rev).Step(100, "only-a").Out(110, "col03", RevBlank).Finish(200));
+            var b = Session(f => f.Step(0, "x").Out(10, "col03", RevBlank).Redo(50, "x", 0).Out(60, "col03", Rev).Finish(200));
+            var diff = Diff(a, b);
             var x = diff.Steps.Single(s => s.Id == "x");
-            Assert.Equal(StepVerdict.Same, x.Verdict);   // the last attempt is compared
+            Assert.Equal(StepVerdict.Same, x.Verdict);
             Assert.Equal(2, x.AttemptsB);
             Assert.Equal(StepVerdict.OnlyInA, diff.Steps.Single(s => s.Id == "only-a").Verdict);
-            Assert.Contains(diff.Warnings, w => w.Contains("12 events were dropped"));
+        }
+
+        [Fact]
+        public void A_group_compares_an_instruct_and_its_wait_as_one()
+        {
+            // The person pressed Done at a different moment: the reports fall
+            // on different sides of the step boundary, but the group matches.
+            TraceFixture Run(double doneAt) => Session(f => f
+                .Step(0, "reseat", "instruct", true, group: "reseat").Out(500, "col03", RevBlank)
+                .Step(doneAt, "after-reseat", group: "reseat").Out(1500, "col03", Rev)
+                .Step(5000, "next").Out(5001, "col01", Seg222).Finish(6000));
+            var diff = Diff(Run(1000), Run(2000));
+            Assert.True(diff.Identical, diff.ToText());
+            Assert.Equal("reseat", diff.Steps.First().Id);
+        }
+
+        [Fact]
+        public void Presence_steps_compare_distinct_reports_only()
+        {
+            TraceFixture Game(params string[] reports) => Session(f =>
+            {
+                f.Step(0, "game", "instruct", true, compare: "presence");
+                for (int i = 0; i < reports.Length; i++) f.Out(10 + i, "col03", reports[i]);
+                f.Finish(1000);
+            });
+            Assert.True(Diff(Game(Rev, RevBlank, Rev, Rev), Game(RevBlank, Rev)).Identical);
+            Assert.False(Diff(Game(Rev, RevBlank), Game(Rev)).Identical);
+        }
+
+        [Fact]
+        public void Ignored_steps_are_listed_but_never_count()
+        {
+            var a = Session(f => f.Step(0, "free", compare: "ignore").Out(10, "col03", Rev).Step(100, "s").Out(110, "col03", RevBlank).Finish(200));
+            var b = Session(f => f.Step(0, "free", compare: "ignore").Step(100, "s").Out(110, "col03", RevBlank).Finish(200));
+            var diff = Diff(a, b);
+            Assert.True(diff.Identical);
+            Assert.Equal(StepVerdict.NotCompared, diff.Steps.Single(s => s.Id == "free").Verdict);
+        }
+
+        [Fact]
+        public void A_long_stream_that_differs_is_bounded_and_still_different()
+        {
+            TraceFixture Long(string middle) => Session(f =>
+            {
+                f.Step(0, "game", "instruct", true);
+                f.Out(1, "col03", RevBlank);
+                for (int i = 0; i < 300; i++) f.Out(2 + i, "col03", i % 2 == 0 ? Rev : middle);
+                f.Out(400, "col01", Seg222);
+                f.Finish(1000);
+            });
+            var diff = Diff(Long(RevRed), Long(RevBlank), new DiffOptions { MaxAlignCells = 1000 });
+            var step = diff.Steps.Single();
+            Assert.Equal(StepVerdict.Different, step.Verdict);
+            Assert.Contains("too many differing reports", step.Note);
+            Assert.Equal(EditOp.Same, step.Sent.First().Op);   // the common prefix
+            Assert.Equal(EditOp.Same, step.Sent.Last().Op);    // and suffix are still matched
+        }
+
+        [Fact]
+        public void The_JSON_reports_timing_and_count_changes_together()
+        {
+            var a = Session(f => f.Step(0, "auto", timed: true).Out(100, "col03", Rev).Out(101, "col03", Rev).Finish(1000));
+            var b = Session(f => f.Step(0, "auto", timed: true).Out(400, "col03", Rev).Finish(1000));
+            var json = Diff(a, b).ToJson();
+            var edit = (JObject)json["steps"]![0]!["sent"]![0]!;
+            Assert.Equal("changed", (string)edit["op"]!);
+            Assert.True((bool)edit["timing"]!);
+            Assert.True((bool)edit["count"]!);
         }
 
         [Fact]

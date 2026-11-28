@@ -90,6 +90,22 @@ namespace FanaBridge.HardwareLab.Traces
         public List<string> Files { get; } = new List<string>();
         public List<string> Warnings { get; } = new List<string>();
 
+        /// <summary>
+        /// Reasons the set cannot be trusted for a comparison: events were
+        /// dropped, a file has no footer, or a line could not be read. Each is
+        /// also in <see cref="Warnings"/>.
+        /// </summary>
+        public List<string> Problems { get; } = new List<string>();
+
+        /// <summary>Events the trace writers reported dropping, across every file.</summary>
+        public long Dropped { get; private set; }
+
+        private void Problem(string text)
+        {
+            Problems.Add(text);
+            Warnings.Add(text);
+        }
+
         /// <summary>The lab's header (scenario, label), if a lab file is in the set.</summary>
         public JObject? LabHeader => Headers.FirstOrDefault(h => ((string?)h["source"] ?? "").StartsWith("lab", StringComparison.Ordinal));
 
@@ -115,7 +131,7 @@ namespace FanaBridge.HardwareLab.Traces
                     text = reader.ReadToEnd();
                 set.Add(System.IO.Path.GetFileName(file), text);
             }
-            if (set.Files.Count == 0) set.Warnings.Add("No .jsonl trace files in " + path + ".");
+            if (set.Files.Count == 0) set.Problem("No .jsonl trace files in " + path + ".");
             set.Sort();
             return set;
         }
@@ -142,7 +158,7 @@ namespace FanaBridge.HardwareLab.Traces
                 }
                 catch (JsonException)
                 {
-                    Warnings.Add(name + ":" + lineNo + " is not JSON (a line cut short?); skipped.");
+                    Problem(name + ":" + lineNo + " is not JSON (a line cut short?); skipped.");
                     continue;
                 }
 
@@ -163,7 +179,8 @@ namespace FanaBridge.HardwareLab.Traces
                         footer = true;
                         continue;
                     case "dropped":
-                        Warnings.Add(name + ": " + (long?)o["count"] + " events were dropped at " + (string?)o["t"] +
+                        Dropped += (long?)o["count"] ?? 1;
+                        Problem(name + ": " + (long?)o["count"] + " events were dropped at " + (string?)o["t"] +
                                      "; this trace is incomplete and its comparison is not reliable.");
                         continue;
                 }
@@ -191,7 +208,7 @@ namespace FanaBridge.HardwareLab.Traces
                 });
             }
             if (!footer)
-                Warnings.Add(name + " has no footer: it was cut short or is still being written.");
+                Problem(name + " has no footer: it was cut short or is still being written.");
         }
 
         /// <summary>True when the set was merged on one QPC timeline rather than by each line's UTC time.</summary>

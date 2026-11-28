@@ -20,7 +20,8 @@ namespace FanaBridge.HardwareLab
   FanaBridge.HardwareLab.exe [run] [scenario.json] [--label <name>] [--out <dir>] [--simhub <SimHubWPF.exe>]
       Opens the guided runner. --label names the build under test (main, pr-147).
   FanaBridge.HardwareLab.exe diff <sessionA> <sessionB> [--tolerance-ms 50] [--strict-input] [--verbose] [--json <file>]
-      Compares two sessions of one scenario. Exit 0 = same, 1 = different, 2 = error.
+      Compares two sessions of one scenario. Exit 0 = same, 1 = different, 2 = error,
+      3 = invalid (dropped events, a file cut short, no HID traffic, different scenarios).
   FanaBridge.HardwareLab.exe summary <session>
       Prints what a session measured: answers, identity readings, ITM pushes, failed sends.
   FanaBridge.HardwareLab.exe validate [scenario.json ...]
@@ -112,7 +113,7 @@ A session is a folder from the runner, or a single .jsonl trace file.";
             Console.Write(diff.ToText(verbose));
             if (json != null)
                 File.WriteAllText(json, diff.ToJson().ToString(Formatting.Indented));
-            return diff.Identical ? 0 : 1;
+            return diff.Invalid ? 3 : diff.Identical ? 0 : 1;
         }
 
         private static int Summary(string[] args)

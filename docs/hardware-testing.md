@@ -186,6 +186,8 @@ Scenarios are JSON files in `tools/FanaBridge.HardwareLab/Scenarios/`, so a new 
 
 Every step has a `type`, and should have an `id`: the diff pairs steps by id. `title`, `text` and `detail` are shown to the person. Unknown fields are errors, so a typo is caught rather than ignored.
 
+Three fields tell the diff how to compare a step: `timed` (automated steps only), `compare` (`exact`, `presence` or `ignore`) and `group` (consecutive steps compared as one). See [Comparing two sessions](#comparing-two-sessions).
+
 | Type | Fields | Does |
 |------|--------|------|
 | `instruct` | `text` | A physical action for the person. Waits for Done. |
@@ -243,19 +245,31 @@ A game exit cannot be simulated without a game, so that step asks first and is s
 FanaBridge.HardwareLab.exe diff <main session folder> <PR session folder> --json diff.json
 ```
 
-The diff splits each session at its step markers and compares the steps by id. A redone step is compared by its last attempt. Within a step, every report is sorted into a channel (`led.rev`, `led.button-color`, `display.7seg`, `itm.page`, `itm.value`, `identity.enable`, `in.identity` and so on), times are taken from the step's start, and runs of identical reports are folded into one.
+The diff splits each session at its step markers, by position in the merged trace, and compares the steps by id. A redone step is compared by its last attempt. A step the redo did not reach again, because a changed answer now skips it or the session ended first, is left out. Steps that share a `group` are compared as one, so it does not matter when, within the group, the person pressed Done.
+
+Every report is sorted into a channel (`led.rev`, `led.button-color`, `display.7seg`, `itm.page`, `itm.value`, `identity.enable`, `in.identity` and so on), and times are taken from the step's start. Within a step, the diff compares:
+
+- **The sent stream.** Every report that reached the device, on every channel, in event-time order (by `qpc`). Only consecutive identical reports fold together, so a report repeated across a write on another channel stays two entries. The two sides must match report for report, in order and in count, including in steps a person paces: a person's pace moves timestamps, not the order FanaBridge sends in. ITM values join the stream only when they change.
+- **Timed re-sends.** ITM values re-sent while unchanged are compared by rate only: a rate several times the other side's is a difference.
+- **Failed and refused attempts.** These are compared per channel, by which report failed and at what rate, because a failing write is retried on a timer.
+- **Received reports.** These are listed, but count only with `--strict-input`, because they mostly show when the hardware was moved.
+
+The identity keep-alive (`identity.enable`, every 10 s) and the SRM query (`srm.query`) run on a timer whatever the step. They are compared once per session, by rate, and one that stopped altogether is a difference.
 
 A step is:
 
-- **SAME** when every channel sent the same reports in the same order;
-- **DIFFERENT** when a report, blanks included, was sent on one side only, or the same report repeats several times faster;
-- **ORDER** when every channel matches but the reports interleave differently across channels, in a step nobody touches;
-- **TIMING** when the reports match but one moved by more than the tolerance (50 ms by default), in a step nobody touches;
+- **SAME** when the sent stream and every counted channel match;
+- **DIFFERENT** when a report, blanks included, was sent on one side only, a report was sent a different number of times, a short write replaced a full one, or a rate-compared channel repeats several times faster;
+- **ORDER** when the same reports were sent the same number of times, in a different order;
+- **TIMING** when the reports match but one moved by more than the tolerance (50 ms by default), in a step marked `timed`;
+- **NOT COMPARED** when the step is marked `"compare": "ignore"`. It is listed and never counts;
 - **ONLY IN A** or **ONLY IN B** when the other session has no such step.
 
-Each write attempt is compared by its bytes and outcome, and a short write counts as a different outcome from a full one. Steps paced by a person never get TIMING or ORDER, because how long the person took is not FanaBridge's doing. Reports received from the device are listed but do not count unless `--strict-input` is given, because they mostly show when the hardware was moved. A `dropped` record, or a file without its footer, is reported as a warning: that comparison cannot be trusted.
+A step marked `"compare": "presence"` passes when both sides sent the same distinct reports, in any order and number. Use it for traffic that follows something nobody controls, such as a game. Timing is compared only on steps marked `"timed": true`. That's for an automated step whose own start triggers the traffic, never one that a person, a USB event or a polling delay can shift.
 
-Exit code 0 means the sessions are the same, 1 different, 2 an error. `--json` writes the same result for an agent to read. When a PR's parity session is SAME, the hardware saw what it saw on main, and nobody needs to watch the wheel.
+The comparison is **INVALID**, and never passes, when either session dropped events, has a file without its footer or a line that could not be read, has no HID traffic or no steps, or when the two ran different scenarios.
+
+Exit code 0 means the sessions are the same, 1 different, 2 an error, and 3 invalid. `--json` writes the same result for an agent to read. When a PR's parity session is SAME, the hardware saw what it saw on main, and nobody needs to watch the wheel.
 
 ### Reading a hardware-facts session
 

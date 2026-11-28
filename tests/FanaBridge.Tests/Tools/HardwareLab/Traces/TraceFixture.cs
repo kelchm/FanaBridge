@@ -60,19 +60,30 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
             return this;
         }
 
-        public TraceFixture Step(double ms, string id, string type = "wait", bool human = false)
+        public TraceFixture Step(double ms, string id, string type = "wait", bool human = false,
+            bool timed = false, string compare = "exact", string? group = null, int? index = null)
         {
-            var o = Event(ms, "mark", 1);
-            o["name"] = "step.start";
-            o["fields"] = new JObject { ["index"] = _index++, ["id"] = id, ["type"] = type, ["title"] = id, ["attempt"] = 1, ["human"] = human };
-            return Line(o);
+            int i = index ?? _index;
+            _index = i + 1;
+            return Start(ms, id, i, type, human, timed, compare, group);
         }
 
-        public TraceFixture Redo(double ms, string id, int index, string type = "wait", bool human = false)
+        /// <summary>A step.start for a step index already used: a redo, a retry, or a step re-run after a redo.</summary>
+        public TraceFixture Redo(double ms, string id, int index, string type = "wait", bool human = false, bool timed = false)
+        {
+            _index = index + 1;
+            return Start(ms, id, index, type, human, timed, "exact", null);
+        }
+
+        private TraceFixture Start(double ms, string id, int index, string type, bool human, bool timed, string compare, string? group)
         {
             var o = Event(ms, "mark", 1);
             o["name"] = "step.start";
-            o["fields"] = new JObject { ["index"] = index, ["id"] = id, ["type"] = type, ["title"] = id, ["attempt"] = 2, ["human"] = human };
+            o["fields"] = new JObject
+            {
+                ["index"] = index, ["id"] = id, ["type"] = type, ["title"] = id, ["attempt"] = 1, ["human"] = human,
+                ["timed"] = timed, ["compare"] = compare, ["group"] = group,
+            };
             return Line(o);
         }
 

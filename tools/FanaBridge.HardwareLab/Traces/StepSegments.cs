@@ -5,6 +5,19 @@ using Newtonsoft.Json.Linq;
 
 namespace FanaBridge.HardwareLab.Traces
 {
+    /// <summary>How the diff compares a step's sent reports.</summary>
+    internal enum CompareMode
+    {
+        /// <summary>The same reports, in the same order, the same number of times.</summary>
+        Exact,
+
+        /// <summary>The same set of distinct reports; order and counts are free (a step whose traffic follows something nobody controls, such as a game).</summary>
+        Presence,
+
+        /// <summary>Listed, never counted.</summary>
+        Ignore,
+    }
+
     /// <summary>The HID traffic between one step's start and the next step's start.</summary>
     internal sealed class StepSegment
     {
@@ -16,6 +29,15 @@ namespace FanaBridge.HardwareLab.Traces
         public string Title { get; set; } = "";
         public bool Human { get; set; }
         public int Attempts { get; set; } = 1;
+
+        /// <summary>Timing is compared only on steps that ask for it.</summary>
+        public bool Timed { get; set; }
+
+        public CompareMode Compare { get; set; }
+
+        /// <summary>Steps with the same group are compared as one segment (an instruct and the wait that follows it).</summary>
+        public string? Group { get; set; }
+
         public long StartTicks { get; set; }
         public long EndTicks { get; set; }
         public JObject? End { get; set; }
@@ -23,95 +45,139 @@ namespace FanaBridge.HardwareLab.Traces
 
         public double DurationMs => (EndTicks - StartTicks) / (double)TimeSpan.TicksPerMillisecond;
         public double OffsetMs(TraceRecord r) => (r.Ticks - StartTicks) / (double)TimeSpan.TicksPerMillisecond;
+
+        internal static CompareMode ParseMode(string? s) =>
+            s == "presence" ? CompareMode.Presence : s == "ignore" ? CompareMode.Ignore : CompareMode.Exact;
     }
 
     internal static class StepSegments
     {
         /// <summary>
-        /// Splits a session by its step.start markers. A step that was redone
-        /// keeps its last attempt. Traffic before the first step is its own
-        /// segment.
+        /// Splits a session by its step.start markers, by position in the
+        /// merged record list, so a report that shares a tick with a marker
+        /// stays on the side of it where it was recorded. Traffic before the
+        /// first step is its own segment; traffic after the finish or abort
+        /// marker is left out, except what shares the marker's tick.
+        ///
+        /// A step start at index i supersedes every segment from index i on:
+        /// a step that was redone keeps its last attempt, and a step the redo
+        /// did not reach again (a condition now skips it, or the session ended
+        /// first) is dropped. With <paramref name="mergeGroups"/>, consecutive
+        /// steps of one group become one segment.
         /// </summary>
-        public static List<StepSegment> Split(TraceSet set)
+        public static List<StepSegment> Split(TraceSet set, bool mergeGroups = false)
         {
             var records = set.Records;
-            var starts = new List<int>();
-            for (int i = 0; i < records.Count; i++)
-                if (records[i].Kind == "mark" && records[i].Name == "step.start") starts.Add(i);
-
-            // One tick past the last record, so a session without a finish
-            // marker (aborted, cut short) keeps its final event.
-            long last = records.Count > 0 ? records[records.Count - 1].Ticks + 1 : 0;
-            var finish = records.FirstOrDefault(r => r.Kind == "mark" && (r.Name == "session.finish" || r.Name == "session.abort"));
-
-            var byId = new Dictionary<string, StepSegment>();
-            var order = new List<string>();
-
+            var attempts = new Dictionary<string, int>();
+            var live = new Dictionary<string, StepSegment>();
             var before = new StepSegment
             {
                 Id = StepSegment.BeforeId, Index = -1, Type = "-", Title = "traffic before the first step",
                 StartTicks = records.Count > 0 ? records[0].Ticks : 0,
-                EndTicks = starts.Count > 0 ? records[starts[0]].Ticks : last,
             };
-
-            for (int s = 0; s < starts.Count; s++)
-            {
-                var mark = records[starts[s]];
-                string id = mark.Field("id") ?? ("#" + s);
-                long end = s + 1 < starts.Count ? records[starts[s + 1]].Ticks
-                         : finish != null && finish.Ticks >= mark.Ticks ? finish.Ticks : last;
-                var seg = new StepSegment
-                {
-                    Id = id,
-                    Index = (int?)mark.Fields?["index"] ?? s,
-                    Type = mark.Field("type") ?? "?",
-                    Title = mark.Field("title") ?? id,
-                    Human = (bool?)mark.Fields?["human"] ?? false,
-                    StartTicks = mark.Ticks,
-                    EndTicks = end,
-                };
-                if (byId.TryGetValue(id, out var earlier))
-                    seg.Attempts = earlier.Attempts + 1;
-                else
-                    order.Add(id);
-                byId[id] = seg;
-            }
+            StepSegment current = before;
+            StepSegment? last = null;   // the segment open when the session finished
+            long finishTicks = 0;
+            bool finished = false;
 
             foreach (var r in records)
             {
                 if (r.Kind == "mark")
                 {
-                    if (r.Name == "step.end")
+                    if (finished) continue;
+                    switch (r.Name)
                     {
-                        string? id = r.Field("id");
-                        if (id != null && byId.TryGetValue(id, out var owner) && r.Ticks >= owner.StartTicks)
-                            owner.End = r.Fields;
+                        case "step.start":
+                        {
+                            string id = r.Field("id") ?? ("#" + live.Count);
+                            int index = (int?)r.Fields?["index"] ?? live.Count;
+                            foreach (var stale in live.Values.Where(s => s.Index >= index).ToList())
+                                live.Remove(stale.Id);
+                            attempts[id] = attempts.TryGetValue(id, out int n) ? n + 1 : 1;
+                            current.EndTicks = r.Ticks;
+                            current = new StepSegment
+                            {
+                                Id = id,
+                                Index = index,
+                                Type = r.Field("type") ?? "?",
+                                Title = r.Field("title") ?? id,
+                                Human = (bool?)r.Fields?["human"] ?? false,
+                                Timed = (bool?)r.Fields?["timed"] ?? false,
+                                Compare = StepSegment.ParseMode(r.Field("compare")),
+                                Group = r.Field("group"),
+                                Attempts = attempts[id],
+                                StartTicks = r.Ticks,
+                            };
+                            live[id] = current;
+                            break;
+                        }
+                        case "step.end":
+                        {
+                            string? id = r.Field("id");
+                            if (id != null && live.TryGetValue(id, out var owner) && ReferenceEquals(owner, current))
+                                owner.End = r.Fields;
+                            break;
+                        }
+                        case "session.finish":
+                        case "session.abort":
+                            finished = true;
+                            finishTicks = r.Ticks;
+                            current.EndTicks = r.Ticks;
+                            last = current;
+                            break;
                     }
                     continue;
                 }
                 if (!r.IsHid) continue;
-                if (r.Ticks < before.EndTicks || starts.Count == 0)
-                {
-                    before.Events.Add(r);
-                    continue;
-                }
-                // Each id keeps only its last attempt, so a record belongs to the
-                // segment whose window holds it, if that segment survived.
-                foreach (var id in order)
-                {
-                    var seg = byId[id];
-                    if (r.Ticks >= seg.StartTicks && r.Ticks < seg.EndTicks)
-                    {
-                        seg.Events.Add(r);
-                        break;
-                    }
-                }
+                if (!finished)
+                    current.Events.Add(r);
+                else if (r.Ticks <= finishTicks)
+                    last!.Events.Add(r);
             }
+            if (!finished)
+                current.EndTicks = records.Count > 0 ? records[records.Count - 1].Ticks + 1 : current.StartTicks;
 
             var result = new List<StepSegment>();
-            if (before.Events.Count > 0) result.Add(before);
-            result.AddRange(order.Select(id => byId[id]).OrderBy(s => s.Index));
+            if (before.Events.Count > 0)
+            {
+                if (before.EndTicks == 0) before.EndTicks = current.EndTicks;
+                result.Add(before);
+            }
+            var steps = live.Values.OrderBy(s => s.Index).ToList();
+            result.AddRange(mergeGroups ? MergeGroups(steps) : steps);
             return result;
+        }
+
+        private static IEnumerable<StepSegment> MergeGroups(List<StepSegment> steps)
+        {
+            for (int i = 0; i < steps.Count; i++)
+            {
+                var s = steps[i];
+                if (s.Group == null)
+                {
+                    yield return s;
+                    continue;
+                }
+                var merged = new StepSegment
+                {
+                    Id = s.Group, Index = s.Index, Type = "group", Title = s.Title, Human = s.Human, Timed = s.Timed,
+                    Compare = s.Compare, Group = s.Group, Attempts = s.Attempts, StartTicks = s.StartTicks,
+                    EndTicks = s.EndTicks, End = s.End,
+                };
+                merged.Events.AddRange(s.Events);
+                while (i + 1 < steps.Count && steps[i + 1].Group == s.Group)
+                {
+                    var next = steps[++i];
+                    merged.Human |= next.Human;
+                    merged.Timed &= next.Timed;
+                    // The group carries the noise of its loosest part.
+                    merged.Compare = (CompareMode)Math.Max((int)merged.Compare, (int)next.Compare);
+                    merged.Attempts = Math.Max(merged.Attempts, next.Attempts);
+                    merged.EndTicks = next.EndTicks;
+                    merged.Events.AddRange(next.Events);
+                }
+                yield return merged;
+            }
         }
     }
 }

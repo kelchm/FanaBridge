@@ -262,7 +262,8 @@ namespace FanaBridge.HardwareLab.Engine
                 LastError = null;
                 LastDetail = null;
                 _log.Mark("step.start", ("index", index), ("id", step.Id), ("type", TypeName(step.Type)),
-                    ("title", step.Label), ("attempt", attempt), ("human", step.IsHuman));
+                    ("title", step.Label), ("attempt", attempt), ("human", step.IsHuman),
+                    ("timed", step.Timed == true), ("compare", step.Compare ?? "exact"), ("group", step.Group));
                 _stepClock.Restart();
 
                 if (step.IsHuman)

@@ -95,6 +95,25 @@ namespace FanaBridge.HardwareLab.Scenarios
         /// <summary>Runs the step only when an earlier answer matches.</summary>
         public Condition? When { get; set; }
 
+        /// <summary>
+        /// Compare this step's timing in the diff. Only for automated steps
+        /// whose own start triggers the traffic; never for a step a person,
+        /// a USB event or a polling delay can shift.
+        /// </summary>
+        public bool? Timed { get; set; }
+
+        /// <summary>How the diff compares the step: exact (default), presence or ignore.</summary>
+        public string? Compare { get; set; }
+
+        /// <summary>
+        /// Steps sharing a group are compared as one segment, so it does not
+        /// matter when, within it, the person pressed Done.
+        /// </summary>
+        public string? Group { get; set; }
+
+        /// <summary>A raw report may write a persistent setting only when this is true.</summary>
+        public bool? AllowPersistent { get; set; }
+
         // observe
         public List<Question> Questions { get; set; } = new List<Question>();
 
@@ -310,6 +329,14 @@ namespace FanaBridge.HardwareLab.Scenarios
                 if (!seen.Add(s.Id)) errors.Add(where + "duplicate id; the diff pairs steps by id.");
                 CheckCondition(s.When, i, where, errors);
                 foreach (var q in s.Questions) CheckCondition(q.When, i, where, errors);
+                if (s.Timed == true && s.IsHuman)
+                    errors.Add(where + "timed applies to automated steps only; a person sets a human step's pace.");
+                if (s.Compare != null && s.Compare != "exact" && s.Compare != "presence" && s.Compare != "ignore")
+                    errors.Add(where + "compare must be exact, presence or ignore.");
+                if (s.Group != null && i > 0 && Steps[i - 1].Group != s.Group && Steps.Take(i - 1).Any(x => x.Group == s.Group))
+                    errors.Add(where + "the steps of group '" + s.Group + "' must be consecutive.");
+                if (s.AllowPersistent != null && s.Output != "raw")
+                    errors.Add(where + "allowPersistent applies to raw reports only.");
 
                 switch (s.Type)
                 {
