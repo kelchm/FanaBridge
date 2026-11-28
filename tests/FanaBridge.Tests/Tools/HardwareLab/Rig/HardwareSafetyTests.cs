@@ -1,0 +1,238 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using FanaBridge.Core.Devices;
+using FanaBridge.Core.Transport;
+using FanaBridge.HardwareLab.Rig;
+using FanaBridge.HardwareLab.Scenarios;
+using FanaBridge.Tests.TestDoubles;
+using Xunit;
+
+namespace FanaBridge.Tests.Tools.HardwareLab.Rig
+{
+    /// <summary>
+    /// What keeps the lab from leaving the hardware worse than it found it: a
+    /// disabled base can always be found again, the persistent ITM gate is
+    /// never left off by the lab, raw reports cannot write persistent settings
+    /// by accident, display ownership goes back, and an ambiguous device is
+    /// never picked.
+    /// </summary>
+    public class HardwareSafetyTests : IDisposable
+    {
+        private readonly string _recoveryFile =
+            Path.Combine(Path.GetTempPath(), "fanabridge-lab-test-" + Guid.NewGuid().ToString("N"), "disabled-device.txt");
+        private readonly string _savedPath = DeviceRecovery.FilePath;
+
+        public HardwareSafetyTests() { DeviceRecovery.FilePath = _recoveryFile; }
+
+        public void Dispose()
+        {
+            DeviceRecovery.FilePath = _savedPath;
+            try { Directory.Delete(Path.GetDirectoryName(_recoveryFile)!, recursive: true); } catch { }
+        }
+
+        private const string Base = @"USB\VID_0EB7&PID_0020";
+
+        [Fact]
+        public void A_disabled_device_is_remembered_outside_the_session_until_it_is_enabled()
+        {
+            Assert.Null(DeviceRecovery.Pending());
+            DeviceRecovery.Record(Base + @"\ABC123");
+            Assert.Equal(Base + @"\ABC123", DeviceRecovery.Pending());
+
+            string text = DeviceRecovery.FailureText(Base + @"\ABC123", "pnputil exited with 5");
+            Assert.Contains("pnputil /enable-device \"" + Base + "\\ABC123\"", text);
+
+            DeviceRecovery.Clear();
+            Assert.Null(DeviceRecovery.Pending());
+        }
+
+        [Fact]
+        public void The_base_is_picked_only_when_exactly_one_working_device_matches()
+        {
+            var one = new List<(string, int)> { (Base + @"\A1", 0), (Base + @"&MI_00\7&1", 0), (@"USB\VID_0EB7&PID_0E03\X", 0) };
+            Assert.Equal(Base + @"\A1", SoftwareActions.PickInstanceId(one, Base, requireWorking: true, out _));
+
+            var two = new List<(string, int)> { (Base + @"\A1", 0), (Base + @"\B2", 0) };
+            Assert.Null(SoftwareActions.PickInstanceId(two, Base, requireWorking: true, out string why));
+            Assert.Contains("more than one", why);
+
+            var broken = new List<(string, int)> { (Base + @"\A1", 22) };
+            Assert.Null(SoftwareActions.PickInstanceId(broken, Base, requireWorking: true, out why));
+            Assert.Contains("not working", why);
+            // Enabling is exactly for a device that is not working.
+            Assert.Equal(Base + @"\A1", SoftwareActions.PickInstanceId(broken, Base, requireWorking: false, out _));
+        }
+
+        [Fact]
+        public void The_gate_guard_remembers_a_gate_off_until_a_gate_on_is_delivered()
+        {
+            var io = new FlakyTransport();
+            var guard = new ItmGateGuard(io);
+            Assert.False(guard.GatedOff);
+
+            Assert.True(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+            Assert.True(guard.GatedOff);
+
+            io.Deliver = false;   // a gate-on that does not arrive leaves the gate off
+            Assert.False(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x01)));
+            Assert.True(guard.GatedOff);
+
+            io.Deliver = true;
+            guard.SendCol03(Report(0xFF, 0x05, 0x04, 0x01));   // a page set is not the gate
+            Assert.True(guard.GatedOff);
+            Assert.True(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x01)));
+            Assert.False(guard.GatedOff);
+        }
+
+        [Theory]
+        [InlineData("col03", "FF0300")]
+        [InlineData("col03", "FF0303")]
+        [InlineData("col03", "FF0304")]
+        [InlineData("col03", "FF050200")]
+        [InlineData("col01", "01F8090601000000")]
+        public void A_raw_report_that_writes_a_persistent_setting_needs_allowPersistent(string ch, string hex)
+        {
+            var step = new Step { Type = StepType.Set, Id = "raw", Output = "raw", Ch = ch, Hex = hex };
+            var ex = Assert.Throws<ArgumentException>(() => OutputCommands.Validate(step));
+            Assert.Contains("allowPersistent", ex.Message);
+
+            step.AllowPersistent = true;
+            OutputCommands.Validate(step);
+
+            var io = new GatedTransport();
+            step.AllowPersistent = null;
+            Assert.Throws<ArgumentException>(() => new OutputCommands(io).Set(step));
+            Assert.Empty(io.Writes);
+        }
+
+        [Fact]
+        public void Ordinary_raw_reports_need_no_flag()
+        {
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF0802" });
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF050401" });
+        }
+
+        [Fact]
+        public void A_scenario_cannot_send_a_persistent_raw_report_by_accident()
+        {
+            var ex = Assert.Throws<ScenarioException>(() => Scenario.Parse(
+                "{\"id\":\"x\",\"title\":\"x\",\"mode\":\"standalone\",\"steps\":[{\"type\":\"set\",\"id\":\"r\",\"output\":\"raw\",\"ch\":\"col03\",\"hex\":\"FF0304\"}]}"));
+            Assert.Contains(ex.Errors, e => e.Contains("factory reset"));
+        }
+
+        [Fact]
+        public void Display_ownership_the_lab_took_is_handed_back()
+        {
+            var io = new GatedTransport();
+            var outputs = new OutputCommands(io);
+            Assert.True(outputs.ReleaseDisplay());
+            Assert.Empty(io.Writes);   // never taken, nothing to give back
+
+            outputs.Set(new Step { Type = StepType.Set, Id = "own", Output = "displayOwnership", Host = true });
+            Assert.True(outputs.HostOwnsDisplay);
+            Assert.True(outputs.ReleaseDisplay());
+            Assert.False(outputs.HostOwnsDisplay);
+            Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x18, 0x01, 0x00, 0x00 }, io.Writes.Last());
+        }
+
+        [Fact]
+        public void Disconnecting_turns_a_gate_the_lab_left_off_back_on_before_the_handles_close()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new NoBus(), () => 0));
+            Assert.True(rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));   // an interrupted gate cycle
+
+            Assert.True(rig.DisconnectNow().Ok);
+            int gateOn = io.Log.IndexOf("FF050201");
+            Assert.True(gateOn >= 0, "no gate-on was sent");
+            Assert.True(gateOn < io.Log.IndexOf("disconnect"), "the gate-on came after the handles closed");
+            Assert.False(rig.Gate.GatedOff);
+        }
+
+        [Fact]
+        public void A_wheel_change_turns_a_gate_the_lab_left_off_back_on()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new NoBus(), () => 0));
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            rig.OnWheelChanged();
+            Assert.Equal("FF050201", io.Log.Last());
+        }
+
+        [Fact]
+        public void Nothing_is_sent_when_the_gate_was_never_turned_off_or_the_base_is_gone()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new NoBus(), () => 0));
+            rig.OnWheelChanged();
+            Assert.Empty(io.Log);
+
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            io.Connected = false;
+            rig.OnWheelChanged();
+            Assert.DoesNotContain("FF050201", io.Log);
+        }
+
+        private sealed class NoBus : IHidBusEnumerator
+        {
+            public IReadOnlyList<HidDeviceInfo> GetDevices(ushort vendorId) => Array.Empty<HidDeviceInfo>();
+        }
+
+        /// <summary>A connected transport that logs each send (its first four bytes) and each disconnect, in order.</summary>
+        private sealed class RigTransport : IConnectableTransport
+        {
+            public bool Connected = true;
+            public readonly List<string> Log = new List<string>();
+
+            public bool Connect(int productId) => Connected = true;
+            public void Disconnect() { Log.Add("disconnect"); Connected = false; }
+            public void Dispose() { }
+            public bool IsConnected => Connected;
+            public bool IsDevicePresent => Connected;
+            public FanatecTransport.TransportConnectStatus LastConnectStatus => FanatecTransport.TransportConnectStatus.Connected;
+
+            public bool SendCol03(byte[] data)
+            {
+                Log.Add(BitConverter.ToString(data, 0, 4).Replace("-", ""));
+                return Connected;
+            }
+
+            public bool SendCol01(byte[] data) => SendCol03(data);
+            public IReportStream IdentityReports => FakeReportStream.Empty;
+            public IReportStream ItmReports => FakeReportStream.Empty;
+            public IReportStream SrmReports => FakeReportStream.Empty;
+            public IReportStream TuningReports => FakeReportStream.Empty;
+            public int Col03MaxInputReportLength => 64;
+            public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
+            public int Col01MaxInputReportLength => 34;
+            public IDisposable BeginBatch() => new NoOp();
+            private sealed class NoOp : IDisposable { public void Dispose() { } }
+        }
+
+        private static byte[] Report(params byte[] head)
+        {
+            var b = new byte[64];
+            Array.Copy(head, b, head.Length);
+            return b;
+        }
+
+        private sealed class FlakyTransport : IDeviceTransport
+        {
+            public bool Deliver = true;
+            public bool IsConnected => true;
+            public bool SendCol03(byte[] data) => Deliver;
+            public bool SendCol01(byte[] data) => Deliver;
+            public IReportStream IdentityReports => FakeReportStream.Empty;
+            public IReportStream ItmReports => FakeReportStream.Empty;
+            public IReportStream SrmReports => FakeReportStream.Empty;
+            public IReportStream TuningReports => FakeReportStream.Empty;
+            public int Col03MaxInputReportLength => 64;
+            public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
+            public int Col01MaxInputReportLength => 34;
+            public IDisposable BeginBatch() => new NoOp();
+            private sealed class NoOp : IDisposable { public void Dispose() { } }
+        }
+    }
+}

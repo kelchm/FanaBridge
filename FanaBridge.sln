@@ -17,6 +17,10 @@ Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tests", "tests", "{B6C8DA02
 EndProject
 Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FanaBridge.ArtifactSmoke", "tests\FanaBridge.ArtifactSmoke\FanaBridge.ArtifactSmoke.csproj", "{20B7775D-DE12-4D48-80D2-99D9F1AF5A89}"
 EndProject
+Project("{2150E333-8FDC-42A3-9474-1A3956D46DE8}") = "tools", "tools", "{07C2787E-EAC7-C090-1BA3-A61EC2A24D84}"
+EndProject
+Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "FanaBridge.HardwareLab", "tools\FanaBridge.HardwareLab\FanaBridge.HardwareLab.csproj", "{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}"
+EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
 		Debug|Any CPU = Debug|Any CPU
@@ -87,6 +91,18 @@ Global
 		{20B7775D-DE12-4D48-80D2-99D9F1AF5A89}.Release|x64.Build.0 = Release|Any CPU
 		{20B7775D-DE12-4D48-80D2-99D9F1AF5A89}.Release|x86.ActiveCfg = Release|Any CPU
 		{20B7775D-DE12-4D48-80D2-99D9F1AF5A89}.Release|x86.Build.0 = Release|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Debug|x64.ActiveCfg = Debug|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Debug|x64.Build.0 = Debug|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Debug|x86.ActiveCfg = Debug|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Debug|x86.Build.0 = Debug|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Release|Any CPU.ActiveCfg = Release|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Release|Any CPU.Build.0 = Release|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Release|x64.ActiveCfg = Release|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Release|x64.Build.0 = Release|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Release|x86.ActiveCfg = Release|Any CPU
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16}.Release|x86.Build.0 = Release|Any CPU
 	EndGlobalSection
 	GlobalSection(SolutionProperties) = preSolution
 		HideSolutionNode = FALSE
@@ -97,6 +113,7 @@ Global
 		{E8F1AC35-7D68-4A02-9E5F-6B7C8D9EAF01} = {A5B7C9D1-3E24-4F68-9A0B-1C2D3E4F5A6B}
 		{59946302-1B57-4599-BFF0-94607AF98C6E} = {B6C8DA02-4F35-5079-AB1C-2D3E4F5A6B7C}
 		{20B7775D-DE12-4D48-80D2-99D9F1AF5A89} = {B6C8DA02-4F35-5079-AB1C-2D3E4F5A6B7C}
+		{2F5392A3-9AF8-41FD-A34D-53CA3E7FEC16} = {07C2787E-EAC7-C090-1BA3-A61EC2A24D84}
 	EndGlobalSection
 	GlobalSection(ExtensibilityGlobals) = postSolution
 		SolutionGuid = {7D0CE281-CB34-443A-9B08-E267DDF0BDED}

@@ -1,0 +1,109 @@
+{
+  "id": "facts-2-usb-and-power",
+  "title": "Hardware facts 2: every output across USB restarts, host close, the Fanatec app and a power cycle",
+  "description": "What survives when the base's USB device restarts with its power on, when the USB device is gone for ten seconds, when the host closes its handles, when the Fanatec app starts, and across a base power cycle. Runs on the Podium Hub with the PBME, then on the PSWBMW for button LEDs. The USB steps need administrator rights: start the lab elevated, or approve the Windows prompts.",
+  "mode": "standalone",
+  "estimatedMinutes": 22,
+
+  "templates": {
+    "paint": [
+      { "type": "set", "id": "rev", "output": "revLeds", "colors": ["#FF0000", "#00FF00", "#0000FF", "#FF0000", "#00FF00", "#0000FF", "#FF0000", "#00FF00", "#0000FF"] },
+      { "type": "set", "id": "flag", "output": "flagLeds", "color": "#FF00FF", "count": 6 },
+      { "type": "set", "id": "base", "output": "baseRev", "leds": [true, false, true, false, true, false, true, false, true], "when": { "answer": "base.leds", "is": "Yes" } },
+      { "type": "set", "id": "screen", "output": "display", "text": "{{text}}" },
+      { "type": "set", "id": "itm", "output": "itm", "page": 1, "values": { "Speed": 123, "Lap": 42 } }
+    ],
+    "observe": [
+      {
+        "type": "observe", "id": "look", "text": "Look at the PBME {{when}}.",
+        "questions": [
+          { "id": "rev", "prompt": "Rev LEDs", "answers": ["Red-green-blue pattern", "Dark"] },
+          { "id": "flag", "prompt": "Flag LEDs", "answers": ["All magenta", "Dark"] },
+          { "id": "screen", "prompt": "The screen", "answers": ["ITM page 1, speed 123, lap 42", "ITM page, placeholders", "{{text}}", "Blank"] },
+          { "id": "base", "prompt": "The base's own rev LEDs", "answers": ["Alternate LEDs lit", "All lit", "Dark"], "when": { "answer": "base.leds", "is": "Yes" } }
+        ]
+      }
+    ],
+    "observe-pswbmw": [
+      {
+        "type": "observe", "id": "look", "text": "Look at the PSWBMW {{when}}.",
+        "questions": [
+          { "id": "buttons", "prompt": "Button lights", "answers": ["All cyan", "Dark"] },
+          { "id": "screen", "prompt": "The screen", "answers": ["777", "Blank"] }
+        ]
+      }
+    ]
+  },
+
+  "steps": [
+    { "type": "instruct", "id": "start", "text": "Put the Podium Hub with the PBME on the base, and switch the base on.", "detail": "SimHub and the Fanatec app must be closed. Keep the PSWBMW within reach." },
+    { "type": "readIdentity", "id": "id-start", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    {
+      "type": "observe", "id": "base", "text": "One question about the base.",
+      "questions": [ { "id": "leds", "prompt": "Does the base itself have rev LEDs (a strip on the base, not on the wheel)?", "answers": ["Yes", "No"], "allowOther": false } ]
+    },
+
+    { "type": "use", "template": "paint", "prefix": "p1", "with": { "text": "222" } },
+    { "type": "use", "template": "observe", "prefix": "baseline", "with": { "when": "now, to check the lab's state landed", "text": "222" } },
+
+    { "type": "software", "id": "host-close", "action": "labDisconnect", "title": "Host closes its handles" },
+    { "type": "wait", "id": "host-closed", "ms": 3000, "detail": "The lab has let go of the base, as SimHub does when it exits." },
+    { "type": "use", "template": "observe", "prefix": "after-host-close", "with": { "when": "with no program connected to the base", "text": "222" } },
+    { "type": "software", "id": "host-open", "action": "labReconnect" },
+    { "type": "readIdentity", "id": "id-host-open", "expect": { "wheel": "PHUB", "module": "PBME" } },
+
+    { "type": "use", "template": "paint", "prefix": "p2", "with": { "text": "333" } },
+    { "type": "software", "id": "usb-restart", "action": "usbRestart", "title": "USB restart, base powered", "detail": "If Windows asks for permission, approve it." },
+    { "type": "readIdentity", "id": "id-usb-restart", "timeoutMs": 30000, "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "wait", "id": "settle-usb-restart", "ms": 3000 },
+    { "type": "use", "template": "observe", "prefix": "after-usb-restart", "with": { "when": "after its USB device restarted (the base stayed on)", "text": "333" } },
+
+    { "type": "use", "template": "paint", "prefix": "p3", "with": { "text": "444" } },
+    { "type": "software", "id": "usb-off", "action": "usbDisable", "title": "USB device disabled", "detail": "If Windows asks for permission, approve it." },
+    { "type": "wait", "id": "usb-gone", "ms": 10000, "detail": "The base's USB device is disabled; the base itself is still on." },
+    { "type": "use", "template": "observe", "prefix": "during-usb-off", "with": { "when": "while its USB device is disabled", "text": "444" } },
+    { "type": "software", "id": "usb-on", "action": "usbEnable", "detail": "If Windows asks for permission, approve it." },
+    { "type": "readIdentity", "id": "id-usb-on", "timeoutMs": 30000, "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "wait", "id": "settle-usb-on", "ms": 3000 },
+    { "type": "use", "template": "observe", "prefix": "after-usb-on", "with": { "when": "after its USB device came back", "text": "444" } },
+
+    { "type": "use", "template": "paint", "prefix": "p4", "with": { "text": "555" } },
+    { "type": "instruct", "id": "vendor-start", "title": "Start the Fanatec app", "text": "Start the Fanatec app (and its service, if you stopped it), and wait until it shows the base.", "detail": "The lab stays connected, so this is the vendor software arriving while another host has lit the outputs." },
+    { "type": "use", "template": "observe", "prefix": "with-vendor", "with": { "when": "with the Fanatec app running", "text": "555" } },
+    { "type": "instruct", "id": "vendor-stop", "title": "Quit the Fanatec app", "text": "Quit the Fanatec app completely, and stop its service again if you normally do for these sessions." },
+
+    { "type": "software", "id": "after-vendor-close", "action": "labDisconnect", "title": "Start the lab's connection afresh", "detail": "The Fanatec app may have changed the ITM state, so the lab brings ITM up from cold." },
+    { "type": "software", "id": "after-vendor-open", "action": "labReconnect" },
+    { "type": "readIdentity", "id": "id-after-vendor", "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "use", "template": "paint", "prefix": "p5", "with": { "text": "666" } },
+    { "type": "use", "template": "observe", "prefix": "baseline-p5", "with": { "when": "now, before the power cycle, to check the lab's state landed", "text": "666" } },
+    { "type": "instruct", "id": "power-cycle", "title": "Power-cycle the base", "text": "Switch the base off, count to five, and switch it back on.", "detail": "Press Done once it is switched back on. The lab reconnects by itself." },
+    { "type": "readIdentity", "id": "id-power", "timeoutMs": 60000, "expect": { "wheel": "PHUB", "module": "PBME" } },
+    { "type": "wait", "id": "settle-power", "ms": 3000 },
+    { "type": "use", "template": "observe", "prefix": "after-power", "with": { "when": "after the power cycle", "text": "666" } },
+    { "type": "set", "id": "split-probe", "output": "legacyRev", "leds": [true, true, true, true, true, true, true, true, true], "title": "Legacy 0x08 rev write after power-up", "when": { "answer": "base.leds", "is": "Yes" } },
+    {
+      "type": "observe", "id": "split", "text": "The lab just sent a legacy (0x08) write lighting all nine rev LEDs.",
+      "questions": [ { "id": "base", "prompt": "Did the base's own rev LEDs follow it?", "answers": ["Yes, all nine lit", "No change", "Dark"], "when": { "answer": "base.leds", "is": "Yes" } } ]
+    },
+
+    { "type": "blank", "id": "blank-pbme", "output": "all" },
+    { "type": "instruct", "id": "swap-pswbmw", "title": "Swap to the PSWBMW", "text": "Take the hub off and mount the PSWBMW." },
+    { "type": "readIdentity", "id": "id-pswbmw", "expect": { "wheel": "PSWBMW" } },
+    { "type": "set", "id": "w1.buttons", "output": "buttonLeds", "color": "#00FFFF", "count": 12, "intensity": 7 },
+    { "type": "set", "id": "w1.screen", "output": "display", "text": "777" },
+    { "type": "use", "template": "observe-pswbmw", "prefix": "baseline-pswbmw", "with": { "when": "now, to check the lab's state landed" } },
+    { "type": "software", "id": "w-usb-restart", "action": "usbRestart", "title": "USB restart, base powered", "detail": "If Windows asks for permission, approve it." },
+    { "type": "readIdentity", "id": "id-w-usb-restart", "timeoutMs": 30000, "expect": { "wheel": "PSWBMW" } },
+    { "type": "wait", "id": "settle-w-usb-restart", "ms": 3000 },
+    { "type": "use", "template": "observe-pswbmw", "prefix": "after-w-usb-restart", "with": { "when": "after its USB device restarted" } },
+    { "type": "set", "id": "w2.buttons", "output": "buttonLeds", "color": "#00FFFF", "count": 12, "intensity": 7 },
+    { "type": "set", "id": "w2.screen", "output": "display", "text": "777" },
+    { "type": "instruct", "id": "w-power-cycle", "title": "Power-cycle the base", "text": "Switch the base off, count to five, and switch it back on." },
+    { "type": "readIdentity", "id": "id-w-power", "timeoutMs": 60000, "expect": { "wheel": "PSWBMW" } },
+    { "type": "wait", "id": "settle-w-power", "ms": 3000 },
+    { "type": "use", "template": "observe-pswbmw", "prefix": "after-w-power", "with": { "when": "after the power cycle" } },
+    { "type": "blank", "id": "end-blank", "output": "all" },
+    { "type": "instruct", "id": "end", "text": "That's the session. Press Done to save it." }
+  ]
+}

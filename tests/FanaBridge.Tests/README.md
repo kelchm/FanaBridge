@@ -2,13 +2,14 @@
 
 ## Layout
 
-The test tree mirrors the three product projects (+ this test project):
+The test tree mirrors the three product projects and the hardware lab tool (+ this test project):
 
 | Folder | Source project | Product namespace root | Test namespace root |
 |--------|----------------|------------------------|--------------------|
 | `Core/` | `src/FanaBridge.Core` | `FanaBridge.Core` | `FanaBridge.Tests.Core` |
 | `Plugin/` | `src/FanaBridge` | `FanaBridge` | `FanaBridge.Tests.Plugin` |
 | `Updater/` | `src/FanaBridge.Updater` | `FanaBridge.Updater` | `FanaBridge.Tests.Updater` |
+| `Tools/HardwareLab/` | `tools/FanaBridge.HardwareLab` | `FanaBridge.HardwareLab` | `FanaBridge.Tests.Tools.HardwareLab` |
 | `Contracts/` | (repo / external contracts) | — | `FanaBridge.Tests.Contracts` |
 
 Under each product root, domain folders match the corresponding source project's layout (e.g. `Core/Devices/Identity/`, `Plugin/Display/Drivers/`). Product C# namespaces are the project directory root plus the relative folder path, **compiler-enforced** via IDE0130 (`dotnet_style_namespace_match_folder` + `EnforceCodeStyleInBuild`). Deliberate exceptions disable IDE0130 in-file with a one-line reason (`Log.cs`, `ModuleInitializerAttribute.cs`, ControlMapper test shims). Tests keep `FanaBridge.Tests.<Root>.<Domains>` declarations.
