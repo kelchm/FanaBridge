@@ -825,6 +825,66 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         }
 
         [Fact]
+        public void StampFriendlyNames_StaleStampFromBeforeSameVariantRefresh_RecoversWhenNameCleared()
+        {
+            // Pins the Known limits recovery path (#150): if a stamp view captured
+            // just before a same-variant profile refresh writes the old profile's
+            // default name to an unnamed mapping, a later reconcile leaves it alone
+            // (not recognizing the old profile's name), and clearing CustomName to
+            // empty causes the next reconcile to stamp the current profile's name.
+            using var profiles = new TempUserProfiles();
+            profiles.Write("fb137-recover-old.json", "PSWBMW_REC_OLD", "PSWBMW", revLeds: 4, name: "BMW Old Name");
+            profiles.Write("fb137-recover-new.json", "PSWBMW_REC_NEW", "PSWBMW", revLeds: 5, name: "BMW New Name");
+            profiles.Reload();
+
+            var transport = new FakeTransport();
+            long clock = 0;
+            var wb = new FanatecWheelbase(transport, new FakeBus(0x0020), () => clock);
+            Assert.True(wb.AutoConnect());
+            wb.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["PSWBMW"] = "PSWBMW_REC_OLD:User",
+            });
+            CommitWheel(wb, transport, ref clock, "PSWBMW");
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: false);
+
+            var (bridge, pm, _, _) = NewSetup(stock: new FakeStockProvider("x"));
+            bridge.PluginResolver = () => plugin;
+            Assert.True(bridge.EnsureRegistered(pm));
+
+            var cm = (IFakeControlMapper)pm.Plugin!;
+            var bmwMapping = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId,
+                ProductId = 0x0020,
+                Variant = "FS_WHEEL_SWTYPE_PSWBMW",
+                CustomName = null,
+            };
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = bmwMapping });
+
+            // Capture view before the same-variant profile refresh, then refresh.
+            var preRefreshView = plugin.CaptureView();
+            wb.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["PSWBMW"] = "PSWBMW_REC_NEW:User",
+            });
+            wb.RefreshCapabilities();
+
+            // Stale stamp writes old default name; next reconcile leaves it as a non-default name.
+            bridge.StampFriendlyNames(preRefreshView);
+            Assert.Equal("BMW Old Name", bmwMapping.CustomName);
+            bridge.StampFriendlyNames(plugin);
+            Assert.Equal("BMW Old Name", bmwMapping.CustomName);
+
+            // Recovery: clearing the name to empty lets the next reconcile stamp the new profile's name.
+            bmwMapping.CustomName = "";
+            bridge.StampFriendlyNames(plugin);
+            Assert.Equal("BMW New Name", bmwMapping.CustomName);
+        }
+
+        [Fact]
         public void DescribeResolution_UsesOneViewForVariantFriendlyNameAndPid()
         {
             var transport = new FakeTransport();

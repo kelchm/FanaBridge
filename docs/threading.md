@@ -460,6 +460,7 @@ Recorded:
 - The transport's health can turn false before the snapshot says disconnected. Writes in that window fail and are retried or dropped.
 - Tuning and the diagnostics capture are not bound to a connection. An exchange that straddles a reconnect fails or times out.
 - `FanaBridge.*` properties are read one at a time by SimHub and can straddle a commit.
+- A Control Mapper name stamp captured just before a same-variant profile refresh can leave the old profile's default name on a mapping that had none (`main` has the same race, with a wider window). Clearing the name in Control Mapper lets FanaBridge stamp the current name again on the next reconcile; tracked in [#150](https://github.com/kelchm/FanaBridge/issues/150).
 
 ## Gaps today
 
