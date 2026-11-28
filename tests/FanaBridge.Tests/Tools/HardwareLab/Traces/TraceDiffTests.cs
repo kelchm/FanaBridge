@@ -172,6 +172,20 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
         // ── Other rules ──────────────────────────────────────────────────
 
         [Fact]
+        public void Reports_are_compared_in_event_time_order_not_file_order()
+        {
+            // Two threads: the writer published the later send first, so seq
+            // (file order) and qpc disagree. The diff follows qpc.
+            var published = Session(f => f.Step(0, "s", "instruct", true).Out(200, "col03", Rev).Out(100, "col01", SegBlank).Finish(1000));
+            var inOrder = Session(f => f.Step(0, "s", "instruct", true).Out(100, "col01", SegBlank).Out(200, "col03", Rev).Finish(1000));
+            Assert.True(Diff(published, inOrder).Identical, Diff(published, inOrder).ToText());
+
+            var swapped = Session(f => f.Step(0, "s", "instruct", true).Out(100, "col03", Rev).Out(200, "col01", SegBlank).Finish(1000));
+            Assert.Equal(StepVerdict.Order, Diff(published, swapped).Steps.Single().Verdict);
+        }
+
+
+        [Fact]
         public void Different_scenarios_are_invalid()
         {
             var a = new TraceFixture(scenario: "one").Step(0, "s").Out(1, "col03", Rev).Finish(10);
