@@ -1795,11 +1795,30 @@ namespace FanaBridge.Tests.Core.Devices
                 }
             });
 
+            bool writersFailed = false;
             start.Set();
-            await Task.WhenAll(updateWriter, refreshWriter, reloadWriter);
-
-            done.Set();
-            await Task.WhenAll(reader1, reader2);
+            try
+            {
+                await Task.WhenAll(updateWriter, refreshWriter, reloadWriter);
+            }
+            catch
+            {
+                writersFailed = true;
+                throw;
+            }
+            finally
+            {
+                updatesDone.Set();
+                done.Set();
+                try
+                {
+                    await Task.WhenAll(reader1, reader2);
+                }
+                catch when (writersFailed)
+                {
+                    // Preserve the writer failure already propagating.
+                }
+            }
 
             Assert.Empty(violations);
             Assert.True(Interlocked.Read(ref observedCount) > 0);
