@@ -125,21 +125,45 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Engine
         }
 
         [Fact]
-        public async Task Redo_goes_back_one_step_and_runs_it_again()
+        public async Task Redo_goes_back_to_the_previous_human_step_past_automated_ones()
         {
             var r = Runner();
             await r.StartAsync();
             await r.DoneAsync();            // a → w1 → w2 → o
-            await r.RedoPreviousAsync();    // back to w2, which runs and returns to o
-            Assert.Equal("o", r.Current!.Id);
-            Assert.Equal(new[] { "w1", "w2", "w2" }, _exec.Ran);
+            await r.RedoPreviousAsync();    // not w2, which would run and land on o again, but a
+            Assert.Equal("a", r.Current!.Id);
+            Assert.Equal(RunnerState.AwaitingHuman, r.State);
             Assert.Contains("step.redo", _log.Names);
 
-            var r2 = Runner(@"[{""type"":""instruct"",""id"":""a"",""text"":""A""},{""type"":""instruct"",""id"":""b"",""text"":""B""}]");
-            await r2.StartAsync();
-            await r2.DoneAsync();
-            await r2.RedoPreviousAsync();
-            Assert.Equal("a", r2.Current!.Id);
+            await r.DoneAsync();            // the automated steps run again on the way forward
+            Assert.Equal("o", r.Current!.Id);
+            Assert.Equal(new[] { "w1", "w2", "w1", "w2" }, _exec.Ran);
+        }
+
+        [Fact]
+        public async Task Redo_passes_over_a_human_step_whose_condition_did_not_hold()
+        {
+            var r = Runner(@"[
+                {""type"":""observe"",""id"":""ask"",""questions"":[{""id"":""q"",""prompt"":""?"",""answers"":[""Yes"",""No""],""allowOther"":false}]},
+                {""type"":""instruct"",""id"":""only-yes"",""text"":""Y"",""when"":{""answer"":""ask.q"",""is"":""Yes""}},
+                {""type"":""wait"",""id"":""w"",""ms"":1},
+                {""type"":""instruct"",""id"":""end"",""text"":""E""}
+            ]");
+            await r.StartAsync();
+            await r.AnswerAsync(new Dictionary<string, Answer> { ["q"] = new Answer("No") });
+            Assert.Equal("end", r.Current!.Id);
+            await r.RedoPreviousAsync();
+            Assert.Equal("ask", r.Current!.Id);
+        }
+
+        [Fact]
+        public async Task Redo_does_nothing_before_any_human_step()
+        {
+            var r = Runner(@"[{""type"":""wait"",""id"":""w"",""ms"":1},{""type"":""instruct"",""id"":""a"",""text"":""A""}]");
+            await r.StartAsync();
+            await r.RedoPreviousAsync();
+            Assert.Equal("a", r.Current!.Id);
+            Assert.DoesNotContain("step.redo", _log.Names);
         }
 
         [Fact]

@@ -182,8 +182,8 @@ namespace FanaBridge.HardwareLab.UI
             PausedOverlay.Visibility = runner.State == RunnerState.Paused ? Visibility.Visible : Visibility.Collapsed;
             PauseLabel.Text = runner.State == RunnerState.Paused ? "Resume"
                 : runner.PauseRequested ? "Pausing after this step…" : "Pause";
-            DoneLabel.Text = step.Type == StepType.Observe ? (DoneButton.IsEnabled ? "Save answers" : "Answer every question") : "Done";
-            BackButton.IsEnabled = runner.Index > 0 && runner.State != RunnerState.Working;
+            if (step.Type != StepType.Observe) DoneLabel.Text = "Done";
+            BackButton.IsEnabled = runner.State != RunnerState.Working && runner.PreviousHumanStep(runner.Index) >= 0;
         }
 
         private static string KindLabel(Step s)
@@ -342,8 +342,9 @@ namespace FanaBridge.HardwareLab.UI
 
         private void UpdateDoneButton()
         {
-            DoneButton.IsEnabled = _questions.Count == 0 || _questions.All(q => q.Selected >= 0);
-            if (_questions.Count > 0) DoneLabel.Text = DoneButton.IsEnabled ? "Save answers" : "Answer every question";
+            bool answered = _questions.Count == 0 || _questions.All(q => q.Selected >= 0);
+            DoneButton.IsEnabled = answered && Runner?.State != RunnerState.Paused;   // nothing completes while paused
+            if (_questions.Count > 0) DoneLabel.Text = answered ? "Save answers" : "Answer every question";
         }
 
         // ── Actions ──────────────────────────────────────────────────────
@@ -412,6 +413,9 @@ namespace FanaBridge.HardwareLab.UI
 
             var runner = Runner;
             e.Handled = true;
+            // A held key repeats; one press is one action, so a held Space
+            // cannot finish several steps.
+            if (e.IsRepeat) return;
             switch (e.Key)
             {
                 case Key.Space:

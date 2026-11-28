@@ -151,11 +151,11 @@ The runner shows one step at a time in large text. Every step start and end, eve
 
 | Key | Does |
 |-----|------|
-| Space or Enter | Done, or submit the answers |
+| Space or Enter | Done, or submit the answers. A held key counts once, and nothing completes while paused |
 | 1–9 | Answer the highlighted question; the highlight moves to the next unanswered one |
 | Up, Down, Tab | Move between questions |
 | N | Write a note on the highlighted question (Enter or Esc leaves the note) |
-| Backspace | Go back one step and do it again |
+| Backspace | Go back to the previous step you did, and run from there again (automated steps in between run again) |
 | P | Pause or resume |
 | R, S | Retry or skip a failed automated step |
 | Esc | Abort, after a confirmation; what was recorded is kept |
@@ -296,3 +296,5 @@ Exit code 0 means the sessions are the same, 1 different, 2 an error, and 3 inva
 | `parity-simhub` | SimHub | Cold connect, rim reseat and module hot-plug during output, a swap, a 7-segment value left showing while the wheel is pulled and another attached, Reconnect, USB restart, plugin disable and enable, an optional game exit, the wizard and the display test, SimHub exit | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
 
 Each takes about 20–25 minutes of the person's time.
+
+In `parity-simhub`, each transition's instruction and the wait after it are one `group`, and each instruction says when to press Done, so a person's timing does not move reports from one step to the other. The display test uses static text. The game step is marked `"compare": "ignore"`, because what FanaBridge sends during a game follows the game, and the wait after it is compared as usual.

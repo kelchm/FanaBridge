@@ -178,16 +178,35 @@ namespace FanaBridge.HardwareLab.Engine
             return EnterAsync(Index + 1);
         }
 
-        /// <summary>Goes back one step and does it again.</summary>
+        /// <summary>
+        /// Goes back to the previous step the person did, and runs from there
+        /// again. Automated steps in between run again on the way forward; a
+        /// step that was skipped (its condition did not hold) is passed over.
+        /// Does nothing when no human step ran before this one.
+        /// </summary>
         public Task RedoPreviousAsync()
         {
             if (State != RunnerState.AwaitingHuman && State != RunnerState.Failed && State != RunnerState.Paused)
                 return Task.CompletedTask;
             int from = State == RunnerState.Paused ? _resumeIndex : Index;
-            int to = Math.Max(0, from - 1);
+            int to = PreviousHumanStep(from);
+            if (to < 0) return Task.CompletedTask;
             _log.Mark("step.redo", ("from", Current?.Id), ("to", _scenario.Steps[to].Id));
             _pauseRequested = false;
             return EnterAsync(to);
+        }
+
+        /// <summary>The nearest human step before <paramref name="from"/> that would run, or -1.</summary>
+        internal int PreviousHumanStep(int from)
+        {
+            for (int i = Math.Min(from, Count) - 1; i >= 0; i--)
+            {
+                var step = _scenario.Steps[i];
+                if (!step.IsHuman || !Holds(step.When)) continue;
+                if (step.Type == StepType.Observe && VisibleQuestions(step).Count == 0) continue;
+                return i;
+            }
+            return -1;
         }
 
         /// <summary>Pauses now, or after the running automated step finishes.</summary>

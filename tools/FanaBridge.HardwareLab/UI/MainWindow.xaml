@@ -250,7 +250,7 @@
       <Border x:Name="PausedOverlay" Grid.Row="2" Background="#D915171C" Visibility="Collapsed">
         <StackPanel VerticalAlignment="Center" HorizontalAlignment="Center">
           <TextBlock Text="Paused" FontSize="56" FontWeight="SemiBold" HorizontalAlignment="Center" />
-          <TextBlock Text="Press P to carry on. Nothing is sent while paused." FontSize="22" Foreground="{StaticResource Muted}" Margin="0,12,0,0" HorizontalAlignment="Center" />
+          <TextBlock Text="Press P to carry on. No scenario steps run while paused." FontSize="22" Foreground="{StaticResource Muted}" Margin="0,12,0,0" HorizontalAlignment="Center" />
         </StackPanel>
       </Border>
     </Grid>
