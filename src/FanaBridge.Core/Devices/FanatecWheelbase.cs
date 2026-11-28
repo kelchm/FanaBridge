@@ -123,10 +123,11 @@ namespace FanaBridge.Core.Devices
         private IReadOnlyDictionary<string, string> _profileOverrides = EmptyOverrides;
 
         // Test hooks: let tests assert that logging and event callbacks never run
-        // while holding either leaf lock, and deterministically block contenders
-        // at _stateLock for forced-interleaving tests.
+        // while holding either leaf lock, block contenders at _stateLock, and
+        // deterministically order concurrent publishes (runs outside _stateLock).
         internal bool IsStateLockHeldForTest => Monitor.IsEntered(_stateLock);
         internal bool IsItmLockHeldForTest => Monitor.IsEntered(_itmLock);
+        internal Action BeforePublishSnapshotForTest;
 
         internal IDisposable HoldStateLockForTest()
         {
@@ -702,6 +703,7 @@ namespace FanaBridge.Core.Devices
         /// </summary>
         private bool PublishSnapshot(SnapshotTransition transition, out WheelbaseSnapshot published)
         {
+            BeforePublishSnapshotForTest?.Invoke();
             lock (_stateLock)
             {
                 var previous = _snapshot;

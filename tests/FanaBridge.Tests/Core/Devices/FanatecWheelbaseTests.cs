@@ -1452,16 +1452,20 @@ namespace FanaBridge.Tests.Core.Devices
         [Theory]
         [InlineData(true)]
         [InlineData(false)]
-        public void CommitAndRefresh_ForcedInterleavingAtStateLock_BothBlockAndConvergeToFinalInputs(bool commitFirst)
+        public void CommitAndRefresh_ForcedPublicationOrder_WithInputChangeBetween_PublishesIntermediateAndFinal(bool commitFirst)
         {
-            // Deterministic race test: hold _stateLock on the test thread, launch
-            // both an identity commit and a capability refresh on dedicated threads,
-            // wait until both are blocked on _stateLock, verify the snapshot has not
-            // moved while the lock is held, then release and verify the final
-            // snapshot equals resolution of the final inputs in both start orders.
+            // Deterministic race test:
+            // 1. Hold the second writer at PublishSnapshot (before _stateLock) while
+            //    the first writer contends on _stateLock (proving mutual exclusion)
+            //    and publishes against Input 1.
+            // 2. Assert the intermediate snapshot matches the first writer + Input 1.
+            // 3. Swap overrides to Input 2 strictly between the two publishes.
+            // 4. Release the second writer and assert the final snapshot matches the
+            //    committed wheel + Input 2 in both publication orders.
             using var profiles = new TempUserProfiles();
-            profiles.Write("fb137-interleave-bmw.json", "PSWBMW_INTERLEAVE", "PSWBMW", revLeds: 5, name: "BMW Interleave");
-            profiles.Write("fb137-interleave-hub.json", "PHUB_PBME_INTERLEAVE", "PHUB", moduleType: "PBME", revLeds: 6, name: "Hub Interleave");
+            profiles.Write("fb137-interleave-hub.json", "PHUB_PBME_V1", "PHUB", moduleType: "PBME", revLeds: 6, name: "Hub V1");
+            profiles.Write("fb137-interleave-bmw1.json", "PSWBMW_V1", "PSWBMW", revLeds: 4, name: "BMW V1");
+            profiles.Write("fb137-interleave-bmw2.json", "PSWBMW_V2", "PSWBMW", revLeds: 7, name: "BMW V2");
             profiles.Reload();
 
             var wb = Make(out var t, out var bus, out var clock);
@@ -1477,13 +1481,11 @@ namespace FanaBridge.Tests.Core.Devices
             Assert.False(wb.Snapshot.IdentityStable);
             clock.T += 250;
 
-            // Install the final override map before taking _stateLock so both
-            // CommitIdentity and RefreshCapabilities contend on the exact publish
-            // lock rather than SetProfileOverrides.
+            // Input 1 active when the first writer publishes.
             wb.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
             {
-                ["PSWBMW"] = "PSWBMW_INTERLEAVE:User",
-                ["PHUB_PBME"] = "PHUB_PBME_INTERLEAVE:User",
+                ["PHUB_PBME"] = "PHUB_PBME_V1:User",
+                ["PSWBMW"] = "PSWBMW_V1:User",
             });
             WheelProfileStore.EnsureLoaded();
 
@@ -1495,73 +1497,121 @@ namespace FanaBridge.Tests.Core.Devices
             Exception? commitError = null;
             Exception? refreshError = null;
             bool commitResult = false;
-            using var commitStarted = new ManualResetEventSlim(false);
-            using var refreshStarted = new ManualResetEventSlim(false);
+            using var firstStarted = new ManualResetEventSlim(false);
+            using var secondAtPublish = new ManualResetEventSlim(false);
+            using var allowSecond = new ManualResetEventSlim(false);
+            int firstHookHits = 0;
+            int secondHookHits = 0;
 
-            var commitThread = new Thread(() =>
+            Thread? commitThread = null;
+            Thread? refreshThread = null;
+
+            commitThread = new Thread(() =>
             {
-                commitStarted.Set();
+                if (commitFirst) firstStarted.Set();
                 try { commitResult = wb.UpdateIdentity(); }
                 catch (Exception ex) { commitError = ex; }
             })
             { IsBackground = true, Name = "TestCommitThread" };
 
-            var refreshThread = new Thread(() =>
+            refreshThread = new Thread(() =>
             {
-                refreshStarted.Set();
+                if (!commitFirst) firstStarted.Set();
                 try { wb.RefreshCapabilities(); }
                 catch (Exception ex) { refreshError = ex; }
             })
             { IsBackground = true, Name = "TestRefreshThread" };
 
-            using (wb.HoldStateLockForTest())
+            Thread firstThread = commitFirst ? commitThread : refreshThread;
+            Thread secondThread = commitFirst ? refreshThread : commitThread;
+
+            wb.BeforePublishSnapshotForTest = () =>
             {
+                if (ReferenceEquals(Thread.CurrentThread, secondThread))
+                {
+                    Interlocked.Increment(ref secondHookHits);
+                    secondAtPublish.Set();
+                    Assert.True(allowSecond.Wait(5000));
+                }
+                else if (ReferenceEquals(Thread.CurrentThread, firstThread))
+                {
+                    Interlocked.Increment(ref firstHookHits);
+                }
+            };
+
+            try
+            {
+                // Pause the second writer right at PublishSnapshot before the first writer publishes.
+                secondThread.Start();
+                Assert.True(secondAtPublish.Wait(5000), "Second writer did not reach PublishSnapshot");
+                Assert.Same(before, wb.Snapshot);
+
+                // Prove the first writer blocks while _stateLock is held, then let it publish.
+                using (wb.HoldStateLockForTest())
+                {
+                    firstThread.Start();
+                    Assert.True(firstStarted.Wait(5000));
+                    Assert.True(
+                        SpinWait.SpinUntil(() => (firstThread.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000),
+                        "First writer did not block on _stateLock");
+                    Assert.Same(before, wb.Snapshot);
+                }
+
+                Assert.True(firstThread.Join(5000), "First writer did not finish after releasing _stateLock");
+
+                // Assert the intermediate snapshot produced by the first writer under Input 1.
+                var mid = wb.Snapshot;
                 if (commitFirst)
                 {
-                    commitThread.Start();
-                    Assert.True(commitStarted.Wait(5000));
-                    Assert.True(
-                        SpinWait.SpinUntil(() => (commitThread.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000),
-                        "Commit thread did not block on _stateLock");
-
-                    refreshThread.Start();
-                    Assert.True(refreshStarted.Wait(5000));
-                    Assert.True(
-                        SpinWait.SpinUntil(() => (refreshThread.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000),
-                        "Refresh thread did not block on _stateLock");
+                    Assert.True(mid.IdentityStable);
+                    Assert.Equal("PSWBMW", mid.WheelCode);
+                    Assert.Null(mid.ModuleCode);
+                    Assert.Equal("PSWBMW_V1", mid.Capabilities.Profile?.Id);
+                    Assert.Equal(4, mid.Capabilities.AllLedCount);
+                    Assert.Equal(before.AttachmentEpoch + 1, mid.AttachmentEpoch);
+                    Assert.Equal(before.WheelChangeCount + 1, mid.WheelChangeCount);
                 }
                 else
                 {
-                    refreshThread.Start();
-                    Assert.True(refreshStarted.Wait(5000));
-                    Assert.True(
-                        SpinWait.SpinUntil(() => (refreshThread.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000),
-                        "Refresh thread did not block on _stateLock");
-
-                    commitThread.Start();
-                    Assert.True(commitStarted.Wait(5000));
-                    Assert.True(
-                        SpinWait.SpinUntil(() => (commitThread.ThreadState & ThreadState.WaitSleepJoin) != 0, 5000),
-                        "Commit thread did not block on _stateLock");
+                    Assert.False(mid.IdentityStable);
+                    Assert.Equal("PHUB", mid.WheelCode);
+                    Assert.Equal("PBME", mid.ModuleCode);
+                    Assert.Equal("PHUB_PBME_V1", mid.Capabilities.Profile?.Id);
+                    Assert.Equal(6, mid.Capabilities.AllLedCount);
+                    Assert.Equal(before.AttachmentEpoch, mid.AttachmentEpoch);
+                    Assert.Equal(before.WheelChangeCount, mid.WheelChangeCount);
                 }
 
-                // Neither writer may publish while _stateLock is held.
-                Assert.Same(before, wb.Snapshot);
+                // Change inputs strictly between the first and second publishes.
+                wb.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["PHUB_PBME"] = "PHUB_PBME_V1:User",
+                    ["PSWBMW"] = "PSWBMW_V2:User",
+                });
+
+                // Release the second writer and assert the final snapshot reflects Input 2.
+                allowSecond.Set();
+                Assert.True(secondThread.Join(5000), "Second writer did not finish");
+            }
+            finally
+            {
+                allowSecond.Set();
+                wb.BeforePublishSnapshotForTest = null;
             }
 
-            Assert.True(commitThread.Join(5000), "Commit thread did not finish after releasing _stateLock");
-            Assert.True(refreshThread.Join(5000), "Refresh thread did not finish after releasing _stateLock");
             Assert.Null(commitError);
             Assert.Null(refreshError);
             Assert.True(commitResult);
+            Assert.Equal(1, firstHookHits);
+            Assert.Equal(1, secondHookHits);
 
             var finalSnap = wb.Snapshot;
             Assert.True(finalSnap.Connected);
             Assert.True(finalSnap.IdentityStable);
             Assert.Equal("PSWBMW", finalSnap.WheelCode);
             Assert.Null(finalSnap.ModuleCode);
-            Assert.Equal("PSWBMW_INTERLEAVE", finalSnap.Capabilities.Profile?.Id);
-            Assert.Equal(5, finalSnap.Capabilities.AllLedCount);
+            Assert.Equal("PSWBMW_V2", finalSnap.Capabilities.Profile?.Id);
+            Assert.Equal(7, finalSnap.Capabilities.AllLedCount);
             Assert.Equal(before.ConnectionEpoch, finalSnap.ConnectionEpoch);
             Assert.Equal(before.AttachmentEpoch + 1, finalSnap.AttachmentEpoch);
             Assert.Equal(before.WheelChangeCount + 1, finalSnap.WheelChangeCount);
@@ -1573,7 +1623,7 @@ namespace FanaBridge.Tests.Core.Devices
             // Multi-thread smoke test exercising concurrent commits, refreshes,
             // profile reloads, and lock-free readers to check snapshot invariants.
             // Deterministic commit/refresh interleaving coverage lives in
-            // CommitAndRefresh_ForcedInterleavingAtStateLock_BothBlockAndConvergeToFinalInputs.
+            // CommitAndRefresh_ForcedPublicationOrder_WithInputChangeBetween_PublishesIntermediateAndFinal.
             using var profiles = new TempUserProfiles();
             profiles.Write("fb137-stage1a-stress-a.json", "PSWBMW_STRESS_A", "PSWBMW", revLeds: 4, name: "BMW Stress A");
             profiles.Write("fb137-stage1a-stress-b.json", "PSWBMW_STRESS_B", "PSWBMW", revLeds: 7, name: "BMW Stress B");
