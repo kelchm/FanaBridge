@@ -515,9 +515,9 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
 
             string report = bridge.DescribeResolution(pm);
 
-            Assert.Contains("FakeStockProvider", report);              // stock provider listed
+            Assert.Contains("- FakeStockProvider (live observation) => FS_WHEEL_SWTYPE_CSLEPS4", report);
             Assert.Contains(nameof(FanaBridgeVariantProvider), report); // ours listed
-            Assert.Contains("FS_WHEEL_SWTYPE_CSLEPS4", report);        // stock's probed answer (wins)
+            Assert.Contains("Resolved (winning) variant (live observation): FS_WHEEL_SWTYPE_CSLEPS4", report);
             Assert.Contains("FB:PHUB_PBMR", report);                   // configured Fanatec source listed
             Assert.Contains("registered=True", report);
             Assert.DoesNotContain("OtherPad", report);                 // non-Fanatec filtered
@@ -855,8 +855,9 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             Assert.Contains("Live wheel PID: 0x0020", report);
             string expectedFriendly = FanaBridgeVariantProvider.ComputeFriendlyName(viewBmw.Snapshot)!;
             Assert.Contains("Friendly name (-> CustomName): " + expectedFriendly, report);
+            Assert.Contains("- FakeStockProvider (live observation) => null", report);
             Assert.Contains("- FanaBridgeVariantProvider => FS_WHEEL_SWTYPE_PSWBMW", report);
-            Assert.Contains("Resolved (winning) variant: FS_WHEEL_SWTYPE_PSWBMW", report);
+            Assert.Contains("Resolved (winning) variant (live observation): FS_WHEEL_SWTYPE_PSWBMW", report);
             Assert.Contains("FanaBridge is supplying the identity \"FS_WHEEL_SWTYPE_PSWBMW\"", report);
         }
     }

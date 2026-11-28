@@ -567,9 +567,9 @@ namespace FanaBridge.ControlMapper
                             }
                             catch (Exception ex) { err = ex.GetBaseException().Message; }
                             if (winner == null && v != null) { winner = v; winnerIsOurs = p is FanaBridgeVariantProvider; }
-                            sb.AppendLine("    - " + DescribeProvider(p) + " => "+ (err != null ? "ERROR: " + err : (v ?? "null")));
+                            sb.AppendLine("    - " + DescribeProvider(p) + " => " + (err != null ? "ERROR: " + err : (v ?? "null")));
                         }
-                        sb.AppendLine("  Resolved (winning) variant: " + (winner ?? "null"));
+                        sb.AppendLine("  Resolved (winning) variant (live observation): " + (winner ?? "null"));
                         sb.AppendLine("  Verdict: " + Verdict(winner, winnerIsOurs));
                     }
 
@@ -762,15 +762,15 @@ namespace FanaBridge.ControlMapper
         }
 
         /// <summary>A provider's label in the diagnostic report: its type name, marked
-        /// when it is an inactive FanaBridge provider, or a clear label for a
-        /// placeholder.</summary>
+        /// when it is an inactive FanaBridge provider, a live-probed external/stock
+        /// provider, or a placeholder.</summary>
         private static string DescribeProvider(IVariantProvider p)
         {
             if (p is InertVariantProvider)
                 return "Placeholder (replaced FanaBridge provider, always null)";
-            if (p is FanaBridgeVariantProvider fb && !fb.IsActive)
-                return p.GetType().Name + " (inactive)";
-            return p.GetType().Name;
+            if (p is FanaBridgeVariantProvider fb)
+                return fb.IsActive ? p.GetType().Name : p.GetType().Name + " (inactive)";
+            return p.GetType().Name + " (live observation)";
         }
 
         /// <summary>Plain-English summary of what FanaBridge is doing for the live wheel.</summary>
