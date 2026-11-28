@@ -24,8 +24,12 @@ namespace FanaBridge.Core.Devices
 
         /// <summary>
         /// Published connection state — what the connection path last decided.
-        /// Cross-thread readers use this; live transport health stays on
-        /// <see cref="IWheelbaseConnection.IsConnected"/> for heartbeat checks.
+        /// Live transport health stays on <see cref="IWheelbaseConnection.IsConnected"/>.
+        /// In Stage 1a, device attachment, detection, the Control Mapper variant path,
+        /// and other live-health readers still check live transport health directly,
+        /// while settings, host status, and the display test follow
+        /// <see cref="ConnectionMonitor.IsConnected"/>; check the exceptions listed in
+        /// <c>docs/threading.md</c> before replacing either check with this property.
         /// </summary>
         public bool Connected { get; }
 
