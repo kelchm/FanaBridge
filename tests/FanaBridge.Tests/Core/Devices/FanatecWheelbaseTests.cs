@@ -1552,9 +1552,12 @@ namespace FanaBridge.Tests.Core.Devices
                 }
             };
 
+            bool firstThreadStarted = false;
+            bool secondThreadStarted = false;
             try
             {
                 // Pause the second writer right at PublishSnapshot before the first writer publishes.
+                secondThreadStarted = true;
                 secondThread.Start();
                 Assert.True(secondAtPublish.Wait(5000), "Second writer did not reach PublishSnapshot");
                 Assert.Same(before, wb.Snapshot);
@@ -1562,6 +1565,7 @@ namespace FanaBridge.Tests.Core.Devices
                 // Prove the first writer blocks while _stateLock is held, then let it publish.
                 using (wb.HoldStateLockForTest())
                 {
+                    firstThreadStarted = true;
                     firstThread.Start();
                     Assert.True(firstStarted.Wait(5000));
                     Assert.True(
@@ -1609,6 +1613,10 @@ namespace FanaBridge.Tests.Core.Devices
             finally
             {
                 allowSecond.Set();
+                if (firstThreadStarted && firstThread.IsAlive)
+                    firstThread.Join(5000);
+                if (secondThreadStarted && secondThread.IsAlive)
+                    secondThread.Join(5000);
                 wb.BeforePublishSnapshotForTest = null;
             }
 
