@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="256" height="256">
+  <defs>
+    <linearGradient id="pbmeGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#323740"/>
+      <stop offset="50%" stop-color="#1c1f26"/>
+      <stop offset="100%" stop-color="#111318"/>
+    </linearGradient>
+    <filter id="rgbGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="1.9" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <!-- Hot-center glowing round RGB LED gradients -->
+    <radialGradient id="g1" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#d4ffe2"/><stop offset="45%" stop-color="#1fe663"/><stop offset="100%" stop-color="#009e38"/></radialGradient>
+    <radialGradient id="g2" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#e8ffc7"/><stop offset="45%" stop-color="#76ef24"/><stop offset="100%" stop-color="#3ca800"/></radialGradient>
+    <radialGradient id="g3" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fff8c4"/><stop offset="45%" stop-color="#ffe11d"/><stop offset="100%" stop-color="#d69e00"/></radialGradient>
+    <radialGradient id="g4" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffe3c2"/><stop offset="45%" stop-color="#ff8c1a"/><stop offset="100%" stop-color="#d95200"/></radialGradient>
+    <radialGradient id="g5" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffc7cc"/><stop offset="45%" stop-color="#ff2942"/><stop offset="100%" stop-color="#c4001a"/></radialGradient>
+    <radialGradient id="g6" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#ffc7ea"/><stop offset="45%" stop-color="#ff29a8"/><stop offset="100%" stop-color="#ba0070"/></radialGradient>
+    <radialGradient id="g7" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#e5ccff"/><stop offset="45%" stop-color="#a83dff"/><stop offset="100%" stop-color="#6800cc"/></radialGradient>
+    <radialGradient id="g8" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#cceeff"/><stop offset="45%" stop-color="#299eff"/><stop offset="100%" stop-color="#005cd9"/></radialGradient>
+    <radialGradient id="g9" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#d4faff"/><stop offset="45%" stop-color="#1ce5ff"/><stop offset="100%" stop-color="#0095b8"/></radialGradient>
+    <radialGradient id="flagY" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#fffad1"/><stop offset="48%" stop-color="#ffe024"/><stop offset="100%" stop-color="#d99600"/></radialGradient>
+    <radialGradient id="flagB" cx="50%" cy="50%" r="50%"><stop offset="0%" stop-color="#d4f4ff"/><stop offset="48%" stop-color="#24b8ff"/><stop offset="100%" stop-color="#0066cc"/></radialGradient>
+  </defs>
+
+  <!-- PBME crowned trapezoid LED pod silhouette -->
+  <path d="M 24,22 Q 64,14 104,22 Q 112,24 115,32 L 123,58 Q 125,65 123,74 L 116,96 Q 113,104 104,104 L 24,104 Q 15,104 12,96 L 5,74 Q 3,65 5,58 L 13,32 Q 16,24 24,22 Z"
+        fill="url(#pbmeGrad)" stroke="#d8dee9" stroke-opacity="0.78" stroke-width="4.5" stroke-linejoin="round"/>
+
+  <!-- Subtle inner panel border -->
+  <path d="M 27,28 Q 64,21 101,28 Q 107,30 109,36 L 116,59 Q 118,65 116,72 L 110,92 Q 108,97 101,97 L 27,97 Q 20,97 18,92 L 12,72 Q 10,65 12,59 L 19,36 Q 21,30 27,28 Z"
+        fill="#111318" stroke="#363c48" stroke-width="1.5"/>
+
+  <!-- 9 round glowing RGB Rev LEDs across the curved top crown -->
+  <g filter="url(#rgbGlow)">
+    <circle cx="22.0" cy="40.5" r="4.6" fill="url(#g1)"/>
+    <circle cx="32.5" cy="37.2" r="4.6" fill="url(#g2)"/>
+    <circle cx="43.0" cy="35.0" r="4.6" fill="url(#g3)"/>
+    <circle cx="53.5" cy="33.7" r="4.6" fill="url(#g4)"/>
+    <circle cx="64.0" cy="33.3" r="4.6" fill="url(#g5)"/>
+    <circle cx="74.5" cy="33.7" r="4.6" fill="url(#g6)"/>
+    <circle cx="85.0" cy="35.0" r="4.6" fill="url(#g7)"/>
+    <circle cx="95.5" cy="37.2" r="4.6" fill="url(#g8)"/>
+    <circle cx="106.0" cy="40.5" r="4.6" fill="url(#g9)"/>
+  </g>
+
+  <!-- Left 3-dot inverted-triangle Flag LED cluster -->
+  <g filter="url(#rgbGlow)">
+    <circle cx="19.5" cy="65.5" r="5.3" fill="url(#flagY)"/>
+    <circle cx="33.5" cy="65.5" r="5.3" fill="url(#flagY)"/>
+    <circle cx="26.5" cy="79.5" r="5.3" fill="url(#flagY)"/>
+  </g>
+
+  <!-- Right 3-dot inverted-triangle Flag LED cluster -->
+  <g filter="url(#rgbGlow)">
+    <circle cx="94.5" cy="65.5" r="5.3" fill="url(#flagB)"/>
+    <circle cx="108.5" cy="65.5" r="5.3" fill="url(#flagB)"/>
+    <circle cx="101.5" cy="79.5" r="5.3" fill="url(#flagB)"/>
+  </g>
+
+  <!-- Center display window -->
+  <rect x="44" y="55" width="40" height="34" rx="5" fill="#090b0f" stroke="#3c4352" stroke-width="1.8"/>
+  <path d="M 70,62 L 58,62 L 57,71 L 67,71 Q 71,71 71,76.5 Q 71,82 65,82 L 57,82"
+        fill="none" stroke="#c5cedd" stroke-width="4.2" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

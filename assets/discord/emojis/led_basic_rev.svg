@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="256" height="256">
+  <defs>
+    <linearGradient id="podGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#323740"/>
+      <stop offset="45%" stop-color="#191c22"/>
+      <stop offset="100%" stop-color="#101216"/>
+    </linearGradient>
+    <filter id="ledGlow" x="-60%" y="-60%" width="220%" height="220%">
+      <feGaussianBlur stdDeviation="2.0" result="blur"/>
+      <feMerge>
+        <feMergeNode in="blur"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <!-- Glowing LED radial gradients with bright hot center -->
+    <radialGradient id="ledAmber" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#fff4b8"/>
+      <stop offset="45%" stop-color="#ffb81c"/>
+      <stop offset="100%" stop-color="#e87a00"/>
+    </radialGradient>
+    <radialGradient id="ledRed" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ffc2c2"/>
+      <stop offset="45%" stop-color="#ff2e2e"/>
+      <stop offset="100%" stop-color="#cc0014"/>
+    </radialGradient>
+    <radialGradient id="ledBlue" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#cceeff"/>
+      <stop offset="45%" stop-color="#249cff"/>
+      <stop offset="100%" stop-color="#005ce6"/>
+    </radialGradient>
+  </defs>
+
+  <!-- Arched Fanatec legacy RevLED bar silhouette -->
+  <path d="M 6,62 Q 64,28 122,62 L 116,92 Q 64,62 12,92 Z"
+        fill="url(#podGrad)" stroke="#d8dee9" stroke-opacity="0.78" stroke-width="4.5" stroke-linejoin="round"/>
+
+  <!-- Subtle inner recessed groove following the curve -->
+  <path d="M 12,64 Q 64,35 116,64 L 111,85 Q 64,59 17,85 Z"
+        fill="#0d0f13" stroke="#3c4250" stroke-width="1.5" stroke-linejoin="round"/>
+
+  <!-- 9 round glowing LEDs along the arc: 3 Amber, 3 Red, 3 Blue -->
+  <g filter="url(#ledGlow)">
+    <circle cx="20.0" cy="71.5" r="5.0" fill="url(#ledAmber)"/>
+    <circle cx="31.0" cy="66.5" r="5.0" fill="url(#ledAmber)"/>
+    <circle cx="42.0" cy="62.8" r="5.0" fill="url(#ledAmber)"/>
+    <circle cx="53.0" cy="60.6" r="5.0" fill="url(#ledRed)"/>
+    <circle cx="64.0" cy="59.8" r="5.0" fill="url(#ledRed)"/>
+    <circle cx="75.0" cy="60.6" r="5.0" fill="url(#ledRed)"/>
+    <circle cx="86.0" cy="62.8" r="5.0" fill="url(#ledBlue)"/>
+    <circle cx="97.0" cy="66.5" r="5.0" fill="url(#ledBlue)"/>
+    <circle cx="108.0" cy="71.5" r="5.0" fill="url(#ledBlue)"/>
+  </g>
+</svg>
