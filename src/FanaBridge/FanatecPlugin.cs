@@ -347,6 +347,27 @@ namespace FanaBridge
         }
 
         /// <summary>
+        /// The registration capabilities of the added FanaBridge device matching
+        /// <paramref name="wheelCode"/> / <paramref name="moduleCode"/>, or null
+        /// when no added device matches that attachment.
+        /// </summary>
+        internal WheelCapabilities GetRegisteredCapabilitiesFor(string wheelCode, string moduleCode)
+        {
+            if (string.IsNullOrEmpty(wheelCode))
+                return null;
+
+            lock (_deviceInstancesLock)
+            {
+                foreach (var inst in _deviceInstances)
+                {
+                    if (inst.Config.MatchesAttachment(true, wheelCode, moduleCode))
+                        return inst.Config.Capabilities;
+                }
+            }
+            return null;
+        }
+
+        /// <summary>
         /// The registration capabilities of the added FanaBridge device for the
         /// attached wheel or hub + module: what SimHub built that device's LED
         /// editor, Screen and Tuning tabs from. Null when no added device is

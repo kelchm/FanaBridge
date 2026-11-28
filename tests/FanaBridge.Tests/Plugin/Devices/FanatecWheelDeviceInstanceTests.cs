@@ -2149,5 +2149,200 @@ namespace FanaBridge.Tests.Plugin.Devices
                 Assert.Equal(2, saves);
             });
         }
+
+        [Fact]
+        public void ProfilePicker_AfterWheelSwapToStaleWheel_PromptsOnlyForEditedSubject_AndRefreshesBannerPassively()
+        {
+            // Render the picker for wheel A (PSWBMW), swap to wheel B (CSSWFORMV2)
+            // whose registered device has stale tabs, then pick profiles for A:
+            // - picking A's matching built-in profile must NOT prompt about B,
+            //   while refreshing the banner passively to reflect B;
+            // - picking A's 5-LED custom profile must prompt for A's LED count
+            //   change (5), never B's (3).
+            using var profiles = new TempUserProfiles();
+            profiles.Write("fb137-prompt-a-small.json", "PSWBMW_PROMPT_5", "PSWBMW", revLeds: 5);
+            profiles.Write("fb137-prompt-b-stale.json", "CSSWFORMV2_STALE_3", "CSSWFORMV2", revLeds: 3);
+            profiles.Reload();
+
+            var t = new FakeTransport();
+            var clock = new Clock();
+            var wheelbase = new FanatecWheelbase(t, new FakeBus(), clock.Now);
+            Assert.True(wheelbase.AutoConnect());
+
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            clock.T += 10;
+            wheelbase.UpdateIdentity();
+            clock.T += 250;
+            Assert.True(wheelbase.UpdateIdentity());
+
+            var plugin = new FanatecPlugin
+            {
+                Settings = new FanatecPluginSettings
+                {
+                    ProfileOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["PSWBMW"] = "PSWBMW_PROMPT_5:User",
+                        ["CSSWFORMV2"] = "CSSWFORMV2_STALE_3:User",
+                    },
+                },
+            };
+            plugin.SaveSettingsForTest = () => { };
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: false);
+            plugin.SetProfileOverrides(plugin.Settings.ProfileOverrides);
+            wheelbase.RefreshCapabilities();
+
+            // Register built-in device instances for both A and B.
+            plugin.RegisterDeviceInstance(InstanceFor("PSWBMW"));
+            plugin.RegisterDeviceInstance(InstanceFor("CSSWFORMV2"));
+
+            var prompts = new List<string>();
+            RunOnSta(() =>
+            {
+                var control = new SettingsControl(plugin);
+                control.PromptRestartHandler = (reason, _) => prompts.Add(reason);
+
+                // Render for A (currently showing PSWBMW_PROMPT_5).
+                control.UpdateStatus();
+
+                int userIndex = -1;
+                int builtInIndex = -1;
+                for (int i = 0; i < control.cboProfile.Items.Count; i++)
+                {
+                    var tag = ((System.Windows.Controls.ComboBoxItem)control.cboProfile.Items[i]).Tag as ProfilePickerChoice;
+                    if (string.Equals(tag?.OverrideKey, "PSWBMW_PROMPT_5:User", StringComparison.OrdinalIgnoreCase))
+                        userIndex = i;
+                    else if (string.Equals(tag?.OverrideKey, "PSWBMW:BuiltIn", StringComparison.OrdinalIgnoreCase))
+                        builtInIndex = i;
+                }
+                Assert.True(userIndex >= 0);
+                Assert.True(builtInIndex >= 0);
+
+                // Swap to stale wheel B without re-rendering A's picker.
+                t.Identity.Enqueue(Ff08(0x0C, WheelWire("CSSWFORMV2")));
+                clock.T += 10;
+                wheelbase.UpdateIdentity();
+                clock.T += 250;
+                Assert.True(wheelbase.UpdateIdentity());
+                Assert.Equal("CSSWFORMV2", wheelbase.WheelCode);
+
+                // Pick A's built-in profile (matches A's registered device -> A needs no restart).
+                control.cboProfile.SelectedIndex = builtInIndex;
+
+                Assert.Empty(prompts);
+                Assert.Equal(System.Windows.Visibility.Visible, control.txtRestartNotice.Visibility);
+
+                // Now pick A's 5-LED profile: prompts for A's 5 LEDs, not B's 3 LEDs.
+                control.cboProfile.SelectedIndex = userIndex;
+
+                var reason = Assert.Single(prompts);
+                Assert.Contains("5", reason);
+                Assert.DoesNotContain("→ 3", reason);
+            });
+        }
+
+        [Fact]
+        public void ProfileDelete_AfterWheelSwapToStaleWheel_PromptsOnlyForDeletedSubject()
+        {
+            using var profiles = new TempUserProfiles();
+            profiles.Write("fb137-del-a.json", "PSWBMW_DEL_5", "PSWBMW", revLeds: 5);
+            profiles.Write("fb137-del-b.json", "CSSWFORMV2_DEL_STALE_3", "CSSWFORMV2", revLeds: 3);
+            profiles.Reload();
+
+            var t = new FakeTransport();
+            var clock = new Clock();
+            var wheelbase = new FanatecWheelbase(t, new FakeBus(), clock.Now);
+            Assert.True(wheelbase.AutoConnect());
+
+            var plugin = new FanatecPlugin
+            {
+                Settings = new FanatecPluginSettings
+                {
+                    ProfileOverrides = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                    {
+                        ["PSWBMW"] = "PSWBMW_DEL_5:User",
+                        ["CSSWFORMV2"] = "CSSWFORMV2_DEL_STALE_3:User",
+                    },
+                },
+            };
+            plugin.SaveSettingsForTest = () => { };
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: false);
+            plugin.SetProfileOverrides(plugin.Settings.ProfileOverrides);
+
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            clock.T += 10;
+            wheelbase.UpdateIdentity();
+            clock.T += 250;
+            Assert.True(wheelbase.UpdateIdentity());
+
+            plugin.RegisterDeviceInstance(InstanceFor("PSWBMW"));
+            plugin.RegisterDeviceInstance(InstanceFor("CSSWFORMV2"));
+
+            var prompts = new List<string>();
+            RunOnSta(() =>
+            {
+                var control = new SettingsControl(plugin);
+                control.PromptRestartHandler = (reason, _) => prompts.Add(reason);
+                control.ConfirmDeleteHandler = (_, __) => System.Windows.MessageBoxResult.Yes;
+
+                // Render for A (custom profile PSWBMW_DEL_5 is displayed).
+                control.UpdateStatus();
+                Assert.True(control.btnDeleteProfile.IsEnabled);
+
+                // Swap to stale wheel B without re-rendering.
+                t.Identity.Enqueue(Ff08(0x0C, WheelWire("CSSWFORMV2")));
+                clock.T += 10;
+                wheelbase.UpdateIdentity();
+                clock.T += 250;
+                Assert.True(wheelbase.UpdateIdentity());
+
+                // Delete A's custom profile: falls back to built-in PSWBMW (matches
+                // A's registered device), so must NOT prompt about stale B.
+                control.btnDeleteProfile.RaiseEvent(
+                    new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
+
+                Assert.Empty(prompts);
+                Assert.Equal(System.Windows.Visibility.Visible, control.txtRestartNotice.Visibility);
+            });
+        }
+
+        [Fact]
+        public void ProfilePicker_PersistsSettingsBeforeRefreshCapabilities_EvenWhenSubscriberThrows()
+        {
+            using var profiles = new TempUserProfiles();
+            profiles.Write("fb137-persist-order.json", "PSWBMW_PERSIST", "PSWBMW", revLeds: 5);
+            profiles.Reload();
+
+            var plugin = PluginWithWheel("PSWBMW", out var wheelbase, out _, withDisplayEncoder: false);
+            plugin.Settings = new FanatecPluginSettings();
+
+            var order = new List<string>();
+            plugin.SaveSettingsForTest = () => order.Add("save");
+            wheelbase.WheelChanged += () =>
+            {
+                order.Add("refresh");
+                throw new InvalidOperationException("subscriber boom");
+            };
+
+            RunOnSta(() =>
+            {
+                var control = new SettingsControl(plugin);
+                control.PromptRestartHandler = (_, __) => { };
+                control.UpdateStatus();
+
+                int userIndex = -1;
+                for (int i = 0; i < control.cboProfile.Items.Count; i++)
+                {
+                    var tag = ((System.Windows.Controls.ComboBoxItem)control.cboProfile.Items[i]).Tag as ProfilePickerChoice;
+                    if (string.Equals(tag?.OverrideKey, "PSWBMW_PERSIST:User", StringComparison.OrdinalIgnoreCase))
+                        userIndex = i;
+                }
+                Assert.True(userIndex >= 0);
+
+                Assert.Throws<InvalidOperationException>(() => control.cboProfile.SelectedIndex = userIndex);
+            });
+
+            Assert.Equal(new[] { "save", "refresh" }, order);
+            Assert.Equal("PSWBMW_PERSIST:User", plugin.Settings.ProfileOverrides["PSWBMW"]);
+        }
     }
 }

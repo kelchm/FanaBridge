@@ -753,11 +753,13 @@ namespace FanaBridge.UI.Settings
                 Plugin.Settings.ProfileOverrides, choice, autoResolved);
 
             Plugin.SetProfileOverrides(nextOverrides);
-            Plugin.Wheelbase?.RefreshCapabilities();
             Plugin.SaveSettings();
+            Plugin.Wheelbase?.RefreshCapabilities();
 
-            // Show restart notice if the device name changed from what SimHub registered
-            UpdateRestartNotice(prompt: true);
+            // Refresh the banner passively for the current attachment, and prompt
+            // only for the subject this selection actually edited.
+            UpdateRestartNotice(prompt: false);
+            PromptRestartForSubject(choice.WheelCode, choice.ModuleCode, nextOverrides);
         }
 
         // What the restart notice last evaluated against, so the page's
@@ -897,6 +899,52 @@ namespace FanaBridge.UI.Settings
         }
 
         /// <summary>
+        /// Test seam replacing the delete confirmation MessageBox in
+        /// <see cref="BtnDeleteProfile_Click"/> so UI tests can exercise profile
+        /// deletion without showing a modal dialog.
+        /// </summary>
+        internal Func<string, string, MessageBoxResult> ConfirmDeleteHandler;
+
+        /// <summary>
+        /// Evaluates whether the attachment just edited (<paramref name="wheelCode"/> /
+        /// <paramref name="moduleCode"/>) needs a SimHub restart and opens the
+        /// prompt only for that subject, rather than for whichever wheel happens
+        /// to be attached now.
+        /// </summary>
+        private void PromptRestartForSubject(
+            string wheelCode, string moduleCode, IReadOnlyDictionary<string, string> overrides)
+        {
+            if (Plugin == null || _restartPromptDismissed || string.IsNullOrEmpty(wheelCode))
+                return;
+
+            string matchKey = WheelProfileStore.MakeMatchKey(wheelCode, moduleCode);
+            string overrideKey = null;
+            if (!string.IsNullOrEmpty(matchKey) && overrides != null)
+                overrides.TryGetValue(matchKey, out overrideKey);
+
+            var profile = WheelProfileStore.Resolve(wheelCode, moduleCode, overrideKey, out _);
+            var caps = profile != null ? new WheelCapabilities(profile) : WheelCapabilities.None;
+            if (caps.Name == null)
+                return;
+
+            var registered = Plugin.GetRegisteredCapabilitiesFor(wheelCode, moduleCode);
+            if (registered == null)
+            {
+                if (DeviceAwaitingRestartForAttachment(wheelCode, moduleCode) != null)
+                    (PromptRestartHandler ?? PromptRestart)(
+                        "This profile needs a new SimHub device",
+                        "SimHub hasn't loaded it yet. Restarting SimHub makes it available to add.");
+                return;
+            }
+
+            string restartReason = caps.GetRestartReason(registered);
+            if (restartReason != null)
+                (PromptRestartHandler ?? PromptRestart)(
+                    restartReason,
+                    "SimHub builds this device's LED editor, Screen and Tuning tabs, and its name in the Devices list once, and only rebuilds them when it restarts.");
+        }
+
+        /// <summary>
         /// The DeviceTypeID of the attached wheel or hub + module's registered
         /// device config when SimHub doesn't have a descriptor for it yet, so it
         /// can't be added until SimHub reloads its device list; otherwise null.
@@ -909,12 +957,20 @@ namespace FanaBridge.UI.Settings
                 || !snap.WheelDetected)
                 return null;
 
+            return DeviceAwaitingRestartForAttachment(snap.WheelCode, snap.ModuleCode);
+        }
+
+        private string DeviceAwaitingRestartForAttachment(string wheelCode, string moduleCode)
+        {
+            if (Plugin == null || string.IsNullOrEmpty(wheelCode))
+                return null;
+
             var devices = SimHubDevicesGateway.Resolve(Plugin.PluginManager);
             if (devices == null)
                 return null;
 
             var config = FanatecDevicesRegistry.FindConfigForAttachment(
-                snap.WheelDetected, snap.WheelCode, snap.ModuleCode);
+                true, wheelCode, moduleCode);
 
             return config?.Profile != null && !config.Profile.IsBare
                 && !SimHubDevicesGateway.HasDescriptor(devices, config.DeviceTypeId)
@@ -970,17 +1026,19 @@ namespace FanaBridge.UI.Settings
             // attachment, not to whatever is attached when the delete completes
             // (the wheel can change while the dialog is open).
             var wheelbase = Plugin.Wheelbase;
-            string matchKey = WheelProfileStore.MakeMatchKey(
-                caps.Profile.Match?.WheelType, caps.Profile.Match?.ModuleType);
+            string deletedWheelCode = caps.Profile.Match?.WheelType;
+            string deletedModuleCode = caps.Profile.Match?.ModuleType;
+            string matchKey = WheelProfileStore.MakeMatchKey(deletedWheelCode, deletedModuleCode);
 
-            var result = MessageBox.Show(
+            string confirmText =
                 "Delete custom profile \"" + caps.Profile.Name + "\"?\n\n" +
                 "File: " + fileName + "\n\n" +
                 "This cannot be undone. If a built-in profile exists for this " +
-                "wheel, it will be used instead.",
-                "Delete Profile",
-                MessageBoxButton.YesNo,
-                MessageBoxImage.Warning);
+                "wheel, it will be used instead.";
+            var result = ConfirmDeleteHandler != null
+                ? ConfirmDeleteHandler(confirmText, "Delete Profile")
+                : MessageBox.Show(confirmText, "Delete Profile",
+                    MessageBoxButton.YesNo, MessageBoxImage.Warning);
 
             if (result != MessageBoxResult.Yes)
                 return;
@@ -999,12 +1057,13 @@ namespace FanaBridge.UI.Settings
             var nextOverrides = ProfileOverrideRules.ClearAfterDelete(
                 Plugin.Settings.ProfileOverrides, matchKey, deletedOverrideKey, out _);
 
-            // Re-resolve and update UI
+            // Persist before refreshing capabilities so a throwing WheelChanged
+            // subscriber cannot skip saving the cleared override.
             Plugin.SetProfileOverrides(nextOverrides);
-            wheelbase?.RefreshCapabilities();
             Plugin.SaveSettings();
-            UpdateRestartNotice(prompt: true);
+            wheelbase?.RefreshCapabilities();
             UpdateStatus();
+            PromptRestartForSubject(deletedWheelCode, deletedModuleCode, nextOverrides);
         }
 
         private void BtnReconnect_Click(object sender, RoutedEventArgs e)
@@ -1177,10 +1236,11 @@ namespace FanaBridge.UI.Settings
             // The wizard calls Reload() + RefreshCapabilities() before closing.
             // Refresh the UI now that the dialog is dismissed so the new
             // profile shows up immediately in the picker. Offer the restart
-            // dialog only if the wizard saved something.
+            // dialog only for the subject the wizard saved.
             UpdateStatus();
             if (saved)
-                UpdateRestartNotice(prompt: true);
+                PromptRestartForSubject(
+                    dialog.SavedWheelCode, dialog.SavedModuleCode, Plugin.Settings?.ProfileOverrides);
         }
 
         // =====================================================================
