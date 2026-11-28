@@ -1,5 +1,7 @@
 using System.Collections.Generic;
 using FanaBridge.ControlMapper;
+using FanaBridge.Core.Devices;
+using FanaBridge.Core.Devices.Profiles;
 using SimHub.Plugins.OutputPlugins.ControlRemapper.Variants;
 using Xunit;
 
@@ -623,6 +625,79 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             string report = bridge.DescribeResolution(pm);
 
             Assert.Contains("Recognize Individual Wheels", report);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_UsesSingleSnapshot_AndPreservesUserCustomName()
+        {
+            var (bridge, pm, _, _) = NewSetup();
+            Assert.True(bridge.EnsureRegistered(pm));
+
+            var cm = (IFakeControlMapper)pm.Plugin!;
+            var unnamedBmw = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId,
+                ProductId = 0x0020,
+                Variant = "FS_WHEEL_SWTYPE_PSWBMW",
+                CustomName = null,
+            };
+            var userNamedBmw = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId,
+                ProductId = 0x0020,
+                Variant = "FS_WHEEL_SWTYPE_PSWBMW",
+                CustomName = "My GT3 Rim",
+            };
+            var otherWheel = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId,
+                ProductId = 0x0020,
+                Variant = "FS_WHEEL_SWTYPE_PHUB_PBMR",
+                CustomName = null,
+            };
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = unnamedBmw });
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = userNamedBmw });
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = otherWheel });
+
+            var caps = new WheelCapabilities(new WheelProfile
+            {
+                Id = "PSWBMW",
+                Name = "Podium BMW M4 GT3",
+                ShortName = "BMW M4 GT3",
+            });
+            var snap = new WheelbaseSnapshot(
+                connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 1,
+                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
+                isHub: false, moduleCode: null, moduleWireCode: 0,
+                isSrmConverter: false, srmKitFirmware: null, capabilities: caps);
+
+            bridge.StampFriendlyNames(plugin: null, snap);
+
+            Assert.Equal("BMW M4 GT3", unnamedBmw.CustomName);
+            Assert.Equal("My GT3 Rim", userNamedBmw.CustomName);
+            Assert.Null(otherWheel.CustomName);
+        }
+
+        [Fact]
+        public void DescribeResolution_UsesSuppliedSnapshotForHeaderPidAndProvider()
+        {
+            var (bridge, pm, _, _) = NewSetup();
+            Assert.True(bridge.EnsureRegistered(pm));
+
+            var snap = new WheelbaseSnapshot(
+                connected: true, productId: 0x0020, productName: "ClubSport DD+", wheelChangeCount: 1,
+                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                wheelDetected: true, wheelCode: "PHUB", wheelWireCode: 0x0B,
+                isHub: true, moduleCode: "PBMR", moduleWireCode: 0x02,
+                isSrmConverter: false, srmKitFirmware: null, capabilities: WheelCapabilities.None);
+
+            string report = bridge.DescribeResolution(pm, snap);
+
+            Assert.Contains("FS_WHEEL_SWTYPE_PHUB_PBMR", report);
+            Assert.Contains("Podium Hub + Button Module Rally", report);
+            Assert.Contains("Live wheel PID: 0x0020", report);
+            Assert.Contains("FanaBridgeVariantProvider => FS_WHEEL_SWTYPE_PHUB_PBMR", report);
         }
     }
 }

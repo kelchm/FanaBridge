@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Identity;
 using SimHub.Plugins.OutputPlugins.ControlRemapper.Variants;
 
@@ -113,14 +114,40 @@ namespace FanaBridge.ControlMapper
         /// </summary>
         internal Func<int, int, string> ResolveVariant { get; set; } = ResolveForConnectedWheel;
 
+        /// <summary>
+        /// Evaluates this provider against a pre-captured <see cref="WheelbaseSnapshot"/>
+        /// (respecting <see cref="IsActive"/> and any test <see cref="ResolveVariant"/>
+        /// override) so diagnostics can probe this provider from the same snapshot as
+        /// the rest of the report.
+        /// </summary>
+        internal string GetVariantForSnapshot(WheelbaseSnapshot snap, int vendorid, int productid)
+        {
+            if (!_isActive)
+                return null;
+            if (ResolveVariant != ResolveForConnectedWheel)
+                return ResolveVariant(vendorid, productid);
+            return ResolveForSnapshot(snap, vendorid, productid);
+        }
+
         private static string ResolveForConnectedWheel(int vendorid, int productid)
         {
             var wheelbase = FanatecPlugin.Instance?.Wheelbase;
-            bool baseConnected = wheelbase != null && wheelbase.IsConnected;
-            int connectedProductId = baseConnected ? wheelbase.ConnectedProductId : 0;
-            if (!ShouldClaim(vendorid, productid, baseConnected, connectedProductId))
+            if (wheelbase == null || !wheelbase.IsConnected)
                 return null;
-            return ComputeCurrentVariant();
+            return ResolveForSnapshot(wheelbase.Snapshot, vendorid, productid);
+        }
+
+        /// <summary>
+        /// Pure single-snapshot resolution for <see cref="GetVariant"/>: reads
+        /// connection state, product id, and wheel/module identity from one
+        /// <see cref="WheelbaseSnapshot"/> so the PID gate and variant string can
+        /// never come from two different connections or attachments.
+        /// </summary>
+        internal static string ResolveForSnapshot(WheelbaseSnapshot snap, int vendorid, int productid)
+        {
+            if (snap == null || !ShouldClaim(vendorid, productid, snap.Connected, snap.ProductId))
+                return null;
+            return ComputeCurrentVariant(snap);
         }
 
         /// <summary>
@@ -141,37 +168,60 @@ namespace FanaBridge.ControlMapper
         }
 
         /// <summary>
-        /// The variant id FanaBridge emits for the live wheel — stock-compatible
-        /// <c>"FS_WHEEL_SWTYPE_&lt;code&gt;"</c> — or <c>null</c> when no base/wheel is
-        /// present. Shared by <see cref="GetVariant"/> and the bridge.
+        /// The variant id FanaBridge emits for the wheel in <paramref name="snap"/> —
+        /// stock-compatible <c>"FS_WHEEL_SWTYPE_&lt;code&gt;"</c> — or <c>null</c> when
+        /// no base/wheel is present. Shared by <see cref="GetVariant"/> and the bridge.
+        /// </summary>
+        internal static string ComputeCurrentVariant(WheelbaseSnapshot snap)
+        {
+            if (snap == null || !snap.Connected || !snap.WheelDetected)
+                return null;
+            return FormatStockVariant(snap.WheelCode, snap.ModuleCode);
+        }
+
+        /// <summary>
+        /// The variant id FanaBridge emits for the live wheel, or <c>null</c> when no
+        /// base/wheel is present.
         /// </summary>
         internal static string ComputeCurrentVariant()
         {
             var wheelbase = FanatecPlugin.Instance?.Wheelbase;
-            if (wheelbase == null || !wheelbase.IsConnected || !wheelbase.WheelDetected)
+            if (wheelbase == null || !wheelbase.IsConnected)
                 return null;
-            return FormatStockVariant(wheelbase.WheelCode, wheelbase.ModuleCode);
+            return ComputeCurrentVariant(wheelbase.Snapshot);
         }
 
         /// <summary>
-        /// The human-readable name for the live wheel (applied as the controller's
-        /// <c>CustomName</c> for display), or <c>null</c> when no wheel is present.
+        /// The human-readable name for the wheel in <paramref name="snap"/> (applied
+        /// as the controller's <c>CustomName</c> for display), or <c>null</c> when no
+        /// wheel is present.
         /// </summary>
-        internal static string ComputeFriendlyName()
+        internal static string ComputeFriendlyName(WheelbaseSnapshot snap)
         {
-            var wheelbase = FanatecPlugin.Instance?.Wheelbase;
-            if (wheelbase == null || !wheelbase.IsConnected || !wheelbase.WheelDetected)
+            if (snap == null || !snap.Connected || !snap.WheelDetected)
                 return null;
             // Normalize on the short name FanaBridge shows elsewhere (the device's
             // DeviceDescriptor.Name = caps.ShortName ?? caps.Name). Cheap (no device
             // lookup) so it's safe per-frame. Falls back to a composed friendly name,
             // then the raw code. (The SimHub device's own name — incl. a user rename —
             // is preferred at stamp time; see ControlMapperBridge.StampFriendlyNames.)
-            var caps = wheelbase.CurrentCapabilities;
+            var caps = snap.Capabilities;
             string shortName = caps?.ShortName ?? caps?.Name;
             if (!string.IsNullOrEmpty(shortName))
                 return shortName;
-            return FormatFriendlyName(wheelbase.WheelCode, wheelbase.ModuleCode);
+            return FormatFriendlyName(snap.WheelCode, snap.ModuleCode);
+        }
+
+        /// <summary>
+        /// The human-readable name for the live wheel, or <c>null</c> when no wheel
+        /// is present.
+        /// </summary>
+        internal static string ComputeFriendlyName()
+        {
+            var wheelbase = FanatecPlugin.Instance?.Wheelbase;
+            if (wheelbase == null || !wheelbase.IsConnected)
+                return null;
+            return ComputeFriendlyName(wheelbase.Snapshot);
         }
 
         /// <summary>
@@ -212,23 +262,20 @@ namespace FanaBridge.ControlMapper
 
         /// <summary>
         /// True if <paramref name="candidate"/> is a name FanaBridge itself would have
-        /// stamped for the currently-connected wheel — its short name
+        /// stamped for the wheel in <paramref name="snap"/> — its short name
         /// (<c>caps.ShortName</c> / <c>caps.Name</c>) or the composed friendly name. Lets
         /// the Control Mapper stamp refresh a prior FanaBridge default (so a device rename
         /// propagates, and older composed stamps migrate to the short name) while never
         /// touching a name the user typed in Control Mapper.
         /// </summary>
-        internal static bool IsFanaBridgeDefaultName(string candidate)
+        internal static bool IsFanaBridgeDefaultName(WheelbaseSnapshot snap, string candidate)
         {
-            if (string.IsNullOrEmpty(candidate))
+            if (string.IsNullOrEmpty(candidate) || snap == null || !snap.Connected || !snap.WheelDetected)
                 return false;
-            var wheelbase = FanatecPlugin.Instance?.Wheelbase;
-            if (wheelbase == null || !wheelbase.WheelDetected)
-                return false;
-            var caps = wheelbase.CurrentCapabilities;
+            var caps = snap.Capabilities;
             return NameEquals(candidate, caps?.ShortName)
                 || NameEquals(candidate, caps?.Name)
-                || NameEquals(candidate, FormatFriendlyName(wheelbase.WheelCode, wheelbase.ModuleCode));
+                || NameEquals(candidate, FormatFriendlyName(snap.WheelCode, snap.ModuleCode));
         }
 
         private static bool NameEquals(string a, string b)

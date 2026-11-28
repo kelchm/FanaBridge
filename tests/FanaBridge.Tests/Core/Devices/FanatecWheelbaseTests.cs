@@ -1,6 +1,8 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Identity;
 using FanaBridge.Core.Devices.Profiles;
@@ -205,7 +207,7 @@ namespace FanaBridge.Tests.Core.Devices
             Assert.True(wb.AutoConnect());
 
             int wheelChanged = 0;
-            wb.WheelChanged += _ => wheelChanged++;
+            wb.WheelChanged += () => wheelChanged++;
 
             t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
             clock.T += 10;
@@ -252,7 +254,7 @@ namespace FanaBridge.Tests.Core.Devices
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
 
             int wheelChanged = 0;
-            wb.WheelChanged += _ => wheelChanged++;
+            wb.WheelChanged += () => wheelChanged++;
 
             // The firmware re-pushing the same identity (reconnect flap) must not
             // re-fire WheelChanged — that's what the settler's change detection is for.
@@ -312,7 +314,7 @@ namespace FanaBridge.Tests.Core.Devices
             Assert.True(wb.AutoConnect());
 
             int wheelChanged = 0;
-            wb.WheelChanged += _ => wheelChanged++;
+            wb.WheelChanged += () => wheelChanged++;
 
             t.Srm.Enqueue(SrmReply());
             clock.T += 10;
@@ -465,7 +467,7 @@ namespace FanaBridge.Tests.Core.Devices
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
 
             int wheelChanged = 0;
-            wb.WheelChanged += _ => wheelChanged++;
+            wb.WheelChanged += () => wheelChanged++;
 
             string other = FanatecDeviceTables.Wheels.Values.First(v => v != "PSWBMW");
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire(other)));
@@ -486,7 +488,7 @@ namespace FanaBridge.Tests.Core.Devices
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
 
             int wheelChanged = 0;
-            wb.WheelChanged += _ => wheelChanged++;
+            wb.WheelChanged += () => wheelChanged++;
 
             string other = FanatecDeviceTables.Wheels.Values.First(v => v != "PSWBMW");
             t.Identity.Enqueue(Ff08(0x0C, WheelWire(other)));      // flap out...
@@ -582,7 +584,7 @@ namespace FanaBridge.Tests.Core.Devices
         // ── Capability resolution hooks ────────────────────────────────────
 
         [Fact]
-        public void ProfileOverrideResolver_RedirectsCapabilityResolution()
+        public void SetProfileOverrides_RedirectsCapabilityResolution()
         {
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
@@ -594,17 +596,15 @@ namespace FanaBridge.Tests.Core.Devices
             profiles.Write("fb81-wheelbase-override.json", "PSWBMW_OVERRIDE", "PSWBMW");
             profiles.Reload();
 
-            string? requestedKey = null;
-            wb.ProfileOverrideResolver = key => { requestedKey = key; return "PSWBMW_OVERRIDE:User"; };
+            wb.SetProfileOverrides(new Dictionary<string, string> { { "PSWBMW", "PSWBMW_OVERRIDE:User" } });
 
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
 
-            Assert.Equal("PSWBMW", requestedKey);            // asked with the match key
             Assert.Equal("PSWBMW_OVERRIDE", wb.CurrentCapabilities.Profile?.Id);   // override won
         }
 
         [Fact]
-        public void ProfileOverrideResolver_ForADifferentWheel_IsIgnored()
+        public void SetProfileOverrides_ForADifferentWheel_IsIgnored()
         {
             // Registration ignores an override whose match differs from the
             // attachment; runtime must too, or the active profile would differ
@@ -613,7 +613,7 @@ namespace FanaBridge.Tests.Core.Devices
             bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
             Assert.True(wb.AutoConnect());
 
-            wb.ProfileOverrideResolver = _ => "PHUB:BuiltIn";
+            wb.SetProfileOverrides(new Dictionary<string, string> { { "PSWBMW", "PHUB:BuiltIn" } });
 
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
 
@@ -751,9 +751,309 @@ namespace FanaBridge.Tests.Core.Devices
             Assert.True(wb.AutoConnect());
 
             int wheelChanged = 0;
-            wb.WheelChanged += _ => wheelChanged++;
+            wb.WheelChanged += () => wheelChanged++;
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
             Assert.Equal(1, wheelChanged);
+        }
+
+        // ── Snapshot atomicity, overrides, and unchanged settle ───────────
+
+        [Fact]
+        public void Snapshot_IsImmutableAcrossTransitions_AndPublishesFieldsTogether()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "ClubSport DD"));
+
+            var initial = wb.Snapshot;
+            Assert.False(initial.Connected);
+            Assert.Equal(0, initial.ProductId);
+            Assert.Null(initial.ProductName);
+            Assert.True(initial.IdentityStable);
+            Assert.False(initial.WheelDetected);
+            Assert.Null(initial.Capabilities.Profile);
+
+            Assert.True(wb.AutoConnect());
+            var connected = wb.Snapshot;
+            Assert.True(connected.Connected);
+            Assert.Equal(0x0020, connected.ProductId);
+            Assert.Equal("ClubSport DD", connected.ProductName);
+            Assert.False(connected.WheelDetected);
+            Assert.False(connected.HasIdentity);
+
+            // Mid-settle: stability drops while previous identity remains intact.
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            clock.T += 10;
+            Assert.False(wb.UpdateIdentity());
+            var settling = wb.Snapshot;
+            Assert.False(settling.IdentityStable);
+            Assert.False(settling.WheelDetected);
+
+            // Commit: identity, stability, capabilities, and WheelChangeCount publish together.
+            clock.T += 250;
+            Assert.True(wb.UpdateIdentity());
+            var bmw = wb.Snapshot;
+            Assert.True(bmw.Connected);
+            Assert.True(bmw.IdentityStable);
+            Assert.True(bmw.WheelDetected);
+            Assert.Equal("PSWBMW", bmw.WheelCode);
+            Assert.Equal("PSWBMW", bmw.Capabilities.Profile?.Match?.WheelType);
+            Assert.Equal(1, bmw.WheelChangeCount);
+
+            // Rim swap to hub + module: new snapshot reflects PHUB + PBMR; old snapshot stays intact.
+            CommitIdentity(wb, t, clock, Ff08(0x0C, HubWire("PHUB"), module: 0x02));
+            var hub = wb.Snapshot;
+            Assert.Equal("PHUB", hub.WheelCode);
+            Assert.Equal("PBMR", hub.ModuleCode);
+            Assert.True(hub.IsHub);
+            Assert.Equal("PHUB", hub.Capabilities.Profile?.Match?.WheelType);
+            Assert.Equal("PBMR", hub.Capabilities.Profile?.Match?.ModuleType);
+            Assert.Equal(2, hub.WheelChangeCount);
+
+            // Earlier snapshots were never mutated.
+            Assert.Equal("PSWBMW", bmw.WheelCode);
+            Assert.Null(bmw.ModuleCode);
+            Assert.Equal("PSWBMW", bmw.Capabilities.Profile?.Match?.WheelType);
+            Assert.Equal(1, bmw.WheelChangeCount);
+
+            // Disconnect publishes a clean disconnected snapshot while preserving WheelChangeCount.
+            wb.Disconnect();
+            var disconnected = wb.Snapshot;
+            Assert.False(disconnected.Connected);
+            Assert.Equal(0, disconnected.ProductId);
+            Assert.Null(disconnected.ProductName);
+            Assert.False(disconnected.WheelDetected);
+            Assert.Null(disconnected.Capabilities.Profile);
+            Assert.Equal(2, disconnected.WheelChangeCount);
+            Assert.True(hub.Connected);
+        }
+
+        [Fact]
+        public void FailedConnect_DoesNotPublishProductNameOrConnectedSnapshot()
+        {
+            var wb = Make(out var t, out var bus, out _);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "ClubSport DD"));
+            t.ConnectResult = false;
+
+            Assert.False(wb.AutoConnect());
+            Assert.False(wb.Snapshot.Connected);
+            Assert.Equal(0, wb.Snapshot.ProductId);
+            Assert.Null(wb.Snapshot.ProductName);
+            Assert.NotNull(wb.LastConnectError);
+        }
+
+        [Fact]
+        public void SrmCommit_WithPendingFf08InSameDrain_KeepsIdentityStableTrue()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+
+            // Both an FF 08 reading (starting the settler) and an SRM 0xDD reply
+            // arrive in the same drain: SRM commits with IdentityStable=true and
+            // must not be flipped back to false by the FF 08 settler.
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 10;
+            Assert.False(wb.UpdateIdentity());
+
+            var snap = wb.Snapshot;
+            Assert.True(snap.IsSrmConverter);
+            Assert.True(snap.IdentityStable);
+            Assert.Equal("CSSWFORMV2", snap.WheelCode);
+            Assert.Equal("CSSWFORMV2", snap.Capabilities.Profile?.Match?.WheelType);
+        }
+
+        [Fact]
+        public void UnchangedSettle_RestoresStabilityWithoutReResolvingClearingItmOrFiringWheelChanged()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("GTSWX")));
+
+            var before = wb.Snapshot;
+            t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x42 });
+            clock.T += 10;
+            wb.UpdateIdentity();
+
+            int wheelChanged = 0;
+            wb.WheelChanged += () => wheelChanged++;
+
+            // Flap out to another wheel, then back to GTSWX before the settle window expires.
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            clock.T += 50;
+            wb.UpdateIdentity();
+            Assert.False(wb.Snapshot.IdentityStable);
+
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("GTSWX")));
+            clock.T += 50;
+            wb.UpdateIdentity();
+
+            clock.T += 250;
+            Assert.False(wb.UpdateIdentity());
+
+            var after = wb.Snapshot;
+            Assert.True(after.IdentityStable);
+            Assert.Equal(before.WheelChangeCount, after.WheelChangeCount);
+            Assert.Same(before.Capabilities, after.Capabilities);
+            Assert.Equal(0, wheelChanged);
+
+            var drained = new List<byte[]>();
+            wb.DrainItmReports(drained.Add);
+            Assert.Single(drained);
+            Assert.Equal(0x42, drained[0][3]);
+        }
+
+        [Fact]
+        public void SetProfileOverrides_CopiesInputMap_AndRefreshPreservesStabilityAndChangeCount()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+
+            using var profiles = new TempUserProfiles();
+            profiles.Write("fb137-cow-override.json", "PSWBMW_COW", "PSWBMW");
+            profiles.Reload();
+
+            // Set an override before connecting, then mutate the caller's dictionary.
+            var callerMap = new Dictionary<string, string> { { "pswbmw", "PSWBMW_COW:User" } };
+            wb.SetProfileOverrides(callerMap);
+            callerMap["pswbmw"] = "PSWBMW:BuiltIn";
+            callerMap.Clear();
+
+            Assert.True(wb.AutoConnect());
+            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
+            Assert.Equal("PSWBMW_COW", wb.Snapshot.Capabilities.Profile?.Id);
+
+            int wheelChanged = 0;
+            wb.WheelChanged += () => wheelChanged++;
+            int beforeCount = wb.Snapshot.WheelChangeCount;
+
+            wb.SetProfileOverrides(new Dictionary<string, string> { { "PSWBMW", "PSWBMW:BuiltIn" } });
+            wb.RefreshCapabilities();
+
+            var refreshed = wb.Snapshot;
+            Assert.Equal(1, wheelChanged);
+            Assert.Equal(beforeCount, refreshed.WheelChangeCount);
+            Assert.True(refreshed.IdentityStable);
+            Assert.Equal("PSWBMW", refreshed.Capabilities.Profile?.Id);
+        }
+
+        [Fact]
+        public void RefreshCapabilities_WhileDisconnectedOrWithoutWheel_IsNoOp()
+        {
+            var wb = Make(out var t, out var bus, out _);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+
+            int wheelChanged = 0;
+            wb.WheelChanged += () => wheelChanged++;
+
+            wb.RefreshCapabilities();
+            Assert.Equal(0, wheelChanged);
+
+            Assert.True(wb.AutoConnect());
+            wb.RefreshCapabilities();
+            Assert.Equal(0, wheelChanged);
+        }
+
+        [Fact]
+        public void WheelChanged_FiresOutsideStateLock_AndSeesPublishedSnapshot()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+
+            string? observedWheel = null;
+            bool otherThreadCouldUpdateOverrides = false;
+            wb.WheelChanged += () =>
+            {
+                observedWheel = wb.Snapshot.WheelCode;
+                // If _stateLock were still held when WheelChanged fires, a different
+                // thread calling SetProfileOverrides would block until this handler returns.
+                var task = Task.Run(() => wb.SetProfileOverrides(new Dictionary<string, string>()));
+                otherThreadCouldUpdateOverrides = task.Wait(TimeSpan.FromSeconds(2));
+            };
+
+            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
+
+            Assert.Equal("PSWBMW", observedWheel);
+            Assert.True(otherThreadCouldUpdateOverrides);
+        }
+
+        [Fact]
+        public async Task ConcurrentCommitsAndRefreshes_NeverPublishMismatchedIdentityAndCapabilities()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
+
+            using var cts = new CancellationTokenSource();
+            var refresherReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readerReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int refreshCount = 0;
+            int readCount = 0;
+            string? mismatch = null;
+
+            var refresher = Task.Run(() =>
+            {
+                var altA = new Dictionary<string, string> { { "PSWBMW", "PSWBMW:BuiltIn" } };
+                var altB = new Dictionary<string, string> { { "PHUB_PBMR", "PHUB_PBMR:BuiltIn" } };
+                int i = 0;
+                while (!cts.IsCancellationRequested)
+                {
+                    wb.SetProfileOverrides((i++ & 1) == 0 ? altA : altB);
+                    wb.RefreshCapabilities();
+                    if (Interlocked.Increment(ref refreshCount) == 1)
+                        refresherReady.TrySetResult(true);
+                }
+            });
+
+            var reader = Task.Run(() =>
+            {
+                while (!cts.IsCancellationRequested)
+                {
+                    var snap = wb.Snapshot;
+                    if (Interlocked.Increment(ref readCount) == 1)
+                        readerReady.TrySetResult(true);
+
+                    if (!snap.WheelDetected)
+                    {
+                        if (snap.Capabilities.Profile != null)
+                            Volatile.Write(ref mismatch, "Capabilities present without WheelDetected");
+                        continue;
+                    }
+
+                    var match = snap.Capabilities.Profile?.Match;
+                    if (match != null)
+                    {
+                        string snapKey = WheelProfileStore.MakeMatchKey(snap.WheelCode, snap.ModuleCode);
+                        string capsKey = WheelProfileStore.MakeMatchKey(match.WheelType, match.ModuleType);
+                        if (!string.Equals(snapKey, capsKey, StringComparison.OrdinalIgnoreCase))
+                            Volatile.Write(ref mismatch, $"Snapshot identity '{snapKey}' paired with capabilities '{capsKey}'");
+                    }
+                }
+            });
+
+            try
+            {
+                var bothReady = Task.WhenAll(refresherReady.Task, readerReady.Task);
+                var completed = await Task.WhenAny(bothReady, Task.Delay(TimeSpan.FromSeconds(5)));
+                Assert.Same(bothReady, completed);
+
+                var frameA = Ff08(0x0C, WheelWire("PSWBMW"));
+                var frameB = Ff08(0x0C, HubWire("PHUB"), module: 0x02);
+                for (int i = 0; i < 80; i++)
+                    CommitIdentity(wb, t, clock, (i & 1) == 0 ? frameB : frameA);
+            }
+            finally
+            {
+                cts.Cancel();
+                await Task.WhenAll(refresher, reader);
+            }
+
+            Assert.True(Volatile.Read(ref refreshCount) > 0);
+            Assert.True(Volatile.Read(ref readCount) > 0);
+            Assert.Null(Volatile.Read(ref mismatch));
         }
     }
 }

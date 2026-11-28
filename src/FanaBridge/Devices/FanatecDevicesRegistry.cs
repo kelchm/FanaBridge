@@ -81,10 +81,15 @@ namespace FanaBridge.Devices
             int productId;
             try
             {
-                var plugin = resolvePlugin();
-                if (!FanatecWheelDeviceInstance.IsAttached(plugin, config))
+                var wheelbase = resolvePlugin?.Invoke()?.Wheelbase;
+                if (wheelbase == null || !wheelbase.IsConnected)
                     return false;
-                productId = plugin.Wheelbase.ConnectedProductId;
+
+                var snap = wheelbase.Snapshot;
+                if (!FanatecWheelDeviceInstance.IsAttached(snap, config))
+                    return false;
+
+                productId = snap.ProductId;
             }
             catch (Exception) { return false; }
 

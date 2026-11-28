@@ -147,7 +147,7 @@ namespace FanaBridge.HardwareLab.Rig
         private void Wire(FanatecWheelbase wheelbase)
         {
             _wheelbase = wheelbase;
-            _wheelbase.WheelChanged += _ => OnWheelChanged();
+            _wheelbase.WheelChanged += OnWheelChanged;
             _outputs = new OutputCommands(_wheelbase.Transport);
             _gate = new ItmGateGuard(_wheelbase.Transport);
             _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
