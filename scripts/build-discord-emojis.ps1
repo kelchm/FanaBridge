@@ -148,11 +148,19 @@ foreach ($Src in $SvgFiles) {
 }
 
 # 3. Build FanaBridge logo emoji from docs/images/fanabridge.png
+# Fill interior cutouts (FB, bridge, bolt holes) via exterior floodfill and add a crisp dark perimeter outline
+# so the white mark stays legible on both Discord Dark and Discord Light themes.
 $FanaBridgeLogoSrc = Join-Path $RepoRoot 'docs\images\fanabridge.png'
 if (Test-Path $FanaBridgeLogoSrc) {
     $Dest = Join-Path $OutputDir 'fanabridge.png'
-    & magick $FanaBridgeLogoSrc -trim +repage -resize 128x128 -unsharp 0x0.6+0.4+0.02 `
-        -background none -gravity center -extent 128x128 `
+    & magick $FanaBridgeLogoSrc -trim +repage -resize 236x236 -background none -gravity center -extent 256x256 `
+        '(' +clone -alpha extract -threshold 25% `
+            -fill '#808080' -draw 'color 0,0 floodfill' `
+            -fill white +opaque '#808080' -fill black -opaque '#808080' `
+            -morphology Dilate 'Disk:5.5' -blur 0x0.6 `
+            -background '#111318' -alpha shape ')' `
+        +swap -compose over -composite `
+        -trim +repage -resize 128x128 -background none -gravity center -extent 128x128 `
         -strip "PNG32:$Dest"
     if ($LASTEXITCODE -ne 0) {
         Write-Error "Failed to build FanaBridge emoji from $FanaBridgeLogoSrc"
