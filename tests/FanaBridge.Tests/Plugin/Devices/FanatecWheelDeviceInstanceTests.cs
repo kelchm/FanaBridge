@@ -2449,9 +2449,10 @@ namespace FanaBridge.Tests.Plugin.Devices
         public void ProfileDelete_AfterWheelSwapToStaleWheel_PromptsOnlyForDeletedSubject()
         {
             using var profiles = new TempUserProfiles();
-            profiles.Write("fb137-del-a.json", "PSWBMW_DEL_5", "PSWBMW", revLeds: 5);
+            string deletedPath = profiles.Write("fb137-del-a.json", "PSWBMW_DEL_5", "PSWBMW", revLeds: 5);
             profiles.Write("fb137-del-b.json", "CSSWFORMV2_DEL_STALE_3", "CSSWFORMV2", revLeds: 3);
             profiles.Reload();
+            Assert.True(File.Exists(deletedPath));
 
             var t = new FakeTransport();
             var clock = new Clock();
@@ -2510,6 +2511,9 @@ namespace FanaBridge.Tests.Plugin.Devices
 
                 Assert.Empty(prompts);
                 Assert.Equal(System.Windows.Visibility.Visible, control.txtRestartNotice.Visibility);
+                Assert.False(File.Exists(deletedPath));
+                Assert.False(plugin.Settings.ProfileOverrides.ContainsKey("PSWBMW"));
+                Assert.Equal("CSSWFORMV2_DEL_STALE_3:User", plugin.Settings.ProfileOverrides["CSSWFORMV2"]);
             });
         }
 
