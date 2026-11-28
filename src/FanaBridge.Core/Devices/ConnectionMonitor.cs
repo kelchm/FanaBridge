@@ -1,4 +1,5 @@
 using System;
+using FanaBridge.Core.Tracing;
 
 namespace FanaBridge.Core.Devices
 {
@@ -77,6 +78,7 @@ namespace FanaBridge.Core.Devices
         public bool TryInitialConnect()
         {
             _connected = _tryConnect();
+            HidTrace.Session?.Mark("monitor.connect-attempt", ("ok", _connected), ("initial", true));
             return _connected;
         }
 
@@ -101,6 +103,7 @@ namespace FanaBridge.Core.Devices
                 _forceReconnectPending = false;
                 if (_connected)
                 {
+                    HidTrace.Session?.Mark("monitor.disconnect", ("reason", "reconnect requested"));
                     _wheelbase.Disconnect();
                     _connected = false;
                     Disconnected?.Invoke();
@@ -117,6 +120,7 @@ namespace FanaBridge.Core.Devices
                 }
 
                 _connected = _tryConnect();
+                HidTrace.Session?.Mark("monitor.connect-attempt", ("ok", _connected));
                 if (!_connected)
                 {
                     _reconnectCooldown = COOLDOWN_LONG;
@@ -136,6 +140,7 @@ namespace FanaBridge.Core.Devices
                 {
                     _logWarn("FanaBridge: Device no longer on HID bus");
                     LastDisconnectReason = "Device no longer on the HID bus (powered off or unplugged).";
+                    HidTrace.Session?.Mark("monitor.disconnect", ("reason", LastDisconnectReason));
                     _wheelbase.Disconnect();
                     _connected = false;
                     _reconnectCooldown = COOLDOWN_MEDIUM;
@@ -149,6 +154,7 @@ namespace FanaBridge.Core.Devices
                 {
                     _logWarn("FanaBridge: Wheelbase disconnected");
                     LastDisconnectReason = "Wheelbase HID stream closed.";
+                    HidTrace.Session?.Mark("monitor.disconnect", ("reason", LastDisconnectReason));
                     _wheelbase.Disconnect();
                     _connected = false;
                     _reconnectCooldown = COOLDOWN_LONG;
@@ -169,6 +175,7 @@ namespace FanaBridge.Core.Devices
                 _logWarn(
                     $"FanaBridge: Identity update failed, triggering reconnect: {ex.Message}");
                 LastDisconnectReason = "Identity update failed: " + ex.Message;
+                HidTrace.Session?.Mark("monitor.disconnect", ("reason", LastDisconnectReason));
                 _wheelbase.Disconnect();
                 _connected = false;
                 _reconnectCooldown = COOLDOWN_SHORT;
@@ -188,6 +195,7 @@ namespace FanaBridge.Core.Devices
         public void ForceReconnect()
         {
             _logInfo("FanaBridge: ForceReconnect requested");
+            HidTrace.Session?.Mark("monitor.reconnect-requested");
             _forceReconnectPending = true;
         }
     }

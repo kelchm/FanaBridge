@@ -3,6 +3,7 @@ using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using FanaBridge.Core.Devices;
+using FanaBridge.Core.Tracing;
 using HidSharp;
 using Microsoft.Win32.SafeHandles;
 
@@ -67,8 +68,18 @@ namespace FanaBridge.Core.Transport
         private readonly FamilyStream _srmReports;
         private readonly FamilyStream _tuningReports;
 
+        // Numbers transport objects in trace markers: a new plugin object builds a
+        // new wheelbase and transport, so a trace shows a plugin generation swap.
+        private static int s_instances;
+        private readonly int _instance = System.Threading.Interlocked.Increment(ref s_instances);
+
         public FanatecTransport()
         {
+            // The HID trace is off unless FANABRIDGE_TRACE names a directory
+            // (docs/hardware-testing.md). Reads the variable once per process.
+            HidTrace.StartFromEnvironment();
+            HidTrace.Session?.Mark("transport.created", ("instance", _instance));
+
             _identityReports = new FamilyStream(this, Col03Family.Identity);
             _itmReports = new FamilyStream(this, Col03Family.Itm);
             _srmReports = new FamilyStream(this, Col03Family.Srm);
@@ -181,6 +192,15 @@ namespace FanaBridge.Core.Transport
         /// The product ID should come from FanatecWheelbase.ConnectedProductId.
         /// </summary>
         public bool Connect(int productId)
+        {
+            bool connected = ConnectCore(productId);
+            HidTrace.Session?.Mark("transport.connect",
+                ("instance", _instance), ("pid", "0x" + productId.ToString("X4")),
+                ("ok", connected), ("status", LastConnectStatus.ToString()));
+            return connected;
+        }
+
+        private bool ConnectCore(int productId)
         {
             // Release any previous connection to prevent resource leaks
             Disconnect();
@@ -331,16 +351,23 @@ namespace FanaBridge.Core.Transport
         /// </summary>
         private bool SendLedReport(byte[] data)
         {
-            if (_ledStream == null) return false;
+            var trace = HidTrace.Session;
+            if (_ledStream == null)
+            {
+                trace?.Sent(TraceChannel.Col03, data, data?.Length ?? 0, TraceOutcome.Refused, "not connected");
+                return false;
+            }
 
             try
             {
                 _ledStream.Write(data);
+                trace?.Sent(TraceChannel.Col03, data, data.Length, TraceOutcome.Delivered);
                 _lastLedWriteWarn = null;
                 return true;
             }
             catch (Exception ex)
             {
+                trace?.Sent(TraceChannel.Col03, data, data?.Length ?? 0, TraceOutcome.Failed, ex.Message);
                 if (ex.Message != _lastLedWriteWarn)
                 {
                     _lastLedWriteWarn = ex.Message;
@@ -357,18 +384,26 @@ namespace FanaBridge.Core.Transport
         /// </summary>
         private bool SendDisplayReport(byte[] data)
         {
-            if (data.Length != DISPLAY_REPORT_LENGTH) return false;
+            var trace = HidTrace.Session;
+            if (data.Length != DISPLAY_REPORT_LENGTH)
+            {
+                trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Refused, "length " + data.Length);
+                return false;
+            }
 
+            string streamError = null;
             if (_displayStream != null)
             {
                 try
                 {
                     _displayStream.Write(data);
+                    trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Delivered);
                     _lastDisplayWriteWarn = null;
                     return true;
                 }
                 catch (Exception ex)
                 {
+                    streamError = ex.Message;
                     if (ex.Message != _lastDisplayWriteWarn)
                     {
                         _lastDisplayWriteWarn = ex.Message;
@@ -383,10 +418,23 @@ namespace FanaBridge.Core.Transport
                 uint written;
                 if (WriteFile(_displayHandle, data, (uint)data.Length, out written, IntPtr.Zero))
                 {
+                    trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Delivered,
+                        streamError == null ? null : "stream failed (" + streamError + "), delivered by WriteFile");
                     return true;
                 }
+                trace?.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Failed,
+                    "WriteFile error " + Marshal.GetLastWin32Error()
+                    + (streamError == null ? "" : "; stream: " + streamError));
+                return false;
             }
 
+            if (trace != null)
+            {
+                if (streamError != null)
+                    trace.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Failed, streamError);
+                else
+                    trace.Sent(TraceChannel.Col01, data, data.Length, TraceOutcome.Refused, "not connected");
+            }
             return false;
         }
 
@@ -548,7 +596,11 @@ namespace FanaBridge.Core.Transport
                     break;
                 }
 
-                if (n > 0) queues.Route(buf, n);
+                if (n > 0)
+                {
+                    HidTrace.Session?.Received(TraceChannel.Col03, buf, n);
+                    queues.Route(buf, n);
+                }
             }
 
             queues.Close();
@@ -587,7 +639,9 @@ namespace FanaBridge.Core.Transport
                 try
                 {
                     stream.ReadTimeout = timeoutMs;
-                    return stream.Read(buffer, 0, buffer.Length);
+                    int n = stream.Read(buffer, 0, buffer.Length);
+                    if (n > 0) HidTrace.Session?.Received(TraceChannel.Col01, buffer, n);
+                    return n;
                 }
                 catch
                 {
@@ -653,8 +707,10 @@ namespace FanaBridge.Core.Transport
             _col03Stopping = true;
             try { _col03Queues?.Close(); } catch { }
 
+            bool wasOpen;
             lock (_writeLock)
             {
+                wasOpen = _ledStream != null;
                 try { _displayStream?.Close(); } catch { }
                 try { _displayStream?.Dispose(); } catch { }
                 try { _ledStream?.Close(); } catch { }
@@ -683,11 +739,23 @@ namespace FanaBridge.Core.Transport
                 _lastLedWriteWarn = null;
                 _lastDisplayWriteWarn = null;
             }
+
+            if (wasOpen)
+                HidTrace.Session?.Mark("transport.disconnect", ("instance", _instance));
         }
 
         public void Dispose()
         {
             Disconnect();
+
+            // Plugin teardown disposes the transport. Ask the trace writer to
+            // write out what is queued; this does not wait for it.
+            var trace = HidTrace.Session;
+            if (trace != null)
+            {
+                trace.Mark("transport.disposed", ("instance", _instance));
+                trace.Flush();
+            }
         }
     }
 }
