@@ -48,9 +48,10 @@ namespace FanaBridge.Tests.Plugin.Devices
         {
             public bool Connected;
             public FakeReportStream Identity { get; } = new FakeReportStream();
-            // Recorded col01 output (copied — the encoders reuse their buffers) so
-            // display tests can assert exactly what reached the wire.
+            // Recorded col01/col03 output (copied — the encoders reuse their buffers)
+            // so display and ITM tests can assert exactly what reached the wire.
             public List<byte[]> Col01Sent { get; } = new List<byte[]>();
+            public List<byte[]> Col03Sent { get; } = new List<byte[]>();
             public bool AcceptCol01 = true;
             public bool Connect(int productId) { Connected = true; return true; }
             public void Disconnect() => Connected = false;
@@ -59,7 +60,13 @@ namespace FanaBridge.Tests.Plugin.Devices
             public bool IsDevicePresent => Connected;
             public FanatecTransport.TransportConnectStatus LastConnectStatus =>
                 FanatecTransport.TransportConnectStatus.Connected;
-            public bool SendCol03(byte[] data) => true;
+            public bool SendCol03(byte[] data)
+            {
+                var copy = new byte[data.Length];
+                Array.Copy(data, copy, data.Length);
+                Col03Sent.Add(copy);
+                return true;
+            }
             public bool SendCol01(byte[] data)
             {
                 var copy = new byte[data.Length];
@@ -1651,6 +1658,18 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             Assert.Same(liveCaps, FanatecPlugin.ResolveCapsFor(config, matching));
 
+            // Matching connected snapshot with empty capabilities (e.g. last profile
+            // deleted) must return WheelCapabilities.None rather than falling back to
+            // registration capabilities.
+            var matchingEmpty = new WheelbaseSnapshot(
+                connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 1,
+                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
+                isHub: false, moduleCode: null, moduleWireCode: 0,
+                isSrmConverter: false, srmKitFirmware: null, capabilities: WheelCapabilities.None);
+
+            Assert.Same(WheelCapabilities.None, FanatecPlugin.ResolveCapsFor(config, matchingEmpty));
+
             var disconnected = new WheelbaseSnapshot(
                 connected: false, productId: 0, productName: null, wheelChangeCount: 1,
                 identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
@@ -1686,6 +1705,339 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.False(FanatecWheelDeviceInstance.IsAttached(attached.WithIdentityStable(false), config));
             Assert.False(FanatecWheelDeviceInstance.IsAttached(WheelbaseSnapshot.Empty, config));
             Assert.False(FanatecWheelDeviceInstance.IsAttached((WheelbaseSnapshot)null!, config));
+        }
+
+        // ── Empty capabilities / deleted profile (issue #137) ──────────────
+        //
+        // Uses WHEELHUB (a hub code with no built-in profile) plus TempUserProfiles
+        // so deleting the user profile genuinely drives WheelProfileStore →
+        // FanatecWheelbase.RefreshCapabilities() → WheelCapabilities.None end to end.
+
+        private static FanatecPlugin PluginWithHub(
+            string hubCode, out FanatecWheelbase wheelbase, out FakeTransport transport,
+            bool withDisplayEncoder = true, bool withAllEncoders = false)
+        {
+            var t = new FakeTransport();
+            transport = t;
+            var clock = new Clock();
+            wheelbase = new FanatecWheelbase(t, new FakeBus(), clock.Now);
+            Assert.True(wheelbase.AutoConnect());
+
+            byte hubWire = FanatecDeviceTables.Hubs.First(kv => kv.Value == hubCode).Key;
+            t.Identity.Enqueue(Ff08(0x0C, hubWire));
+            clock.T += 10;
+            wheelbase.UpdateIdentity();
+            clock.T += 250;
+            Assert.True(wheelbase.UpdateIdentity());
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder);
+            if (withAllEncoders)
+                plugin.InstallEncodersForTest();
+            return plugin;
+        }
+
+        private static string WriteHubProfile(
+            TempUserProfiles profiles, string fileName, string id, string display, int revLeds = 3)
+        {
+            var leds = new List<string>();
+            for (int i = 0; i < revLeds; i++)
+                leds.Add("{ \"channel\": \"revRgb\", \"hwIndex\": " + i +
+                    ", \"role\": \"rev\", \"label\": \"Rev " + (i + 1) + "\" }");
+
+            return profiles.WriteJson(fileName,
+                "{ \"schemaVersion\": 2, \"id\": \"" + id + "\", " +
+                "\"name\": \"" + id + "\", " +
+                "\"match\": { \"wheelType\": \"WHEELHUB\" }, " +
+                "\"display\": \"" + display + "\", " +
+                "\"leds\": [ " + string.Join(", ", leds) + " ] }");
+        }
+
+        [Fact]
+        public void DeletedLastProfile_StopsLedsBlanksAndReleasesDisplay_KeepsDeviceAndSettingsIntact()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            string path = WriteHubProfile(profiles, "wh-137.json", "WH_137", display: "basic", revLeds: 3);
+            profiles.Reload();
+
+            var profile = WheelProfileStore.GetById("WH_137");
+            Assert.NotNull(profile);
+            var host = new FakeLedModuleHost();
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) },
+                null,
+                host);
+            var plugin = PluginWithHub("WHEELHUB", out var wheelbase, out var transport);
+            inst.PluginResolver = () => plugin;
+
+            var doc = FullDocument();
+            doc["wheelType"] = "WHEELHUB";
+            doc["displayMode"] = "Gear";
+            inst.SetSettings(doc, isDefault: false);
+
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(DeviceState.Connected, inst.GetDeviceState());
+            Assert.Equal(1, host.DisplayCount);
+            Assert.Equal("WH_137", host.LastHotSwapCaps?.Profile?.Id);
+            Assert.NotEmpty(DisplayFrames(transport));
+            Assert.True(plugin.Display.HasWritten);
+
+            // Delete the wheel's only profile and refresh capabilities.
+            File.Delete(path);
+            profiles.Reload();
+            wheelbase.RefreshCapabilities();
+            Assert.Same(WheelCapabilities.None, wheelbase.CurrentCapabilities);
+
+            transport.Col01Sent.Clear();
+            inst.DataUpdate(null, ref data);
+            inst.DataUpdate(null, ref data);
+
+            // Device stays Connected and its persisted settings stay intact.
+            Assert.Equal(DeviceState.Connected, inst.GetDeviceState());
+            var saved = (JObject)inst.GetSettings(false, false)!;
+            Assert.Equal("Gear", (string?)saved["displayMode"]);
+            Assert.Equal("keep-me", (string?)saved["futureExtension"]?["nested"]);
+
+            // LED host received the empty-caps hot-swap notification and Display() stopped.
+            Assert.Same(WheelCapabilities.None, host.LastHotSwapCaps);
+            Assert.Equal(1, host.DisplayCount);
+
+            // 7-segment display was blanked exactly once and ownership was released.
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
+            Assert.Equal(SevenSegment.Blank, blank[6]);
+            Assert.Equal(SevenSegment.Blank, blank[7]);
+            Assert.False(plugin.Display.HasWritten);
+
+            // End() must not re-blank the already-released display.
+            transport.Col01Sent.Clear();
+            inst.End();
+            Assert.Empty(DisplayFrames(transport));
+        }
+
+        [Fact]
+        public void DeletedLastProfile_DisplayBlankRetriesUntilAccepted_AndRepaintsIfProfileReturns()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            string path = WriteHubProfile(profiles, "wh-retry.json", "WH_RETRY", display: "basic", revLeds: 3);
+            profiles.Reload();
+
+            var profile = WheelProfileStore.GetById("WH_RETRY");
+            Assert.NotNull(profile);
+            var host = new FakeLedModuleHost();
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) },
+                null,
+                host);
+            var plugin = PluginWithHub("WHEELHUB", out var wheelbase, out var transport);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject { ["wheelType"] = "WHEELHUB", ["displayMode"] = "Gear" }, isDefault: false);
+
+            var data = RunningData("4");
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(1, host.DisplayCount);
+            Assert.True(plugin.Display.HasWritten);
+
+            File.Delete(path);
+            profiles.Reload();
+            wheelbase.RefreshCapabilities();
+
+            // Declined writes must keep retrying and keep ownership until accepted.
+            transport.AcceptCol01 = false;
+            transport.Col01Sent.Clear();
+            inst.DataUpdate(null, ref data);
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(2, DisplayFrames(transport).Count);
+            Assert.True(plugin.Display.HasWritten);
+
+            transport.AcceptCol01 = true;
+            inst.DataUpdate(null, ref data);   // accepted — latches and releases
+            inst.DataUpdate(null, ref data);   // stays silent
+            Assert.Equal(3, DisplayFrames(transport).Count);
+            Assert.False(plugin.Display.HasWritten);
+            Assert.Equal(1, host.DisplayCount);
+
+            // Restoring a profile resumes both display (repainting the same gear) and LEDs.
+            WriteHubProfile(profiles, "wh-retry.json", "WH_RETRY_2", display: "basic", revLeds: 3);
+            profiles.Reload();
+            wheelbase.RefreshCapabilities();
+
+            transport.Col01Sent.Clear();
+            inst.DataUpdate(null, ref data);
+            Assert.NotEmpty(DisplayFrames(transport));
+            Assert.True(plugin.Display.HasWritten);
+            Assert.Equal(2, host.DisplayCount);
+        }
+
+        [Fact]
+        public void DeletedLastProfile_ItmDisplay_StopsDrivingAndClearsStatus_WithoutTurningItmModeOff()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            string path = WriteHubProfile(profiles, "wh-itm.json", "WH_ITM", display: "itm", revLeds: 0);
+            profiles.Reload();
+
+            var profile = WheelProfileStore.GetById("WH_ITM");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) });
+            var plugin = PluginWithHub("WHEELHUB", out var wheelbase, out var transport,
+                withDisplayEncoder: true, withAllEncoders: true);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "WHEELHUB",
+                ["displayMode"] = "Gear",
+                ["itmEnabled"] = true,
+            }, isDefault: false);
+
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            Assert.NotNull(inst.ItmStatusDescription);
+            Assert.NotEmpty(transport.Col03Sent);
+            Assert.True(plugin.Display.HasWritten);
+
+            File.Delete(path);
+            profiles.Reload();
+            wheelbase.RefreshCapabilities();
+
+            transport.Col03Sent.Clear();
+            transport.Col01Sent.Clear();
+            var nextData = RunningData("3");
+            inst.DataUpdate(null, ref nextData);
+            inst.DataUpdate(null, ref nextData);
+
+            // ITM driver stopped and status cleared; no persistent ITM-off (FF 05 02 00)
+            // or DisplayReset (FF 05 05 01) sent.
+            Assert.Null(inst.ItmStatusDescription);
+            Assert.Empty(transport.Col03Sent);
+
+            // The legacy 7-segment display (which was also active) blanked once and released.
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
+            Assert.False(plugin.Display.HasWritten);
+        }
+
+        [Fact]
+        public void DisplayTestEndingAfterCapabilitiesDroppedDisplay_BlanksOnceAndReleases()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            string path = WriteHubProfile(profiles, "wh-test.json", "WH_TEST", display: "basic", revLeds: 0);
+            profiles.Reload();
+
+            var profile = WheelProfileStore.GetById("WH_TEST");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) });
+            var plugin = PluginWithHub("WHEELHUB", out var wheelbase, out var transport);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject { ["wheelType"] = "WHEELHUB", ["displayMode"] = "Gear" }, isDefault: false);
+
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+
+            plugin.DisplayTestActive = true;
+            File.Delete(path);
+            profiles.Reload();
+            wheelbase.RefreshCapabilities();
+            inst.DataUpdate(null, ref data);        // test owns the display
+            transport.Col01Sent.Clear();
+
+            plugin.DisplayTestActive = false;
+            inst.DataUpdate(null, ref data);        // handback frame
+            inst.DataUpdate(null, ref data);
+
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
+            Assert.False(plugin.Display.HasWritten);
+        }
+
+        [Fact]
+        public void DeletedLastProfile_DisableReenableAndEnd_DoesNotReblankReleasedDisplay()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            string path = WriteHubProfile(profiles, "wh-release.json", "WH_REL", display: "basic", revLeds: 0);
+            profiles.Reload();
+
+            var profile = WheelProfileStore.GetById("WH_REL");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) });
+            var plugin = PluginWithHub("WHEELHUB", out var wheelbase, out var transport);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject { ["wheelType"] = "WHEELHUB", ["displayMode"] = "Gear" }, isDefault: false);
+
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+            Assert.True(plugin.Display.HasWritten);
+
+            // Capabilities drop display -> blank once and release ownership.
+            File.Delete(path);
+            profiles.Reload();
+            wheelbase.RefreshCapabilities();
+            inst.DataUpdate(null, ref data);
+            Assert.False(plugin.Display.HasWritten);
+
+            // Switching the device off, back on, and ending while still released must
+            // not blank again (which would stomp another application's content).
+            transport.Col01Sent.Clear();
+            inst.Enabled = false;
+            inst.DataUpdate(null, ref data);
+            inst.Enabled = true;
+            inst.DataUpdate(null, ref data);
+            inst.End();
+
+            Assert.Empty(DisplayFrames(transport));
+        }
+
+        [Fact]
+        public void DisplayTestRunAfterCapabilitiesDroppedDisplay_BlanksTestTextAndReleases()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            string path = WriteHubProfile(profiles, "wh-test-after.json", "WH_TA", display: "basic", revLeds: 0);
+            profiles.Reload();
+
+            var profile = WheelProfileStore.GetById("WH_TA");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) });
+            var plugin = PluginWithHub("WHEELHUB", out var wheelbase, out var transport);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject { ["wheelType"] = "WHEELHUB", ["displayMode"] = "Gear" }, isDefault: false);
+
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+
+            // Drop display capabilities and complete the initial blank-and-release.
+            File.Delete(path);
+            profiles.Reload();
+            wheelbase.RefreshCapabilities();
+            inst.DataUpdate(null, ref data);
+            Assert.False(plugin.Display.HasWritten);
+
+            // User runs the settings Display Test after capabilities already dropped,
+            // then ends the test by leaving the settings page (only clears DisplayTestActive).
+            plugin.DisplayTestActive = true;
+            plugin.Display.DisplayText("123");
+            Assert.True(plugin.Display.HasWritten);
+            inst.DataUpdate(null, ref data);
+
+            transport.Col01Sent.Clear();
+            plugin.DisplayTestActive = false;
+            inst.DataUpdate(null, ref data);
+            inst.DataUpdate(null, ref data);
+
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
+            Assert.Equal(SevenSegment.Blank, blank[6]);
+            Assert.Equal(SevenSegment.Blank, blank[7]);
+            Assert.False(plugin.Display.HasWritten);
         }
     }
 }

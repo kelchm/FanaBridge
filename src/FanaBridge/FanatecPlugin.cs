@@ -28,6 +28,21 @@ namespace FanaBridge
     public class FanatecPlugin : IPlugin, IDataPlugin, IWPFSettingsV2, IReusable
     {
         /// <summary>
+        /// Fired whenever <see cref="Instance"/> changes (plugin init or finalize).
+        /// May fire from any thread.
+        /// </summary>
+        internal static event Action InstanceChanged;
+
+        internal static void NotifyInstanceChanged()
+        {
+            try { InstanceChanged?.Invoke(); }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: InstanceChanged handler failed: " + ex.Message);
+            }
+        }
+
+        /// <summary>
         /// Singleton reference so DeviceInstance wrappers can access the shared
         /// hardware without owning their own HID connections.
         /// Set during Init(), cleared during FinalizePlugin().
@@ -35,7 +50,13 @@ namespace FanaBridge
         public static FanatecPlugin Instance
         {
             get => _instance;
-            private set => _instance = value;
+            private set
+            {
+                var previous = _instance;
+                _instance = value;
+                if (!ReferenceEquals(previous, value))
+                    NotifyInstanceChanged();
+            }
         }
         private static volatile FanatecPlugin _instance;
 
@@ -188,15 +209,18 @@ namespace FanaBridge
         /// <summary>
         /// Resolves the capabilities a specific device descriptor should use
         /// against a captured wheelbase snapshot. Returns the live capabilities
-        /// only when the snapshot is connected and matches <paramref name="config"/>;
-        /// otherwise returns the config's own registration capabilities.
+        /// whenever the snapshot is connected and matches <paramref name="config"/>
+        /// — including <see cref="WheelCapabilities.None"/> when the attachment's
+        /// last profile was deleted — so output stops instead of falling back to
+        /// registration capabilities. Otherwise returns the config's own
+        /// registration capabilities.
         /// </summary>
         internal static WheelCapabilities ResolveCapsFor(DeviceConfig config, WheelbaseSnapshot snap)
         {
             if (config == null)
                 return WheelCapabilities.None;
 
-            if (snap != null && snap.Connected && snap.Capabilities.Profile != null
+            if (snap != null && snap.Connected
                 && config.MatchesAttachment(snap.WheelDetected, snap.WheelCode, snap.ModuleCode))
             {
                 return snap.Capabilities;
@@ -242,11 +266,27 @@ namespace FanaBridge
         internal void InstallWheelbaseForTest(FanatecWheelbase wheelbase, bool withDisplayEncoder = false)
         {
             _wheelbase = wheelbase;
+            if (wheelbase != null)
+                wheelbase.WheelChanged += () => StateChanged?.Invoke();
             // Real init builds the encoders in InitializeCore. Display tests opt in
             // to an encoder wired to the (fake) transport; everything else leaves it
             // null so the no-encoder guards keep being exercised.
-            if (withDisplayEncoder)
+            if (withDisplayEncoder && wheelbase != null)
                 _display = new DisplayEncoder(wheelbase.Transport);
+        }
+
+        /// <summary>
+        /// Test hook: builds LED and ITM encoders bound to the installed test
+        /// wheelbase's transport so tests can drive real LED and ITM paths
+        /// without running full <see cref="Init"/>.
+        /// </summary>
+        internal void InstallEncodersForTest()
+        {
+            var wb = _wheelbase;
+            if (wb == null) return;
+            _leds = new LedEncoder(wb.Transport);
+            _legacyLeds = new LegacyLedEncoder(wb.Transport);
+            _itm = new ItmEncoder(wb.Transport);
         }
 
         /// <summary>Called by each <see cref="FanatecWheelDeviceInstance"/> so the
