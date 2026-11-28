@@ -920,5 +920,78 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             Assert.Contains("Resolved (winning) variant (live observation): FS_WHEEL_SWTYPE_PSWBMW", report);
             Assert.Contains("FanaBridge is supplying the identity \"FS_WHEEL_SWTYPE_PSWBMW\"", report);
         }
+
+        [Fact]
+        public void GetConnectedWheelDisplayName_ChecksLiveTransportHealthInsideDeviceListLock()
+        {
+            // Main checked live transport health inside _deviceInstancesLock (via
+            // inst.GetDeviceState()). If a reader fault occurs while waiting on the
+            // device-list lock, the lookup must return null rather than returning the
+            // pre-fault view's device name, and StampFriendlyNames must not fall back
+            // to stamping after the fault.
+            var transport = new FakeTransport();
+            long clock = 0;
+            var wb = new FanatecWheelbase(transport, new FakeBus(0x0020), () => clock);
+            Assert.True(wb.AutoConnect());
+            CommitWheel(wb, transport, ref clock, "PSWBMW");
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: false);
+
+            var bmwProfile = WheelProfileStore.FindByWheelType("PSWBMW");
+            Assert.NotNull(bmwProfile);
+            var bmwInst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = bmwProfile, Capabilities = new WheelCapabilities(bmwProfile) },
+                panels: null,
+                ledHost: new FakeLedModuleHost());
+            bmwInst.CustomName = "My Renamed BMW";
+            plugin.RegisterDeviceInstance(bmwInst);
+
+            var preFaultView = plugin.CaptureView();
+            Assert.Equal("My Renamed BMW", plugin.GetConnectedWheelDisplayName(preFaultView));
+
+            string? lookupResult = "not-run";
+            using var started = new System.Threading.ManualResetEventSlim(false);
+            var lookupThread = new System.Threading.Thread(() =>
+            {
+                started.Set();
+                lookupResult = plugin.GetConnectedWheelDisplayName(preFaultView);
+            })
+            { IsBackground = true };
+
+            using (plugin.HoldDeviceInstancesLockForTest())
+            {
+                lookupThread.Start();
+                Assert.True(started.Wait(5000));
+                Assert.True(
+                    System.Threading.SpinWait.SpinUntil(
+                        () => (lookupThread.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 5000),
+                    "Lookup thread did not block on _deviceInstancesLock");
+
+                // Fault the transport while the published snapshot still says Connected=true.
+                transport.Connected = false;
+                Assert.True(wb.Snapshot.Connected);
+            }
+
+            Assert.True(lookupThread.Join(5000), "Lookup thread did not finish after releasing _deviceInstancesLock");
+            Assert.Null(lookupResult);
+
+            // Same fault during StampFriendlyNames must not fall back to ComputeFriendlyName.
+            var (bridge, pm, _, _) = NewSetup(stock: new FakeStockProvider("x"));
+            bridge.PluginResolver = () => plugin;
+            Assert.True(bridge.EnsureRegistered(pm));
+            var cm = (IFakeControlMapper)pm.Plugin!;
+            var bmwMapping = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId,
+                ProductId = 0x0020,
+                Variant = "FS_WHEEL_SWTYPE_PSWBMW",
+                CustomName = null,
+            };
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = bmwMapping });
+
+            bridge.StampFriendlyNames(preFaultView);
+            Assert.Null(bmwMapping.CustomName);
+        }
     }
 }

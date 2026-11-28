@@ -154,7 +154,18 @@ namespace FanaBridge.ControlMapper
         private string ResolveForConnectedWheel(int vendorid, int productid)
         {
             var view = PluginResolver()?.CaptureView() ?? default;
-            return ResolveForView(view, vendorid, productid);
+            if (!view.IsTransportConnected)
+                return null;
+            var snap = view.Snapshot;
+            if (snap == null || !ShouldClaim(vendorid, productid, snap.Connected, snap.ProductId))
+                return null;
+            // Keep main's second live-health check (ComputeCurrentVariant re-checked
+            // the live singleton and wheelbase.IsConnected after ShouldClaim) while
+            // keeping the PID gate and variant string on the same snapshot.
+            if (!ReferenceEquals(PluginResolver(), view.Plugin)
+                || view.Wheelbase == null || !view.Wheelbase.IsConnected)
+                return null;
+            return FormatCurrentVariant(snap);
         }
 
         /// <summary>

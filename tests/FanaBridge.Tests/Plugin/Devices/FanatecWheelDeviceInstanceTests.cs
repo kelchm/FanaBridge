@@ -54,11 +54,19 @@ namespace FanaBridge.Tests.Plugin.Devices
             // display tests can assert exactly what reached the wire.
             public List<byte[]> Col01Sent { get; } = new List<byte[]>();
             public Action? OnSendCol01;
+            public Action? OnReadIsConnected;
             public bool AcceptCol01 = true;
             public bool Connect(int productId) { Connected = true; return true; }
             public void Disconnect() => Connected = false;
             public void Dispose() => Disconnect();
-            public bool IsConnected => Connected;
+            public bool IsConnected
+            {
+                get
+                {
+                    OnReadIsConnected?.Invoke();
+                    return Connected;
+                }
+            }
             public bool IsDevicePresent => Connected;
             public FanatecTransport.TransportConnectStatus LastConnectStatus =>
                 FanatecTransport.TransportConnectStatus.Connected;
@@ -2549,6 +2557,60 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.False(observedPluginConnected);
             Assert.Equal("Not Connected", observedBaseTextBeforeReturn);
             Assert.Equal("Connecting…", observedBaseTextAfterReturn);
+        }
+
+        [Fact]
+        public void AttachmentAndDetectionChecks_SampleLiveHealthBeforeSnapshot_ReopenedSessionNotAdmittedWithOldSnapshot()
+        {
+            // Main reads live transport health before taking identity state. If a
+            // session faults, disconnects, and reopens during that check, the read
+            // must observe the reopened session's snapshot rather than admitting
+            // the old session's snapshot against the newly opened transport.
+            var plugin = PluginWithWheel("PSWBMW", out var wb, out var transport, withDisplayEncoder: false);
+            var inst = InstanceFor("PSWBMW");
+            inst.PluginResolver = () => plugin;
+            var config = ConfigFor("PSWBMW");
+
+            // Baseline: all paths see the settled PSWBMW session.
+            Assert.Equal(DeviceState.Connected, inst.GetDeviceState());
+            var preDescriptor = Detect(config, () => plugin);
+            Assert.True(Found(preDescriptor));
+            Assert.Equal("CSDDPlus", FanatecPlugin.FormatBaseName(plugin.CaptureView()));
+
+            // Helper that forces a disconnect + reopen on the first IsConnected read
+            // (simulating a pause across a reader fault and session reopen).
+            void ArmReopenOnNextHealthCheck()
+            {
+                bool reopened = false;
+                transport.OnReadIsConnected = () =>
+                {
+                    if (reopened) return;
+                    reopened = true;
+                    wb.Disconnect();
+                    Assert.True(wb.AutoConnect());
+                };
+            }
+
+            // 1. GetDeviceState
+            ArmReopenOnNextHealthCheck();
+            Assert.Equal(DeviceState.Scanning, inst.GetDeviceState());
+
+            // 2. Registry ApplyDetection
+            plugin = PluginWithWheel("PSWBMW", out wb, out transport, withDisplayEncoder: false);
+            ArmReopenOnNextHealthCheck();
+            Assert.False(Found(Detect(config, () => plugin)));
+
+            // 3. Registry CompatibilityTest
+            plugin = PluginWithWheel("PSWBMW", out wb, out transport, withDisplayEncoder: false);
+            var compatDescriptor = Detect(config, () => plugin);
+            Assert.NotNull(compatDescriptor.CompatibilityTest);
+            ArmReopenOnNextHealthCheck();
+            Assert.False(compatDescriptor.CompatibilityTest!());
+
+            // 4. BaseName
+            plugin = PluginWithWheel("PSWBMW", out wb, out transport, withDisplayEncoder: false);
+            ArmReopenOnNextHealthCheck();
+            Assert.Equal("Unknown", FanatecPlugin.FormatBaseName(plugin.CaptureView()));
         }
     }
 }

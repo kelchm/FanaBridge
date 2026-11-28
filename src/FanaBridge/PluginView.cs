@@ -39,8 +39,12 @@ namespace FanaBridge
                 return default;
             bool isDeviceConnected = plugin.IsDeviceConnected;
             var wheelbase = plugin.Wheelbase;
-            var snapshot = wheelbase?.Snapshot;
+            // Sample live transport health before taking the snapshot from the
+            // same core (matching main's read order until step 4), so a frame
+            // cannot capture an old snapshot, pause across a reader fault and
+            // reconnect, and then admit the old snapshot against the new session.
             bool isTransportConnected = wheelbase != null && wheelbase.IsConnected;
+            var snapshot = wheelbase?.Snapshot;
             return new PluginView(plugin, wheelbase, snapshot, isDeviceConnected, isTransportConnected);
         }
     }

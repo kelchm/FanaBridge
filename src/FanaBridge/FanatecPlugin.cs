@@ -315,11 +315,35 @@ namespace FanaBridge
         }
 
         /// <summary>
+        /// Test hook: holds <see cref="_deviceInstancesLock"/> so a test can
+        /// deterministically block a concurrent lookup while faulting the transport.
+        /// </summary>
+        internal IDisposable HoldDeviceInstancesLockForTest()
+        {
+            Monitor.Enter(_deviceInstancesLock);
+            return new LockRelease(_deviceInstancesLock);
+        }
+
+        private sealed class LockRelease : IDisposable
+        {
+            private object _lock;
+            public LockRelease(object sync) => _lock = sync;
+
+            public void Dispose()
+            {
+                var l = Interlocked.Exchange(ref _lock, null);
+                if (l != null)
+                    Monitor.Exit(l);
+            }
+        }
+
+        /// <summary>
         /// The SimHub device display name for the wheel attached in
         /// <paramref name="view"/> — the user's device rename if they set one,
         /// otherwise the same short name shown elsewhere in FanaBridge
         /// (<c>DeviceDescriptor.Name</c> = caps.ShortName). Null when no device
-        /// instance matches that view (respecting live transport health as main did).
+        /// instance matches that view (respecting live transport health as main did,
+        /// including inside <see cref="_deviceInstancesLock"/>).
         /// </summary>
         internal string GetConnectedWheelDisplayName(PluginView view)
         {
@@ -332,6 +356,8 @@ namespace FanaBridge
                 {
                     try
                     {
+                        if (view.Wheelbase == null || !view.Wheelbase.IsConnected)
+                            return null;
                         if (FanatecWheelDeviceInstance.IsAttached(view, inst.Config))
                         {
                             string name = inst.MainDisplayName;

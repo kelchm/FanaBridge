@@ -165,11 +165,19 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         private sealed class FakeTransport : IConnectableTransport
         {
             public bool Connected;
+            public Action? OnReadIsConnected;
             public FakeReportStream Identity { get; } = new FakeReportStream();
             public bool Connect(int productId) { Connected = true; return true; }
             public void Disconnect() => Connected = false;
             public void Dispose() => Disconnect();
-            public bool IsConnected => Connected;
+            public bool IsConnected
+            {
+                get
+                {
+                    OnReadIsConnected?.Invoke();
+                    return Connected;
+                }
+            }
             public bool IsDevicePresent => Connected;
             public FanatecTransport.TransportConnectStatus LastConnectStatus =>
                 FanatecTransport.TransportConnectStatus.Connected;
@@ -274,6 +282,64 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             Assert.Null(FanaBridgeVariantProvider.ComputeCurrentVariant(faultedView));
             Assert.Null(FanaBridgeVariantProvider.ComputeFriendlyName(faultedView));
             Assert.Equal("Not connected", FanatecPlugin.FormatBaseName(faultedView));
+        }
+
+        [Fact]
+        public void GetVariant_SamplesLiveHealthBeforeSnapshot_AndKeepsSecondLiveHealthCheck()
+        {
+            // 1. Live transport health is sampled before taking the snapshot: if the
+            // session disconnects and reopens during the health read, GetVariant sees
+            // the reopened session's snapshot (no wheel yet) and returns null.
+            var transport = new FakeTransport();
+            long now = 0;
+            var wheelbase = new FanatecWheelbase(transport, new FakeBus(0x0020), () => now);
+            Assert.True(wheelbase.AutoConnect());
+            transport.Identity.Enqueue(HubFrame("PHUB", "PBMR"));
+            now += 10;
+            wheelbase.UpdateIdentity();
+            now += 250;
+            Assert.True(wheelbase.UpdateIdentity());
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: false);
+            var provider = new FanaBridgeVariantProvider(() => plugin);
+
+            bool reopened = false;
+            transport.OnReadIsConnected = () =>
+            {
+                if (reopened) return;
+                reopened = true;
+                wheelbase.Disconnect();
+                Assert.True(wheelbase.AutoConnect());
+            };
+            Assert.Null(provider.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
+
+            // 2. Main's second live-health check after ShouldClaim: transport is healthy
+            // for the initial view capture, then faults on the second IsConnected read.
+            transport.OnReadIsConnected = null;
+            transport.Identity.Enqueue(HubFrame("PHUB", "PBMR"));
+            now += 10;
+            wheelbase.UpdateIdentity();
+            now += 250;
+            Assert.True(wheelbase.UpdateIdentity());
+
+            int healthReads = 0;
+            transport.OnReadIsConnected = () =>
+            {
+                if (++healthReads == 2)
+                    transport.Connected = false;
+            };
+            Assert.Null(provider.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
+            Assert.Equal(2, healthReads);
+
+            // 3. Second check also drops the variant if the plugin is unpublished
+            // between the claim read and the variant return.
+            transport.OnReadIsConnected = null;
+            transport.Connected = true;
+            int pluginReads = 0;
+            var unpublishingProvider = new FanaBridgeVariantProvider(() => ++pluginReads == 1 ? plugin : null);
+            Assert.Null(unpublishingProvider.GetVariant(FanaBridgeVariantProvider.FanatecVendorId, 0x0020));
+            Assert.Equal(2, pluginReads);
         }
     }
 }

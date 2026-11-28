@@ -432,10 +432,15 @@ namespace FanaBridge.ControlMapper
                         // Prefer the SimHub device's own name — the user's rename if they set
                         // one, otherwise its short name — so the Control Mapper controller
                         // matches what's shown in the Devices view. Fall back to the computed
-                        // short/friendly name if no device instance is connected.
+                        // short/friendly name if no device instance is connected (re-checking
+                        // live transport health as main's ComputeFriendlyName did).
                         friendly = view.Plugin?.GetConnectedWheelDisplayName(view);
                         if (string.IsNullOrEmpty(friendly))
+                        {
+                            if (view.Wheelbase == null || !view.Wheelbase.IsConnected)
+                                return;
                             friendly = FanaBridgeVariantProvider.ComputeFriendlyName(view);
+                        }
                     }
                     catch { return; }
                     if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(friendly)) return;
