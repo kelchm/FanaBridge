@@ -261,12 +261,12 @@ The diff splits each session at its step markers, by position in the merged trac
 
 Every report is sorted into a channel (`led.rev`, `led.button-color`, `display.7seg`, `itm.page`, `itm.value`, `identity.enable`, `in.identity` and so on), and times are taken from the step's start. Within a step, the diff compares:
 
-- **The sent stream.** Every report that reached the device, on every channel, in event-time order (by `qpc`). Only consecutive identical reports fold together, so a report repeated across a write on another channel stays two entries. The two sides must match report for report, in order and in count, including in steps a person paces: a person's pace moves timestamps, not the order FanaBridge sends in. ITM values join the stream only when they change.
+- **The sent stream.** Every report that reached the device, on every channel, in event-time order (by `qpc`). Only consecutive identical reports fold together, so a report repeated across a write on another channel stays two entries. The two sides must match report for report, in order and in count, including in steps a person paces: a person's pace moves timestamps, not the order FanaBridge sends in. ITM values join the stream only when they change; after an ITM reset, page, mode or enable, the same value again counts as a repaint.
 - **Timed re-sends.** ITM values re-sent while unchanged are compared by rate only: a rate several times the other side's is a difference.
 - **Failed and refused attempts.** These are compared per channel, by which report failed and at what rate, because a failing write is retried on a timer.
 - **Received reports.** These are listed, but count only with `--strict-input`, because they mostly show when the hardware was moved.
 
-The identity keep-alive (`identity.enable`, every 10 s) and the SRM query (`srm.query`) run on a timer whatever the step. They are compared once per session, by rate, and one that stopped altogether is a difference.
+The identity keep-alive (`identity.enable`, every 10 s) and the SRM query (`srm.query`) run on a timer whatever the step. They are compared once per session, by rate, with delivered sends and failed or refused ones counted apart. A keep-alive that stopped altogether is a difference. The SRM query counts only when it runs away, because a connect whose first identity read misses sends one query, so one run can send one and another none.
 
 A step is:
 
@@ -278,6 +278,8 @@ A step is:
 - **ONLY IN A** or **ONLY IN B** when the other session has no such step.
 
 A step marked `"compare": "presence"` passes when both sides sent the same distinct reports, in any order and number. Use it for traffic that follows something nobody controls, such as a game. Timing is compared only on steps marked `"timed": true`. That's for an automated step whose own start triggers the traffic, never one that a person, a USB event or a polling delay can shift.
+
+Two runs of the same build might differ in ORDER between ITM reports, sent on SimHub's update thread, and LED reports, sent from a background task, around a connect, reseat or reconnect; an A/A run (main against main) decides whether that happens, and until then the order stays strict.
 
 The comparison is **INVALID**, and never passes, when either session dropped events, has a file without its footer or a line that could not be read, has no HID traffic or no steps, or when the two ran different scenarios.
 

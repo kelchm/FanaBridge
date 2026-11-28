@@ -26,6 +26,17 @@ namespace FanaBridge.HardwareLab.Traces
         /// </summary>
         public static bool IsRate(string channel) => channel == "itm.value";
 
+        /// <summary>ITM control reports after which the same values again are a repaint, not a re-send.</summary>
+        public static bool ResetsRate(string channel) =>
+            channel == "itm.reset" || channel == "itm.page" || channel == "itm.mode" || channel == "itm.enable";
+
+        /// <summary>
+        /// Timer-driven channels that must keep running: the identity keep-alive
+        /// stopping is a difference. The SRM query is sent only while a kit is
+        /// unidentified, so whether it runs at all can vary between two runs.
+        /// </summary>
+        public static bool MustKeepRunning(string channel) => channel == "identity.enable";
+
         public static string Channel(TraceRecord r)
         {
             if (r.Kind == "in")

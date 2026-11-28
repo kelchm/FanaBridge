@@ -220,8 +220,11 @@ namespace FanaBridge.HardwareLab.Traces
             return diff;
         }
 
-        // Traffic before the first step that was only received does not count as a step of its own.
-        private bool HasCounted(StepSegment s) => s.Events.Any(r => r.Kind == "out" || Options.StrictInput);
+        // Traffic before the first step counts as a step of its own only when it
+        // holds something compared per step: not received reports (unless
+        // strict), and not the timer-driven channels, which are compared per session.
+        private bool HasCounted(StepSegment s) => s.Events.Any(r =>
+            r.Kind == "out" ? !ReportClassifier.IsPeriodic(ReportClassifier.Channel(r)) : Options.StrictInput);
 
         private static StepDiff Header(StepSegment s, StepVerdict verdict) => new StepDiff
         {
@@ -322,8 +325,15 @@ namespace FanaBridge.HardwareLab.Traces
                 string hex = r.Hex ?? "";
                 if (ReportClassifier.IsRate(channel))
                 {
-                    if (hex == lastRate) continue;
-                    lastRate = hex;
+                    // A repeat of the last value, with the same outcome, is a re-send.
+                    string key = hex + "|" + r.Outcome;
+                    if (key == lastRate) continue;
+                    lastRate = key;
+                }
+                else if (ReportClassifier.ResetsRate(channel))
+                {
+                    // After a reset, page, mode or enable, the same value again is a repaint.
+                    lastRate = null;
                 }
                 double ms = seg.OffsetMs(r);
                 var last = runs.Count > 0 ? runs[runs.Count - 1] : null;
@@ -437,23 +447,36 @@ namespace FanaBridge.HardwareLab.Traces
             return lo == 0 || hi / lo >= Options.RateFactor;
         }
 
+        /// <summary>
+        /// The timer-driven channels, once per session. Delivered sends and
+        /// failed or refused ones are compared apart, so a keep-alive that
+        /// started failing is a difference. A keep-alive that stopped
+        /// altogether is a difference; the SRM query only when it runs away,
+        /// because a connect whose first identity read misses sends one query.
+        /// </summary>
         private void ComparePeriodic()
         {
-            List<TraceRecord> periodic(TraceSet s) => s.Records
-                .Where(r => r.Kind == "out" && ReportClassifier.IsPeriodic(ReportClassifier.Channel(r))).ToList();
             double duration(TraceSet s) => s.Records.Count < 2 ? 1
                 : (s.Records[s.Records.Count - 1].Ticks - s.Records[0].Ticks) / (double)TimeSpan.TicksPerMillisecond;
+            List<TraceRecord> periodic(TraceSet s) => s.Records
+                .Where(r => r.Kind == "out" && ReportClassifier.IsPeriodic(ReportClassifier.Channel(r))).ToList();
             var pa = periodic(A);
             var pb = periodic(B);
             foreach (var channel in pa.Concat(pb).Select(ReportClassifier.Channel).Distinct().OrderBy(c => c, StringComparer.Ordinal))
             {
-                int na = pa.Count(r => ReportClassifier.Channel(r) == channel);
-                int nb = pb.Count(r => ReportClassifier.Channel(r) == channel);
-                Periodic.Add(new ChannelDiff
+                foreach (bool delivered in new[] { true, false })
                 {
-                    Channel = channel, Kind = ChannelKind.Periodic, CountA = na, CountB = nb,
-                    RateChanged = (na == 0) != (nb == 0) || RateChanged(na, nb, duration(A), duration(B)),
-                });
+                    bool mine(TraceRecord r) => ReportClassifier.Channel(r) == channel && Sends(r) == delivered;
+                    int na = pa.Count(mine), nb = pb.Count(mine);
+                    if (na == 0 && nb == 0) continue;
+                    bool presenceCounts = delivered && ReportClassifier.MustKeepRunning(channel);
+                    Periodic.Add(new ChannelDiff
+                    {
+                        Channel = delivered ? channel : channel + " (not delivered)",
+                        Kind = ChannelKind.Periodic, CountA = na, CountB = nb,
+                        RateChanged = (presenceCounts && (na == 0) != (nb == 0)) || RateChanged(na, nb, duration(A), duration(B)),
+                    });
+                }
             }
         }
 

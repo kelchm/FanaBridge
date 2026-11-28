@@ -27,6 +27,7 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
         private const string ItmPage1 = "FF05040301";
         private const string ItmParamDefs = "FF0503030102";
         private const string KeepAlive = "FF0801FF";
+        private const string SrmQuery = "0000DEFAAD";
 
         private static TraceFixture Session(Action<TraceFixture> body)
         {
@@ -287,6 +288,64 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
             var diff = Diff(a, none);
             Assert.False(diff.Identical);
             Assert.True(diff.Periodic.Single(p => p.Channel == "identity.enable").ContentDiffers);
+        }
+
+        [Fact]
+        public void A_keep_alive_that_fails_is_not_the_same_as_one_that_is_delivered()
+        {
+            TraceFixture KeepAlives(string result) => Session(f =>
+            {
+                f.Step(0, "idle").Out(1, "col03", Rev);
+                for (int i = 0; i < 10; i++) f.Out(100 + i * 10000, "col03", KeepAlive, result);
+                f.Finish(100000);
+            });
+            Assert.True(Diff(KeepAlives("delivered"), KeepAlives("delivered")).Identical);
+            var diff = Diff(KeepAlives("delivered"), KeepAlives("failed"));
+            Assert.False(diff.Identical);
+            Assert.Contains(diff.Periodic, p => p.Channel == "identity.enable" && p.ContentDiffers);
+            Assert.Contains(diff.Periodic, p => p.Channel == "identity.enable (not delivered)" && p.ContentDiffers);
+        }
+
+        [Fact]
+        public void One_SRM_query_against_none_is_noise_but_runaway_polling_is_not()
+        {
+            TraceFixture Queries(int n, int every) => Session(f =>
+            {
+                f.Step(0, "idle").Out(1, "col03", Rev);
+                for (int i = 0; i < n; i++) f.Out(10 + i * every, "col03", SrmQuery);
+                f.Finish(60000);
+            });
+            Assert.True(Diff(Queries(0, 1000), Queries(1, 1000)).Identical, Diff(Queries(0, 1000), Queries(1, 1000)).ToText());
+            Assert.False(Diff(Queries(1, 1000), Queries(500, 100)).Identical);
+        }
+
+        [Fact]
+        public void An_ITM_value_repainted_after_a_reset_is_not_a_re_send()
+        {
+            // A repaints the value after the reset; B forgets to.
+            var a = Session(f => f.Step(0, "s", "instruct", true).Out(10, "col03", ItmValue).Out(20, "col03", ItmReset).Out(30, "col03", ItmValue).Finish(100));
+            var b = Session(f => f.Step(0, "s", "instruct", true).Out(10, "col03", ItmValue).Out(20, "col03", ItmReset).Finish(100));
+            var diff = Diff(a, b);
+            Assert.False(diff.Identical);
+            Assert.Equal(StepVerdict.Different, diff.Steps.Single().Verdict);
+        }
+
+        [Fact]
+        public void A_short_ITM_value_after_a_delivered_one_is_not_dropped()
+        {
+            var a = Session(f => f.Step(0, "s", "instruct", true).Out(10, "col03", ItmValue).Out(20, "col03", ItmValue, via: "stream", written: 10).Finish(100));
+            var b = Session(f => f.Step(0, "s", "instruct", true).Out(10, "col03", ItmValue).Finish(100));
+            Assert.False(Diff(a, b).Identical);
+        }
+
+        [Fact]
+        public void A_keep_alive_just_before_the_first_step_does_not_make_a_step_of_its_own()
+        {
+            var a = Session(f => f.Out(5, "col03", KeepAlive).Step(10, "s").Out(20, "col03", Rev).Out(5000, "col03", KeepAlive).Finish(10000));
+            var b = Session(f => f.Step(10, "s").Out(20, "col03", Rev).Out(900, "col03", KeepAlive).Out(5000, "col03", KeepAlive).Finish(10000));
+            var diff = Diff(a, b);
+            Assert.True(diff.Identical, diff.ToText());
+            Assert.DoesNotContain(diff.Steps, s => s.Id == StepSegment.BeforeId);
         }
 
         [Fact]

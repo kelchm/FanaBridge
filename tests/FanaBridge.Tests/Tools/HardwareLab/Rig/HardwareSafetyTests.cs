@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using FanaBridge.Core.Devices;
 using FanaBridge.Core.Transport;
 using FanaBridge.HardwareLab.Rig;
 using FanaBridge.HardwareLab.Scenarios;
@@ -134,6 +135,80 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
             Assert.True(outputs.ReleaseDisplay());
             Assert.False(outputs.HostOwnsDisplay);
             Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x18, 0x01, 0x00, 0x00 }, io.Writes.Last());
+        }
+
+        [Fact]
+        public void Disconnecting_turns_a_gate_the_lab_left_off_back_on_before_the_handles_close()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new NoBus(), () => 0));
+            Assert.True(rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));   // an interrupted gate cycle
+
+            Assert.True(rig.DisconnectNow().Ok);
+            int gateOn = io.Log.IndexOf("FF050201");
+            Assert.True(gateOn >= 0, "no gate-on was sent");
+            Assert.True(gateOn < io.Log.IndexOf("disconnect"), "the gate-on came after the handles closed");
+            Assert.False(rig.Gate.GatedOff);
+        }
+
+        [Fact]
+        public void A_wheel_change_turns_a_gate_the_lab_left_off_back_on()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new NoBus(), () => 0));
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            rig.OnWheelChanged();
+            Assert.Equal("FF050201", io.Log.Last());
+        }
+
+        [Fact]
+        public void Nothing_is_sent_when_the_gate_was_never_turned_off_or_the_base_is_gone()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new NoBus(), () => 0));
+            rig.OnWheelChanged();
+            Assert.Empty(io.Log);
+
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            io.Connected = false;
+            rig.OnWheelChanged();
+            Assert.DoesNotContain("FF050201", io.Log);
+        }
+
+        private sealed class NoBus : IHidBusEnumerator
+        {
+            public IReadOnlyList<HidDeviceInfo> GetDevices(ushort vendorId) => Array.Empty<HidDeviceInfo>();
+        }
+
+        /// <summary>A connected transport that logs each send (its first four bytes) and each disconnect, in order.</summary>
+        private sealed class RigTransport : IConnectableTransport
+        {
+            public bool Connected = true;
+            public readonly List<string> Log = new List<string>();
+
+            public bool Connect(int productId) => Connected = true;
+            public void Disconnect() { Log.Add("disconnect"); Connected = false; }
+            public void Dispose() { }
+            public bool IsConnected => Connected;
+            public bool IsDevicePresent => Connected;
+            public FanatecTransport.TransportConnectStatus LastConnectStatus => FanatecTransport.TransportConnectStatus.Connected;
+
+            public bool SendCol03(byte[] data)
+            {
+                Log.Add(BitConverter.ToString(data, 0, 4).Replace("-", ""));
+                return Connected;
+            }
+
+            public bool SendCol01(byte[] data) => SendCol03(data);
+            public IReportStream IdentityReports => FakeReportStream.Empty;
+            public IReportStream ItmReports => FakeReportStream.Empty;
+            public IReportStream SrmReports => FakeReportStream.Empty;
+            public IReportStream TuningReports => FakeReportStream.Empty;
+            public int Col03MaxInputReportLength => 64;
+            public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
+            public int Col01MaxInputReportLength => 34;
+            public IDisposable BeginBatch() => new NoOp();
+            private sealed class NoOp : IDisposable { public void Dispose() { } }
         }
 
         private static byte[] Report(params byte[] head)

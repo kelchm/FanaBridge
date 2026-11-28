@@ -46,6 +46,15 @@ namespace FanaBridge.HardwareLab.Rig
             _log = log ?? (_ => { });
         }
 
+        /// <summary>Tests: a rig around a given wheelbase, wired up but with no rig thread.</summary>
+        internal StandaloneRig(Action<string> log, FanatecWheelbase wheelbase) : this(log)
+        {
+            Wire(wheelbase);
+        }
+
+        /// <summary>Tests: what the lab's ITM traffic goes through.</summary>
+        internal ItmGateGuard? Gate => _gate;
+
         /// <summary>One line for the UI: connection and attachment.</summary>
         public string Status => _status;
 
@@ -70,13 +79,23 @@ namespace FanaBridge.HardwareLab.Rig
 
         /// <summary>Closes the lab's HID handles and keeps them closed (a host going away).</summary>
         public Task<StepResult> DisconnectAsync(CancellationToken ct) =>
-            Enqueue(new OnceJob(r =>
-            {
-                r._labDisconnected = true;
-                r._itm?.Stop();
-                r._wheelbase?.Disconnect();
-                return StepResult.Success("lab closed its HID handles");
-            }), ct, 3000);
+            Enqueue(new OnceJob(r => r.DisconnectNow()), ct, 3000);
+
+        /// <summary>
+        /// The disconnect job's body, on the rig thread. ITM is let go while the
+        /// handles are still open, so a gate-off the lab left pending gets its
+        /// gate-on: once disconnected, nothing later can send it.
+        /// </summary>
+        internal StepResult DisconnectNow()
+        {
+            ReleaseItm(!_labDisconnected && (_wheelbase?.IsConnected ?? false));
+            _labDisconnected = true;
+            _wheelbase?.Disconnect();
+            return StepResult.Success("lab closed its HID handles");
+        }
+
+        /// <summary>A wheel change: the lab goes idle on ITM, and turns a gate it left off back on.</summary>
+        internal void OnWheelChanged() => ReleaseItm(!_labDisconnected && (_wheelbase?.IsConnected ?? false));
 
         /// <summary>Reopens the HID handles through the connection monitor.</summary>
         public Task<StepResult> ReconnectAsync(CancellationToken ct) =>
@@ -96,14 +115,8 @@ namespace FanaBridge.HardwareLab.Rig
         {
             try
             {
-                _wheelbase = new FanatecWheelbase();
-                _wheelbase.WheelChanged += _ => _itm?.Stop();
-                _outputs = new OutputCommands(_wheelbase.Transport);
-                _gate = new ItmGateGuard(_wheelbase.Transport);
-                _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
-                _monitor = new ConnectionMonitor(_wheelbase, () => _wheelbase.AutoConnect(), _log, _log);
-                _monitor.Disconnected += () => _itm?.Stop();
-                _monitor.TryInitialConnect();
+                Wire(new FanatecWheelbase());
+                _monitor!.TryInitialConnect();
             }
             catch (Exception ex)
             {
@@ -129,6 +142,18 @@ namespace FanaBridge.HardwareLab.Rig
 
             Cleanup();
             _wheelbase?.Dispose();
+        }
+
+        private void Wire(FanatecWheelbase wheelbase)
+        {
+            _wheelbase = wheelbase;
+            _wheelbase.WheelChanged += _ => OnWheelChanged();
+            _outputs = new OutputCommands(_wheelbase.Transport);
+            _gate = new ItmGateGuard(_wheelbase.Transport);
+            _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
+            _monitor = new ConnectionMonitor(_wheelbase, () => _wheelbase.AutoConnect(), _log, _log);
+            // Already disconnected: nothing can be sent, so only stop.
+            _monitor.Disconnected += () => _itm?.Stop();
         }
 
         /// <summary>
