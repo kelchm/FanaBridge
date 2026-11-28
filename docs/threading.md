@@ -467,6 +467,7 @@ Against `main`. Each row is removed by the step that closes it.
 | The LED manager cannot tell "no profile" from "nothing seen yet". The LED colour notice reads capabilities once. | Step 3 |
 | No output gate in Core. Encoders are public on the plugin, and every writer decides for itself whether it may write. | Step 4 |
 | Both epochs are on the snapshot, but nothing consumes them yet and the connection epoch does not yet number a transport session. Writes are not checked against the attachment they were computed for, and multi-report operations are not ordered against transitions. | Step 4 |
+| A device's attachment check also reads live transport health directly. | Step 4 |
 | A device frame re-reads the plugin singleton inside its own output lock to guard against teardown, and the wizard and display test check connection flags before writing directly to encoders instead of presenting a hold at the gate. | Step 4 |
 | A send is not tied to the connection it was meant for: an operation can continue onto the streams of a later connection. | Step 4 |
 | A device that loses its attachment blanks unconditionally, possibly onto different hardware. Blank retries are latches held by each device. | Step 4 |

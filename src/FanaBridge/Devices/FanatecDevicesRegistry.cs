@@ -40,8 +40,8 @@ namespace FanaBridge.Devices
 
             // Capture one view at entry so every descriptor in this GetDevices
             // pass sees the same attachment state (at most one device gets a USB ID).
-            WheelbaseSnapshot entrySnapshot = null;
-            try { entrySnapshot = resolvePlugin?.Invoke()?.CaptureView().Snapshot; }
+            PluginView entryView = default;
+            try { entryView = resolvePlugin?.Invoke()?.CaptureView() ?? default; }
             catch (Exception) { }
 
             bool detected = false;
@@ -68,7 +68,7 @@ namespace FanaBridge.Devices
                     IsDeprecated = false,
                 };
                 if (!detected)
-                    detected = ApplyDetection(descriptor, capturedConfig, entrySnapshot, resolvePlugin);
+                    detected = ApplyDetection(descriptor, capturedConfig, entryView, resolvePlugin);
                 yield return descriptor;
             }
         }
@@ -83,23 +83,23 @@ namespace FanaBridge.Devices
         internal static bool ApplyDetection(
             DeviceDescriptor descriptor, DeviceConfig config, Func<FanatecPlugin> resolvePlugin)
         {
-            WheelbaseSnapshot snap;
-            try { snap = resolvePlugin?.Invoke()?.CaptureView().Snapshot; }
+            PluginView view;
+            try { view = resolvePlugin?.Invoke()?.CaptureView() ?? default; }
             catch (Exception) { return false; }
 
-            return ApplyDetection(descriptor, config, snap, resolvePlugin);
+            return ApplyDetection(descriptor, config, view, resolvePlugin);
         }
 
         internal static bool ApplyDetection(
             DeviceDescriptor descriptor,
             DeviceConfig config,
-            WheelbaseSnapshot snap,
+            PluginView view,
             Func<FanatecPlugin> resolvePlugin)
         {
-            if (!FanatecWheelDeviceInstance.IsAttached(snap, config))
+            if (!FanatecWheelDeviceInstance.IsAttached(view, config))
                 return false;
 
-            int productId = snap.ProductId;
+            int productId = view.Snapshot.ProductId;
             if (productId <= 0)
                 return false;
 

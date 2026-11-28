@@ -321,25 +321,39 @@ namespace FanaBridge.Devices
         }
 
         public override DeviceState GetDeviceState() =>
-            GetDeviceStateFor(PluginResolver()?.Wheelbase?.Snapshot);
+            GetDeviceStateFor(PluginResolver()?.CaptureView() ?? default);
 
         /// <summary>
-        /// The device state as seen in one captured wheelbase snapshot.
-        /// DataUpdate passes the snapshot it captured at the top of the frame,
-        /// so state and drivers always decide from the same snapshot.
+        /// The device state as seen in one captured plugin view.
+        /// DataUpdate passes the view it captured for the frame, so state and
+        /// drivers always decide from the same view.
         /// </summary>
-        private DeviceState GetDeviceStateFor(WheelbaseSnapshot snap)
+        private DeviceState GetDeviceStateFor(PluginView view)
         {
             // Never Disabled: SimHub reserves that for the user's own switch and
             // forces an enabled device claiming it back to Scanning every frame,
             // so it never settles and floods the log (see the lifecycle doc,
             // "Presenting availability").
-            return IsAttached(snap, _config) ? DeviceState.Connected : DeviceState.Scanning;
+            return IsAttached(view, _config) ? DeviceState.Connected : DeviceState.Scanning;
         }
 
         /// <summary>
-        /// The attachment check shared by device state, the restart notice, and
-        /// the Add-device picker — evaluated against one captured snapshot.
+        /// The attachment check shared by device state and the Add-device picker.
+        /// Until step 4 moves transport health behind the output gate, this also
+        /// checks live transport health so a faulted col03 reader sends devices
+        /// to Scanning and stops driving within one frame, matching main.
+        /// </summary>
+        internal static bool IsAttached(PluginView view, DeviceConfig config)
+        {
+            if (view.Wheelbase == null || !view.Wheelbase.IsConnected)
+                return false;
+
+            return IsAttached(view.Snapshot, config);
+        }
+
+        /// <summary>
+        /// The snapshot-only attachment check used by Control Mapper and the
+        /// restart notice against one pre-captured snapshot.
         /// </summary>
         internal static bool IsAttached(WheelbaseSnapshot snap, DeviceConfig config)
         {
@@ -358,7 +372,7 @@ namespace FanaBridge.Devices
         /// </summary>
         internal static bool IsAttached(FanatecPlugin plugin, DeviceConfig config)
         {
-            return IsAttached(plugin?.Wheelbase?.Snapshot, config);
+            return IsAttached(plugin?.CaptureView() ?? default, config);
         }
 
         /// <summary>
@@ -442,9 +456,8 @@ namespace FanaBridge.Devices
             // reads the base Enabled (the user's real choice).
             bool switchedOn = ShouldBeRunning();
 
-            var frameSnapshot = view.Snapshot;
             bool isConnected =
-                switchedOn && GetDeviceStateFor(frameSnapshot) == DeviceState.Connected;
+                switchedOn && GetDeviceStateFor(view) == DeviceState.Connected;
 
             // The LEDs tab badge: hidden while nothing can drive the device;
             // connected state pushed because the module only refreshes its own

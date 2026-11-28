@@ -851,7 +851,7 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
-        public void AttachedWheel_TransportDropped_IsScanning_AndNotFound_AfterHeartbeatDisconnect()
+        public void AttachedWheel_TransportDropped_IsScanning_AndNotFound()
         {
             var plugin = PluginWithWheel("PSWBMW", out var wheelbase, out var transport,
                 withDisplayEncoder: false);
@@ -860,18 +860,47 @@ namespace FanaBridge.Tests.Plugin.Devices
             var d = Detect(ConfigFor("PSWBMW"), () => plugin);
             Assert.True(Found(d));
 
-            // Dropping the underlying transport flips live transport health
-            // (IWheelbaseConnection.IsConnected) to false while the published
-            // snapshot stays connected until ConnectionMonitor's heartbeat
-            // calls Disconnect().
             transport.Connected = false;
-            Assert.False(wheelbase.IsConnected);
-            Assert.True(wheelbase.Snapshot.Connected);
+            Assert.Equal("PSWBMW", wheelbase.WheelCode);
 
-            wheelbase.Disconnect();
-            Assert.False(wheelbase.Snapshot.Connected);
             Assert.Equal(DeviceState.Scanning, inst.GetDeviceState());
             Assert.False(Found(d));
+        }
+
+        [Fact]
+        public void DataUpdate_TransportDroppedBeforeHeartbeatDisconnect_StopsDrivingWithinOneFrame()
+        {
+            var plugin = PluginWithWheel("PSWBMW", out var wheelbase, out var transport,
+                withDisplayEncoder: true);
+            var host = new FakeLedModuleHost();
+            var inst = InstanceWithHost("PSWBMW", host);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "PSWBMW",
+                ["displayMode"] = "Gear",
+            }, isDefault: false);
+
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(1, host.DisplayCount);
+            Assert.NotEmpty(DisplayFrames(transport));
+
+            // Fault the col03 reader (live transport health false while the
+            // published snapshot still says Connected and col01 still accepts writes).
+            transport.Col01Sent.Clear();
+            transport.Connected = false;
+            Assert.True(wheelbase.Snapshot.Connected);
+            Assert.False(wheelbase.IsConnected);
+
+            inst.DataUpdate(null, ref data);
+
+            Assert.Equal(1, host.DisplayCount);       // no new LED frame
+            Assert.Equal(1, host.StopDrivingCount);   // StopDrivingHardware ran within one frame
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
+            Assert.Equal(SevenSegment.Blank, blank[6]);
+            Assert.Equal(SevenSegment.Blank, blank[7]);
         }
 
         [Fact]

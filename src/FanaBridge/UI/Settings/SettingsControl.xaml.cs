@@ -1479,9 +1479,15 @@ namespace FanaBridge.UI.Settings
             return Math.Max(SCROLL_SPEED_MIN, Math.Min(SCROLL_SPEED_MAX, ms));
         }
 
+        // Until step 4 routes the display test through a hold at the output
+        // gate, also check live transport health so a faulted col03 reader
+        // stops display-test writes immediately, matching main.
+        private bool IsDisplayTestConnected() =>
+            Plugin != null && Plugin.IsDeviceConnected && Plugin.Wheelbase?.IsConnected == true;
+
         private void BtnSendDisplay_Click(object sender, RoutedEventArgs e)
         {
-            if (Plugin == null || !Plugin.IsDeviceConnected) return;
+            if (!IsDisplayTestConnected()) return;
 
             StopScroll();
 
@@ -1514,14 +1520,14 @@ namespace FanaBridge.UI.Settings
         private void BtnStopScroll_Click(object sender, RoutedEventArgs e)
         {
             StopScroll();
-            if (Plugin != null && Plugin.IsDeviceConnected)
+            if (IsDisplayTestConnected())
                 Plugin.Display.ClearDisplay();
         }
 
         private void BtnClearDisplay_Click(object sender, RoutedEventArgs e)
         {
             StopScroll();
-            if (Plugin == null || !Plugin.IsDeviceConnected) return;
+            if (!IsDisplayTestConnected()) return;
             Plugin.Display.ClearDisplay();
         }
 
@@ -1552,7 +1558,7 @@ namespace FanaBridge.UI.Settings
         private void ScrollTick(object sender, System.Timers.ElapsedEventArgs e)
         {
             var frames = _scrollFrames;
-            if (Plugin == null || !Plugin.IsDeviceConnected || frames == null)
+            if (!IsDisplayTestConnected() || frames == null)
             {
                 Dispatcher.BeginInvoke(new Action(StopScroll));
                 return;
