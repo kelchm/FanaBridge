@@ -1,14 +1,16 @@
-<#
+﻿<#
 .SYNOPSIS
     Builds Discord-ready 128x128 custom emoji PNGs for FanaBridge wheels and capabilities.
 
 .DESCRIPTION
     Generates 128x128 transparent PNGs (< 256 KB each, suitable for Discord Server Settings -> Emoji)
-    from two sources:
+    from three sources:
       1. Device logo cutouts in src/FanaBridge/Resources/DeviceLogos/*.png
          (adds a subtle light outer rim so dark carbon wheels stay legible on Discord dark mode,
           then trims and fits edge-to-edge into 128x128)
       2. Custom vector icons in assets/discord/emojis/*.svg
+      3. SimHub's application icon from the local SimHub install (<SimHubDir>/Web/favicons/ms-icon-310x310.png),
+         if present (keeps third-party SimHub branding out of the repository)
 
     Writes generated PNGs to dist/discord-emojis/ by default (gitignored).
     Pass -Preview to also generate Discord dark-mode preview contact sheets in dist/discord-emojis/preview/.
@@ -17,6 +19,9 @@
 
 .PARAMETER OutputDir
     Destination folder for generated emoji PNGs. Defaults to <repo>/dist/discord-emojis.
+
+.PARAMETER SimHubDir
+    Local SimHub installation directory used to source the SimHub icon. Defaults to C:\Program Files (x86)\SimHub.
 
 .PARAMETER Preview
     Also generate Discord dark-mode preview sheets (forum tag bar and all wheels) in <OutputDir>/preview/.
@@ -30,6 +35,7 @@
 [CmdletBinding()]
 param(
     [string]$OutputDir,
+    [string]$SimHubDir = 'C:\Program Files (x86)\SimHub',
     [switch]$Preview
 )
 
@@ -140,7 +146,30 @@ foreach ($Src in $SvgFiles) {
     Write-Host "  :$EmojiName`: ($([math]::Round($Bytes / 1KB, 1)) KB) <- $($Src.Name)" -ForegroundColor DarkGray
 }
 
-# 3. Optional Discord dark-mode preview contact sheets (placed in preview/ subfolder so OutputDir stays upload-ready)
+# 3. Build SimHub emoji from local SimHub installation (not checked into repo)
+$SimHubIconSrc = Join-Path $SimHubDir 'Web\favicons\ms-icon-310x310.png'
+if (Test-Path $SimHubIconSrc) {
+    $Dest = Join-Path $OutputDir 'simhub.png'
+    & magick $SimHubIconSrc -trim +repage -resize 128x128 -unsharp 0x0.6+0.4+0.02 `
+        -background none -gravity center -extent 128x128 `
+        -strip "PNG32:$Dest"
+    if ($LASTEXITCODE -ne 0) {
+        Write-Error "Failed to build SimHub emoji from $SimHubIconSrc"
+        exit 1
+    }
+
+    $Bytes = (Get-Item $Dest).Length
+    if ($Bytes -gt $MaxDiscordBytes) {
+        Write-Warning "simhub.png exceeds Discord's 256 KB limit ($([math]::Round($Bytes / 1KB, 1)) KB)"
+    }
+
+    $Generated.Add([PSCustomObject]@{ Name = 'simhub'; Kind = 'external'; Path = $Dest; SizeKB = [math]::Round($Bytes / 1KB, 1) })
+    Write-Host "  :simhub: ($([math]::Round($Bytes / 1KB, 1)) KB) <- $SimHubIconSrc" -ForegroundColor DarkGray
+} else {
+    Write-Warning "SimHub icon not found at $SimHubIconSrc — skipping :simhub: (pass -SimHubDir to specify install path)"
+}
+
+# 4. Optional Discord dark-mode preview contact sheets (placed in preview/ subfolder so OutputDir stays upload-ready)
 if ($Preview) {
     $PreviewDir = Join-Path $OutputDir 'preview'
     New-Item -ItemType Directory -Path $PreviewDir -Force | Out-Null
