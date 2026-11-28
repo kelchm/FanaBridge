@@ -547,28 +547,26 @@ namespace FanaBridge.Core.Devices
             DrainFamily(Transport.SrmReports, _ingestSrm);
 
             // Commit a converter identity the drain routed to us — outside the drain,
-            // so WheelChanged isn't raised mid-drain. Never commit SRM while an FF 08
-            // reading is pending in the settler: FF 08 takes precedence over 0xDD.
+            // so WheelChanged isn't raised mid-drain.
             if (_pendingSrm.HasValue)
             {
                 var srm = _pendingSrm.Value;
                 _pendingSrm = null;
-                if (_settler.IsStable && !_snapshot.WheelDetected && !_snapshot.HasIdentity)
-                    CommitSrmIdentity(srm);
+                CommitSrmIdentity(srm);
             }
 
-            bool changed = false;
-            if (!_snapshot.IsSrmConverter)
+            bool changed = _settler.Tick(now, out _, out _);
+            if (!_settler.IsStable)
             {
-                changed = _settler.Tick(now, out _, out _);
-                if (changed)
-                {
-                    changed = CommitIdentity();
-                }
-                else if (_settler.IsStable && !_snapshot.IdentityStable)
-                {
-                    CommitUnchangedSettle();
-                }
+                PublishSettleStarted();
+            }
+            else if (changed && !_snapshot.IsSrmConverter)
+            {
+                changed = CommitIdentity();
+            }
+            else if (!_snapshot.IsSrmConverter && !_snapshot.IdentityStable)
+            {
+                CommitUnchangedSettle();
             }
 
             // Still unidentified and idle? Ping the DE FA channel (harmless to a genuine base). Any 0xDD
@@ -626,7 +624,7 @@ namespace FanaBridge.Core.Devices
         private void OnDrainSrm(byte[] frame)
         {
             var snap = _snapshot;
-            if (snap.WheelDetected || snap.HasIdentity || !_settler.IsStable || _pendingSrm.HasValue)
+            if (snap.WheelDetected || snap.HasIdentity || _pendingSrm.HasValue)
                 return;
             if (SrmConverterIdentity.TryDecodeFrame(frame, frame.Length, out var srm))
                 _pendingSrm = srm;

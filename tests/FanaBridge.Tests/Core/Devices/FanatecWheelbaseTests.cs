@@ -877,11 +877,16 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
-        public void Srm_PendingFf08Reading_TakesPrecedenceOverSrmInBothArrivalOrders()
+        public void Srm_WhileFf08IsSettling_MatchesMainOutcomeInBothArrivalOrders()
         {
-            // Order 1: FF 08 arrives first (starts settling), then a valid 0xDD
-            // arrives before the first FF 08 commit. Must remain settling (never
-            // publish a stable SRM snapshot) and commit the FF 08 identity once settled.
+            // Main's OnDrainSrm refuses 0xDD only once an FF 08 identity is committed
+            // (WheelDetected || HasIdentity || _pendingSrm.HasValue), not while FF 08
+            // is merely settling. It commits SRM, then publishes IdentityStable from
+            // _settler.IsStable (false while FF 08 was settling), and returns early on
+            // every later tick — leaving the device not-stable until reconnect.
+
+            // Order 1: FF 08 arrives first (starts settling), then 0xDD arrives before
+            // the first FF 08 commit.
             {
                 var wb = Make(out var t, out var bus, out var clock);
                 bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
@@ -896,21 +901,26 @@ namespace FanaBridge.Tests.Core.Devices
                 t.Srm.Enqueue(SrmReply());
                 clock.T += 50;
                 Assert.False(wb.UpdateIdentity());
+                Assert.True(wb.Snapshot.IsSrmConverter);
+                Assert.True(wb.Snapshot.WheelDetected);
+                Assert.Equal("CSSWFORMV2", wb.Snapshot.WheelCode);
+                Assert.Equal("6.12", wb.Snapshot.SrmKitFirmware);
                 Assert.False(wb.Snapshot.IdentityStable);
-                Assert.False(wb.Snapshot.IsSrmConverter);
-                Assert.False(wb.Snapshot.WheelDetected);
 
+                // Later ticks return early on IsSrmConverter, staying not-stable until reconnect.
                 clock.T += 250;
-                Assert.True(wb.UpdateIdentity());
-                Assert.True(wb.Snapshot.IdentityStable);
+                Assert.False(wb.UpdateIdentity());
+                Assert.True(wb.Snapshot.IsSrmConverter);
+                Assert.Equal("CSSWFORMV2", wb.Snapshot.WheelCode);
+                Assert.False(wb.Snapshot.IdentityStable);
+
+                wb.Disconnect();
+                Assert.True(wb.AutoConnect());
                 Assert.False(wb.Snapshot.IsSrmConverter);
-                Assert.Equal("PSWBMW", wb.Snapshot.WheelCode);
-                Assert.Equal(0x0C, wb.Snapshot.BaseType);
+                Assert.True(wb.Snapshot.IdentityStable);
             }
 
-            // Order 2: 0xDD is queued ahead of FF 08 in the same tick before
-            // either has been drained. FF 08 still takes precedence, stays
-            // settling, and commits the FF 08 identity.
+            // Order 2: 0xDD and FF 08 both arrive before the same update tick.
             {
                 var wb = Make(out var t, out var bus, out var clock);
                 bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
@@ -920,20 +930,20 @@ namespace FanaBridge.Tests.Core.Devices
                 t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
                 clock.T += 10;
                 Assert.False(wb.UpdateIdentity());
+                Assert.True(wb.Snapshot.IsSrmConverter);
+                Assert.True(wb.Snapshot.WheelDetected);
+                Assert.Equal("CSSWFORMV2", wb.Snapshot.WheelCode);
                 Assert.False(wb.Snapshot.IdentityStable);
-                Assert.False(wb.Snapshot.IsSrmConverter);
-                Assert.False(wb.Snapshot.WheelDetected);
 
                 clock.T += 250;
-                Assert.True(wb.UpdateIdentity());
-                Assert.True(wb.Snapshot.IdentityStable);
-                Assert.False(wb.Snapshot.IsSrmConverter);
-                Assert.Equal("PSWBMW", wb.Snapshot.WheelCode);
-                Assert.Equal(0x0C, wb.Snapshot.BaseType);
+                Assert.False(wb.UpdateIdentity());
+                Assert.True(wb.Snapshot.IsSrmConverter);
+                Assert.Equal("CSSWFORMV2", wb.Snapshot.WheelCode);
+                Assert.False(wb.Snapshot.IdentityStable);
             }
 
-            // Order 3: FF 08 arrived during Adopt's ReadInitial, then 0xDD
-            // arrives on the first update tick before the initial reading settles.
+            // Order 3: FF 08 arrived during Adopt's ReadInitial, then 0xDD arrives
+            // on the first update tick before the initial reading settles.
             {
                 var wb = Make(out var t, out var bus, out var clock);
                 bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
@@ -944,15 +954,15 @@ namespace FanaBridge.Tests.Core.Devices
                 t.Srm.Enqueue(SrmReply());
                 clock.T += 50;
                 Assert.False(wb.UpdateIdentity());
+                Assert.True(wb.Snapshot.IsSrmConverter);
+                Assert.Equal("CSSWFORMV2", wb.Snapshot.WheelCode);
                 Assert.False(wb.Snapshot.IdentityStable);
-                Assert.False(wb.Snapshot.IsSrmConverter);
-                Assert.False(wb.Snapshot.WheelDetected);
 
                 clock.T += 250;
-                Assert.True(wb.UpdateIdentity());
-                Assert.True(wb.Snapshot.IdentityStable);
-                Assert.False(wb.Snapshot.IsSrmConverter);
-                Assert.Equal("PSWBMW", wb.Snapshot.WheelCode);
+                Assert.False(wb.UpdateIdentity());
+                Assert.True(wb.Snapshot.IsSrmConverter);
+                Assert.Equal("CSSWFORMV2", wb.Snapshot.WheelCode);
+                Assert.False(wb.Snapshot.IdentityStable);
             }
         }
 
