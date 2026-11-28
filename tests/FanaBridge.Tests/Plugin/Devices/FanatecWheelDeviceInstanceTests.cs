@@ -53,6 +53,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             // Recorded col01 output (copied — the encoders reuse their buffers) so
             // display tests can assert exactly what reached the wire.
             public List<byte[]> Col01Sent { get; } = new List<byte[]>();
+            public int Col03SentCount;
             public Action? OnSendCol01;
             public Action? OnReadIsConnected;
             public bool AcceptCol01 = true;
@@ -70,7 +71,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             public bool IsDevicePresent => Connected;
             public FanatecTransport.TransportConnectStatus LastConnectStatus =>
                 FanatecTransport.TransportConnectStatus.Connected;
-            public bool SendCol03(byte[] data) => true;
+            public bool SendCol03(byte[] data) { Col03SentCount++; return true; }
             public bool SendCol01(byte[] data)
             {
                 var copy = new byte[data.Length];
@@ -2038,10 +2039,17 @@ namespace FanaBridge.Tests.Plugin.Devices
                     .GetValue(inst)!;
             Assert.NotNull(itmDriver);
 
+            // Seed a subscription on the ITM lifecycle before frame 3 so an observable
+            // cold restart (OnWheelChanged -> ColdEntry) clears the handle map and
+            // re-emits bring-up commands on col03 in that same frame.
+            itmDriver.Lifecycle.OnPush(new[] { new FanaBridge.Core.Display.Protocol.ItmSubscription(1, 0x0001) });
+
             // Enter display test on frame 2, then release it before frame 3 so frame 3
             // runs _displayManager.Clear() (col01) after admission and before the ITM check.
             plugin.DisplayTestActive = true;
             inst.DataUpdate(null, ref data);
+            Assert.Equal(1, itmDriver.SubscriptionCount);
+            int col03BeforeFrame3 = t.Col03SentCount;
             plugin.DisplayTestActive = false;
 
             // Bump WheelChangeCount via an identity commit (swap out and back to GTSWX)
@@ -2069,6 +2077,9 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             Assert.True(swappedMidFrame);
             Assert.Equal(beforeCount + 2, wheelbase.WheelChangeCount);
+            Assert.Equal(0, itmDriver.SubscriptionCount);
+            Assert.True(t.Col03SentCount > col03BeforeFrame3,
+                "Expected ITM OnWheelChanged() to trigger a cold bring-up restart in the same frame");
             int observedItmWheelChangeCount = (int)
                 typeof(FanatecWheelDeviceInstance)
                     .GetField("_itmWheelChangeCount", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
