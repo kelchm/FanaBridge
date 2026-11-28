@@ -55,7 +55,7 @@ namespace FanaBridge.ControlMapper
             // Stamp a friendly CustomName on the connected wheel's source(s) so the UI
             // shows a readable name while the match key stays the stable id.
             if (plugin != null)
-                bridge.StampFriendlyNames(plugin.CaptureView());
+                bridge.StampFriendlyNames(plugin);
             else
                 bridge.StampFriendlyNames();
         }

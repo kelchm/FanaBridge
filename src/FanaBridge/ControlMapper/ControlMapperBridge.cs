@@ -83,6 +83,29 @@ namespace FanaBridge.ControlMapper
         private readonly FanaBridgeVariantProvider _provider;
 
         /// <summary>
+        /// Test hook: holds <see cref="_sync"/> so a test can deterministically
+        /// block a concurrent stamp call while updating the live profile.
+        /// </summary>
+        internal IDisposable HoldSyncForTest()
+        {
+            System.Threading.Monitor.Enter(_sync);
+            return new SyncLockRelease(_sync);
+        }
+
+        private sealed class SyncLockRelease : IDisposable
+        {
+            private object _lock;
+            public SyncLockRelease(object sync) => _lock = sync;
+
+            public void Dispose()
+            {
+                var l = System.Threading.Interlocked.Exchange(ref _lock, null);
+                if (l != null)
+                    System.Threading.Monitor.Exit(l);
+            }
+        }
+
+        /// <summary>
         /// Resolves the live plugin generation for entry points that do not
         /// receive a pre-captured <see cref="PluginView"/>.
         /// </summary>
@@ -363,43 +386,59 @@ namespace FanaBridge.ControlMapper
         /// </summary>
         public void StampFriendlyNames()
         {
-            var view = PluginResolver()?.CaptureView() ?? default;
-            StampFriendlyNames(view);
+            StampFriendlyNames(() => PluginResolver()?.CaptureView() ?? default);
         }
 
         /// <summary>
-        /// Stamps Control Mapper's <c>CustomName</c> from one captured
+        /// Stamps Control Mapper's <c>CustomName</c> from a <see cref="PluginView"/>
+        /// captured inside <see cref="_sync"/>, as close to the write as possible,
+        /// so a same-attachment profile change while waiting on the bridge lock
+        /// is observed rather than stamping an older profile's name.
+        /// </summary>
+        internal void StampFriendlyNames(FanatecPlugin plugin)
+        {
+            StampFriendlyNames(() => plugin?.CaptureView() ?? default);
+        }
+
+        /// <summary>
+        /// Stamps Control Mapper's <c>CustomName</c> from one pre-captured
         /// <see cref="PluginView"/> so the variant id, device display name,
         /// fallback friendly name, and default-name check all come from the
         /// same plugin generation and snapshot.
         /// </summary>
         internal void StampFriendlyNames(PluginView view)
         {
+            StampFriendlyNames(() => view);
+        }
+
+        private void StampFriendlyNames(Func<PluginView> captureView)
+        {
             lock (_sync)
             {
                 if (!_registered || !_resolved || _pm == null) return;
-
-                var snap = view.Snapshot;
-                string id, friendly;
-                try
-                {
-                    id = FanaBridgeVariantProvider.ComputeCurrentVariant(snap);
-                    // Prefer the SimHub device's own name — the user's rename if they set
-                    // one, otherwise its short name — so the Control Mapper controller
-                    // matches what's shown in the Devices view. Fall back to the computed
-                    // short/friendly name if no device instance is connected.
-                    friendly = view.Plugin?.GetConnectedWheelDisplayName(snap);
-                    if (string.IsNullOrEmpty(friendly))
-                        friendly = FanaBridgeVariantProvider.ComputeFriendlyName(snap);
-                }
-                catch { return; }
-                if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(friendly)) return;
 
                 try
                 {
                     object cm = LiveControlMapper();
                     object settings = cm != null ? ReadSettings(cm) : null;
                     if (!(GetProp(settings, "ControllerMappings") is IEnumerable maps)) return;
+
+                    var view = captureView();
+                    var snap = view.Snapshot;
+                    string id, friendly;
+                    try
+                    {
+                        id = FanaBridgeVariantProvider.ComputeCurrentVariant(snap);
+                        // Prefer the SimHub device's own name — the user's rename if they set
+                        // one, otherwise its short name — so the Control Mapper controller
+                        // matches what's shown in the Devices view. Fall back to the computed
+                        // short/friendly name if no device instance is connected.
+                        friendly = view.Plugin?.GetConnectedWheelDisplayName(snap);
+                        if (string.IsNullOrEmpty(friendly))
+                            friendly = FanaBridgeVariantProvider.ComputeFriendlyName(snap);
+                    }
+                    catch { return; }
+                    if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(friendly)) return;
 
                     foreach (object csm in maps)
                     {

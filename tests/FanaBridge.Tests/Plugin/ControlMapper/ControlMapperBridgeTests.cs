@@ -751,6 +751,80 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         }
 
         [Fact]
+        public void StampFriendlyNames_SameVariantProfileChangeWhileWaitingOnBridgeLock_StampsLatestProfile()
+        {
+            // While a stamp call waits on the bridge's _sync lock, the user changes
+            // the profile on the same attachment (same variant id, different profile
+            // name). Because the stamping view is captured inside _sync as close to
+            // the write as possible, the empty mapping receives the new profile's
+            // name rather than the stale pre-wait profile's name.
+            using var profiles = new TempUserProfiles();
+            profiles.Write("fb137-stamp-old.json", "PSWBMW_STAMP_OLD", "PSWBMW", revLeds: 4, name: "BMW Old Profile");
+            profiles.Write("fb137-stamp-new.json", "PSWBMW_STAMP_NEW", "PSWBMW", revLeds: 5, name: "BMW New Profile");
+            profiles.Reload();
+
+            var transport = new FakeTransport();
+            long clock = 0;
+            var wb = new FanatecWheelbase(transport, new FakeBus(0x0020), () => clock);
+            Assert.True(wb.AutoConnect());
+            wb.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+            {
+                ["PSWBMW"] = "PSWBMW_STAMP_OLD:User",
+            });
+            CommitWheel(wb, transport, ref clock, "PSWBMW");
+            Assert.Equal("BMW Old Profile", wb.Snapshot.Capabilities.Name);
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wb, withDisplayEncoder: false);
+
+            var (bridge, pm, _, _) = NewSetup(stock: new FakeStockProvider("x"));
+            bridge.PluginResolver = () => plugin;
+            Assert.True(bridge.EnsureRegistered(pm));
+
+            var cm = (IFakeControlMapper)pm.Plugin!;
+            var bmwMapping = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId,
+                ProductId = 0x0020,
+                Variant = "FS_WHEEL_SWTYPE_PSWBMW",
+                CustomName = null,
+            };
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = bmwMapping });
+
+            Exception? stampError = null;
+            using var started = new System.Threading.ManualResetEventSlim(false);
+            var stampThread = new System.Threading.Thread(() =>
+            {
+                started.Set();
+                try { bridge.StampFriendlyNames(plugin); }
+                catch (Exception ex) { stampError = ex; }
+            })
+            { IsBackground = true };
+
+            using (bridge.HoldSyncForTest())
+            {
+                stampThread.Start();
+                Assert.True(started.Wait(5000));
+                Assert.True(
+                    System.Threading.SpinWait.SpinUntil(
+                        () => (stampThread.ThreadState & System.Threading.ThreadState.WaitSleepJoin) != 0, 5000),
+                    "Stamp thread did not block on _sync");
+
+                // Change the profile on the same PSWBMW attachment while StampFriendlyNames waits.
+                wb.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["PSWBMW"] = "PSWBMW_STAMP_NEW:User",
+                });
+                wb.RefreshCapabilities();
+                Assert.Equal("BMW New Profile", wb.Snapshot.Capabilities.Name);
+            }
+
+            Assert.True(stampThread.Join(5000), "Stamp thread did not finish after releasing _sync");
+            Assert.Null(stampError);
+            Assert.Equal("BMW New Profile", bmwMapping.CustomName);
+        }
+
+        [Fact]
         public void DescribeResolution_UsesOneViewForVariantFriendlyNameAndPid()
         {
             var transport = new FakeTransport();
