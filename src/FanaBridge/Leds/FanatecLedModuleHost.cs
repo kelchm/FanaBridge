@@ -195,18 +195,7 @@ namespace FanaBridge.Leds
             }
         }
 
-        public void Display(PluginView view)
-        {
-            _manager.BeginFrame(view);
-            try
-            {
-                _module.Display();
-            }
-            finally
-            {
-                _manager.EndFrame();
-            }
-        }
+        public void Display() => _module.Display();
 
         public void SetStatus(bool canDrive, bool connected)
         {

@@ -268,6 +268,17 @@ namespace FanaBridge
         }
 
         /// <summary>
+        /// Test hook: installs an ITM encoder bound to the test wheelbase's transport
+        /// so <see cref="Devices.FanatecWheelDeviceInstance"/> can exercise ITM updates
+        /// without running full <see cref="Init"/>.
+        /// </summary>
+        internal void InstallItmEncoderForTest()
+        {
+            if (_wheelbase == null) return;
+            _itm = new ItmEncoder(_wheelbase.Transport);
+        }
+
+        /// <summary>
         /// Test hook: installs a <see cref="ConnectionMonitor"/> so tests can
         /// exercise <see cref="IsDeviceConnected"/>, <see cref="StatusDetail"/>,
         /// settings UI, and diagnostics against the real monitor boundary.

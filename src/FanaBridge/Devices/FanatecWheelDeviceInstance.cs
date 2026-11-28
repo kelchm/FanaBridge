@@ -454,13 +454,13 @@ namespace FanaBridge.Devices
             // reads the base Enabled (the user's real choice).
             bool switchedOn = ShouldBeRunning();
 
-            // Capture the frame's output view AFTER callbacks, at the attachment
+            // Capture the attachment-admission view AFTER callbacks, at main's
             // admission point: a snapshot transition while PropertyChanged ran
-            // must be observed here rather than starting display, ITM, or LED
-            // output from a stale pre-callback view.
-            var view = currentPlugin?.CaptureView() ?? default;
+            // must be observed here rather than starting output from a stale
+            // pre-callback view.
+            var admissionView = currentPlugin?.CaptureView() ?? default;
             bool isConnected =
-                switchedOn && GetDeviceStateFor(view) == DeviceState.Connected;
+                switchedOn && GetDeviceStateFor(admissionView) == DeviceState.Connected;
 
             // The LEDs tab badge: hidden while nothing can drive the device;
             // connected state pushed because the module only refreshes its own
@@ -499,19 +499,19 @@ namespace FanaBridge.Devices
                 if (!ReferenceEquals(PluginResolver(), currentPlugin))
                     return;
 
-                DriveHardware(view, ref data);
+                DriveHardware(currentPlugin, ref data);
             }
         }
 
         /// <summary>
-        /// One frame of display/ITM/LED output, entirely from the frame's
-        /// captured plugin view. Callers hold <see cref="_outputGate"/>.
+        /// One frame of display/ITM/LED output. Until step 4 moves output behind
+        /// the gate, each path captures a coherent <see cref="PluginView"/> at
+        /// the same point main read the corresponding field so hardware-visible
+        /// timing matches main by construction. Callers hold <see cref="_outputGate"/>.
         /// </summary>
-        private void DriveHardware(PluginView view, ref GameData data)
+        private void DriveHardware(FanatecPlugin plugin, ref GameData data)
         {
-            var plugin = view.Plugin;
-            var frameSnapshot = view.Snapshot;
-            var device = view.Wheelbase?.Transport;
+            var device = plugin?.Transport;
             if (device == null || !device.IsConnected)
                 return;
 
@@ -538,10 +538,11 @@ namespace FanaBridge.Devices
             }
             _displayTestWasActive = displayTest;
 
-            // Resolve THIS descriptor's caps once from the frame's snapshot so
-            // display, ITM, LED hot-swap, and LED driver construction all agree.
-            var frameCaps = FanatecPlugin.ResolveCapsFor(_config, frameSnapshot);
-            var displayType = frameCaps.Display;
+            // Resolve THIS descriptor's caps at main's display-path read point
+            // from one coherent view.
+            var displayView = plugin.CaptureView();
+            var displayCaps = FanatecPlugin.ResolveCapsFor(_config, displayView.Snapshot);
+            var displayType = displayCaps.Display;
 
             // Switched away from ITM (e.g. override to a basic-display profile):
             // stop the session so the next Itm selection re-runs bring-up.
@@ -556,24 +557,24 @@ namespace FanaBridge.Devices
             {
                 // Override retargeted the ITM display id — the driver's deviceId
                 // is ctor-fixed, so hot-swap it like the LED pipeline does.
-                if (_itmDisplay != null && _itmDeviceId != frameCaps.ItmDeviceId)
+                if (_itmDisplay != null && _itmDeviceId != displayCaps.ItmDeviceId)
                 {
                     _itmDisplay.Stop();
                     _itmDisplay = null;
                     SimHub.Logging.Current.Info(
                         "FanatecWheelDeviceInstance[" + _config.Capabilities.Name +
                         "]: ITM display id changed (" + _itmDeviceId + " → " +
-                        frameCaps.ItmDeviceId + ") — rebuilding ITM driver");
+                        displayCaps.ItmDeviceId + ") — rebuilding ITM driver");
                 }
                 if (_itmDisplay == null)
                 {
-                    _itmDeviceId = frameCaps.ItmDeviceId;
+                    _itmDeviceId = displayCaps.ItmDeviceId;
                     _itmDisplay = new ItmDisplayDriver(plugin.Itm,
                         log: msg => SimHub.Logging.Current.Info("FanaBridge: " + msg),
                         deviceId: _itmDeviceId);
                     // Baseline the wheel-change counter at creation — the driver is starting
                     // cold anyway, so changes before this point are already accounted for.
-                    _itmWheelChangeCount = frameSnapshot?.WheelChangeCount ?? 0;
+                    _itmWheelChangeCount = plugin.CaptureView().Snapshot?.WheelChangeCount ?? 0;
                     // Drop any status snapshot cached from a disposed generation's controller,
                     // so the Device Status row never shows the old controller's description
                     // (a plugin-generation rebind or a display-id change rebuilds the driver here).
@@ -596,8 +597,9 @@ namespace FanaBridge.Devices
 
                     // A wheel/hub/module change (identity layer, FF 08) resets the display to
                     // a cold state that is invisible on the ITM channel — restart the ITM
-                    // lifecycle from bring-up. Polled via the monotonic counter.
-                    int wheelChanges = frameSnapshot?.WheelChangeCount ?? 0;
+                    // lifecycle from bring-up. Sampled at main's ITM restart check point.
+                    var itmView = plugin.CaptureView();
+                    int wheelChanges = itmView.Snapshot?.WheelChangeCount ?? 0;
                     if (wheelChanges != _itmWheelChangeCount)
                     {
                         _itmWheelChangeCount = wheelChanges;
@@ -610,7 +612,7 @@ namespace FanaBridge.Devices
 
                     // Feed the firmware's pushed ITM subscription reports (col03-IN) to the
                     // driver so it follows the page the wheel button selects.
-                    view.Wheelbase?.DrainItmReports(_itmDisplay.OnSubscriptionReport);
+                    itmView.Wheelbase?.DrainItmReports(_itmDisplay.OnSubscriptionReport);
 
                     _itmDisplay.Update(data);
 
@@ -665,16 +667,19 @@ namespace FanaBridge.Devices
 
             // ── LEDs ─────────────────────────────────────────────────────
             // Hot-swap the driver if the active profile changed (e.g. user
-            // picked a different override in the settings dropdown).
-            if (frameCaps?.Profile != null)
-                _ledHost.HotSwapIfNeeded(frameCaps);
+            // picked a different override in the settings dropdown). Sampled
+            // at main's LED-path read point from one coherent view.
+            var ledView = plugin.CaptureView();
+            var currentCaps = FanatecPlugin.ResolveCapsFor(_config, ledView.Snapshot);
+            if (currentCaps?.Profile != null)
+                _ledHost.HotSwapIfNeeded(currentCaps);
 
             // Settings the module could not fully take leave it partially
             // populated, so driving LEDs from it would show something the user
             // never chose. Output resumes once a later load or a reset makes it
             // trustworthy again -- the same condition that unblocks saving.
             if (!_settings.IsFaulted)
-                _ledHost.Display(view);
+                _ledHost.Display();
         }
 
         /// <summary>

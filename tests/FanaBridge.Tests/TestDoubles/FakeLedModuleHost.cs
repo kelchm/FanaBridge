@@ -106,16 +106,12 @@ namespace FanaBridge.Tests.TestDoubles
         public Action? OnDisplay { get; set; }
         public Action? OnStopDriving { get; set; }
 
-        /// <summary>View passed into the most recent <see cref="Display"/> call.</summary>
-        public PluginView LastDisplayView { get; private set; }
+        /// <summary>Capabilities passed into the most recent <see cref="HotSwapIfNeeded"/> call.</summary>
+        public WheelCapabilities? LastHotSwapCaps { get; private set; }
 
-        /// <summary>Snapshot passed into the most recent <see cref="Display"/> call.</summary>
-        public WheelbaseSnapshot? LastDisplaySnapshot => LastDisplayView.Snapshot;
-
-        public void Display(PluginView view)
+        public void Display()
         {
             DisplayCount++;
-            LastDisplayView = view;
             OnDisplay?.Invoke();
         }
 
@@ -143,7 +139,10 @@ namespace FanaBridge.Tests.TestDoubles
             CanDrive = canDrive;
             ReportedConnected = connected;
         }
-        public void HotSwapIfNeeded(WheelCapabilities currentCaps) { }
+        public void HotSwapIfNeeded(WheelCapabilities currentCaps)
+        {
+            LastHotSwapCaps = currentCaps;
+        }
 
         public IEnumerable<DynamicButtonAction> GetDynamicActions() =>
             Enumerable.Empty<DynamicButtonAction>();

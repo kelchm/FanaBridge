@@ -1,5 +1,4 @@
 using System;
-using System.Threading;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
 using SimHub.Plugins.OutputPlugins.GraphicalDash.PSE;
@@ -50,26 +49,6 @@ namespace FanaBridge.Leds
         // unavailable/available transitions log once rather than per frame.
         private bool _noDriverReported;
 
-        // Plugin view captured by the owning device frame, scoped to one
-        // Display() call on that thread so GetDriver() triggered part-way
-        // through builds from the frame's plugin and snapshot instead of
-        // re-reading the singleton or pairing one core's snapshot with another
-        // core's encoders.
-        private PluginView _frameView;
-        private volatile int _frameViewThreadId;
-
-        internal void BeginFrame(PluginView view)
-        {
-            _frameView = view;
-            _frameViewThreadId = Thread.CurrentThread.ManagedThreadId;
-        }
-
-        internal void EndFrame()
-        {
-            _frameViewThreadId = 0;
-            _frameView = default;
-        }
-
         /// <summary>
         /// Keep asking for a driver forever. The base class otherwise stops
         /// after a handful of attempts, which for this late-bound manager would
@@ -104,16 +83,13 @@ namespace FanaBridge.Leds
         // ── LedsGenericManager<T> overrides ──────────────────────────────
 
         /// <summary>
-        /// Called by the base class when a connection is needed. Builds a driver
-        /// from the capabilities resolved for THIS descriptor (respecting any
-        /// user profile override) — using the frame's captured view when called
-        /// during a device frame rather than re-reading the plugin or wheelbase.
+        /// Called by the base class when a connection is needed. Captures one
+        /// coherent <see cref="PluginView"/> at the point the driver is built,
+        /// pairing the current plugin generation's encoders with that plugin's
+        /// own snapshot so a driver never mixes two cores.
         /// </summary>
         public override FanatecLedDriver GetDriver()
         {
-            if (_frameViewThreadId == Thread.CurrentThread.ManagedThreadId)
-                return GetDriver(_frameView);
-
             return GetDriver(_pluginResolver()?.CaptureView() ?? default);
         }
 

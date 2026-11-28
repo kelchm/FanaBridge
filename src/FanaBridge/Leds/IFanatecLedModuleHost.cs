@@ -1,7 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.Windows.Controls;
-using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
 using Newtonsoft.Json.Linq;
 using SimHub.Plugins;
@@ -37,12 +36,8 @@ namespace FanaBridge.Leds
         /// </summary>
         void LoadDefaults();
 
-        /// <summary>
-        /// Drives one frame of LED output against the frame's captured plugin
-        /// view so any driver built during the frame uses that same core's
-        /// encoders and snapshot.
-        /// </summary>
-        void Display(PluginView view);
+        /// <summary>Drives one frame of LED output.</summary>
+        void Display();
 
         /// <summary>
         /// Drives the LEDs tab's connection badge: hidden while nothing can

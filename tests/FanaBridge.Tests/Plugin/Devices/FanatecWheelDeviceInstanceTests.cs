@@ -53,6 +53,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             // Recorded col01 output (copied — the encoders reuse their buffers) so
             // display tests can assert exactly what reached the wire.
             public List<byte[]> Col01Sent { get; } = new List<byte[]>();
+            public Action? OnSendCol01;
             public bool AcceptCol01 = true;
             public bool Connect(int productId) { Connected = true; return true; }
             public void Disconnect() => Connected = false;
@@ -67,6 +68,7 @@ namespace FanaBridge.Tests.Plugin.Devices
                 var copy = new byte[data.Length];
                 Array.Copy(data, copy, data.Length);
                 Col01Sent.Add(copy);
+                OnSendCol01?.Invoke();
                 return AcceptCol01;
             }
             public IReportStream IdentityReports => Identity;
@@ -1730,7 +1732,7 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
-        public void LedManager_GetDriver_DuringFrame_UsesFrameSnapshotEvenIfWheelbaseChanges()
+        public void LedManager_GetDriver_CapturesCurrentViewAtBuildTime()
         {
             using var profiles = new TempUserProfiles();
             profiles.Write("fb137-stage1a-led-driver.json", "PSWBMW_LED_TEST", "PSWBMW", revLeds: 5);
@@ -1741,57 +1743,42 @@ namespace FanaBridge.Tests.Plugin.Devices
             plugin.InstallLedEncodersForTest();
 
             var bmwConfig = ConfigFor("PSWBMW");
-            var frameView = plugin.CaptureView();
-            Assert.Equal("PSWBMW_LED_TEST", frameView.Snapshot.Capabilities.Profile?.Id);
-
-            // Change the live wheelbase override after the frame captured frameView:
-            // live ResolveCapsFor now resolves to the built-in PSWBMW profile.
-            wheelbase.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
-            {
-                ["PSWBMW"] = "PSWBMW:BuiltIn",
-            });
-            wheelbase.RefreshCapabilities();
-            Assert.Equal("PSWBMW", plugin.ResolveCapsFor(bmwConfig).Profile?.Id);
-
-            // When GetDriver() runs inside the frame that captured frameView, it must
-            // build the driver from frameView (5 LEDs) rather than re-reading the wheelbase.
             var manager = new FanatecLedManager(bmwConfig, () => plugin);
             try
             {
-                manager.BeginFrame(frameView);
-                FanatecLedDriver? driver;
+                var firstDriver = manager.GetDriver();
+                Assert.NotNull(firstDriver);
                 try
                 {
-                    driver = manager.GetDriver();
+                    Assert.Equal("PSWBMW_LED_TEST", firstDriver!.Capabilities.Profile?.Id);
+                    Assert.Equal(5, firstDriver.Capabilities.AllLedCount);
+                    Assert.Same(plugin.Leds, firstDriver.LedsEncoderForTest);
+                    Assert.Same(plugin.LegacyLeds, firstDriver.LegacyLedsEncoderForTest);
                 }
                 finally
                 {
-                    manager.EndFrame();
+                    firstDriver!.Dispose();
                 }
 
-                Assert.NotNull(driver);
-                try
+                // Change the live wheelbase override: the next GetDriver() captures
+                // the current view at build time and sees the built-in profile.
+                wheelbase.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
                 {
-                    Assert.Equal("PSWBMW_LED_TEST", driver!.Capabilities.Profile?.Id);
-                    Assert.Equal(5, driver.Capabilities.AllLedCount);
-                    Assert.Same(plugin.Leds, driver.LedsEncoderForTest);
-                    Assert.Same(plugin.LegacyLeds, driver.LegacyLedsEncoderForTest);
-                }
-                finally
-                {
-                    driver!.Dispose();
-                }
+                    ["PSWBMW"] = "PSWBMW:BuiltIn",
+                });
+                wheelbase.RefreshCapabilities();
 
-                // Outside a frame, GetDriver() captures one fresh view.
-                var liveDriver = manager.GetDriver();
-                Assert.NotNull(liveDriver);
+                var secondDriver = manager.GetDriver();
+                Assert.NotNull(secondDriver);
                 try
                 {
-                    Assert.Equal("PSWBMW", liveDriver!.Capabilities.Profile?.Id);
+                    Assert.Equal("PSWBMW", secondDriver!.Capabilities.Profile?.Id);
+                    Assert.Same(plugin.Leds, secondDriver.LedsEncoderForTest);
+                    Assert.Same(plugin.LegacyLeds, secondDriver.LegacyLedsEncoderForTest);
                 }
                 finally
                 {
-                    liveDriver!.Dispose();
+                    secondDriver!.Dispose();
                 }
             }
             finally
@@ -1801,11 +1788,11 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
-        public void LedManager_GetDriver_DuringFrame_UsesViewPluginEncoders_NeverCrossesCores()
+        public void LedManager_GetDriver_CapturesOneViewPerBuild_NeverCrossesCores()
         {
-            // Take a view from plugin A, then replace the resolver with plugin B.
-            // A driver built inside A's frame must use A's own encoders and never
-            // pair A's snapshot capabilities with B's encoders.
+            // A driver built by GetDriver() must resolve the plugin once and pair
+            // that plugin's own encoders with that plugin's own snapshot — never
+            // mixing plugin A's encoders with plugin B's snapshot or vice versa.
             using var profiles = new TempUserProfiles();
             profiles.Write("fb137-view-core-a.json", "PSWBMW_CORE_A", "PSWBMW", revLeds: 5);
             profiles.Reload();
@@ -1821,40 +1808,33 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.NotSame(pluginA.LegacyLeds, pluginB.LegacyLeds);
 
             var bmwConfig = ConfigFor("PSWBMW");
-            var viewA = pluginA.CaptureView();
-
-            // Resolver already points at plugin B when A's frame asks for a driver.
-            var manager = new FanatecLedManager(bmwConfig, () => pluginB);
+            int resolveCalls = 0;
+            // First resolve returns plugin A, every later resolve returns plugin B.
+            // If GetDriver() resolved the plugin twice (once for encoders, once for
+            // capabilities), it would mix plugin A's encoders with plugin B's profile.
+            var manager = new FanatecLedManager(bmwConfig, () => ++resolveCalls == 1 ? pluginA : pluginB);
             try
             {
-                manager.BeginFrame(viewA);
-                FanatecLedDriver? driver;
+                var driverA = manager.GetDriver();
+                Assert.Equal(1, resolveCalls);
+                Assert.NotNull(driverA);
                 try
                 {
-                    driver = manager.GetDriver();
+                    Assert.Equal("PSWBMW_CORE_A", driverA!.Capabilities.Profile?.Id);
+                    Assert.Equal(5, driverA.Capabilities.AllLedCount);
+                    Assert.Same(pluginA.Leds, driverA.LedsEncoderForTest);
+                    Assert.Same(pluginA.LegacyLeds, driverA.LegacyLedsEncoderForTest);
+                    Assert.NotSame(pluginB.Leds, driverA.LedsEncoderForTest);
+                    Assert.NotSame(pluginB.LegacyLeds, driverA.LegacyLedsEncoderForTest);
                 }
                 finally
                 {
-                    manager.EndFrame();
+                    driverA!.Dispose();
                 }
 
-                Assert.NotNull(driver);
-                try
-                {
-                    Assert.Equal("PSWBMW_CORE_A", driver!.Capabilities.Profile?.Id);
-                    Assert.Equal(5, driver.Capabilities.AllLedCount);
-                    Assert.Same(pluginA.Leds, driver.LedsEncoderForTest);
-                    Assert.Same(pluginA.LegacyLeds, driver.LegacyLedsEncoderForTest);
-                    Assert.NotSame(pluginB.Leds, driver.LedsEncoderForTest);
-                    Assert.NotSame(pluginB.LegacyLeds, driver.LegacyLedsEncoderForTest);
-                }
-                finally
-                {
-                    driver!.Dispose();
-                }
-
-                // Outside a frame, GetDriver() captures one fresh view from plugin B.
+                // Next build captures plugin B and pairs B's encoders with B's snapshot.
                 var driverB = manager.GetDriver();
+                Assert.Equal(2, resolveCalls);
                 Assert.NotNull(driverB);
                 try
                 {
@@ -1874,21 +1854,126 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
-        public void DriveHardware_PassesTopOfFrameViewToLedHostDisplay()
+        public void DriveHardware_SamplesCapabilitiesAtDisplayAndLedPaths_MatchesMainReadPoints()
         {
-            var plugin = PluginWithWheel("PSWBMW", out var wheelbase, out _, withDisplayEncoder: false);
-            var ledHost = new FakeLedModuleHost("leds");
-            var inst = new FanatecWheelDeviceInstance(ConfigFor("PSWBMW"), panels: null, ledHost: ledHost);
-            inst.PluginResolver = () => plugin;
+            // Main samples capabilities at the display path and again at the LED
+            // path. Refreshing the override during the display write must be visible
+            // to the LED path's HotSwapIfNeeded in the same frame.
+            using var profiles = new TempUserProfiles();
+            profiles.Write("fb137-led-resample.json", "PSWBMW_LED_RESAMPLE", "PSWBMW", revLeds: 5);
+            profiles.Reload();
 
-            var expectedSnap = wheelbase.Snapshot;
-            var data = new GameData();
+            var plugin = PluginWithWheel("PSWBMW", out var wheelbase, out var transport,
+                withDisplayEncoder: true);
+            var ledHost = new FakeLedModuleHost("leds");
+            var inst = InstanceWithHost("PSWBMW", ledHost);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "PSWBMW",
+                ["displayMode"] = "Gear",
+            }, isDefault: false);
+
+            bool refreshedDuringDisplay = false;
+            transport.OnSendCol01 = () =>
+            {
+                if (refreshedDuringDisplay) return;
+                refreshedDuringDisplay = true;
+                wheelbase.SetProfileOverrides(new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+                {
+                    ["PSWBMW"] = "PSWBMW_LED_RESAMPLE:User",
+                });
+                wheelbase.RefreshCapabilities();
+            };
+
+            var data = RunningData("3");
             inst.DataUpdate(null, ref data);
 
+            Assert.True(refreshedDuringDisplay);
             Assert.Equal(1, ledHost.DisplayCount);
-            Assert.Same(plugin, ledHost.LastDisplayView.Plugin);
-            Assert.Same(wheelbase, ledHost.LastDisplayView.Wheelbase);
-            Assert.Same(expectedSnap, ledHost.LastDisplaySnapshot);
+            Assert.Equal("PSWBMW_LED_RESAMPLE", ledHost.LastHotSwapCaps?.Profile?.Id);
+            Assert.Equal(5, ledHost.LastHotSwapCaps?.AllLedCount);
+        }
+
+        [Fact]
+        public void DriveHardware_SamplesWheelChangeCountAtItmRestartCheck()
+        {
+            // Main reads WheelChangeCount at the ITM restart check inside DriveHardware,
+            // not frozen from top-of-frame admission. A wheel-change commit that lands
+            // after admission (during display-test handback) must trigger the ITM restart
+            // check in that same frame.
+            var t = new FakeTransport();
+            var clock = new Clock();
+            var wheelbase = new FanatecWheelbase(t, new FakeBus(), clock.Now);
+            Assert.True(wheelbase.AutoConnect());
+            t.Identity.Enqueue(Ff08(0x0C, WheelWire("GTSWX")));
+            clock.T += 10;
+            wheelbase.UpdateIdentity();
+            clock.T += 250;
+            Assert.True(wheelbase.UpdateIdentity());
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: true);
+            plugin.InstallItmEncoderForTest();
+            var monitor = new ConnectionMonitor(wheelbase, () => true);
+            Assert.True(monitor.TryInitialConnect());
+            plugin.InstallConnectionMonitorForTest(monitor);
+
+            var ledHost = new FakeLedModuleHost("leds");
+            var inst = InstanceWithHost("GTSWX", ledHost);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "GTSWX",
+                ["displayMode"] = "Gear",
+                ["itmEnabled"] = true,
+            }, isDefault: false);
+
+            // Frame 1: creates display manager and ITM driver, baselines _itmWheelChangeCount.
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+            var itmDriver = (FanaBridge.Display.Drivers.ItmDisplayDriver)
+                typeof(FanatecWheelDeviceInstance)
+                    .GetField("_itmDisplay", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .GetValue(inst)!;
+            Assert.NotNull(itmDriver);
+
+            // Enter display test on frame 2, then release it before frame 3 so frame 3
+            // runs _displayManager.Clear() (col01) after admission and before the ITM check.
+            plugin.DisplayTestActive = true;
+            inst.DataUpdate(null, ref data);
+            plugin.DisplayTestActive = false;
+
+            // Bump WheelChangeCount via an identity commit (swap out and back to GTSWX)
+            // inside the display-test handback Clear(), strictly after admission.
+            bool swappedMidFrame = false;
+            int beforeCount = wheelbase.WheelChangeCount;
+            t.OnSendCol01 = () =>
+            {
+                if (swappedMidFrame) return;
+                swappedMidFrame = true;
+                t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+                clock.T += 10;
+                wheelbase.UpdateIdentity();
+                clock.T += 250;
+                Assert.True(wheelbase.UpdateIdentity());
+
+                t.Identity.Enqueue(Ff08(0x0C, WheelWire("GTSWX")));
+                clock.T += 10;
+                wheelbase.UpdateIdentity();
+                clock.T += 250;
+                Assert.True(wheelbase.UpdateIdentity());
+            };
+
+            inst.DataUpdate(null, ref data);
+
+            Assert.True(swappedMidFrame);
+            Assert.Equal(beforeCount + 2, wheelbase.WheelChangeCount);
+            int observedItmWheelChangeCount = (int)
+                typeof(FanatecWheelDeviceInstance)
+                    .GetField("_itmWheelChangeCount", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+                    .GetValue(inst)!;
+            Assert.Equal(wheelbase.WheelChangeCount, observedItmWheelChangeCount);
         }
 
         [Fact]
