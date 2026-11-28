@@ -988,6 +988,10 @@ namespace FanaBridge.Tests.Core.Devices
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
 
             using var cts = new CancellationTokenSource();
+            var refresherReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var readerReady = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            int refreshCount = 0;
+            int readCount = 0;
             string? mismatch = null;
 
             var refresher = Task.Run(() =>
@@ -999,6 +1003,8 @@ namespace FanaBridge.Tests.Core.Devices
                 {
                     wb.SetProfileOverrides((i++ & 1) == 0 ? altA : altB);
                     wb.RefreshCapabilities();
+                    if (Interlocked.Increment(ref refreshCount) == 1)
+                        refresherReady.TrySetResult(true);
                 }
             });
 
@@ -1007,10 +1013,13 @@ namespace FanaBridge.Tests.Core.Devices
                 while (!cts.IsCancellationRequested)
                 {
                     var snap = wb.Snapshot;
+                    if (Interlocked.Increment(ref readCount) == 1)
+                        readerReady.TrySetResult(true);
+
                     if (!snap.WheelDetected)
                     {
                         if (snap.Capabilities.Profile != null)
-                            mismatch = "Capabilities present without WheelDetected";
+                            Volatile.Write(ref mismatch, "Capabilities present without WheelDetected");
                         continue;
                     }
 
@@ -1020,19 +1029,31 @@ namespace FanaBridge.Tests.Core.Devices
                         string snapKey = WheelProfileStore.MakeMatchKey(snap.WheelCode, snap.ModuleCode);
                         string capsKey = WheelProfileStore.MakeMatchKey(match.WheelType, match.ModuleType);
                         if (!string.Equals(snapKey, capsKey, StringComparison.OrdinalIgnoreCase))
-                            mismatch = $"Snapshot identity '{snapKey}' paired with capabilities '{capsKey}'";
+                            Volatile.Write(ref mismatch, $"Snapshot identity '{snapKey}' paired with capabilities '{capsKey}'");
                     }
                 }
             });
 
-            var frameA = Ff08(0x0C, WheelWire("PSWBMW"));
-            var frameB = Ff08(0x0C, HubWire("PHUB"), module: 0x02);
-            for (int i = 0; i < 80; i++)
-                CommitIdentity(wb, t, clock, (i & 1) == 0 ? frameB : frameA);
+            try
+            {
+                var bothReady = Task.WhenAll(refresherReady.Task, readerReady.Task);
+                var completed = await Task.WhenAny(bothReady, Task.Delay(TimeSpan.FromSeconds(5)));
+                Assert.Same(bothReady, completed);
 
-            cts.Cancel();
-            await Task.WhenAll(refresher, reader);
-            Assert.Null(mismatch);
+                var frameA = Ff08(0x0C, WheelWire("PSWBMW"));
+                var frameB = Ff08(0x0C, HubWire("PHUB"), module: 0x02);
+                for (int i = 0; i < 80; i++)
+                    CommitIdentity(wb, t, clock, (i & 1) == 0 ? frameB : frameA);
+            }
+            finally
+            {
+                cts.Cancel();
+                await Task.WhenAll(refresher, reader);
+            }
+
+            Assert.True(Volatile.Read(ref refreshCount) > 0);
+            Assert.True(Volatile.Read(ref readCount) > 0);
+            Assert.Null(Volatile.Read(ref mismatch));
         }
     }
 }

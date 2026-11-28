@@ -346,7 +346,7 @@ namespace FanaBridge.UI.Settings
             Dispatcher.BeginInvoke(new Action(UpdateStatus));
         }
 
-        internal void UpdateStatus()
+        private void UpdateStatus()
         {
             if (Plugin == null) return;
 
