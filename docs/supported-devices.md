@@ -12,6 +12,7 @@ These profiles have been verified on hardware.
 |--------|:---:|:---:|:---:|:---:|
 | ClubSport BMW M3 GT2 V2 | On/Off | — | — | 3-digit |
 | ClubSport Formula V2.5 | Full color | Full color | — | 3-digit |
+| ClubSport RS | On/Off | — | — | 3-digit |
 | GT Extreme | Full color | Full color | Full color | ITM |
 | Podium BMW M4 GT3 | — | — | Full color | 3-digit |
 | Podium Hub + Button Module Endurance | Full color | Full color | — | ITM |
@@ -30,7 +31,6 @@ These profiles are based on SDK data and should work, but have not been tested o
 | ClubSport Formula Carbon | On/Off | — | — | 3-digit |
 | ClubSport Formula V3 | Full color | Full color | — | ITM |
 | ClubSport Porsche 918 RSR | On/Off | — | — | 3-digit |
-| ClubSport RS | On/Off | — | — | 3-digit |
 | CSL Elite McLaren GT3 V1.0 | — | — | — | 3-digit |
 | CSL Elite McLaren GT3 V2 | — | — | — | 3-digit |
 | CSL Elite P1 (Xbox) | 8 colors (RevStripe) | — | — | 3-digit |
