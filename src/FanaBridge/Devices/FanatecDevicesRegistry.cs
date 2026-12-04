@@ -1,10 +1,12 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Settings;
 using FanaBridge.UI.Devices;
+using FanaBridge.Updater;
 using SimHub.Plugins.Devices;
 
 namespace FanaBridge.Devices
@@ -30,6 +32,11 @@ namespace FanaBridge.Devices
         /// </summary>
         internal static readonly IDevicePanelFactory PanelFactory = new DevicePanelFactory();
 
+        /// <summary>Where the release and the updater put device logos: next to the plugin DLL.</summary>
+        private static readonly string LogosDirectory = Path.Combine(
+            Path.GetDirectoryName(typeof(FanatecDevicesRegistry).Assembly.Location) ?? "",
+            UpdatePackage.LogosDirName);
+
         public IEnumerable<DeviceDescriptor> GetDevices() =>
             GetDevices(() => FanatecPlugin.Instance);
 
@@ -46,12 +53,14 @@ namespace FanaBridge.Devices
                 // Capture for closure
                 var capturedConfig = config;
 
-                var descriptor = new DeviceDescriptor
+                // No ParentDeviceTypeID: SimHub caps instances across every
+                // device sharing one, so each device must stand alone.
+                var descriptor = new FanatecDeviceDescriptor(
+                    config.LogoFileNames.Select(n => Path.Combine(LogosDirectory, n)))
                 {
                     Name = config.Capabilities.ShortName ?? config.Capabilities.Name,
                     Brand = "Fanatec",
                     DeviceTypeID = config.DeviceTypeId,
-                    ParentDeviceTypeID = config.ParentDeviceTypeId,
                     // The composition root for a device: it supplies the panel
                     // factory so the settings tabs do not depend on the plugin
                     // being enabled (SimHub shows them either way).

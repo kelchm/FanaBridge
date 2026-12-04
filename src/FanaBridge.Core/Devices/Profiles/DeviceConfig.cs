@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 
 namespace FanaBridge.Core.Devices.Profiles
 {
@@ -37,18 +38,16 @@ namespace FanaBridge.Core.Devices.Profiles
         }
 
         /// <summary>
-        /// Optional parent device type ID for logo fallback.
-        /// Hub+module combos use a virtual parent like "Fanatec_Module_PBMR"
-        /// so all hubs sharing the same module share one logo image.
-        /// Null for standalone wheels.
+        /// Logo file names to try, most specific first: the device's own, then
+        /// "Fanatec_Module_{moduleType}.png", which all hubs with that module share.
         /// </summary>
-        public string ParentDeviceTypeId
+        public IEnumerable<string> LogoFileNames
         {
             get
             {
-                if (Profile?.Match == null || string.IsNullOrEmpty(Profile.Match.ModuleType))
-                    return null;
-                return "Fanatec_Module_" + Profile.Match.ModuleType;
+                yield return DeviceTypeId + ".png";
+                if (ModuleCode != null)
+                    yield return "Fanatec_Module_" + ModuleCode + ".png";
             }
         }
 
