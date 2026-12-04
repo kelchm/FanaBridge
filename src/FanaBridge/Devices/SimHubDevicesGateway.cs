@@ -42,10 +42,9 @@ namespace FanaBridge.Devices
         /// <summary>
         /// Whether the user has added a device with this DeviceTypeID.
         /// Flattens composite devices the same way SimHub's own device list
-        /// does. Note this is an exact-id check: SimHub additionally caps
-        /// instances across a descriptor family (shared ParentDeviceTypeID),
-        /// and answers such an add with its own explanatory dialog — that
-        /// rare edge is left to SimHub rather than pre-checked here.
+        /// does. An exact-id check matches SimHub's instance limit because
+        /// FanaBridge descriptors set no ParentDeviceTypeID, which SimHub
+        /// would otherwise use to count several device types as one.
         /// </summary>
         public static bool IsDeviceAdded(DevicesPlugin devices, string deviceTypeId)
         {
