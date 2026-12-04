@@ -44,14 +44,26 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             Assert.Contains(descriptors, d => d.DeviceTypeID == "Fanatec_PHUB_PBME");
             Assert.All(descriptors, d => Assert.Null(d.ParentDeviceTypeID));
+            // The logo the parent id used to provide now comes from the descriptor.
+            Assert.All(descriptors, d => Assert.IsType<FanatecDeviceDescriptor>(d));
+        }
+
+        [Fact]
+        public void LogosDirectory_AssemblyWithoutALocation_IsRelative()
+        {
+            Assert.Equal("DevicesLogos", FanatecDevicesRegistry.LogosDirectoryFor(""));
+            Assert.Equal(
+                Path.Combine(_dir, "DevicesLogos"),
+                FanatecDevicesRegistry.LogosDirectoryFor(Path.Combine(_dir, "FanaBridge.dll")));
         }
 
         [Fact]
         public void Icon_PrefersTheDeviceLogo_ThenTheModuleLogo()
         {
             string device = WritePng("Fanatec_PHUB_PBME.png", 1);
-            string module = WritePng("Fanatec_Module_PBME.png", 2);
-            var descriptor = new FanatecDeviceDescriptor(new[] { device, module });
+            WritePng("Fanatec_Module_PBME.png", 2);
+            var descriptor = new FanatecDeviceDescriptor(
+                _dir, new[] { "Fanatec_PHUB_PBME.png", "Fanatec_Module_PBME.png" });
 
             Assert.Equal(1, descriptor.Icon.PixelWidth);
 
@@ -60,9 +72,14 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
-        public void FindLogo_NoFileExists_ReturnsNull()
+        public void Icon_UnreadableDeviceLogo_UsesTheModuleLogo()
         {
-            Assert.Null(FanatecDeviceDescriptor.FindLogo(new[] { Path.Combine(_dir, "missing.png") }));
+            File.WriteAllBytes(Path.Combine(_dir, "Fanatec_PHUB_PBME.png"), new byte[] { 1, 2, 3 });
+            WritePng("Fanatec_Module_PBME.png", 2);
+            var descriptor = new FanatecDeviceDescriptor(
+                _dir, new[] { "Fanatec_PHUB_PBME.png", "Fanatec_Module_PBME.png" });
+
+            Assert.Equal(2, descriptor.Icon.PixelWidth);
         }
 
         [Fact]
@@ -70,21 +87,24 @@ namespace FanaBridge.Tests.Plugin.Devices
         {
             string path = WritePng("Fanatec_Module_PBMR.png", 1);
 
-            var image = FanatecDeviceDescriptor.LoadLogo(path);
+            var image = FanatecDeviceDescriptor.LoadLogo(_dir, "Fanatec_Module_PBMR.png");
 
             Assert.NotNull(image);
             File.Delete(path);
             Assert.False(File.Exists(path));
         }
 
-        [Fact]
-        public void LoadLogo_UnreadableFile_ReturnsNull()
+        [Theory]
+        [InlineData("missing.png")]
+        [InlineData("corrupt.png")]
+        // A profile code can hold characters a path can't.
+        [InlineData("Fanatec_A|B.png")]
+        [InlineData(null)]
+        public void LoadLogo_NothingUsable_ReturnsNull(string? fileName)
         {
-            string path = Path.Combine(_dir, "corrupt.png");
-            File.WriteAllBytes(path, new byte[] { 1, 2, 3 });
+            File.WriteAllBytes(Path.Combine(_dir, "corrupt.png"), new byte[] { 1, 2, 3 });
 
-            Assert.Null(FanatecDeviceDescriptor.LoadLogo(path));
-            Assert.Null(FanatecDeviceDescriptor.LoadLogo(null));
+            Assert.Null(FanatecDeviceDescriptor.LoadLogo(_dir, fileName));
         }
     }
 }

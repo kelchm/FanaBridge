@@ -8,35 +8,38 @@ using SimHub.Plugins.Devices;
 namespace FanaBridge.Devices
 {
     /// <summary>
-    /// A device descriptor whose logo is the first existing file in
-    /// <c>logoPaths</c>, else SimHub's default. Supplies the logo itself rather
-    /// than through ParentDeviceTypeID, which SimHub also uses to group devices
-    /// under one instance limit.
+    /// A device descriptor whose logo is the first of <c>logoFileNames</c> that
+    /// loads from <c>logosDirectory</c>, else SimHub's default. Supplies the logo
+    /// itself rather than through ParentDeviceTypeID, which SimHub also uses to
+    /// group devices under one instance limit.
     /// </summary>
     internal sealed class FanatecDeviceDescriptor : DeviceDescriptor
     {
-        private readonly IReadOnlyList<string> _logoPaths;
+        private readonly string _logosDirectory;
+        private readonly IReadOnlyList<string> _logoFileNames;
 
-        public FanatecDeviceDescriptor(IEnumerable<string> logoPaths)
+        public FanatecDeviceDescriptor(string logosDirectory, IEnumerable<string> logoFileNames)
         {
-            _logoPaths = logoPaths.ToList();
+            _logosDirectory = logosDirectory;
+            _logoFileNames = logoFileNames.ToList();
         }
 
-        public override BitmapImage Icon => LoadLogo(FindLogo(_logoPaths)) ?? base.Icon;
-
-        internal static string FindLogo(IEnumerable<string> paths) => paths.FirstOrDefault(File.Exists);
+        public override BitmapImage Icon =>
+            _logoFileNames
+                .Select(name => LoadLogo(_logosDirectory, name))
+                .FirstOrDefault(logo => logo != null)
+            ?? base.Icon;
 
         /// <summary>
         /// Decodes the whole file up front so it isn't left open: the updater
-        /// replaces logo files while SimHub runs. Null if missing or unreadable.
+        /// replaces logo files while SimHub runs. Null if the file is missing or
+        /// unreadable, or the name isn't a usable path (names come from profile codes).
         /// </summary>
-        internal static BitmapImage LoadLogo(string path)
+        internal static BitmapImage LoadLogo(string directory, string fileName)
         {
-            if (path == null)
-                return null;
-
             try
             {
+                string path = Path.Combine(directory, fileName);
                 var image = new BitmapImage();
                 using (var stream = new MemoryStream(File.ReadAllBytes(path)))
                 {

@@ -33,8 +33,12 @@ namespace FanaBridge.Devices
         internal static readonly IDevicePanelFactory PanelFactory = new DevicePanelFactory();
 
         /// <summary>Where the release and the updater put device logos: next to the plugin DLL.</summary>
-        private static readonly string LogosDirectory = Path.Combine(
-            Path.GetDirectoryName(typeof(FanatecDevicesRegistry).Assembly.Location) ?? "",
+        private static readonly string LogosDirectory = LogosDirectoryFor(
+            typeof(FanatecDevicesRegistry).Assembly.Location);
+
+        /// <summary>An assembly loaded from memory has no location; fall back to the working folder.</summary>
+        internal static string LogosDirectoryFor(string assemblyLocation) => Path.Combine(
+            string.IsNullOrEmpty(assemblyLocation) ? "" : Path.GetDirectoryName(assemblyLocation) ?? "",
             UpdatePackage.LogosDirName);
 
         public IEnumerable<DeviceDescriptor> GetDevices() =>
@@ -55,8 +59,7 @@ namespace FanaBridge.Devices
 
                 // No ParentDeviceTypeID: SimHub caps instances across every
                 // device sharing one, so each device must stand alone.
-                var descriptor = new FanatecDeviceDescriptor(
-                    config.LogoFileNames.Select(n => Path.Combine(LogosDirectory, n)))
+                var descriptor = new FanatecDeviceDescriptor(LogosDirectory, config.LogoFileNames)
                 {
                     Name = config.Capabilities.ShortName ?? config.Capabilities.Name,
                     Brand = "Fanatec",
