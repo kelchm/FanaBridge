@@ -39,15 +39,20 @@ namespace FanaBridge.Core.Devices.Profiles
 
         /// <summary>
         /// Logo file names to try, most specific first: the device's own, then
-        /// "Fanatec_Module_{moduleType}.png", which all hubs with that module share.
+        /// "Fanatec_Module_{moduleType}", which all hubs with that module share.
+        /// Each as .png then .jpg, the order SimHub's own lookup uses.
         /// </summary>
         public IEnumerable<string> LogoFileNames
         {
             get
             {
                 yield return DeviceTypeId + ".png";
+                yield return DeviceTypeId + ".jpg";
                 if (ModuleCode != null)
+                {
                     yield return "Fanatec_Module_" + ModuleCode + ".png";
+                    yield return "Fanatec_Module_" + ModuleCode + ".jpg";
+                }
             }
         }
 
