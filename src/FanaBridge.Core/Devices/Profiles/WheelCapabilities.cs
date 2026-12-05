@@ -131,6 +131,9 @@ namespace FanaBridge.Core.Devices.Profiles
             if (Display != registered.Display)
                 return "Display changed (" + DisplayLabel(registered.Display) + " → " + DisplayLabel(Display) + ")";
 
+            if (HasLogoScreens != registered.HasLogoScreens)
+                return HasLogoScreens ? "Built-in screens added" : "Built-in screens removed";
+
             if (Display == DisplayType.Itm && ItmDeviceId != registered.ItmDeviceId)
                 return "ITM display changed (device " + registered.ItmDeviceId + " → " + ItmDeviceId + ")";
 

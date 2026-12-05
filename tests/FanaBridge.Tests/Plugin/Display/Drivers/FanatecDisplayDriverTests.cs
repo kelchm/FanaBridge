@@ -884,7 +884,7 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         }
 
         [Fact]
-        public void Disabled_IgnoresTheNoGameChoice_AndNeverWrites()
+        public void BuiltInScreen_InGameNonePlusIdleLogo_BlanksAndReleasesOnGameStart_ReturnsOnGameStop()
         {
             var transport = new RecordingTransport();
             var clock = new FakeClock();
@@ -893,83 +893,41 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             {
                 DisplayMode = DisplaySettings.ModeNone,
                 IdleDisplayMode = DisplaySettings.IdleModeLogo,
-                IdleDisplayMinutes = 0,
+                IdleDisplayMinutes = 15,
             };
             var driver = new FanatecDisplayDriver(encoder, settings, hasLogoScreens: true, () => clock.Now);
 
+            // Idle: shows logo and owns display.
             driver.Update(NotRunningData());
-            driver.Update(MakeData(gear: "1"));
-            driver.Update(NotRunningData());
+            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogo), transport.SentCol01Reports[0]);
+            Assert.True(encoder.HasWritten);
 
+            // Game starts, blank declined -> retries and keeps ownership.
+            transport.SentCol01Reports.Clear();
+            transport.SendReturns = false;
+            driver.Update(MakeData(gear: "1"));
+            Assert.Single(transport.SentCol01Reports);
+            Assert.Equal(BlankFrame(), transport.SentCol01Reports[0]);
+            Assert.True(encoder.HasWritten);
+
+            // Next frame: blank accepted -> display released, then silence during game.
+            transport.SendReturns = true;
+            driver.Update(MakeData(gear: "1"));
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+            Assert.Equal(BlankFrame(), transport.SentCol01Reports[1]);
+            Assert.False(encoder.HasWritten);
+
+            transport.SentCol01Reports.Clear();
+            driver.Update(MakeData(gear: "2"));
+            driver.Update(MakeData(gear: "3"));
             Assert.Empty(transport.SentCol01Reports);
             Assert.False(encoder.HasWritten);
-        }
 
-        [Fact]
-        public void BuiltInScreenMode_ShowsWithNoGame_StaysThroughAGame_AndBlanksAtTheLimit()
-        {
-            var transport = new RecordingTransport();
-            var clock = new FakeClock();
-            var settings = new DisplaySettings
-            {
-                DisplayMode = DisplaySettings.ModeLogo,
-                IdleDisplayMode = DisplaySettings.IdleModeBlank,
-                IdleDisplayMinutes = 5,
-            };
-            var driver = new FanatecDisplayDriver(
-                new DisplayEncoder(transport), settings, hasLogoScreens: true, () => clock.Now);
-
-            // No game: the logo is up straight away.
+            // Game stops -> logo returns at once.
             driver.Update(NotRunningData());
-            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogo), Assert.Single(transport.SentCol01Reports));
-
-            // A game far longer than the limit does not bring it down.
-            clock.Advance(TimeSpan.FromSeconds(10));
-            driver.Update(MakeData(gear: "3"));
-            clock.Advance(TimeSpan.FromMinutes(30));
-            driver.Update(MakeData(gear: "3"));
-            Assert.All(transport.SentCol01Reports, r => Assert.Equal(0x50, r[4]));
-
-            // The limit counts from the end of the game.
-            driver.Update(NotRunningData());
-            clock.Advance(TimeSpan.FromMinutes(4) + TimeSpan.FromSeconds(59));
-            driver.Update(NotRunningData());
-            Assert.All(transport.SentCol01Reports, r => Assert.Equal(0x50, r[4]));
-
-            clock.Advance(TimeSpan.FromSeconds(1));
-            driver.Update(NotRunningData());
-            Assert.Equal(BlankFrame(), transport.SentCol01Reports[transport.SentCol01Reports.Count - 1]);
-
-            transport.SentCol01Reports.Clear();
-            clock.Advance(TimeSpan.FromMinutes(10));
-            driver.Update(NotRunningData());
-            Assert.Empty(transport.SentCol01Reports);
-        }
-
-        [Fact]
-        public void ChoosingABuiltInScreen_AfterTheLimitRanOut_ShowsItAtOnce()
-        {
-            var transport = new RecordingTransport();
-            var clock = new FakeClock();
-            var settings = new DisplaySettings
-            {
-                DisplayMode = "Gear",
-                IdleDisplayMode = DisplaySettings.IdleModeLogo,
-                IdleDisplayMinutes = 1,
-            };
-            var driver = new FanatecDisplayDriver(
-                new DisplayEncoder(transport), settings, hasLogoScreens: true, () => clock.Now);
-
-            driver.Update(NotRunningData());
-            clock.Advance(TimeSpan.FromMinutes(2));
-            driver.Update(NotRunningData());            // ran out: blank
-            transport.SentCol01Reports.Clear();
-
-            settings.DisplayMode = DisplaySettings.ModeLogoInverted;
-            driver.Update(NotRunningData());
-
-            Assert.Equal(
-                ScreenFrame(DisplayEncoder.ScreenLogoInverted), Assert.Single(transport.SentCol01Reports));
+            Assert.Single(transport.SentCol01Reports);
+            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogo), transport.SentCol01Reports[0]);
+            Assert.True(encoder.HasWritten);
         }
 
         [Theory]
@@ -1022,14 +980,14 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         }
 
         [Fact]
-        public void NoGameLogoThatRanOut_ThenDisabled_GivesTheDisplayUp()
+        public void IdleLogoThatRanOut_ThenInGameNone_GivesTheDisplayUp()
         {
             var transport = new RecordingTransport();
             var clock = new FakeClock();
             var encoder = new DisplayEncoder(transport);
             var settings = new DisplaySettings
             {
-                DisplayMode = "Gear",
+                DisplayMode = DisplaySettings.ModeNone,
                 IdleDisplayMode = DisplaySettings.IdleModeLogo,
                 IdleDisplayMinutes = 1,
             };
@@ -1038,16 +996,58 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             driver.Update(NotRunningData());            // logo
             clock.Advance(TimeSpan.FromMinutes(1));
             driver.Update(NotRunningData());            // limit reached: blank
-            Assert.Equal(BlankFrame(), transport.SentCol01Reports[transport.SentCol01Reports.Count - 1]);
-            Assert.True(encoder.HasWritten);
-            transport.SentCol01Reports.Clear();
 
-            settings.DisplayMode = DisplaySettings.ModeNone;
-            driver.Update(NotRunningData());
+            Assert.Equal(BlankFrame(), transport.SentCol01Reports[transport.SentCol01Reports.Count - 1]);
+            Assert.False(encoder.HasWritten);
+
+            transport.SentCol01Reports.Clear();
             driver.Update(MakeData(gear: "2"));
+            Assert.Empty(transport.SentCol01Reports);
+            Assert.False(encoder.HasWritten);
+        }
+
+        [Fact]
+        public void DisabledWithBlank_NeverWrites()
+        {
+            var transport = new RecordingTransport();
+            var encoder = new DisplayEncoder(transport);
+            var settings = new DisplaySettings
+            {
+                DisplayMode = DisplaySettings.ModeNone,
+                IdleDisplayMode = DisplaySettings.IdleModeBlank,
+            };
+            var driver = new FanatecDisplayDriver(encoder, settings, hasLogoScreens: true);
+
+            driver.Update(NotRunningData());
+            driver.Update(MakeData(gear: "1"));
+            driver.Update(NotRunningData());
 
             Assert.Empty(transport.SentCol01Reports);
             Assert.False(encoder.HasWritten);
+        }
+
+        [Fact]
+        public void InGameScreenWithBlank_ShowsOnlyInAGame_AndIsClearedWhenItEnds()
+        {
+            var transport = new RecordingTransport();
+            var settings = new DisplaySettings
+            {
+                DisplayMode = DisplaySettings.ModeLogo,
+                IdleDisplayMode = DisplaySettings.IdleModeBlank,
+            };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true);
+
+            driver.Update(NotRunningData());
+            Assert.Empty(transport.SentCol01Reports);
+
+            driver.Update(MakeData(gear: "3"));
+            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogo), Assert.Single(transport.SentCol01Reports));
+
+            transport.SentCol01Reports.Clear();
+            driver.Update(NotRunningData());
+            driver.Update(NotRunningData());
+            Assert.Equal(BlankFrame(), Assert.Single(transport.SentCol01Reports));
         }
 
         [Fact]

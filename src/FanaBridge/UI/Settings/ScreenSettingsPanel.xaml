@@ -10,7 +10,7 @@
                     Background="#1A4488CC" BorderBrush="#4488CC" BorderThickness="1"
                     CornerRadius="4" Padding="10,8" Margin="0,0,0,12">
                 <TextBlock Foreground="#AADDFF" FontSize="12" TextWrapping="Wrap">
-                    &#x2139;  This wheel has an ITM telemetry display — FanaBridge shows live SimHub telemetry on its pages (speed, gear, lap times, tire temps, and more). Pick the page each game starts on below, and use the wheel's display button to switch pages while driving. Its legacy page shows the simple gear/speed display picked under Legacy Display Mode; choose "None" to leave that off.
+                    &#x2139;  This wheel has an ITM telemetry display — FanaBridge shows live SimHub telemetry on its pages (speed, gear, lap times, tire temps, and more). Pick the page each game starts on below, and use the wheel's display button to switch pages while driving. Its legacy page shows the simple gear/speed display picked under Legacy Display Mode; choose "Disabled" to leave that off.
                 </TextBlock>
             </Border>
 
@@ -46,34 +46,51 @@
                 </StackPanel>
             </styles:SHSubSection>
 
-            <!-- What the basic display is for, then which one. Title becomes "Legacy
-                 Display Mode" on ITM wheels. "Disabled" keeps FanaBridge off the display
-                 entirely, so another application can drive it. -->
+            <!-- What the basic display shows in a game and out of one, each as "what
+                 kind, then which". Titled "Legacy Display Mode" on ITM wheels. Lists
+                 that do not apply to the choice beside them stay in place, disabled.
+                 The no-game row is left out on wheels with nothing to choose there. -->
             <styles:SHSubSection x:Name="sectionDisplayMode" Title="Display Mode">
                 <StackPanel>
-                    <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="While a game is running" FontWeight="SemiBold" Margin="0,0,0,4" />
+                    <WrapPanel>
                         <ComboBox x:Name="cmbDisplayKind"
+                                  AutomationProperties.Name="While a game is running"
                                   SelectionChanged="CmbDisplayKind_SelectionChanged"
-                                  Width="140" />
+                                  Width="150" Margin="0,0,8,4" />
                         <ComboBox x:Name="cmbDisplayMode"
+                                  AutomationProperties.Name="Which one while a game is running"
                                   SelectionChanged="CmbDisplayMode_SelectionChanged"
-                                  Width="200" Margin="8,0,0,0" />
-                    </StackPanel>
+                                  Width="220" Margin="0,0,8,4" />
+                    </WrapPanel>
 
-                    <StackPanel x:Name="panelIdleDisplay" Margin="0,12,0,0" Visibility="Collapsed">
+                    <StackPanel x:Name="panelIdleDisplay" Margin="0,8,0,0" Visibility="Collapsed">
                         <TextBlock Text="When no game is running" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <ComboBox x:Name="cmbIdleDisplayMode"
-                                  SelectionChanged="CmbIdleDisplayMode_SelectionChanged"
-                                  Width="200" HorizontalAlignment="Left" />
+                        <WrapPanel>
+                            <ComboBox x:Name="cmbIdleKind"
+                                      AutomationProperties.Name="When no game is running"
+                                      SelectionChanged="CmbIdleKind_SelectionChanged"
+                                      Width="150" Margin="0,0,8,4" />
+                            <ComboBox x:Name="cmbIdleDisplayMode"
+                                      AutomationProperties.Name="Which one when no game is running"
+                                      SelectionChanged="CmbIdleDisplayMode_SelectionChanged"
+                                      Width="220" Margin="0,0,8,4" />
+                            <ComboBox x:Name="cmbIdleDisplayMinutes"
+                                      AutomationProperties.Name="How long before the display is blanked"
+                                      SelectionChanged="CmbIdleDisplayMinutes_SelectionChanged"
+                                      Width="220" Margin="0,0,8,4" />
+                        </WrapPanel>
                     </StackPanel>
 
-                    <StackPanel x:Name="panelIdleTimeout" Margin="0,12,0,0" Visibility="Collapsed">
-                        <TextBlock x:Name="lblIdleTimeout" Text="Blank after"
-                                   FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <ComboBox x:Name="cmbIdleDisplayMinutes"
-                                  SelectionChanged="CmbIdleDisplayMinutes_SelectionChanged"
-                                  Width="200" HorizontalAlignment="Left" />
-                    </StackPanel>
+                    <!-- What the choices above add up to. -->
+                    <Border x:Name="borderDisplayExplainer"
+                            Background="#1A4488CC" BorderBrush="#4488CC" BorderThickness="1"
+                            CornerRadius="4" Padding="10,8" Margin="0,8,0,0"
+                            HorizontalAlignment="Left" MaxWidth="700">
+                        <TextBlock Foreground="#AADDFF" FontSize="12" TextWrapping="Wrap">
+                            <Run Text="&#x2139;  " /><Run x:Name="runDisplayExplainer" />
+                        </TextBlock>
+                    </Border>
                 </StackPanel>
             </styles:SHSubSection>
 

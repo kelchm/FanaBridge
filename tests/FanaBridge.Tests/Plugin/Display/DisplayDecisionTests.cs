@@ -75,7 +75,7 @@ namespace FanaBridge.Tests.Plugin.Display
         [InlineData("LogoInverted", 15, false, 0, DisplayContent.Blank)]
         [InlineData("Off", 15, true, 0, DisplayContent.Blank)]
         [InlineData("UnknownIdle", 15, true, 0, DisplayContent.Blank)]
-        public void Telemetry_WithNoGame_FollowsTheNoGameChoice(
+        public void WithNoGame_FollowsTheNoGameChoice(
             string idleMode, int idleMinutes, bool hasLogoScreens, int idleSeconds, DisplayContent expected)
         {
             var settings = new DisplaySettings
@@ -90,13 +90,13 @@ namespace FanaBridge.Tests.Plugin.Display
         }
 
         [Theory]
-        // A built-in screen chosen as the mode stays up with no game, under the
-        // same limit, whatever the no-game choice says.
-        [InlineData("Logo", "Blank", 15, 0, DisplayContent.Logo)]
-        [InlineData("Logo", "LogoInverted", 15, 899, DisplayContent.Logo)]
+        // The two are set independently: with no game, the in-game choice of a
+        // built-in screen counts for nothing.
+        [InlineData("Logo", "Blank", 15, 0, DisplayContent.Blank)]
+        [InlineData("Logo", "LogoInverted", 15, 899, DisplayContent.LogoInverted)]
         [InlineData("Logo", "LogoInverted", 15, 900, DisplayContent.Blank)]
-        [InlineData("LogoInverted", "Blank", 0, 360000, DisplayContent.LogoInverted)]
-        public void BuiltInScreenMode_StaysUpWithNoGame(
+        [InlineData("LogoInverted", "Logo", 0, 360000, DisplayContent.Logo)]
+        public void BuiltInScreenMode_WithNoGame_FollowsTheNoGameChoice(
             string displayMode, string idleMode, int idleMinutes, int idleSeconds, DisplayContent expected)
         {
             var settings = new DisplaySettings
@@ -109,32 +109,26 @@ namespace FanaBridge.Tests.Plugin.Display
             Assert.Equal(expected, Decide(settings, gameRunning: false, idleSeconds: idleSeconds));
         }
 
-        [Fact]
-        public void BuiltInScreenMode_OnAWheelWithoutIt_IsBlankWithNoGame()
-        {
-            var settings = new DisplaySettings
-            {
-                DisplayMode = DisplaySettings.ModeLogo,
-                IdleDisplayMode = DisplaySettings.IdleModeLogo,
-            };
-
-            Assert.Equal(DisplayContent.Blank, Decide(settings, gameRunning: false, hasLogoScreens: false));
-        }
-
         [Theory]
-        // Disabled keeps out with or without a game; the no-game choice is ignored.
-        [InlineData(true)]
-        [InlineData(false)]
-        public void Disabled_AlwaysLeavesTheDisplayAlone(bool gameRunning)
+        // Disabled with no game: a no-game screen still shows for its time, and
+        // otherwise the display is given up rather than merely blanked.
+        [InlineData("Blank", 15, 0, true, DisplayContent.LeaveAlone)]
+        [InlineData("Logo", 15, 60, true, DisplayContent.Logo)]
+        [InlineData("Logo", 15, 900, true, DisplayContent.LeaveAlone)]
+        [InlineData("Logo", 0, 360000, true, DisplayContent.Logo)]
+        [InlineData("Logo", 15, 60, false, DisplayContent.LeaveAlone)]
+        public void Disabled_WithNoGame_ShowsTheNoGameScreenOrLeavesTheDisplayAlone(
+            string idleMode, int idleMinutes, int idleSeconds, bool hasLogoScreens, DisplayContent expected)
         {
             var settings = new DisplaySettings
             {
                 DisplayMode = DisplaySettings.ModeNone,
-                IdleDisplayMode = DisplaySettings.IdleModeLogo,
-                IdleDisplayMinutes = 0,
+                IdleDisplayMode = idleMode,
+                IdleDisplayMinutes = idleMinutes,
             };
 
-            Assert.Equal(DisplayContent.LeaveAlone, Decide(settings, gameRunning));
+            Assert.Equal(
+                expected, Decide(settings, gameRunning: false, hasLogoScreens, idleSeconds: idleSeconds));
         }
 
         [Fact]

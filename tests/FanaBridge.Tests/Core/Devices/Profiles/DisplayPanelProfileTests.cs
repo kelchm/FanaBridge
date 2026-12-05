@@ -133,14 +133,16 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         }
 
         [Fact]
-        public void GetRestartReason_IgnoresDisplayPanelDifference()
+        public void GetRestartReason_ReportsBuiltInScreensComingAndGoing()
         {
+            // The Screen tab's choices are built once per session.
             var plain = new WheelCapabilities(new WheelProfile { Display = "basic" });
             var oled = new WheelCapabilities(new WheelProfile { Display = "basic", DisplayPanelRaw = "oled" });
 
             Assert.NotEqual(plain.HasLogoScreens, oled.HasLogoScreens);
-            Assert.Null(oled.GetRestartReason(plain));
-            Assert.Null(plain.GetRestartReason(oled));
+            Assert.Equal("Built-in screens added", oled.GetRestartReason(plain));
+            Assert.Equal("Built-in screens removed", plain.GetRestartReason(oled));
+            Assert.Null(oled.GetRestartReason(oled));
         }
     }
 }

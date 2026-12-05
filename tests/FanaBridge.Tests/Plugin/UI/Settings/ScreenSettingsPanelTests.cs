@@ -5,6 +5,7 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Documents;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Display;
 using FanaBridge.UI.Settings;
@@ -47,6 +48,15 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             ("Fanatec logo (inverted)", "LogoInverted"),
         };
 
+        private static readonly (string, object)[] Limits =
+        {
+            ("Blank after 1 minute", 1),
+            ("Blank after 5 minutes", 5),
+            ("Blank after 15 minutes", 15),
+            ("Blank after 1 hour", 60),
+            ("Don't blank", 0),
+        };
+
         private sealed class Page
         {
             public readonly ScreenSettingsPanel Panel = new ScreenSettingsPanel();
@@ -56,20 +66,29 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
             public ComboBox Kind => Find<ComboBox>("cmbDisplayKind");
             public ComboBox Mode => Find<ComboBox>("cmbDisplayMode");
-            public ComboBox NoGame => Find<ComboBox>("cmbIdleDisplayMode");
+            public ComboBox NoGameKind => Find<ComboBox>("cmbIdleKind");
+            public ComboBox NoGameScreen => Find<ComboBox>("cmbIdleDisplayMode");
             public ComboBox Limit => Find<ComboBox>("cmbIdleDisplayMinutes");
-            public bool ModeShown => Mode.Visibility == Visibility.Visible;
-            public bool NoGameShown => Find<StackPanel>("panelIdleDisplay").Visibility == Visibility.Visible;
-            public bool LimitShown => Find<StackPanel>("panelIdleTimeout").Visibility == Visibility.Visible;
-            public string LimitLabel => Find<TextBlock>("lblIdleTimeout").Text;
+            public bool NoGameRowShown => Find<StackPanel>("panelIdleDisplay").Visibility == Visibility.Visible;
+            public bool ExplainerShown => Find<Border>("borderDisplayExplainer").Visibility == Visibility.Visible;
+            public string Explainer => Find<Run>("runDisplayExplainer").Text;
 
             public static object Selected(ComboBox combo) => ((ComboBoxItem)combo.SelectedItem).Tag;
+
+            /// <summary>A list that does not apply: in place, disabled, showing a dash.</summary>
+            public static void AssertNotApplicable(ComboBox combo)
+            {
+                Assert.Equal(Visibility.Visible, combo.Visibility);
+                Assert.False(combo.IsEnabled);
+                Assert.Equal(("\u2014", (object)null!), Assert.Single(Items(combo)));
+                Assert.Equal(0, combo.SelectedIndex);
+            }
 
             private T Find<T>(string name) => Assert.IsType<T>(Panel.FindName(name));
         }
 
         [Fact]
-        public void Telemetry_OnAnOledWheel_OffersTheNoGameChoice_AndTheLimitOnlyForAScreen()
+        public void Defaults_OnAnOledWheel_ShowEveryListWithTheOnesThatDoNotApplyDisabled()
         {
             OnStaThread(() =>
             {
@@ -87,40 +106,28 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Telemetry", Page.Selected(page.Kind));
                 Assert.Equal(TelemetryModes, Items(page.Mode));
                 Assert.Equal("Gear", Page.Selected(page.Mode));
+                Assert.True(page.Mode.IsEnabled);
 
-                Assert.True(page.NoGameShown);
-                Assert.Equal(new[] { ("Blank", (object)"Blank") }.Concat(Screens), Items(page.NoGame));
-                Assert.Equal("Blank", Page.Selected(page.NoGame));
-                Assert.False(page.LimitShown);
-
-                page.NoGame.SelectedIndex = 2; // Fanatec logo (inverted)
-                Assert.Equal("LogoInverted", settings.IdleDisplayMode);
-                Assert.True(page.LimitShown);
-                Assert.Equal("Blank after", page.LimitLabel);
+                Assert.True(page.NoGameRowShown);
                 Assert.Equal(new[]
                 {
-                    ("1 minute", (object)1),
-                    ("5 minutes", (object)5),
-                    ("15 minutes", (object)15),
-                    ("1 hour", (object)60),
-                    ("Never", (object)0),
-                }, Items(page.Limit));
-                Assert.Equal(15, Page.Selected(page.Limit));
+                    ("Blank", (object)"Blank"),
+                    ("Built-in screen", (object)"Screen"),
+                }, Items(page.NoGameKind));
+                Assert.Equal("Blank", Page.Selected(page.NoGameKind));
+                Page.AssertNotApplicable(page.NoGameScreen);
+                Page.AssertNotApplicable(page.Limit);
 
-                page.Limit.SelectedIndex = 4; // Never
-                Assert.Equal(0, settings.IdleDisplayMinutes);
-
-                page.NoGame.SelectedIndex = 0; // Blank
-                Assert.Equal("Blank", settings.IdleDisplayMode);
-                Assert.False(page.LimitShown);
-
-                Assert.Equal("Gear", settings.DisplayMode);
-                Assert.Equal(3, page.Changed);
+                Assert.True(page.ExplainerShown);
+                Assert.Equal(
+                    "Shows the gear while a game is running. When the game ends the display is blanked.",
+                    page.Explainer);
+                Assert.Equal(0, page.Changed);
             });
         }
 
         [Fact]
-        public void BuiltInScreen_ReplacesTheNoGameChoiceWithTheLimit_AndEachKindRemembersItsChoice()
+        public void NoGameRow_IsSetOnItsOwn_AndRemembersItsScreen()
         {
             OnStaThread(() =>
             {
@@ -128,31 +135,112 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 var settings = new DisplaySettings { DisplayMode = "Speed" };
                 page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
 
+                page.NoGameKind.SelectedIndex = 1; // Built-in screen
+                Assert.Equal("Logo", settings.IdleDisplayMode);
+                Assert.Equal(Screens, Items(page.NoGameScreen));
+                Assert.True(page.NoGameScreen.IsEnabled);
+                Assert.Equal(Limits, Items(page.Limit));
+                Assert.True(page.Limit.IsEnabled);
+                Assert.Equal(15, Page.Selected(page.Limit));
+                Assert.Equal(
+                    "Shows the speed while a game is running. When no game is running it shows the "
+                    + "Fanatec logo. After 15 minutes without a game the display is blanked.",
+                    page.Explainer);
+
+                page.NoGameScreen.SelectedIndex = 1; // Fanatec logo (inverted)
+                Assert.Equal("LogoInverted", settings.IdleDisplayMode);
+
+                page.Limit.SelectedIndex = 4; // Don't blank
+                Assert.Equal(0, settings.IdleDisplayMinutes);
+                Assert.Equal(
+                    "Shows the speed while a game is running. When no game is running it shows the "
+                    + "inverted Fanatec logo. It stays up until the next game.",
+                    page.Explainer);
+
+                page.NoGameKind.SelectedIndex = 0; // Blank
+                Assert.Equal("Blank", settings.IdleDisplayMode);
+                Page.AssertNotApplicable(page.NoGameScreen);
+                Page.AssertNotApplicable(page.Limit);
+                Assert.Equal(0, settings.IdleDisplayMinutes);
+
+                page.NoGameKind.SelectedIndex = 1;
+                Assert.Equal("LogoInverted", settings.IdleDisplayMode);
+                Assert.Equal(0, Page.Selected(page.Limit));
+
+                // None of it touched the in-game choice.
+                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.Equal("Speed", Page.Selected(page.Mode));
+                Assert.Equal(5, page.Changed);
+            });
+        }
+
+        [Fact]
+        public void InGameRow_IsSetOnItsOwn_AndEachKindRemembersItsChoice()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings
+                {
+                    DisplayMode = "Speed",
+                    IdleDisplayMode = DisplaySettings.IdleModeLogo,
+                    IdleDisplayMinutes = 5,
+                };
+                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
+
                 page.Kind.SelectedIndex = 2; // Built-in screen
                 Assert.Equal("Logo", settings.DisplayMode);
                 Assert.Equal(Screens, Items(page.Mode));
                 Assert.Equal("Logo", Page.Selected(page.Mode));
-                Assert.False(page.NoGameShown);
-                Assert.True(page.LimitShown);
-                Assert.Equal("Without a game, blank after", page.LimitLabel);
+                Assert.Equal(
+                    "Shows the Fanatec logo whether or not a game is running. "
+                    + "After 5 minutes without a game the display is blanked.",
+                    page.Explainer);
 
                 page.Mode.SelectedIndex = 1; // Fanatec logo (inverted)
                 Assert.Equal("LogoInverted", settings.DisplayMode);
+                Assert.Equal(
+                    "Shows the inverted Fanatec logo while a game is running. When no game is running it "
+                    + "shows the Fanatec logo. After 5 minutes without a game the display is blanked.",
+                    page.Explainer);
 
                 page.Kind.SelectedIndex = 1; // Telemetry
                 Assert.Equal("Speed", settings.DisplayMode);
                 Assert.Equal("Speed", Page.Selected(page.Mode));
-                Assert.True(page.NoGameShown);
-                Assert.False(page.LimitShown);
 
                 page.Kind.SelectedIndex = 2;
                 Assert.Equal("LogoInverted", settings.DisplayMode);
+
+                // None of it touched the no-game choice.
+                Assert.Equal("Logo", settings.IdleDisplayMode);
+                Assert.Equal("Screen", Page.Selected(page.NoGameKind));
+                Assert.Equal("Logo", Page.Selected(page.NoGameScreen));
+                Assert.Equal(5, settings.IdleDisplayMinutes);
                 Assert.Equal(4, page.Changed);
             });
         }
 
         [Fact]
-        public void Disabled_ShowsNothingElse()
+        public void SameScreenInBothRows_WithNoLimit_IsExplainedAsAllTheTime()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings
+                {
+                    DisplayMode = DisplaySettings.ModeLogoInverted,
+                    IdleDisplayMode = DisplaySettings.IdleModeLogoInverted,
+                    IdleDisplayMinutes = 0,
+                };
+
+                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
+
+                Assert.Equal("Shows the inverted Fanatec logo all the time.", page.Explainer);
+            });
+        }
+
+        [Fact]
+        public void Disabled_KeepsItsListInPlace_AndLeavesTheNoGameRowAlone()
         {
             OnStaThread(() =>
             {
@@ -163,21 +251,30 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     IdleDisplayMode = DisplaySettings.IdleModeLogo,
                 };
                 page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
-                Assert.True(page.LimitShown);
 
                 page.Kind.SelectedIndex = 0; // Disabled
                 Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
-                Assert.False(page.ModeShown);
-                Assert.False(page.NoGameShown);
-                Assert.False(page.LimitShown);
+                Page.AssertNotApplicable(page.Mode);
+                Assert.Equal("Logo", settings.IdleDisplayMode);
+                Assert.True(page.NoGameScreen.IsEnabled);
+                Assert.True(page.Limit.IsEnabled);
+                Assert.Equal(
+                    "FanaBridge leaves this display alone while a game is running, so other software "
+                    + "can use it. When no game is running it shows the Fanatec logo. "
+                    + "After 15 minutes without a game the display is blanked.",
+                    page.Explainer);
 
-                // The same page when it opens on a stored "None".
+                page.NoGameKind.SelectedIndex = 0; // Blank
+                Assert.Equal(
+                    "FanaBridge never writes to this display, so other software can use it.",
+                    page.Explainer);
+
+                // The same page when it opens on what was stored.
                 var reopened = new Page();
                 reopened.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
                 Assert.Equal("Disabled", Page.Selected(reopened.Kind));
-                Assert.False(reopened.ModeShown);
-                Assert.False(reopened.NoGameShown);
-                Assert.False(reopened.LimitShown);
+                Page.AssertNotApplicable(reopened.Mode);
+                Assert.Equal("Blank", Page.Selected(reopened.NoGameKind));
                 Assert.Equal(0, reopened.Changed);
             });
         }
@@ -197,18 +294,42 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
 
-                // The lists show what the display does with these values...
+                // The lists show what the display does with these values.
                 Assert.Equal("Telemetry", Page.Selected(page.Kind));
                 Assert.Equal("Gear", Page.Selected(page.Mode));
-                Assert.Equal("Blank", Page.Selected(page.NoGame));
-                // ...and a limit set by hand stays selectable as it is.
-                Assert.Equal(("999 minutes", (object)999), Items(page.Limit).Last());
-                Assert.Equal(999, Page.Selected(page.Limit));
+                Assert.Equal("Blank", Page.Selected(page.NoGameKind));
 
                 // Opening the page changes nothing that was stored.
                 Assert.Equal("UnknownMode", settings.DisplayMode);
                 Assert.Equal("UnknownIdle", settings.IdleDisplayMode);
                 Assert.Equal(999, settings.IdleDisplayMinutes);
+                Assert.Equal(0, page.Changed);
+
+                // A limit set by hand stays selectable as it is once a screen is chosen.
+                page.NoGameKind.SelectedIndex = 1;
+                Assert.Equal(("Blank after 999 minutes", (object)999), Items(page.Limit).Last());
+                Assert.Equal(999, Page.Selected(page.Limit));
+                Assert.Equal(999, settings.IdleDisplayMinutes);
+            });
+        }
+
+        [Fact]
+        public void NegativeStoredLimit_IsShownAsNoLimit_AndNotRewritten()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings
+                {
+                    IdleDisplayMode = DisplaySettings.IdleModeLogo,
+                    IdleDisplayMinutes = -5,
+                };
+
+                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
+
+                Assert.Equal(Limits, Items(page.Limit));
+                Assert.Equal(0, Page.Selected(page.Limit));
+                Assert.Equal(-5, settings.IdleDisplayMinutes);
                 Assert.Equal(0, page.Changed);
             });
         }
@@ -216,7 +337,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         [Theory]
         [InlineData(DisplayType.Basic, false)]   // LED display, hub, or a profile made with the wizard
         [InlineData(DisplayType.Itm, true)]      // an ITM wheel's legacy page never gets them
-        public void WheelWithoutBuiltInScreens_OffersDisabledAndTelemetryOnly_AndKeepsAStoredScreen(
+        public void WheelWithoutBuiltInScreens_HasNoNoGameRow_AndKeepsAStoredScreen(
             DisplayType displayType, bool hasLogoScreens)
         {
             OnStaThread(() =>
@@ -236,8 +357,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     ("Telemetry", (object)"Telemetry"),
                 }, Items(page.Kind));
                 Assert.Equal(TelemetryModes, Items(page.Mode));
-                Assert.False(page.NoGameShown);
-                Assert.False(page.LimitShown);
+                Assert.False(page.NoGameRowShown);
 
                 // Shown as Gear, which is what the display falls back to, while the
                 // stored choice survives for a wheel that can show it.
@@ -246,12 +366,23 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(DisplaySettings.ModeLogo, settings.DisplayMode);
                 Assert.Equal(0, page.Changed);
 
+                // The explainer speaks for the missing row, except on an ITM wheel,
+                // whose banner already covers the legacy page.
+                Assert.Equal(displayType != DisplayType.Itm, page.ExplainerShown);
+                Assert.Equal(
+                    "Shows the gear while a game is running. When the game ends the display is blanked.",
+                    page.Explainer);
+
                 // A choice made here stores that choice and nothing else.
                 page.Mode.SelectedIndex = 1; // Speed
                 Assert.Equal("Speed", settings.DisplayMode);
                 Assert.Equal(DisplaySettings.IdleModeLogoInverted, settings.IdleDisplayMode);
-                Assert.False(page.NoGameShown);
-                Assert.False(page.LimitShown);
+
+                page.Kind.SelectedIndex = 0; // Disabled
+                Page.AssertNotApplicable(page.Mode);
+                Assert.Equal(
+                    "FanaBridge never writes to this display, so other software can use it.",
+                    page.Explainer);
             });
         }
     }

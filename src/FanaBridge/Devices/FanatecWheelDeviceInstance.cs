@@ -679,6 +679,12 @@ namespace FanaBridge.Devices
         /// is what keeps teardown correct from either racer (see the lifecycle
         /// doc, "Teardown ordering").
         /// </summary>
+        // A display test seen running leaves its text up until the driver is
+        // told it ended, which a device that stops being driven never is.
+        private bool DisplayNeedsExitBlank =>
+            _displayManager != null
+            && (_displayTestWasActive || (_displayManager.HasActiveContent && !_legacyBlanked));
+
         private void StopDrivingHardware()
         {
             _ledHost.StopDriving();
@@ -686,7 +692,7 @@ namespace FanaBridge.Devices
             // Skip the display blank when nothing is ours on the display (mode
             // "None" while in-game, already blanked/released, or idle-off) — on an
             // identity transition the transport may still be live.
-            if (_displayManager != null && _displayManager.HasActiveContent && !_legacyBlanked)
+            if (DisplayNeedsExitBlank)
                 _displayManager.Clear();
             _itmDisplay?.Stop();
             _itmWasRunning = false;
@@ -780,7 +786,7 @@ namespace FanaBridge.Devices
 
             // When nothing is ours on the display (mode "None" in game, or already
             // blanked & released), the exit blank would stomp whatever another app has.
-            if (_displayManager != null && _displayManager.HasActiveContent && !_legacyBlanked)
+            if (DisplayNeedsExitBlank)
             {
                 try { _displayManager.Clear(); }
                 catch (Exception ex) { LogCleanupFailure("clearing the display", ex); }

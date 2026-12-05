@@ -41,9 +41,8 @@ namespace FanaBridge.Display.Drivers
         private DateTime _lastScreenSentAt = DateTime.MinValue;
 
         // No-game time limit: null while a game is running, set when the game
-        // stops or when a display setting changes.
+        // stops or when either no-game setting changes.
         private DateTime? _idleSince;
-        private string _lastModeSetting;
         private string _lastIdleDisplayMode;
         private int _lastIdleDisplayMinutes;
 
@@ -72,7 +71,6 @@ namespace FanaBridge.Display.Drivers
             HasLogoScreens = hasLogoScreens;
             _clock = clock ?? (() => DateTime.UtcNow);
             _knownWrites = display.WriteCount;
-            _lastModeSetting = _settings.DisplayMode ?? DisplaySettings.DefaultMode;
             _lastIdleDisplayMode = _settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
             _lastIdleDisplayMinutes = _settings.IdleDisplayMinutes;
         }
@@ -125,7 +123,7 @@ namespace FanaBridge.Display.Drivers
         {
             var settings = _settings;
             DateTime now = _clock();
-            // A running game decides between the in-game mode and the idle screen;
+            // A running game decides between the in-game mode and the no-game choice;
             // SimHub keeps the last sample after a game exits, so NewData alone
             // says nothing about whether one is running.
             bool gameRunning = data != null && data.GameRunning;
@@ -133,12 +131,8 @@ namespace FanaBridge.Display.Drivers
 
             string idleMode = settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
             int idleMinutes = settings.IdleDisplayMinutes;
-            string modeSetting = settings.DisplayMode ?? DisplaySettings.DefaultMode;
-            if (modeSetting != _lastModeSetting
-                || idleMode != _lastIdleDisplayMode || idleMinutes != _lastIdleDisplayMinutes)
+            if (idleMode != _lastIdleDisplayMode || idleMinutes != _lastIdleDisplayMinutes)
             {
-                // A changed choice starts its time afresh, so it shows at once.
-                _lastModeSetting = modeSetting;
                 _lastIdleDisplayMode = idleMode;
                 _lastIdleDisplayMinutes = idleMinutes;
                 if (_idleSince.HasValue)

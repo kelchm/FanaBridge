@@ -9,8 +9,8 @@ namespace FanaBridge.Display
         public const string DefaultMode = "Gear";
 
         /// <summary>
-        /// Sentinel <see cref="DisplayMode"/> meaning "disabled": FanaBridge never
-        /// writes to the display, in a game or out of one (beyond one blank of
+        /// Sentinel <see cref="DisplayMode"/> meaning "disabled": FanaBridge writes
+        /// nothing to the display while a game is running (beyond one blank of
         /// anything it had drawn), leaving it free for another application to drive.
         /// On ITM wheels this turns off the optional legacy gear/speed page.
         /// </summary>
@@ -25,9 +25,9 @@ namespace FanaBridge.Display
         public const int DefaultIdleMinutes = 15;
 
         /// <summary>
-        /// Display mode: "None" (disabled), a telemetry mode ("Gear", "Speed",
-        /// "GearAndSpeed", "GearUpshiftBrackets"), or a built-in screen ("Logo",
-        /// "LogoInverted") that stays up with or without a game. On basic wheels this
+        /// What the display shows while a game is running: "None" (disabled), a
+        /// telemetry mode ("Gear", "Speed", "GearAndSpeed", "GearUpshiftBrackets"),
+        /// or a built-in screen ("Logo", "LogoInverted"). On basic wheels this
         /// drives the wheel's only display; on ITM wheels it selects the optional
         /// legacy gear/speed page's mode.
         /// ITM telemetry pages themselves are firmware-driven (chosen with the wheel button).
@@ -35,8 +35,8 @@ namespace FanaBridge.Display
         public string DisplayMode { get; set; } = DefaultMode;
 
         /// <summary>
-        /// What a telemetry mode shows when no game is running: "Blank" (clear the
-        /// last values once, then write nothing), "Logo", or "LogoInverted".
+        /// What the display shows when no game is running: "Blank" (clear what
+        /// FanaBridge drew once, then write nothing), "Logo", or "LogoInverted".
         /// </summary>
         public string IdleDisplayMode { get; set; } = DefaultIdleMode;
 
