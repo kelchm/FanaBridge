@@ -140,9 +140,9 @@ namespace FanaBridge.UI.Settings
                 overrides.TryGetValue(matchKey, out overrideKey);
 
             var profile = WheelProfileStore.Resolve(wheelCode, moduleCode, overrideKey, out _);
-            var caps = profile != null ? new WheelCapabilities(profile) : WheelCapabilities.None;
-            if (caps.Name == null)
+            if (profile == null)
                 return false;
+            var caps = new WheelCapabilities(profile);
 
             if (registeredCapabilities == null)
             {

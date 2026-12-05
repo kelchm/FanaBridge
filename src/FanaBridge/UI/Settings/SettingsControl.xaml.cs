@@ -391,7 +391,8 @@ namespace FanaBridge.UI.Settings
             }
 
             var caps = snap.Capabilities;
-            bool identified = caps.Name != null;
+            // Whether a profile matched, not whether it has a name: a blank name is no name.
+            bool identified = caps.Profile != null;
             _displayedCaps = identified ? caps : null;
 
             // The chain shows what's attached whether or not a profile matched.
@@ -799,7 +800,7 @@ namespace FanaBridge.UI.Settings
             _noticeRegistered = registered;
             _noticeAwaitingDeviceTypeId = null;
 
-            if (caps?.Name == null)
+            if (caps?.Profile == null)
             {
                 txtRestartNotice.Visibility = Visibility.Collapsed;
                 return;
