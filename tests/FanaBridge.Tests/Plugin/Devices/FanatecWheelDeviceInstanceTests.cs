@@ -597,6 +597,33 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(DeviceState.Connected, inst.GetDeviceState());
         }
 
+        [Theory]
+        [InlineData(0x00, DeviceState.Connected)]
+        // A module with a device of its own on this hub.
+        [InlineData(0x01, DeviceState.Scanning)]
+        // A module nobody knows.
+        [InlineData(0x03, DeviceState.Scanning)]
+        public void AHubsOwnDevice_ConnectsOnlyWithNoModuleFitted(byte module, DeviceState expected)
+        {
+            var inst = InstanceFor("CSUHV2");
+            var t = new FakeTransport();
+            var clock = new Clock();
+            var wheelbase = new FanatecWheelbase(t, new FakeBus(), clock.Now);
+            Assert.True(wheelbase.AutoConnect());
+            var frame = Ff08(0x0C, FanatecDeviceTables.Hubs.First(kv => kv.Value == "CSUHV2").Key);
+            frame[FanatecIdentity.OffModule] = module;
+            t.Identity.Enqueue(frame);
+            clock.T += 10;
+            wheelbase.UpdateIdentity();
+            clock.T += 250;
+            Assert.True(wheelbase.UpdateIdentity());
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wheelbase, false);
+            inst.PluginResolver = () => plugin;
+
+            Assert.Equal(expected, inst.GetDeviceState());
+        }
+
         [Fact]
         public void MismatchedIdentity_ReportsScanning()
         {

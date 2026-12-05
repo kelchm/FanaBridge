@@ -25,7 +25,7 @@ namespace FanaBridge.HardwareLab.Traces
         public string Wheel => Wire == 0 ? "none" : FanatecIdentity.DecodeCode(Wire) ?? "0x" + Wire.ToString("X2");
 
         /// <summary>Module code on a hub, "none" otherwise.</summary>
-        public string Module => FanatecIdentity.IsHub(Wire) && ModuleRaw != 0 ? FanatecIdentity.DecodeModule(ModuleRaw) ?? "0x" + ModuleRaw.ToString("X2") : "none";
+        public string Module => (FanatecIdentity.IsHub(Wire) ? FanatecIdentity.DecodeModule(ModuleRaw) : null) ?? "none";
 
         /// <summary>"PHUB + PBME", "PSWBMW", "none".</summary>
         public string Attachment => Module == "none" ? Wheel : Wheel + " + " + Module;
