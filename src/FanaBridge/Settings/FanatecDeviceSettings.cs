@@ -26,7 +26,7 @@ namespace FanaBridge.Settings
         private static readonly string[] TypedRoots =
         {
             "displayMode", "itmEnabled", "itmShowLapTotal",
-            "itmShowPositionTotal", "itmDefaultPage", "encoderMode",
+            "itmShowPositionTotal", "itmShowClassPosition", "itmDefaultPage", "encoderMode",
         };
 
         /// <summary>Roots derived from the device's profile rather than stored input.</summary>
