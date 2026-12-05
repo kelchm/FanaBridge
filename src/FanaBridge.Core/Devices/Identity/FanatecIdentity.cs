@@ -43,7 +43,10 @@ namespace FanaBridge.Core.Devices.Identity
 
         private const string UnknownModulePrefix = "UNKNOWN";
 
-        /// <summary>Whether a module code is the placeholder for a module the table doesn't know.</summary>
+        /// <summary>
+        /// Whether a module code is the placeholder <see cref="DecodeModule"/>
+        /// gives a module the table doesn't know.
+        /// </summary>
         public static bool IsUnknownModule(string moduleCode)
             => TryGetUnknownModuleByte(moduleCode, out _);
 
@@ -56,7 +59,9 @@ namespace FanaBridge.Core.Devices.Identity
                 && byte.TryParse(
                     moduleCode.Substring(UnknownModulePrefix.Length),
                     System.Globalization.NumberStyles.AllowHexSpecifier,
-                    System.Globalization.CultureInfo.InvariantCulture, out raw);
+                    System.Globalization.CultureInfo.InvariantCulture, out raw)
+                && raw != 0
+                && !FanatecDeviceTables.Modules.ContainsKey(raw);
         }
 
         /// <summary>

@@ -87,7 +87,8 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
             string text = sb.ToString();
 
             Assert.Contains("CSUHV2 [hub]", text);
-            Assert.Contains("UNKNOWN03", text);
+            // The module's own row, not the identifier that also carries the code.
+            Assert.Contains(text.Split('\n'), line => line.Contains("Button module:") && line.Contains("UNKNOWN03"));
             Assert.DoesNotContain("(none)", text);
         }
 

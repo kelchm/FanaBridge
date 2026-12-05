@@ -89,6 +89,10 @@ namespace FanaBridge.Tests.Core.Devices.Identity
         [InlineData("UNKNOWN0G", false)]
         [InlineData("UNKNOWN003", false)]
         [InlineData("UNKNOWN 3", false)]
+        // Bytes that never decode to a placeholder: no module, and the known ones.
+        [InlineData("UNKNOWN00", false)]
+        [InlineData("UNKNOWN01", false)]
+        [InlineData("UNKNOWN02", false)]
         public void IsUnknownModule_OnlyForThePlaceholder(string? code, bool expected)
             => Assert.Equal(expected, FanatecIdentity.IsUnknownModule(code));
 
