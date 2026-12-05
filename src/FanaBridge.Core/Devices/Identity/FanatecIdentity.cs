@@ -32,10 +32,37 @@ namespace FanaBridge.Core.Devices.Identity
 
         /// <summary>
         /// Decode the module byte (0x1F) into a FanaBridge module code, or null when
-        /// no module is present. Only meaningful on hubs.
+        /// no module is present. Only meaningful on hubs. A module the table doesn't
+        /// know gets a placeholder code (<see cref="IsUnknownModule"/>), so its hub
+        /// is never taken for a hub with no module.
         /// </summary>
         public static string DecodeModule(byte raw)
-            => FanatecDeviceTables.Modules.TryGetValue(raw, out var m) ? m : null;
+            => raw == 0 ? null
+             : FanatecDeviceTables.Modules.TryGetValue(raw, out var m) ? m
+             : UnknownModulePrefix + raw.ToString("X2");
+
+        private const string UnknownModulePrefix = "UNKNOWN";
+
+        /// <summary>
+        /// Whether a module code is the placeholder <see cref="DecodeModule"/>
+        /// gives a module the table doesn't know.
+        /// </summary>
+        public static bool IsUnknownModule(string moduleCode)
+            => TryGetUnknownModuleByte(moduleCode, out _);
+
+        private static bool TryGetUnknownModuleByte(string moduleCode, out byte raw)
+        {
+            raw = 0;
+            return moduleCode != null
+                && moduleCode.Length == UnknownModulePrefix.Length + 2
+                && moduleCode.StartsWith(UnknownModulePrefix, System.StringComparison.OrdinalIgnoreCase)
+                && byte.TryParse(
+                    moduleCode.Substring(UnknownModulePrefix.Length),
+                    System.Globalization.NumberStyles.AllowHexSpecifier,
+                    System.Globalization.CultureInfo.InvariantCulture, out raw)
+                && raw != 0
+                && !FanatecDeviceTables.Modules.ContainsKey(raw);
+        }
 
         /// <summary>
         /// Decode the BaseType byte (0x02) into a FanaBridge wheelbase code, or null
@@ -54,8 +81,14 @@ namespace FanaBridge.Core.Devices.Identity
         public static string FriendlyAttachment(string wheelCode)
             => wheelCode != null && FanatecDeviceTables.AttachmentNames.TryGetValue(wheelCode, out var n) ? n : null;
 
-        /// <summary>Friendly display name for a module code, or null if unmapped.</summary>
+        /// <summary>
+        /// Friendly display name for a module code, or null if unmapped. A module
+        /// the table doesn't know is named by its byte.
+        /// </summary>
         public static string FriendlyModule(string moduleCode)
-            => moduleCode != null && FanatecDeviceTables.ModuleNames.TryGetValue(moduleCode, out var n) ? n : null;
+            => moduleCode == null ? null
+             : FanatecDeviceTables.ModuleNames.TryGetValue(moduleCode, out var n) ? n
+             : TryGetUnknownModuleByte(moduleCode, out byte raw) ? "Unknown module (0x" + raw.ToString("X2") + ")"
+             : null;
     }
 }

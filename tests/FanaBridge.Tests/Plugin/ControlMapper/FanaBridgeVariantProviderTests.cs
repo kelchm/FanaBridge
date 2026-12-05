@@ -25,6 +25,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         [InlineData("PHUB", "PBME", "FS_WHEEL_SWTYPE_PHUB_PBME")]
         [InlineData("PHUB", "PBMR", "FS_WHEEL_SWTYPE_PHUB_PBMR")]
         [InlineData("CSSWFORMV3", null, "FS_WHEEL_SWTYPE_CSSWFORMV3")] // newer wheel stock never knew, emitted as-is
+        [InlineData("CSUHV2", "UNKNOWN03", "FS_WHEEL_SWTYPE_CSUHV2_UNKNOWN03")] // not the hub's own variant
         public void FormatStockVariant_BuildsStockCompatibleId(string wheel, string? module, string expected)
             => Assert.Equal(expected, FanaBridgeVariantProvider.FormatStockVariant(wheel, module));
 
@@ -44,6 +45,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         [InlineData("PHUB", "PBMR", "Podium Hub + Button Module Rally")]
         [InlineData("PHUB", "PBME", "Podium Hub + Button Module Endurance")]
         [InlineData("PSWBMW", null, "Podium BMW M4 GT3")]
+        [InlineData("CSUHV2", "UNKNOWN03", "ClubSport Universal Hub V2 + Unknown module (0x03)")]
         public void FormatFriendlyName_UsesTableNames(string wheel, string? module, string expected)
             => Assert.Equal(expected, FanaBridgeVariantProvider.FormatFriendlyName(wheel, module));
 

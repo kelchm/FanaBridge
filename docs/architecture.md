@@ -70,14 +70,16 @@ Every hub + button module is its own SimHub device (`Fanatec_<hub>_<module>`) wi
 
 This relies on SimHub behaviour that is public but not a documented contract. At registration `ModuleCatalog` checks that a device can still replace its descriptor and that the finished list is one SimHub accepts. If either check fails it logs why and lists every hub + module device on its own, as the list worked before.
 
-## Hub + module profiles
+## Hub profiles
 
-A button module brings the same LEDs and display to every hub it fits, so a hub + module profile is not written by hand. `scripts/build-hub-profiles.ps1` writes `Resources/Profiles/<hub>_<module>.json` from two parts in `src/FanaBridge.Core/Resources/ProfileParts`:
+A button module brings the same LEDs and display to every hub it fits, so a hub's profiles are not written by hand. `scripts/build-hub-profiles.ps1` writes `Resources/Profiles/<hub>.json` for the hub alone and `<hub>_<module>.json` for each module it takes, from two parts in `src/FanaBridge.Core/Resources/ProfileParts`:
 
 - `modules/<module>.json`: what the module brings (names, display, color format, LEDs).
-- `hubs/<hub>.json`: the hub's names and the modules it takes. Not every hub takes every module. Each entry is marked `"verified": false` until someone has run that hub + module on hardware.
+- `hubs/<hub>.json`: the hub's names, the display it has with no module fitted, and the modules it takes. Not every hub takes every module. The hub, and each entry in its list, is marked `"verified": false` until someone has run it on hardware.
 
 The written profiles are ordinary profiles and are checked in, so everything that reads profiles sees plain files. CI runs the script with `-Check` and fails if a profile differs from what its parts describe. To add a module to a hub, add it to the hub's list and run the script. To give one hub + module a profile of its own, mark its entry in the hub's list `"handWritten": true` and write the file by hand; the script then leaves that file alone.
+
+Matching is exact on both codes: a hub's own profile applies only with no module fitted, and a hub + module profile only with that module. A module the identity tables don't know still counts as a module. `FanatecIdentity.DecodeModule` gives it a placeholder code, so every reader that compares codes keeps the hub's own profile and device away from it without a special case.
 
 ## Frozen names
 

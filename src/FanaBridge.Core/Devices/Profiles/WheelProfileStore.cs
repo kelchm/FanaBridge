@@ -633,7 +633,8 @@ namespace FanaBridge.Core.Devices.Profiles
         /// Rewrites a profile's match codes to their canonical spelling (and the
         /// BENTLEY alias to PSWBENT). Matching to hardware ignores case, but a
         /// device's SimHub DeviceTypeID is built from these codes, so this keeps
-        /// every profile for one attachment on the same ID. Codes the decode
+        /// every profile for one attachment on the same ID. The placeholder for an
+        /// unknown module is upper-cased, as it is decoded. Other codes the decode
         /// tables don't know are left as written: they can't match a wheel.
         /// </summary>
         private static void CanonicalizeMatch(WheelProfile profile)
@@ -642,7 +643,9 @@ namespace FanaBridge.Core.Devices.Profiles
             if (match == null)
                 return;
             match.WheelType = Canonical(NormalizeWheelType(match.WheelType), CanonicalAttachmentCodes);
-            match.ModuleType = Canonical(match.ModuleType, CanonicalModuleCodes);
+            match.ModuleType = FanatecIdentity.IsUnknownModule(match.ModuleType)
+                ? match.ModuleType.ToUpperInvariant()
+                : Canonical(match.ModuleType, CanonicalModuleCodes);
         }
 
         private static string Canonical(string code, Dictionary<string, string> table)

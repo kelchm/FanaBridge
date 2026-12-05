@@ -196,12 +196,18 @@ namespace FanaBridge.Core.Diagnostics
             if (sig < 0) return;
 
             r.Ff08Raw = Hex(frame, n);
+            r.Ff08Line = DescribeFf08(frame, sig);
+        }
+
+        internal static string DescribeFf08(byte[] frame, int sig)
+        {
             byte baseType = frame[sig + 0x02], wire = frame[sig + 0x18], mod = frame[sig + 0x1F];
-            r.Ff08Line = string.Format(
+            return string.Format(
                 "base [0x02]=0x{0:X2} {1}   rim [0x18]=0x{2:X2} {3}   module [0x1F]=0x{4:X2} {5}",
                 baseType, FanatecIdentity.DecodeBaseCode(baseType) ?? "unrecognized",
                 wire, FanatecIdentity.DecodeCode(wire) ?? "unrecognized",
-                mod, FanatecIdentity.DecodeModule(mod) ?? "none");
+                // The module byte means something only on a hub.
+                mod, (FanatecIdentity.IsHub(wire) ? FanatecIdentity.DecodeModule(mod) : null) ?? "none");
         }
 
         // Query the SRM Conversion Kit's DE FA AD -> 0xDD channel on col03, observing the reply
