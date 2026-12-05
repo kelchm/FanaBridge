@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using FanaBridge.Core.Devices.Profiles;
+using FanaBridge.Tests.TestDoubles;
 using FanaBridge.UI.Settings;
 using Xunit;
 
@@ -199,6 +200,21 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 (w, m) => w == "PSWBMW" && m == null, out string reason, out _);
             Assert.True(prompted);
             Assert.Contains("new SimHub device", reason);
+        }
+
+        // Whether a profile matched is not whether it has a name.
+        [Fact]
+        public void SubjectRestartPrompt_AProfileWithABlankName_StillCounts()
+        {
+            using var profiles = new TempUserProfiles();
+            profiles.WriteJson("blank.json", @"{
+                ""schemaVersion"": 2, ""id"": ""blank"", ""name"": "" "", ""shortName"": ""Mine"",
+                ""match"": { ""wheelType"": ""MYWHEEL"" }, ""display"": ""basic"", ""leds"": [] }");
+            profiles.Reload();
+
+            Assert.True(ProfileOverrideRules.TryEvaluateSubjectRestartPrompt(
+                "MYWHEEL", null, Overrides(), registeredCapabilities: null,
+                (_, _) => true, out _, out _));
         }
     }
 }
