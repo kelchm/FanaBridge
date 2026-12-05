@@ -10,6 +10,15 @@ namespace FanaBridge.UI.Settings
 {
     public partial class ScreenSettingsPanel : UserControl
     {
+        private static readonly (string Label, int Minutes)[] IdleTimeoutChoices =
+        {
+            ("1 minute", 1),
+            ("5 minutes", 5),
+            ("15 minutes", 15),
+            ("1 hour", 60),
+            ("Never", 0),
+        };
+
         private DisplaySettings _settings;
         private bool _suppressEvents;
 
@@ -26,17 +35,42 @@ namespace FanaBridge.UI.Settings
         /// Call once after construction, before the panel is displayed.
         /// </summary>
         public void Bind(DisplaySettings settings, DisplayType displayType = DisplayType.Basic,
-            byte itmDeviceId = ItmEncoder.DefaultDeviceId)
+            byte itmDeviceId = ItmEncoder.DefaultDeviceId,
+            bool hasLogoScreens = false)
         {
             _settings = settings ?? new DisplaySettings();
             _suppressEvents = true;
 
             // ITM displays are firmware-driven (pages chosen on the wheel), so they get
-            // the info banner plus the ITM Options section. Basic 7-segment displays get
-            // only the mode selector.
+            // the info banner plus the ITM Options section. Built-in logo screens are
+            // offered only on basic OLED displays.
             bool isItm = displayType == DisplayType.Itm;
+            bool showLogoOptions = displayType == DisplayType.Basic && hasLogoScreens;
 
-            SelectByTag(cmbDisplayMode, _settings.DisplayMode ?? DisplaySettings.DefaultMode);
+            PopulateDisplayModes(showLogoOptions);
+            if (!SelectByTag(cmbDisplayMode, _settings.DisplayMode ?? DisplaySettings.DefaultMode))
+            {
+                SelectByTag(cmbDisplayMode, DisplaySettings.DefaultMode);
+                _settings.DisplayMode = DisplaySettings.DefaultMode;
+            }
+
+            PopulateIdleDisplayModes(showLogoOptions);
+            if (!SelectByTag(cmbIdleDisplayMode, _settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode))
+            {
+                SelectByTag(cmbIdleDisplayMode, DisplaySettings.DefaultIdleMode);
+                _settings.IdleDisplayMode = DisplaySettings.DefaultIdleMode;
+            }
+
+            PopulateIdleTimeouts();
+            if (showLogoOptions && !SelectByIntTag(cmbIdleDisplayMinutes, _settings.IdleDisplayMinutes))
+            {
+                SelectByIntTag(cmbIdleDisplayMinutes, DisplaySettings.DefaultIdleMinutes);
+                _settings.IdleDisplayMinutes = DisplaySettings.DefaultIdleMinutes;
+            }
+
+            lblDisplayMode.Visibility = showLogoOptions ? Visibility.Visible : Visibility.Collapsed;
+            panelIdleDisplay.Visibility = showLogoOptions ? Visibility.Visible : Visibility.Collapsed;
+
             chkEnableItm.IsChecked = _settings.ItmEnabled;
             chkShowLapTotal.IsChecked = _settings.ItmShowLapTotal;
             chkShowPositionTotal.IsChecked = _settings.ItmShowPositionTotal;
@@ -44,7 +78,6 @@ namespace FanaBridge.UI.Settings
             // Default-page choices depend on the display device (e.g. Bentley has fewer pages).
             PopulateDefaultPages(itmDeviceId);
             SelectByPageNumber(cmbDefaultPage, _settings.ItmDefaultPage);
-
 
             borderItmInfo.Visibility = isItm ? Visibility.Visible : Visibility.Collapsed;
             sectionItmOptions.Visibility = isItm ? Visibility.Visible : Visibility.Collapsed;
@@ -55,20 +88,68 @@ namespace FanaBridge.UI.Settings
             sectionDisplayMode.Visibility = Visibility.Visible;
 
             UpdateItmEnabledState();   // grey out the ITM sub-options when the display is off
+            UpdateIdleTimeoutEnabledState();
 
             _suppressEvents = false;
         }
 
-        private static void SelectByTag(ComboBox combo, string tag)
+        private void PopulateDisplayModes(bool includeLogos)
+        {
+            cmbDisplayMode.Items.Clear();
+            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "None", Tag = DisplaySettings.ModeNone });
+            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Gear", Tag = "Gear" });
+            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Speed", Tag = "Speed" });
+            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Gear + Speed", Tag = "GearAndSpeed" });
+            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Gear + Upshift Brackets", Tag = "GearUpshiftBrackets" });
+            if (includeLogos)
+            {
+                cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Fanatec logo", Tag = DisplaySettings.ModeLogo });
+                cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Fanatec logo (inverted)", Tag = DisplaySettings.ModeLogoInverted });
+            }
+        }
+
+        private void PopulateIdleDisplayModes(bool includeLogos)
+        {
+            cmbIdleDisplayMode.Items.Clear();
+            cmbIdleDisplayMode.Items.Add(new ComboBoxItem { Content = "Off", Tag = DisplaySettings.IdleModeOff });
+            if (includeLogos)
+            {
+                cmbIdleDisplayMode.Items.Add(new ComboBoxItem { Content = "Fanatec logo", Tag = DisplaySettings.IdleModeLogo });
+                cmbIdleDisplayMode.Items.Add(new ComboBoxItem { Content = "Fanatec logo (inverted)", Tag = DisplaySettings.IdleModeLogoInverted });
+            }
+        }
+
+        private void PopulateIdleTimeouts()
+        {
+            cmbIdleDisplayMinutes.Items.Clear();
+            foreach (var choice in IdleTimeoutChoices)
+                cmbIdleDisplayMinutes.Items.Add(new ComboBoxItem { Content = choice.Label, Tag = choice.Minutes });
+        }
+
+        private static bool SelectByTag(ComboBox combo, string tag)
         {
             foreach (ComboBoxItem item in combo.Items)
             {
                 if ((string)item.Tag == tag)
                 {
                     combo.SelectedItem = item;
-                    return;
+                    return true;
                 }
             }
+            return false;
+        }
+
+        private static bool SelectByIntTag(ComboBox combo, int value)
+        {
+            foreach (ComboBoxItem item in combo.Items)
+            {
+                if (item.Tag is int n && n == value)
+                {
+                    combo.SelectedItem = item;
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void CmbDisplayMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -78,6 +159,29 @@ namespace FanaBridge.UI.Settings
             if (cmbDisplayMode.SelectedItem is ComboBoxItem selected)
             {
                 _settings.DisplayMode = (string)selected.Tag;
+                SettingsChanged?.Invoke();
+            }
+        }
+
+        private void CmbIdleDisplayMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressEvents || _settings == null) return;
+
+            if (cmbIdleDisplayMode.SelectedItem is ComboBoxItem selected)
+            {
+                _settings.IdleDisplayMode = (string)selected.Tag;
+                UpdateIdleTimeoutEnabledState();
+                SettingsChanged?.Invoke();
+            }
+        }
+
+        private void CmbIdleDisplayMinutes_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressEvents || _settings == null) return;
+
+            if (cmbIdleDisplayMinutes.SelectedItem is ComboBoxItem selected && selected.Tag is int minutes)
+            {
+                _settings.IdleDisplayMinutes = minutes;
                 SettingsChanged?.Invoke();
             }
         }
@@ -141,6 +245,13 @@ namespace FanaBridge.UI.Settings
             bool on = chkEnableItm.IsChecked == true;
             panelDefaultPage.IsEnabled = on;
             panelTotals.IsEnabled = on;
+        }
+
+        private void UpdateIdleTimeoutEnabledState()
+        {
+            string idleMode = (cmbIdleDisplayMode.SelectedItem as ComboBoxItem)?.Tag as string
+                ?? DisplaySettings.DefaultIdleMode;
+            panelIdleTimeout.IsEnabled = idleMode != DisplaySettings.IdleModeOff;
         }
     }
 }

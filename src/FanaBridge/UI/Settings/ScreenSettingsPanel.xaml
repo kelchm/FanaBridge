@@ -50,15 +50,30 @@
                  plain "Display Mode" on basic wheels. "None" turns the drive off entirely,
                  leaving the display to the firmware or another application. -->
             <styles:SHSubSection x:Name="sectionDisplayMode" Title="Display Mode">
-                <ComboBox x:Name="cmbDisplayMode"
-                          SelectionChanged="CmbDisplayMode_SelectionChanged"
-                          Width="200" HorizontalAlignment="Left">
-                    <ComboBoxItem Content="None" Tag="None" />
-                    <ComboBoxItem Content="Gear" Tag="Gear" />
-                    <ComboBoxItem Content="Speed" Tag="Speed" />
-                    <ComboBoxItem Content="Gear + Speed" Tag="GearAndSpeed" />
-                    <ComboBoxItem Content="Gear + Upshift Brackets" Tag="GearUpshiftBrackets" />
-                </ComboBox>
+                <StackPanel>
+                    <TextBlock x:Name="lblDisplayMode" Text="While a game is running"
+                               FontWeight="SemiBold" Margin="0,0,0,4" Visibility="Collapsed" />
+                    <ComboBox x:Name="cmbDisplayMode"
+                              SelectionChanged="CmbDisplayMode_SelectionChanged"
+                              Width="200" HorizontalAlignment="Left" />
+
+                    <StackPanel x:Name="panelIdleDisplay" Margin="0,12,0,0" Visibility="Collapsed">
+                        <TextBlock Text="When no game is running" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ComboBox x:Name="cmbIdleDisplayMode"
+                                  SelectionChanged="CmbIdleDisplayMode_SelectionChanged"
+                                  Width="200" HorizontalAlignment="Left" />
+
+                        <StackPanel x:Name="panelIdleTimeout" Margin="0,12,0,0">
+                            <TextBlock Text="Turn off after" FontWeight="SemiBold" Margin="0,0,0,4" />
+                            <ComboBox x:Name="cmbIdleDisplayMinutes"
+                                      SelectionChanged="CmbIdleDisplayMinutes_SelectionChanged"
+                                      Width="200" HorizontalAlignment="Left" />
+                            <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0">
+                                The screen goes dark after this long without a game. Starting and stopping a game shows it again.
+                            </TextBlock>
+                        </StackPanel>
+                    </StackPanel>
+                </StackPanel>
             </styles:SHSubSection>
 
         </StackPanel>

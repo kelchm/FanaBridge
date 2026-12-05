@@ -15,14 +15,35 @@ namespace FanaBridge.Display
         /// wheels this turns off the optional legacy gear/speed page.
         /// </summary>
         public const string ModeNone = "None";
+        public const string ModeLogo = "Logo";
+        public const string ModeLogoInverted = "LogoInverted";
+
+        public const string IdleModeOff = "Off";
+        public const string IdleModeLogo = "Logo";
+        public const string IdleModeLogoInverted = "LogoInverted";
+        public const string DefaultIdleMode = IdleModeOff;
+        public const int DefaultIdleMinutes = 15;
 
         /// <summary>
-        /// Display mode: "None", "Gear", "Speed", "GearAndSpeed", or "GearUpshiftBrackets".
-        /// On basic 7-segment wheels this drives the wheel's only display; on ITM wheels it
-        /// selects the optional legacy gear/speed page's mode. ITM telemetry pages
-        /// themselves are firmware-driven (chosen with the wheel button).
+        /// Display mode: "None", "Gear", "Speed", "GearAndSpeed", "GearUpshiftBrackets",
+        /// "Logo", or "LogoInverted". On basic 7-segment wheels this drives the wheel's
+        /// only display; on ITM wheels it selects the optional legacy gear/speed page's mode.
+        /// ITM telemetry pages themselves are firmware-driven (chosen with the wheel button).
         /// </summary>
         public string DisplayMode { get; set; } = DefaultMode;
+
+        /// <summary>
+        /// What to show on a basic display when no game is running: "Off" (blank
+        /// once after a game and leave the display to the firmware), "Logo", or
+        /// "LogoInverted".
+        /// </summary>
+        public string IdleDisplayMode { get; set; } = DefaultIdleMode;
+
+        /// <summary>
+        /// Minutes to show the idle screen after a game stops (or startup) before
+        /// going dark. 0 means no limit.
+        /// </summary>
+        public int IdleDisplayMinutes { get; set; } = DefaultIdleMinutes;
 
         // ── ITM options ───────────────────────────────────────────────────
 

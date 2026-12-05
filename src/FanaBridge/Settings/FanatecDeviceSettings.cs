@@ -25,7 +25,8 @@ namespace FanaBridge.Settings
         /// <summary>Roots this build owns and rewrites from typed state.</summary>
         private static readonly string[] TypedRoots =
         {
-            "displayMode", "itmEnabled", "itmShowLapTotal",
+            "displayMode", "idleDisplayMode", "idleDisplayMinutes",
+            "itmEnabled", "itmShowLapTotal",
             "itmShowPositionTotal", "itmDefaultPage", "encoderMode",
         };
 

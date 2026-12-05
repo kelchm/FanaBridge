@@ -48,6 +48,8 @@ namespace FanaBridge.Tests.Plugin.Settings
             ["wheelType"] = "PSWBMW",
             ["moduleType"] = "",
             ["displayMode"] = "Speed",
+            ["idleDisplayMode"] = "Off",
+            ["idleDisplayMinutes"] = 15,
             ["itmEnabled"] = false,
             ["itmShowLapTotal"] = false,
             ["itmShowPositionTotal"] = true,
@@ -409,6 +411,64 @@ namespace FanaBridge.Tests.Plugin.Settings
 
             Assert.True(reached);
             Assert.NotNull(settings.Capture(false, false));
+        }
+
+        // ── Built-in screen / idle display settings ────────────────────────
+
+        [Fact]
+        public void IdleDisplaySettings_HaveExpectedDefaults()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+
+            Assert.Equal(DisplaySettings.IdleModeOff, settings.Current.IdleDisplayMode);
+            Assert.Equal(DisplaySettings.DefaultIdleMinutes, settings.Current.IdleDisplayMinutes);
+
+            var saved = settings.Capture(false, false);
+            Assert.Equal("Off", (string?)saved["idleDisplayMode"]);
+            Assert.Equal(15, (int?)saved["idleDisplayMinutes"]);
+        }
+
+        [Fact]
+        public void MissingIdleDisplayKeys_LoadWithDefaults_AndPreserveUnknownRoots()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var stored = StoredDocument();
+            stored.Remove("idleDisplayMode");
+            stored.Remove("idleDisplayMinutes");
+
+            settings.Apply(stored, isDefault: false);
+
+            Assert.Equal(DisplaySettings.IdleModeOff, settings.Current.IdleDisplayMode);
+            Assert.Equal(15, settings.Current.IdleDisplayMinutes);
+            var saved = settings.Capture(false, false);
+            Assert.Equal("Off", (string?)saved["idleDisplayMode"]);
+            Assert.Equal(15, (int?)saved["idleDisplayMinutes"]);
+            Assert.Equal("keep-me", (string?)saved["futureExtension"]?["nested"]);
+        }
+
+        [Theory]
+        [InlineData("Logo", "Logo", 5)]
+        [InlineData("LogoInverted", "LogoInverted", 0)]
+        [InlineData("None", "Logo", 60)]
+        public void BuiltInScreenSettings_RoundTripAndPreserveUnknownRoots(
+            string displayMode, string idleMode, int idleMinutes)
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var stored = StoredDocument();
+            stored["displayMode"] = displayMode;
+            stored["idleDisplayMode"] = idleMode;
+            stored["idleDisplayMinutes"] = idleMinutes;
+
+            settings.Apply(stored, isDefault: false);
+            var saved = settings.Capture(false, false);
+
+            Assert.Equal(displayMode, settings.Current.DisplayMode);
+            Assert.Equal(idleMode, settings.Current.IdleDisplayMode);
+            Assert.Equal(idleMinutes, settings.Current.IdleDisplayMinutes);
+            Assert.Equal(displayMode, (string?)saved["displayMode"]);
+            Assert.Equal(idleMode, (string?)saved["idleDisplayMode"]);
+            Assert.Equal(idleMinutes, (int?)saved["idleDisplayMinutes"]);
+            Assert.Equal("keep-me", (string?)saved["futureExtension"]?["nested"]);
         }
     }
 }

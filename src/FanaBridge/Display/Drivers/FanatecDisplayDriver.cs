@@ -6,16 +6,18 @@ using GameReaderCommon;
 namespace FanaBridge.Display.Drivers
 {
     /// <summary>
-    /// Maps telemetry data to the Fanatec 3-digit 7-segment display.
-    /// Supports gear, speed, and mixed display modes.
-    ///
-    /// Driven by a typed <see cref="DisplaySettings"/> so this can be owned by
-    /// either the plugin or a DeviceInstance — no dependency on FanatecPluginSettings.
+    /// Renders <see cref="DisplayDecision"/> onto the Fanatec 3-digit 7-segment /
+    /// basic OLED display, handling change gating, built-in screen keepalive,
+    /// idle timeout tracking, and declined-write retries.
     /// </summary>
     public class FanatecDisplayDriver
     {
+        // The firmware reverts a built-in screen after ~60 s without a refresh.
+        private static readonly TimeSpan BuiltInScreenResendInterval = TimeSpan.FromSeconds(15);
+
         private readonly DisplayEncoder _display;
-        private DisplaySettings _settings;
+        private readonly Func<DateTime> _clock;
+        private volatile DisplaySettings _settings;
 
         private string _currentText = "";
         private string _currentGear = "";
@@ -34,23 +36,46 @@ namespace FanaBridge.Display.Drivers
         // GearUpshiftBrackets: bracket state
         private bool _lastBracketsShown;
 
-        // True while a game is feeding telemetry (we own the display's content);
-        // on the transition out, the display is blanked — retried until the write
-        // is accepted — instead of holding the last value forever. SimHub keeps
-        // the last telemetry values around after a game exits, so staleness can't
-        // be inferred from the data itself.
-        private bool _needExitBlank;
+        // Built-in screen hold state: tracks which screen is showing and when it was last sent.
+        private byte? _shownBuiltInScreen;
+        private DateTime _lastScreenSentAt = DateTime.MinValue;
+
+        // Idle timeout tracking: null while a game is running, set when idle starts
+        // or when either idle setting changes.
+        private DateTime? _idleSince;
+        private string _lastIdleDisplayMode;
+        private int _lastIdleDisplayMinutes;
+
+        // True while this driver has unblanked content on the display (telemetry,
+        // a built-in screen, or unblanked display-test residue). Cleared only once
+        // an exit/handoff blank is accepted, so declined blanks are retried and
+        // teardown knows whether an exit blank is needed.
+        private volatile bool _hasContent;
 
         // The display's accepted writes this driver has accounted for: its own,
         // and any other writer's it has answered by forgetting what it last sent.
         private int _knownWrites;
 
-        public FanatecDisplayDriver(DisplayEncoder display, DisplaySettings settings)
+        public FanatecDisplayDriver(
+            DisplayEncoder display,
+            DisplaySettings settings,
+            bool hasLogoScreens = false,
+            Func<DateTime> clock = null)
         {
-            _display = display;
+            _display = display ?? throw new ArgumentNullException(nameof(display));
             _settings = settings ?? new DisplaySettings();
+            HasLogoScreens = hasLogoScreens;
+            _clock = clock ?? (() => DateTime.UtcNow);
             _knownWrites = display.WriteCount;
+            _lastIdleDisplayMode = _settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
+            _lastIdleDisplayMinutes = _settings.IdleDisplayMinutes;
         }
+
+        /// <summary>Whether the active wheel profile has a basic OLED display with built-in logo screens.</summary>
+        public bool HasLogoScreens { get; set; }
+
+        /// <summary>True while this driver has content on the display that needs blanking on exit.</summary>
+        public bool HasActiveContent => _hasContent;
 
         /// <summary>
         /// Replaces the settings (e.g. after SetSettings in the DeviceInstance).
@@ -60,7 +85,7 @@ namespace FanaBridge.Display.Drivers
             _settings = settings ?? new DisplaySettings();
         }
 
-        /// <summary>The current display mode string ("Gear", "Speed", "GearAndSpeed", "GearUpshiftBrackets").</summary>
+        /// <summary>The current display mode string.</summary>
         public string DisplayMode
         {
             get { return _settings.DisplayMode ?? DisplaySettings.DefaultMode; }
@@ -73,88 +98,158 @@ namespace FanaBridge.Display.Drivers
         public string CurrentGear { get { return _currentGear; } }
 
         /// <summary>
+        /// Signals that the settings page's display test just released the display:
+        /// invalidates cached state so live content or a built-in screen repaints
+        /// immediately, and marks content present so dark/None modes blank the test
+        /// residue (with retry on declined writes).
+        /// </summary>
+        public void OnDisplayTestEnded()
+        {
+            _hasContent = true;
+            ResetRenderedState();
+            _lastKnownGear = int.MinValue;
+            _gearOverlayUntil = DateTime.MinValue;
+        }
+
+        /// <summary>
         /// Updates the display from telemetry. Called once per frame.
         /// </summary>
         public void Update(GameData data)
         {
-            // Mode "None": the display is off — the owner blanks it once on the
-            // transition; never write here, not even the exit blank. Belt-and-braces
-            // with the call-site gate, so "None" can never fall through to Gear.
-            if (DisplayMode == DisplaySettings.ModeNone)
-                return;
-
+            var settings = _settings;
+            DateTime now = _clock();
             bool telemetryLive = data != null && data.GameRunning && data.NewData != null;
-            if (!telemetryLive)
+
+            string idleMode = settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
+            int idleMinutes = settings.IdleDisplayMinutes;
+            if (idleMode != _lastIdleDisplayMode || idleMinutes != _lastIdleDisplayMinutes)
             {
-                // Game exited (or never started): blank once on the way out, then
-                // write nothing while idle — the firmware may be using the display
-                // itself (e.g. the tuning menu).
-                if (_needExitBlank)
-                    _needExitBlank = !Clear();
-                return;
+                _lastIdleDisplayMode = idleMode;
+                _lastIdleDisplayMinutes = idleMinutes;
+                if (_idleSince.HasValue)
+                    _idleSince = now;
             }
-            _needExitBlank = true;
+
+            TimeSpan idleElapsed;
+            if (telemetryLive)
+            {
+                _idleSince = null;
+                idleElapsed = TimeSpan.Zero;
+            }
+            else
+            {
+                if (!_idleSince.HasValue)
+                    _idleSince = now;
+                idleElapsed = now - _idleSince.Value;
+                if (idleElapsed < TimeSpan.Zero)
+                    idleElapsed = TimeSpan.Zero;
+            }
 
             // Someone else has drawn since: a device that just lost this hub
             // blanking on its way out, or the display test. What this driver
-            // last sent is no longer showing, so the same value must go again.
+            // last sent is no longer showing, so the same value or screen must go again.
             int writes = _display.WriteCount;
             if (writes != _knownWrites)
             {
                 _knownWrites = writes;
-                _lastSentGear = int.MinValue;
-                _lastSentSpeed = int.MinValue;
-                _lastDisplayMode = null;
-                _lastBracketsShown = false;
+                ResetRenderedState();
             }
 
-            string mode = DisplayMode;
+            DisplayContent content = DisplayDecision.Decide(
+                telemetryLive, settings, HasLogoScreens, idleElapsed);
 
-            switch (mode)
+            switch (content)
             {
-                case "Speed":
+                case DisplayContent.LeaveAlone:
+                    if (_hasContent && Clear())
+                        _display.Release();
+                    return;
+
+                case DisplayContent.Blank:
+                    if (_hasContent)
+                        Clear();
+                    return;
+
+                case DisplayContent.Logo:
+                    UpdateBuiltInScreen(DisplayEncoder.ScreenLogo, now);
+                    return;
+
+                case DisplayContent.LogoInverted:
+                    UpdateBuiltInScreen(DisplayEncoder.ScreenLogoInverted, now);
+                    return;
+
+                case DisplayContent.Speed:
                     UpdateSpeed(data);
-                    break;
+                    return;
 
-                case "GearAndSpeed":
-                    UpdateGearAndSpeed(data);
-                    break;
+                case DisplayContent.GearAndSpeed:
+                    UpdateGearAndSpeed(data, now);
+                    return;
 
-                case "GearUpshiftBrackets":
+                case DisplayContent.GearUpshiftBrackets:
                     UpdateGearUpshiftBrackets(data);
-                    break;
+                    return;
 
-                case "Gear":
+                case DisplayContent.Gear:
                 default:
                     UpdateGear(data);
-                    break;
+                    return;
             }
         }
 
         /// <summary>
         /// Blanks the display and resets cached state. Returns whether the
         /// blanking write reached the transport, so callers that latch a
-        /// "cleared" state (e.g. the legacy-page blank) can retry a declined
-        /// write instead of remembering a blank that never happened. The value
-        /// latches are reset either way — the next successful write should
-        /// never be suppressed by pre-clear state.
+        /// "cleared" state can retry a declined write instead of remembering a
+        /// blank that never happened. The value latches are reset either way —
+        /// the next successful write should never be suppressed by pre-clear state.
         /// </summary>
         public bool Clear()
         {
             bool sent = Sent(_display.ClearDisplay());
             _currentText = "";
             _currentGear = "";
-            _lastSentGear = int.MinValue;
-            _lastSentSpeed = int.MinValue;
             _lastKnownGear = int.MinValue;
             _gearOverlayUntil = DateTime.MinValue;
-            _lastBracketsShown = false;
+            ResetRenderedState();
+            if (sent)
+                _hasContent = false;
             return sent;
+        }
+
+        private void ResetRenderedState()
+        {
+            _lastSentGear = int.MinValue;
+            _lastSentSpeed = int.MinValue;
+            _lastDisplayMode = null;
+            _lastBracketsShown = false;
+            _shownBuiltInScreen = null;
+            _lastScreenSentAt = DateTime.MinValue;
         }
 
         // =====================================================================
         // DISPLAY MODES
         // =====================================================================
+
+        private void UpdateBuiltInScreen(byte screen, DateTime now)
+        {
+            if (_shownBuiltInScreen == screen && now - _lastScreenSentAt < BuiltInScreenResendInterval)
+                return;
+
+            if (!Sent(_display.ShowBuiltInScreen(screen)))
+                return;
+
+            // Clear normal-display latches so returning to gear/speed afterwards
+            // always writes even if the telemetry value matches what showed earlier.
+            ResetRenderedState();
+            _lastKnownGear = int.MinValue;
+            _gearOverlayUntil = DateTime.MinValue;
+            _currentText = "";
+            _currentGear = "";
+            _shownBuiltInScreen = screen;
+            _lastScreenSentAt = now;
+            _hasContent = true;
+        }
 
         private void UpdateGear(GameData data)
         {
@@ -176,7 +271,7 @@ namespace FanaBridge.Display.Drivers
             ShowSpeed(speed, "Speed");
         }
 
-        private void UpdateGearAndSpeed(GameData data)
+        private void UpdateGearAndSpeed(GameData data, DateTime now)
         {
             int gear = ParseGear(data.NewData.Gear);
             int speed = ReadSpeed(data);
@@ -185,10 +280,10 @@ namespace FanaBridge.Display.Drivers
             if (gear != _lastKnownGear)
             {
                 _lastKnownGear = gear;
-                _gearOverlayUntil = DateTime.UtcNow + GearOverlayDuration;
+                _gearOverlayUntil = now + GearOverlayDuration;
             }
 
-            if (DateTime.UtcNow < _gearOverlayUntil)
+            if (now < _gearOverlayUntil)
             {
                 // Show gear as a temporary overlay after a gear change
                 if (gear != _lastSentGear || _lastDisplayMode != "GearSpeed_Gear")
@@ -216,11 +311,14 @@ namespace FanaBridge.Display.Drivers
             if (!Sent(_display.DisplayGear(gear, showBrackets)))
                 return;
 
-            _lastSentGear      = gear;
-            _lastBracketsShown = showBrackets;
-            _lastDisplayMode   = "GearUpshiftBrackets";
-            _currentGear       = GearToString(gear);
-            _currentText       = showBrackets ? "[" + _currentGear + "]" : _currentGear;
+            _lastSentGear       = gear;
+            _lastBracketsShown  = showBrackets;
+            _lastDisplayMode    = "GearUpshiftBrackets";
+            _shownBuiltInScreen = null;
+            _lastScreenSentAt   = DateTime.MinValue;
+            _hasContent         = true;
+            _currentGear        = GearToString(gear);
+            _currentText        = showBrackets ? "[" + _currentGear + "]" : _currentGear;
         }
 
         // =====================================================================
@@ -253,6 +351,9 @@ namespace FanaBridge.Display.Drivers
 
             _lastSentGear = gear;
             _lastDisplayMode = mode;
+            _shownBuiltInScreen = null;
+            _lastScreenSentAt = DateTime.MinValue;
+            _hasContent = true;
             _currentGear = GearToString(gear);
             _currentText = _currentGear;
         }
@@ -268,6 +369,9 @@ namespace FanaBridge.Display.Drivers
 
             _lastSentSpeed = speed;
             _lastDisplayMode = mode;
+            _shownBuiltInScreen = null;
+            _lastScreenSentAt = DateTime.MinValue;
+            _hasContent = true;
             _currentText = speed.ToString();
         }
 

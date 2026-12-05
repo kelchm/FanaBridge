@@ -10,10 +10,10 @@ namespace FanaBridge.UI.Devices
     /// <summary>UI-side implementation of the device settings-panel factory.</summary>
     internal sealed class DevicePanelFactory : IDevicePanelFactory
     {
-        public Control CreateScreenPanel(DisplaySettings settings, DisplayType display, byte itmDeviceId, Action settingsChanged)
+        public Control CreateScreenPanel(DisplaySettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens, Action settingsChanged)
         {
             var panel = new ScreenSettingsPanel();
-            panel.Bind(settings, display, itmDeviceId);
+            panel.Bind(settings, display, itmDeviceId, hasLogoScreens);
             if (settingsChanged != null)
                 panel.SettingsChanged += () => settingsChanged();
             return panel;
