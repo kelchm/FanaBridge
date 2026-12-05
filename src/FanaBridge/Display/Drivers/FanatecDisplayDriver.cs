@@ -41,10 +41,15 @@ namespace FanaBridge.Display.Drivers
         // be inferred from the data itself.
         private bool _needExitBlank;
 
+        // The display's accepted writes this driver has accounted for: its own,
+        // and any other writer's it has answered by forgetting what it last sent.
+        private int _knownWrites;
+
         public FanatecDisplayDriver(DisplayEncoder display, DisplaySettings settings)
         {
             _display = display;
             _settings = settings ?? new DisplaySettings();
+            _knownWrites = display.WriteCount;
         }
 
         /// <summary>
@@ -90,6 +95,19 @@ namespace FanaBridge.Display.Drivers
             }
             _needExitBlank = true;
 
+            // Someone else has drawn since: a device that just lost this hub
+            // blanking on its way out, or the display test. What this driver
+            // last sent is no longer showing, so the same value must go again.
+            int writes = _display.WriteCount;
+            if (writes != _knownWrites)
+            {
+                _knownWrites = writes;
+                _lastSentGear = int.MinValue;
+                _lastSentSpeed = int.MinValue;
+                _lastDisplayMode = null;
+                _lastBracketsShown = false;
+            }
+
             string mode = DisplayMode;
 
             switch (mode)
@@ -123,7 +141,7 @@ namespace FanaBridge.Display.Drivers
         /// </summary>
         public bool Clear()
         {
-            bool sent = _display.ClearDisplay();
+            bool sent = Sent(_display.ClearDisplay());
             _currentText = "";
             _currentGear = "";
             _lastSentGear = int.MinValue;
@@ -195,7 +213,7 @@ namespace FanaBridge.Display.Drivers
             if (gear == _lastSentGear && showBrackets == _lastBracketsShown && _lastDisplayMode == "GearUpshiftBrackets")
                 return;
 
-            if (!_display.DisplayGear(gear, showBrackets))
+            if (!Sent(_display.DisplayGear(gear, showBrackets)))
                 return;
 
             _lastSentGear      = gear;
@@ -230,7 +248,7 @@ namespace FanaBridge.Display.Drivers
             // Only latch the rate-limiter state when the write actually reached
             // the transport — a declined send must be retried next frame, not
             // remembered as "already shown".
-            if (!_display.DisplayGear(gear))
+            if (!Sent(_display.DisplayGear(gear)))
                 return;
 
             _lastSentGear = gear;
@@ -245,12 +263,20 @@ namespace FanaBridge.Display.Drivers
         /// </summary>
         private void ShowSpeed(int speed, string mode)
         {
-            if (!_display.DisplaySpeed(speed))
+            if (!Sent(_display.DisplaySpeed(speed)))
                 return;
 
             _lastSentSpeed = speed;
             _lastDisplayMode = mode;
             _currentText = speed.ToString();
+        }
+
+        /// <summary>Counts a write of this driver's own that the display accepted.</summary>
+        private bool Sent(bool accepted)
+        {
+            if (accepted)
+                _knownWrites++;
+            return accepted;
         }
 
         /// <summary>

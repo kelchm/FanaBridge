@@ -528,5 +528,64 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             // first write + clear write + second write
             Assert.Equal(afterFirst + 2, transport.SentCol01Reports.Count);
         }
+
+        // ── Sharing the display ──────────────────────────────────────────
+
+        // A module goes onto a hub: the hub's own device blanks on its way out,
+        // possibly after the hub + module device has drawn its first frame.
+        [Theory]
+        [InlineData("Gear")]
+        [InlineData("Speed")]
+        [InlineData("GearAndSpeed")]
+        [InlineData("GearUpshiftBrackets")]
+        public void AnotherDevicesBlank_IsDrawnOverOnTheNextFrame(string mode)
+        {
+            var transport = new RecordingTransport();
+            var encoder = new DisplayEncoder(transport);
+            var arriving = new FanatecDisplayDriver(encoder, new DisplaySettings { DisplayMode = mode });
+            var leaving = new FanatecDisplayDriver(encoder, new DisplaySettings { DisplayMode = mode });
+            var frame = MakeData(gear: "3", speedLocal: 120);
+
+            leaving.Update(frame);
+            arriving.Update(frame);
+            var shown = transport.LastSegments;
+            leaving.Clear();
+            Assert.NotEqual(shown, transport.LastSegments);
+
+            arriving.Update(frame);
+
+            Assert.Equal(shown, transport.LastSegments);
+        }
+
+        [Fact]
+        public void ItsOwnWrites_DoNotMakeItSendTheSameValueAgain()
+        {
+            var transport = new RecordingTransport();
+            var driver = MakeDriver(transport, "Gear");
+
+            driver.Update(MakeData(gear: "3"));
+            driver.Update(MakeData(gear: "4"));
+            driver.Update(MakeData(gear: "4"));
+            driver.Update(MakeData(gear: "4"));
+
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+        }
+
+        [Fact]
+        public void AWriteTheDisplayRefused_IsNotCountedAsSomeoneElses()
+        {
+            var transport = new RecordingTransport();
+            var driver = MakeDriver(transport, "Gear");
+
+            driver.Update(MakeData(gear: "3"));
+            transport.SendReturns = false;
+            driver.Update(MakeData(gear: "4"));
+            transport.SendReturns = true;
+            driver.Update(MakeData(gear: "4"));
+            driver.Update(MakeData(gear: "4"));
+
+            // 3, the refused 4, the accepted 4, and nothing for the repeat.
+            Assert.Equal(3, transport.SentCol01Reports.Count);
+        }
     }
 }

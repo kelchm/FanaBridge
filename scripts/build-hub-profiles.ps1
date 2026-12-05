@@ -1,7 +1,7 @@
 <#
 .SYNOPSIS
-    Writes the built-in profiles for every hub, alone and with each button
-    module it takes.
+    Writes the built-in profiles for every hub that has a part file, alone and
+    with each button module it takes.
 
 .DESCRIPTION
     A button module brings the same LEDs and display to every hub it fits, so
