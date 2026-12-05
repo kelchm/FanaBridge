@@ -24,6 +24,7 @@ namespace FanaBridge.Tests.Plugin.Display
 
             var result = DisplayDecision.Decide(
                 gameRunning: true,
+                hasTelemetry: true,
                 settings: settings,
                 hasLogoScreens: hasLogoScreens,
                 idleElapsed: TimeSpan.Zero);
@@ -66,6 +67,7 @@ namespace FanaBridge.Tests.Plugin.Display
 
             var result = DisplayDecision.Decide(
                 gameRunning: false,
+                hasTelemetry: false,
                 settings: settings,
                 hasLogoScreens: hasLogoScreens,
                 idleElapsed: TimeSpan.FromSeconds(idleElapsedSeconds));
@@ -78,7 +80,7 @@ namespace FanaBridge.Tests.Plugin.Display
         {
             Assert.Equal(
                 DisplayContent.Blank,
-                DisplayDecision.Decide(false, null, hasLogoScreens: true, TimeSpan.Zero));
+                DisplayDecision.Decide(false, false, null, hasLogoScreens: true, TimeSpan.Zero));
         }
 
         [Fact]
@@ -93,10 +95,57 @@ namespace FanaBridge.Tests.Plugin.Display
 
             Assert.Equal(
                 DisplayContent.Logo,
-                DisplayDecision.Decide(false, settings, hasLogoScreens: true, TimeSpan.FromMinutes(1)));
+                DisplayDecision.Decide(false, false, settings, hasLogoScreens: true, TimeSpan.FromMinutes(1)));
             Assert.Equal(
                 DisplayContent.LeaveAlone,
-                DisplayDecision.Decide(true, settings, hasLogoScreens: true, TimeSpan.Zero));
+                DisplayDecision.Decide(true, true, settings, hasLogoScreens: true, TimeSpan.Zero));
+        }
+
+        [Theory]
+        // A running game with no sample yet: the logo and "None" do not need one,
+        // the modes that draw telemetry have nothing current to show.
+        [InlineData("None", true, DisplayContent.LeaveAlone)]
+        [InlineData("Logo", true, DisplayContent.Logo)]
+        [InlineData("LogoInverted", true, DisplayContent.LogoInverted)]
+        [InlineData("Logo", false, DisplayContent.Blank)]
+        [InlineData("Gear", true, DisplayContent.Blank)]
+        [InlineData("Speed", true, DisplayContent.Blank)]
+        [InlineData("GearAndSpeed", true, DisplayContent.Blank)]
+        [InlineData("GearUpshiftBrackets", true, DisplayContent.Blank)]
+        public void InGame_WithoutASample_NeverShowsTheIdleScreen(
+            string displayMode, bool hasLogoScreens, DisplayContent expected)
+        {
+            var settings = new DisplaySettings
+            {
+                DisplayMode = displayMode,
+                IdleDisplayMode = DisplaySettings.IdleModeLogo,
+                IdleDisplayMinutes = 0,
+            };
+
+            Assert.Equal(
+                expected,
+                DisplayDecision.Decide(true, false, settings, hasLogoScreens, TimeSpan.Zero));
+        }
+
+        [Theory]
+        // Mode "None" gives the display up at idle too, unless an idle screen is due.
+        [InlineData("Off", 15, 0, DisplayContent.LeaveAlone)]
+        [InlineData("Logo", 15, 60, DisplayContent.Logo)]
+        [InlineData("Logo", 15, 900, DisplayContent.LeaveAlone)]
+        public void Idle_InGameModeNone_LeavesTheDisplayAlone(
+            string idleMode, int idleMinutes, int idleElapsedSeconds, DisplayContent expected)
+        {
+            var settings = new DisplaySettings
+            {
+                DisplayMode = DisplaySettings.ModeNone,
+                IdleDisplayMode = idleMode,
+                IdleDisplayMinutes = idleMinutes,
+            };
+
+            Assert.Equal(
+                expected,
+                DisplayDecision.Decide(
+                    false, false, settings, hasLogoScreens: true, TimeSpan.FromSeconds(idleElapsedSeconds)));
         }
     }
 }

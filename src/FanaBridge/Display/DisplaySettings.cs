@@ -34,8 +34,7 @@ namespace FanaBridge.Display
 
         /// <summary>
         /// What to show on a basic display when no game is running: "Off" (blank
-        /// once after a game and leave the display to the firmware), "Logo", or
-        /// "LogoInverted".
+        /// the last values once, then write nothing), "Logo", or "LogoInverted".
         /// </summary>
         public string IdleDisplayMode { get; set; } = DefaultIdleMode;
 

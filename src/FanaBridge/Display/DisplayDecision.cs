@@ -7,10 +7,10 @@ namespace FanaBridge.Display
     /// </summary>
     public enum DisplayContent
     {
-        /// <summary>Do not drive the display; blank once and release ownership if previously driven.</summary>
+        /// <summary>Blank what FanaBridge drew, give the display up, then write nothing.</summary>
         LeaveAlone,
 
-        /// <summary>Blank once if content was showing, then stay dark while idle.</summary>
+        /// <summary>Blank what FanaBridge drew, then write nothing.</summary>
         Blank,
 
         Gear,
@@ -25,32 +25,43 @@ namespace FanaBridge.Display
     {
         /// <summary>
         /// Decides what the basic display should show for the current frame.
+        /// <paramref name="gameRunning"/> picks between the in-game mode and the
+        /// idle screen; <paramref name="hasTelemetry"/> says whether the game has
+        /// supplied a sample for the modes that draw one.
         /// </summary>
         public static DisplayContent Decide(
             bool gameRunning,
+            bool hasTelemetry,
             DisplaySettings settings,
             bool hasLogoScreens,
             TimeSpan idleElapsed)
         {
+            string displayMode = settings?.DisplayMode ?? DisplaySettings.DefaultMode;
+
             if (gameRunning)
             {
-                string displayMode = settings?.DisplayMode ?? DisplaySettings.DefaultMode;
+                if (displayMode == DisplaySettings.ModeNone)
+                    return DisplayContent.LeaveAlone;
+                if (hasLogoScreens && displayMode == DisplaySettings.ModeLogo)
+                    return DisplayContent.Logo;
+                if (hasLogoScreens && displayMode == DisplaySettings.ModeLogoInverted)
+                    return DisplayContent.LogoInverted;
+
+                // Everything else draws telemetry. With no sample there is nothing
+                // current to draw, and the last values must not stay up.
+                if (!hasTelemetry)
+                    return DisplayContent.Blank;
+
                 switch (displayMode)
                 {
-                    case DisplaySettings.ModeNone:
-                        return DisplayContent.LeaveAlone;
                     case "Speed":
                         return DisplayContent.Speed;
                     case "GearAndSpeed":
                         return DisplayContent.GearAndSpeed;
                     case "GearUpshiftBrackets":
                         return DisplayContent.GearUpshiftBrackets;
-                    case DisplaySettings.ModeLogo:
-                        return hasLogoScreens ? DisplayContent.Logo : DisplayContent.Gear;
-                    case DisplaySettings.ModeLogoInverted:
-                        return hasLogoScreens ? DisplayContent.LogoInverted : DisplayContent.Gear;
-                    case "Gear":
                     default:
+                        // Includes a logo mode saved for a wheel that cannot show it.
                         return DisplayContent.Gear;
                 }
             }
@@ -72,7 +83,10 @@ namespace FanaBridge.Display
                 }
             }
 
-            return DisplayContent.Blank;
+            // Mode "None" gives the display up whether or not a game is running.
+            return displayMode == DisplaySettings.ModeNone
+                ? DisplayContent.LeaveAlone
+                : DisplayContent.Blank;
         }
     }
 }

@@ -47,26 +47,19 @@ namespace FanaBridge.UI.Settings
             bool isItm = displayType == DisplayType.Itm;
             bool showLogoOptions = displayType == DisplayType.Basic && hasLogoScreens;
 
+            // A stored value this wheel cannot show is left as stored: the lists
+            // show what the display does instead, and only a choice made here
+            // replaces it.
             PopulateDisplayModes(showLogoOptions);
             if (!SelectByTag(cmbDisplayMode, _settings.DisplayMode ?? DisplaySettings.DefaultMode))
-            {
                 SelectByTag(cmbDisplayMode, DisplaySettings.DefaultMode);
-                _settings.DisplayMode = DisplaySettings.DefaultMode;
-            }
 
             PopulateIdleDisplayModes(showLogoOptions);
             if (!SelectByTag(cmbIdleDisplayMode, _settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode))
-            {
                 SelectByTag(cmbIdleDisplayMode, DisplaySettings.DefaultIdleMode);
-                _settings.IdleDisplayMode = DisplaySettings.DefaultIdleMode;
-            }
 
-            PopulateIdleTimeouts();
-            if (showLogoOptions && !SelectByIntTag(cmbIdleDisplayMinutes, _settings.IdleDisplayMinutes))
-            {
-                SelectByIntTag(cmbIdleDisplayMinutes, DisplaySettings.DefaultIdleMinutes);
-                _settings.IdleDisplayMinutes = DisplaySettings.DefaultIdleMinutes;
-            }
+            PopulateIdleTimeouts(_settings.IdleDisplayMinutes);
+            SelectByIntTag(cmbIdleDisplayMinutes, _settings.IdleDisplayMinutes);
 
             lblDisplayMode.Visibility = showLogoOptions ? Visibility.Visible : Visibility.Collapsed;
             panelIdleDisplay.Visibility = showLogoOptions ? Visibility.Visible : Visibility.Collapsed;
@@ -119,11 +112,19 @@ namespace FanaBridge.UI.Settings
             }
         }
 
-        private void PopulateIdleTimeouts()
+        private void PopulateIdleTimeouts(int stored)
         {
             cmbIdleDisplayMinutes.Items.Clear();
+            bool listed = false;
             foreach (var choice in IdleTimeoutChoices)
+            {
                 cmbIdleDisplayMinutes.Items.Add(new ComboBoxItem { Content = choice.Label, Tag = choice.Minutes });
+                listed |= choice.Minutes == stored;
+            }
+
+            // A limit set by hand in the settings file stays selectable.
+            if (!listed)
+                cmbIdleDisplayMinutes.Items.Add(new ComboBoxItem { Content = stored + " minutes", Tag = stored });
         }
 
         private static bool SelectByTag(ComboBox combo, string tag)

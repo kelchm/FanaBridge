@@ -119,6 +119,15 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             return d;
         }
 
+        /// <summary>A game that is running but has not supplied a sample.</summary>
+        private static GameData RunningWithoutSample()
+        {
+            var d = new GameData();
+            typeof(GameData).GetProperty("GameRunning").GetSetMethod(true)
+                .Invoke(d, new object[] { true });
+            return d;
+        }
+
         // ── DisplayMode / construction ───────────────────────────────────
 
         [Fact]
@@ -408,8 +417,7 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             driver.Update(NotRunningData());
             driver.Update(NotRunningData());
 
-            // The firmware may be using the display itself (e.g. the tuning
-            // menu) — nothing may be written before a game ever ran.
+            // Nothing of FanaBridge's is showing, so there is nothing to blank.
             Assert.Empty(transport.SentCol01Reports);
         }
 
@@ -945,6 +953,165 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             driver.Update(MakeData(gear: "5"));
             Assert.Single(transport.SentCol01Reports);
             Assert.Equal((SevenSegment.Blank, SevenSegment.Digit5, SevenSegment.Blank), transport.LastSegments);
+        }
+
+        // ── Giving the display up ────────────────────────────────────────
+
+        [Fact]
+        public void SwitchingToNone_AfterTheExitBlank_GivesTheDisplayUp()
+        {
+            var transport = new RecordingTransport();
+            var encoder = new DisplayEncoder(transport);
+            var settings = new DisplaySettings { DisplayMode = "Gear" };
+            var driver = new FanatecDisplayDriver(encoder, settings);
+
+            driver.Update(MakeData(gear: "3"));
+            driver.Update(NotRunningData());            // exit blank; still holds the display
+            Assert.True(encoder.HasWritten);
+            transport.SentCol01Reports.Clear();
+
+            settings.DisplayMode = DisplaySettings.ModeNone;
+            driver.Update(NotRunningData());
+
+            // Already blank, so nothing more is written, and shutdown must not
+            // blank what another application draws from here on.
+            Assert.Empty(transport.SentCol01Reports);
+            Assert.False(encoder.HasWritten);
+        }
+
+        [Fact]
+        public void IdleLogoThatRanOut_ThenInGameNone_GivesTheDisplayUp()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            var encoder = new DisplayEncoder(transport);
+            var settings = new DisplaySettings
+            {
+                DisplayMode = DisplaySettings.ModeNone,
+                IdleDisplayMode = DisplaySettings.IdleModeLogo,
+                IdleDisplayMinutes = 1,
+            };
+            var driver = new FanatecDisplayDriver(encoder, settings, hasLogoScreens: true, () => clock.Now);
+
+            driver.Update(NotRunningData());            // logo
+            clock.Advance(TimeSpan.FromMinutes(1));
+            driver.Update(NotRunningData());            // limit reached: blank
+
+            Assert.Equal(BlankFrame(), transport.SentCol01Reports[transport.SentCol01Reports.Count - 1]);
+            Assert.False(encoder.HasWritten);
+
+            transport.SentCol01Reports.Clear();
+            driver.Update(MakeData(gear: "2"));
+            Assert.Empty(transport.SentCol01Reports);
+            Assert.False(encoder.HasWritten);
+        }
+
+        [Fact]
+        public void HandBack_BlankDeclined_KeepsTheDisplayUntilItIsAccepted()
+        {
+            var transport = new RecordingTransport();
+            var encoder = new DisplayEncoder(transport);
+            var driver = new FanatecDisplayDriver(encoder, new DisplaySettings { DisplayMode = "Gear" });
+            driver.Update(MakeData(gear: "3"));
+
+            transport.SendReturns = false;
+            Assert.False(driver.HandBack());
+            Assert.True(encoder.HasWritten);
+
+            transport.SendReturns = true;
+            Assert.True(driver.HandBack());
+            Assert.False(encoder.HasWritten);
+            Assert.False(driver.HasActiveContent);
+        }
+
+        // ── A running game without a sample ──────────────────────────────
+
+        [Fact]
+        public void GameRunningWithoutASample_InGameNone_DoesNotShowTheIdleLogo()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            var settings = new DisplaySettings
+            {
+                DisplayMode = DisplaySettings.ModeNone,
+                IdleDisplayMode = DisplaySettings.IdleModeLogo,
+            };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true, () => clock.Now);
+
+            driver.Update(RunningWithoutSample());
+
+            Assert.Empty(transport.SentCol01Reports);
+        }
+
+        [Fact]
+        public void GameRunningWithoutASample_InGameLogo_KeepsTheLogo()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            var settings = new DisplaySettings { DisplayMode = DisplaySettings.ModeLogo };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true, () => clock.Now);
+
+            driver.Update(MakeData(gear: "3"));
+            clock.Advance(TimeSpan.FromSeconds(15));
+            driver.Update(RunningWithoutSample());
+
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogo), transport.SentCol01Reports[1]);
+        }
+
+        [Fact]
+        public void GameRunningWithoutASample_DoesNotStartTheIdleLimit()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            var settings = new DisplaySettings
+            {
+                DisplayMode = "Gear",
+                IdleDisplayMode = DisplaySettings.IdleModeLogo,
+                IdleDisplayMinutes = 1,
+            };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true, () => clock.Now);
+
+            driver.Update(MakeData(gear: "3"));
+            driver.Update(RunningWithoutSample());      // blanks the stale gear, as before
+            Assert.Equal(BlankFrame(), transport.SentCol01Reports[transport.SentCol01Reports.Count - 1]);
+
+            clock.Advance(TimeSpan.FromMinutes(5));
+            driver.Update(RunningWithoutSample());
+            transport.SentCol01Reports.Clear();
+
+            driver.Update(NotRunningData());            // the limit starts here
+            Assert.Single(transport.SentCol01Reports);
+            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogo), transport.SentCol01Reports[0]);
+        }
+
+        // ── Clock set backwards ──────────────────────────────────────────
+
+        [Fact]
+        public void BuiltInScreen_ClockSetBackwards_StillResends()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            var settings = new DisplaySettings { DisplayMode = DisplaySettings.ModeLogo };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true, () => clock.Now);
+
+            driver.Update(MakeData(gear: "3"));
+            clock.Advance(TimeSpan.FromHours(-1));
+            driver.Update(MakeData(gear: "3"));         // resent at once rather than an hour late
+
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+
+            clock.Advance(TimeSpan.FromSeconds(14));
+            driver.Update(MakeData(gear: "3"));
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+
+            clock.Advance(TimeSpan.FromSeconds(1));
+            driver.Update(MakeData(gear: "3"));
+            Assert.Equal(3, transport.SentCol01Reports.Count);
         }
     }
 }

@@ -452,7 +452,7 @@ Release to firmware:  [RID, F8, 09, 01, 18, 01, 00, 00]
 
 This is important during operations where the firmware needs to show its own content (e.g., [CBP adjustment](#0x17--set-clutch-bite-point), tuning menu navigation). The host should release control, wait for the operation to complete, then reclaim control.
 
-For non-OLED devices (including LED 7-segment displays and the PBMR's small OLED), this command is a no-op. Display conflict management on these devices must be handled by the host software.
+On every other device (LED 7-segment displays and basic OLED displays such as the PBMR's), this command is a no-op. Display conflict management on these devices must be handled by the host software.
 
 ##### 0x50 — Built-In OLED Screen
 

@@ -52,6 +52,10 @@ namespace FanaBridge.Display.Drivers
         // teardown knows whether an exit blank is needed.
         private volatile bool _hasContent;
 
+        // True from this driver's first accepted write until it gives the display
+        // up, so the plugin's shutdown blank is called off exactly once per hold.
+        private bool _holdsDisplay;
+
         // The display's accepted writes this driver has accounted for: its own,
         // and any other writer's it has answered by forgetting what it last sent.
         private int _knownWrites;
@@ -106,6 +110,7 @@ namespace FanaBridge.Display.Drivers
         public void OnDisplayTestEnded()
         {
             _hasContent = true;
+            _holdsDisplay = true;
             ResetRenderedState();
             _lastKnownGear = int.MinValue;
             _gearOverlayUntil = DateTime.MinValue;
@@ -118,7 +123,11 @@ namespace FanaBridge.Display.Drivers
         {
             var settings = _settings;
             DateTime now = _clock();
-            bool telemetryLive = data != null && data.GameRunning && data.NewData != null;
+            // A running game decides between the in-game mode and the idle screen;
+            // SimHub keeps the last sample after a game exits, so NewData alone
+            // says nothing about whether one is running.
+            bool gameRunning = data != null && data.GameRunning;
+            bool hasTelemetry = gameRunning && data.NewData != null;
 
             string idleMode = settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
             int idleMinutes = settings.IdleDisplayMinutes;
@@ -131,18 +140,17 @@ namespace FanaBridge.Display.Drivers
             }
 
             TimeSpan idleElapsed;
-            if (telemetryLive)
+            if (gameRunning)
             {
                 _idleSince = null;
                 idleElapsed = TimeSpan.Zero;
             }
             else
             {
-                if (!_idleSince.HasValue)
+                // A clock set backwards restarts the limit instead of stretching it.
+                if (!_idleSince.HasValue || now < _idleSince.Value)
                     _idleSince = now;
                 idleElapsed = now - _idleSince.Value;
-                if (idleElapsed < TimeSpan.Zero)
-                    idleElapsed = TimeSpan.Zero;
             }
 
             // Someone else has drawn since: a device that just lost this hub
@@ -156,13 +164,12 @@ namespace FanaBridge.Display.Drivers
             }
 
             DisplayContent content = DisplayDecision.Decide(
-                telemetryLive, settings, HasLogoScreens, idleElapsed);
+                gameRunning, hasTelemetry, settings, HasLogoScreens, idleElapsed);
 
             switch (content)
             {
                 case DisplayContent.LeaveAlone:
-                    if (_hasContent && Clear())
-                        _display.Release();
+                    HandBack();
                     return;
 
                 case DisplayContent.Blank:
@@ -195,6 +202,24 @@ namespace FanaBridge.Display.Drivers
                     UpdateGear(data);
                     return;
             }
+        }
+
+        /// <summary>
+        /// Blanks whatever this driver drew and gives the display up, so the
+        /// plugin's shutdown blank leaves alone what another application draws
+        /// afterwards. False when the blank was declined: call again.
+        /// </summary>
+        public bool HandBack()
+        {
+            if (_hasContent && !Clear())
+                return false;
+
+            if (_holdsDisplay)
+            {
+                _display.Release();
+                _holdsDisplay = false;
+            }
+            return true;
         }
 
         /// <summary>
@@ -233,7 +258,10 @@ namespace FanaBridge.Display.Drivers
 
         private void UpdateBuiltInScreen(byte screen, DateTime now)
         {
-            if (_shownBuiltInScreen == screen && now - _lastScreenSentAt < BuiltInScreenResendInterval)
+            // A clock set backwards must not hold the resend off past the revert.
+            TimeSpan sinceSent = now - _lastScreenSentAt;
+            if (_shownBuiltInScreen == screen
+                && sinceSent >= TimeSpan.Zero && sinceSent < BuiltInScreenResendInterval)
                 return;
 
             if (!Sent(_display.ShowBuiltInScreen(screen)))
@@ -379,7 +407,10 @@ namespace FanaBridge.Display.Drivers
         private bool Sent(bool accepted)
         {
             if (accepted)
+            {
                 _knownWrites++;
+                _holdsDisplay = true;
+            }
             return accepted;
         }
 

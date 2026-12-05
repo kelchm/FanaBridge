@@ -1641,6 +1641,59 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
+        public void BasicWheel_SwitchingToNoneAfterTheGameEnded_ReleasesDisplayOwnership()
+        {
+            // The exit blank has already gone out, so there is nothing left to
+            // blank, but the display still has to be given up or the plugin's
+            // shutdown cleanup blanks whatever another application draws next.
+            var plugin = PluginWithWheel("CSLSWGT3", out _, out var transport);
+            var inst = InstanceFor("CSLSWGT3");
+            inst.PluginResolver = () => plugin;
+
+            inst.SetSettings(Gt3Settings("Gear"), isDefault: false);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+            var idle = IdleData();
+            inst.DataUpdate(null, ref idle);           // exit blank
+            Assert.True(plugin.Display.HasWritten);
+            transport.Col01Sent.Clear();
+
+            inst.SetSettings(Gt3Settings("None"), isDefault: false);
+            inst.DataUpdate(null, ref idle);
+
+            Assert.Empty(DisplayFrames(transport));
+            Assert.False(plugin.Display.HasWritten);
+        }
+
+        [Fact]
+        public void BasicWheel_AlwaysNone_DisplayTestResidueIsBlankedAndTheDisplayGivenUp()
+        {
+            // FanaBridge has drawn nothing of its own here, so only the end of
+            // the display test says there is something to blank.
+            var plugin = PluginWithWheel("CSLSWGT3", out _, out var transport);
+            var inst = InstanceFor("CSLSWGT3");
+            inst.PluginResolver = () => plugin;
+
+            inst.SetSettings(Gt3Settings("None"), isDefault: false);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+            Assert.Empty(DisplayFrames(transport));
+
+            plugin.DisplayTestActive = true;
+            plugin.Display.DisplayText("123");
+            inst.DataUpdate(null, ref data);
+            transport.Col01Sent.Clear();
+
+            plugin.DisplayTestActive = false;
+            inst.DataUpdate(null, ref data);
+            inst.DataUpdate(null, ref data);
+
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
+            Assert.False(plugin.Display.HasWritten);
+        }
+
+        [Fact]
         public void BasicWheel_DisplayTestEndingInNone_BlanksExactlyOnce()
         {
             // The handback edge and the blank-once path both run in the frame the

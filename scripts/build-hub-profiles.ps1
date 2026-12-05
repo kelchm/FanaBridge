@@ -164,12 +164,10 @@ function Format-Profile($Hub, $Module, [bool]$Unverified) {
         $lines += '    "wheelType": ' + (Format-String $Hub.code)
     }
     $lines += '  },'
-    # With a module fitted, the display and LEDs are the module's; the display
-    # panel comes from the module when it has a display, otherwise from the hub.
+    # With a module fitted, the display and LEDs are the module's.
     $source = if ($Module) { $Module } else { $Hub }
     $lines += '  "display": ' + (Format-String $source.display) + ','
-    $panelSource = if ($Module -and $Module.display -cne 'none') { $Module } else { $Hub }
-    if (Test-Field $panelSource 'displayPanel') { $lines += '  "displayPanel": ' + (Format-String $panelSource.displayPanel) + ',' }
+    if (Test-Field $source 'displayPanel') { $lines += '  "displayPanel": ' + (Format-String $source.displayPanel) + ',' }
     if (Test-Field $source 'itmDeviceId') { $lines += '  "itmDeviceId": ' + $source.itmDeviceId + ',' }
     if (Test-Field $source 'colorFormat') { $lines += '  "colorFormat": ' + (Format-String $source.colorFormat) + ',' }
     if ($Unverified) { $lines += '  "verified": false,' }

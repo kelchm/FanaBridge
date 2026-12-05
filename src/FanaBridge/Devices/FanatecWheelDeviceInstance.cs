@@ -764,20 +764,9 @@ namespace FanaBridge.Devices
             if (_displayManager == null || _legacyBlanked || displayTest)
                 return;
 
-            if (!_displayManager.HasActiveContent)
-            {
-                _legacyBlanked = true;
-                return;
-            }
-
-            // Only latch when the blanking write was accepted, so a transient
-            // transport failure gets retried instead of leaving the display frozen
-            // on its last value.
-            _legacyBlanked = _displayManager.Clear();
-            // The accepted blank hands the display off: release ownership so
-            // shutdown cleanup won't blank another application's content later.
-            if (_legacyBlanked)
-                plugin.Display?.Release();
+            // Only latch once the display is handed back, so a declined blank
+            // gets retried instead of leaving the display frozen on its last value.
+            _legacyBlanked = _displayManager.HandBack();
         }
 
         public override void End()
@@ -849,9 +838,12 @@ namespace FanaBridge.Devices
             // Screen settings tab (only for wheels with a display)
             if (_config.Capabilities.Display != DisplayType.None)
             {
+                // The logo choices follow the profile in use now, which a profile
+                // override can change without the restart a display change needs.
+                var capsNow = PluginResolver()?.ResolveCapsFor(_config) ?? _config.Capabilities;
                 var screenPanel = _panels.CreateScreenPanel(
                     _displaySettings, _config.Capabilities.Display, _config.Capabilities.ItmDeviceId,
-                    _config.Capabilities.HasLogoScreens,
+                    capsNow.HasLogoScreens,
                     settingsChanged: () => _settings.UpdateDisplay(_displaySettings));
 
                 yield return new DeviceSettingControl(

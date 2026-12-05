@@ -100,7 +100,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         }
 
         [Fact]
-        public void BasicOledWheel_CorrectsUnrecognizedStoredValuesToDefaults()
+        public void BasicOledWheel_UnrecognizedStoredValues_AreShownAsDefaultsButNotRewritten()
         {
             OnStaThread(() =>
             {
@@ -114,14 +114,26 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
 
-                Assert.Equal(DisplaySettings.DefaultMode, settings.DisplayMode);
-                Assert.Equal(DisplaySettings.DefaultIdleMode, settings.IdleDisplayMode);
-                Assert.Equal(DisplaySettings.DefaultIdleMinutes, settings.IdleDisplayMinutes);
+                var cmbMode = Assert.IsType<ComboBox>(panel.FindName("cmbDisplayMode"));
+                var cmbIdleMode = Assert.IsType<ComboBox>(panel.FindName("cmbIdleDisplayMode"));
+                var cmbTimeout = Assert.IsType<ComboBox>(panel.FindName("cmbIdleDisplayMinutes"));
+
+                // The lists show what the display does with these values...
+                Assert.Equal(DisplaySettings.DefaultMode, ((ComboBoxItem)cmbMode.SelectedItem).Tag);
+                Assert.Equal(DisplaySettings.DefaultIdleMode, ((ComboBoxItem)cmbIdleMode.SelectedItem).Tag);
+                // ...and a limit set by hand stays selectable as it is.
+                Assert.Equal(("999 minutes", (object)999), Items(cmbTimeout).Last());
+                Assert.Equal(999, ((ComboBoxItem)cmbTimeout.SelectedItem).Tag);
+
+                // Opening the page changes nothing that was stored.
+                Assert.Equal("UnknownMode", settings.DisplayMode);
+                Assert.Equal("UnknownIdle", settings.IdleDisplayMode);
+                Assert.Equal(999, settings.IdleDisplayMinutes);
             });
         }
 
         [Fact]
-        public void SegmentOrUnclassifiedOrItmWheel_HidesIdleSectionAndLogoChoices_AndCorrectsStoredLogo()
+        public void SegmentOrUnclassifiedOrItmWheel_HidesIdleSectionAndLogoChoices_AndKeepsAStoredLogo()
         {
             OnStaThread(() =>
             {
@@ -141,8 +153,16 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(Visibility.Collapsed, lblBasic.Visibility);
                 Assert.Equal(Visibility.Collapsed, panelIdleBasic.Visibility);
                 Assert.Equal(5, cmbBasic.Items.Count);
-                Assert.Equal(DisplaySettings.DefaultMode, basicSettings.DisplayMode);
-                Assert.Equal(DisplaySettings.DefaultIdleMode, basicSettings.IdleDisplayMode);
+                // Shown as Gear, which is what the display falls back to, while the
+                // stored choice survives for a wheel that can show it.
+                Assert.Equal(DisplaySettings.DefaultMode, ((ComboBoxItem)cmbBasic.SelectedItem).Tag);
+                Assert.Equal(DisplaySettings.ModeLogo, basicSettings.DisplayMode);
+                Assert.Equal(DisplaySettings.IdleModeLogoInverted, basicSettings.IdleDisplayMode);
+
+                // Changing another setting stores that choice and nothing else.
+                cmbBasic.SelectedIndex = 2; // Speed
+                Assert.Equal("Speed", basicSettings.DisplayMode);
+                Assert.Equal(DisplaySettings.IdleModeLogoInverted, basicSettings.IdleDisplayMode);
 
                 // ITM wheel never shows logo options even if hasLogoScreens were passed true.
                 var itmSettings = new DisplaySettings { DisplayMode = DisplaySettings.ModeLogoInverted };
@@ -156,7 +176,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(Visibility.Collapsed, lblItm.Visibility);
                 Assert.Equal(Visibility.Collapsed, panelIdleItm.Visibility);
                 Assert.Equal(5, cmbItm.Items.Count);
-                Assert.Equal(DisplaySettings.DefaultMode, itmSettings.DisplayMode);
+                Assert.Equal(DisplaySettings.ModeLogoInverted, itmSettings.DisplayMode);
             });
         }
     }
