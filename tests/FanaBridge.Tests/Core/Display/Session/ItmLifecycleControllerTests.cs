@@ -1416,6 +1416,40 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
+        public void StepPage_FromAPageNotInTheCatalog_GoesToTheFirstOrLastPage()
+        {
+            var c = Make(out var t, out var clock);
+            Sync(c, t, clock);   // synced on page 1 (PBME, 6 pages)
+
+            // The display settles on a set that matches no catalog page.
+            c.OnPush(UnsubAll(8).Concat(PushFor(5).Take(2)).ToList());
+            Tick(c, clock, c.AccumulateWindowMs);
+            Tick(c, clock, c.UnsubGraceMs + 1);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(0, c.CurrentPage);
+            t.Sent.Clear();
+
+            c.StepPage(-1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(6));
+
+            c.OnPush(UnsubAll(8));
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(6, c.CurrentPage);
+
+            // And forward, from the same unknown page.
+            c.OnPush(PushFor(5).Take(2).ToList());
+            Tick(c, clock, c.AccumulateWindowMs);
+            Tick(c, clock, c.UnsubGraceMs + 1);
+            Assert.Equal(0, c.CurrentPage);
+            t.Sent.Clear();
+
+            c.StepPage(1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(1));
+        }
+
+        [Fact]
         public void StepPage_Previous_StepsBackAndWrapsToLegacy()
         {
             var c = Make(out var t, out var clock);

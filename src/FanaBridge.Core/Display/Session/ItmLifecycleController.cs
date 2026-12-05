@@ -1073,8 +1073,9 @@ namespace FanaBridge.Core.Display.Session
             return 0;
         }
 
-        // Steps from a known catalog page by delta (wrapping around this device's pages),
-        // or returns 0 if fromPage is not in the catalog.
+        // Steps from a catalog page by delta, wrapping around this device's pages. From a
+        // page that is not in the catalog (a set the display adopted that matches none),
+        // forward lands on the first page and backward on the last.
         private byte StepCatalogPage(byte fromPage, int delta)
         {
             var pages = ItmDeviceCatalog.PagesFor(_deviceId);
@@ -1092,7 +1093,7 @@ namespace FanaBridge.Core.Display.Session
                 }
             }
             if (index < 0)
-                return 0;
+                return delta > 0 ? pages[0].Number : pages[count - 1].Number;
 
             int nextIndex = (int)((((long)index + delta) % count + count) % count);
             return pages[nextIndex].Number;
