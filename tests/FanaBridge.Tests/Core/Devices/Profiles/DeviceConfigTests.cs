@@ -48,5 +48,27 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
             Assert.False(noWheelType.MatchesAttachment(true, null, "PBME"));
             Assert.False(noWheelType.MatchesAttachment(true, "", "PBME"));
         }
+
+        [Fact]
+        public void LogoFileNames_Wheel_IsItsOwnLogoOnly()
+        {
+            Assert.Equal(
+                new[] { "Fanatec_PSWBMW.png", "Fanatec_PSWBMW.jpg" },
+                ConfigFor("PSWBMW").LogoFileNames);
+        }
+
+        // Hubs that share a module share its logo, without sharing a parent id.
+        // A device's own logo, in either format, comes before the shared one.
+        [Fact]
+        public void LogoFileNames_HubModule_FallsBackToTheModuleLogo()
+        {
+            Assert.Equal(
+                new[]
+                {
+                    "Fanatec_CSUHV2_PBME.png", "Fanatec_CSUHV2_PBME.jpg",
+                    "Fanatec_Module_PBME.png", "Fanatec_Module_PBME.jpg",
+                },
+                ConfigFor("CSUHV2", "PBME").LogoFileNames);
+        }
     }
 }

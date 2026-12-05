@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Questions and setup help
+    url: https://discord.gg/vkGRCYkXfy
+    about: Get help with setup and configuration on the FanaBridge Discord.
+  - name: Supported devices
+    url: https://github.com/kelchm/FanaBridge/blob/main/docs/supported-devices.md
+    about: Check whether your wheel or hub already has a built-in profile.
