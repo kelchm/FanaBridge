@@ -1691,7 +1691,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Equal(legacy, c.CurrentPage);
             Assert.DoesNotContain(t.Sent, IsPageSet);
-            Assert.Single(logs, m => m.Contains("keeps dropping to legacy") && m.Contains("leaving it alone"));
+            Assert.Single(logs, m => m.Contains("keeps dropping to legacy") && m.Contains("leaving it there"));
 
             // Another drop while still in the same window is also adopted without re-logging.
             fake.WheelButtonToPage(3);
@@ -1703,7 +1703,7 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             Assert.Equal(legacy, c.CurrentPage);
             Assert.DoesNotContain(t.Sent, IsPageSet);
-            Assert.Single(logs, m => m.Contains("keeps dropping to legacy") && m.Contains("leaving it alone"));
+            Assert.Single(logs, m => m.Contains("keeps dropping to legacy") && m.Contains("leaving it there"));
 
             // Once the window has passed, a later drop is restored again.
             Tick(c, clock, c.KeepOnWindowMs + 1_000, live: true);
@@ -1714,6 +1714,68 @@ namespace FanaBridge.Tests.Core.Display.Session
             DropAndWaitForRestore();
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Equal(3, c.CurrentPage);
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_RestoreThatNeverConfirms_SettlesOnLegacy_AndStopsWriting()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+            Push(c, clock, UnsubAll(8).Concat(PushFor(3)).ToList());
+            Assert.Equal(3, c.CurrentPage);
+            c.KeepOnDuringGame = true;
+            byte legacy = LegacyPage();
+
+            // Something holds ITM off: after the drop, nothing the controller sends is answered.
+            c.OnPush(UnsubAll(8));
+            bool settled = false;
+            for (int i = 0; i < 1000 && !settled; i++)
+            {
+                Tick(c, clock, 10, live: true);
+                Assert.NotEqual(ItmLifecycleState.Unavailable, c.State);
+                settled = c.State == ItmLifecycleState.Synced && c.CurrentPage == legacy;
+            }
+
+            Assert.True(settled, "one failed pass of the ladder ends on legacy");
+            Assert.Equal(1, t.Sent.Count(IsGateOn));
+            Assert.Contains(logs, m => m.Contains("could not bring page 3 back"));
+
+            // Twenty minutes on, it has not touched the display again.
+            t.Sent.Clear();
+            for (int i = 0; i < 1200; i++)
+                Tick(c, clock, 1_000, live: true);
+            Assert.Empty(t.Sent);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(legacy, c.CurrentPage);
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_SlowPageChangeAtTheWheel_IsNotBounced()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+            c.KeepOnDuringGame = true;
+
+            // The wheel's button moves to page 3, but the new page's subscriptions trail the
+            // unsubscribe by longer than the grace window, and arrive in two parts.
+            var page3 = PushFor(3);
+            long start = clock.T;
+            c.OnPush(UnsubAll(8));
+            bool sentFirst = false, sentRest = false;
+            while (clock.T - start < 600)
+            {
+                Tick(c, clock, 10, live: true);
+                long at = clock.T - start;
+                if (!sentFirst && at >= 160) { sentFirst = true; c.OnPush(page3.Take(1).ToList()); }
+                if (!sentRest && at >= 240) { sentRest = true; c.OnPush(page3.Skip(1).ToList()); }
+            }
+
+            Assert.Contains(logs, m => m.Contains("dropped to legacy during a game"));
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(3, c.CurrentPage);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
         }
     }
 }
