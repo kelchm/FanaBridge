@@ -70,6 +70,7 @@ $WheelEmojiNames = @{
     'Fanatec_PHUB'        = 'hub_podium'
     'Fanatec_CSUHV2'      = 'hub_universal_v2'
     'Fanatec_CSLSWUH'     = 'hub_csl_universal'
+    'Fanatec_CSSWUH'      = 'hub_universal'
     'Fanatec_CSSWUHX'     = 'hub_universal_xbox_one'
     'Fanatec_PSWBMW'      = 'wheel_bmw_m4_gt3'
     'Fanatec_PSWBENT'     = 'wheel_bentley_gt3'
