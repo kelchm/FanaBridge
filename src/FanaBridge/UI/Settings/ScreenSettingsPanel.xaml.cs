@@ -40,6 +40,7 @@ namespace FanaBridge.UI.Settings
             chkEnableItm.IsChecked = _settings.ItmEnabled;
             chkShowLapTotal.IsChecked = _settings.ItmShowLapTotal;
             chkShowPositionTotal.IsChecked = _settings.ItmShowPositionTotal;
+            chkShowClassPosition.IsChecked = _settings.ItmShowClassPosition;
 
             // Default-page choices depend on the display device (e.g. Bentley has fewer pages).
             PopulateDefaultPages(itmDeviceId);
@@ -89,6 +90,7 @@ namespace FanaBridge.UI.Settings
             _settings.ItmEnabled = chkEnableItm.IsChecked == true;
             _settings.ItmShowLapTotal = chkShowLapTotal.IsChecked == true;
             _settings.ItmShowPositionTotal = chkShowPositionTotal.IsChecked == true;
+            _settings.ItmShowClassPosition = chkShowClassPosition.IsChecked == true;
             UpdateItmEnabledState();   // enabling/disabling ITM greys the dependent options
             SettingsChanged?.Invoke();
         }
@@ -141,6 +143,7 @@ namespace FanaBridge.UI.Settings
             bool on = chkEnableItm.IsChecked == true;
             panelDefaultPage.IsEnabled = on;
             panelTotals.IsEnabled = on;
+            panelPosition.IsEnabled = on;
         }
     }
 }

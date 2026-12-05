@@ -17,6 +17,7 @@ namespace FanaBridge.Settings
         public bool ItmEnabled { get; private set; }
         public bool ItmShowLapTotal { get; private set; }
         public bool ItmShowPositionTotal { get; private set; }
+        public bool ItmShowClassPosition { get; private set; }
         public byte ItmDefaultPage { get; private set; }
 
         /// <summary>
@@ -33,6 +34,7 @@ namespace FanaBridge.Settings
             ItmEnabled = DisplaySettings.DefaultItmEnabled,
             ItmShowLapTotal = DisplaySettings.DefaultShowLapTotal,
             ItmShowPositionTotal = DisplaySettings.DefaultShowPositionTotal,
+            ItmShowClassPosition = DisplaySettings.DefaultShowClassPosition,
             ItmDefaultPage = DisplaySettings.DefaultItmDefaultPage,
             EncoderMode = null,
         };
@@ -49,6 +51,8 @@ namespace FanaBridge.Settings
             ItmShowLapTotal = (bool?)source["itmShowLapTotal"] ?? DisplaySettings.DefaultShowLapTotal,
             ItmShowPositionTotal =
                 (bool?)source["itmShowPositionTotal"] ?? DisplaySettings.DefaultShowPositionTotal,
+            ItmShowClassPosition =
+                (bool?)source["itmShowClassPosition"] ?? DisplaySettings.DefaultShowClassPosition,
             ItmDefaultPage = (byte?)source["itmDefaultPage"] ?? DisplaySettings.DefaultItmDefaultPage,
             EncoderMode = (string)source["encoderMode"],
         };
@@ -60,6 +64,7 @@ namespace FanaBridge.Settings
             target["itmEnabled"] = ItmEnabled;
             target["itmShowLapTotal"] = ItmShowLapTotal;
             target["itmShowPositionTotal"] = ItmShowPositionTotal;
+            target["itmShowClassPosition"] = ItmShowClassPosition;
             target["itmDefaultPage"] = ItmDefaultPage;
 
             // Absent stays absent: writing a null would turn "never set" into a
@@ -80,6 +85,7 @@ namespace FanaBridge.Settings
                 ItmEnabled = display.ItmEnabled,
                 ItmShowLapTotal = display.ItmShowLapTotal,
                 ItmShowPositionTotal = display.ItmShowPositionTotal,
+                ItmShowClassPosition = display.ItmShowClassPosition,
                 ItmDefaultPage = display.ItmDefaultPage,
                 EncoderMode = EncoderMode,
             };
@@ -91,6 +97,7 @@ namespace FanaBridge.Settings
                 ItmEnabled = ItmEnabled,
                 ItmShowLapTotal = ItmShowLapTotal,
                 ItmShowPositionTotal = ItmShowPositionTotal,
+                ItmShowClassPosition = ItmShowClassPosition,
                 ItmDefaultPage = ItmDefaultPage,
                 EncoderMode = encoderMode,
             };

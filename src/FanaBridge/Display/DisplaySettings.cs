@@ -44,6 +44,13 @@ namespace FanaBridge.Display
         /// <summary>Show the "/field size" suffix on the ITM position field.</summary>
         public bool ItmShowPositionTotal { get; set; } = DefaultShowPositionTotal;
 
+        public const bool DefaultShowClassPosition = false;
+        /// <summary>
+        /// Show position and field size within the player's car class during multi-class races,
+        /// falling back to overall when class data is unavailable or in single-class races.
+        /// </summary>
+        public bool ItmShowClassPosition { get; set; } = DefaultShowClassPosition;
+
         public const byte DefaultItmDefaultPage = 1;   // Lap Info
         /// <summary>
         /// The ITM page (wire page number) forced when the display starts. The wheel's display
