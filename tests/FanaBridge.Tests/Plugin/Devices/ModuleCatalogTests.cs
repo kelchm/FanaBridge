@@ -16,13 +16,14 @@ namespace FanaBridge.Tests.Plugin.Devices
     /// </summary>
     public class ModuleCatalogTests
     {
-        private static DeviceConfig Config(string wheel, string? module = null) =>
+        private static DeviceConfig Config(string wheel, string? module = null, bool verified = true) =>
             new DeviceConfig
             {
                 Profile = new WheelProfile
                 {
                     Id = "test",
                     Match = new ProfileMatch { WheelType = wheel, ModuleType = module },
+                    VerifiedRaw = verified ? (bool?)null : false,
                 },
             };
 
@@ -33,7 +34,8 @@ namespace FanaBridge.Tests.Plugin.Devices
             var devices = new List<KeyValuePair<DeviceConfig, DeviceDescriptor>>();
             foreach (var (wheel, module) in attachments)
             {
-                var config = Config(wheel, module);
+                // A hub code ending in '?' is one nobody has verified on hardware.
+                var config = Config(wheel.TrimEnd('?'), module, verified: !wheel.EndsWith("?"));
                 devices.Add(new KeyValuePair<DeviceConfig, DeviceDescriptor>(
                     config,
                     new FanatecDeviceDescriptor("", config.LogoFileNames)
@@ -54,7 +56,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             ModuleCatalog.AddTo(devices, "", swapSupported: true, out _);
 
         [Fact]
-        public void EachHubModuleDevice_IsFollowedByItsCatalogEntry()
+        public void TheDevices_AreFollowedByACatalogEntryForEachHubModule()
         {
             var listed = Listed(Devices(
                 ("PSWBMW", null), ("PHUB", "PBME"), ("PHUB", "PBMR"), ("CSUHV2", "PBME")));
@@ -62,12 +64,32 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(
                 new[]
                 {
-                    "Fanatec_PSWBMW",
-                    "Fanatec_PHUB_PBME", "FanatecCatalog_PHUB_PBME",
-                    "Fanatec_PHUB_PBMR", "FanatecCatalog_PHUB_PBMR",
-                    "Fanatec_CSUHV2_PBME", "FanatecCatalog_CSUHV2_PBME",
+                    "Fanatec_PSWBMW", "Fanatec_PHUB_PBME", "Fanatec_PHUB_PBMR", "Fanatec_CSUHV2_PBME",
+                    "FanatecCatalog_PHUB_PBME", "FanatecCatalog_PHUB_PBMR", "FanatecCatalog_CSUHV2_PBME",
                 },
                 listed.Select(d => d.DeviceTypeID));
+        }
+
+        // SimHub offers a module's hubs in the order they are listed, and the
+        // first is the module's card.
+        [Fact]
+        public void HubsVerifiedOnHardware_ComeFirstInTheirModulesGroup()
+        {
+            var entries = Listed(Devices(
+                    ("CSSWUHX?", "PBME"), ("CSUHV2?", "PBME"), ("CSUHV2?", "PBMR"), ("PHUB", "PBME")))
+                .OfType<ModuleCatalogDescriptor>()
+                .ToList();
+
+            Assert.Equal(
+                new[]
+                {
+                    "FanatecCatalog_PHUB_PBME", "FanatecCatalog_CSSWUHX_PBME",
+                    "FanatecCatalog_CSUHV2_PBME", "FanatecCatalog_CSUHV2_PBMR",
+                },
+                entries.Select(e => e.DeviceTypeID));
+            Assert.Equal(
+                new[] { "FanatecCatalog_PHUB_PBME", "FanatecCatalog_CSUHV2_PBMR" },
+                entries.Where(e => e.PrimaryVariant).Select(e => e.DeviceTypeID));
         }
 
         [Fact]
@@ -211,7 +233,6 @@ namespace FanaBridge.Tests.Plugin.Devices
         public void BuildingTheEntriesThrows_TheListIsReturnedAsItCame()
         {
             var devices = Devices(("PHUB", "PBME"));
-            // Throws after the first entry has been built.
             devices.Add(new KeyValuePair<DeviceConfig, DeviceDescriptor>(null!, Plain("broken")));
 
             var listed = ModuleCatalog.AddTo(devices, "", swapSupported: true, out string problem);

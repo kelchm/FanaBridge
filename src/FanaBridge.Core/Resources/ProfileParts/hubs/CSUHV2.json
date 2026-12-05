@@ -1,0 +1,9 @@
+{
+  "code": "CSUHV2",
+  "name": "Fanatec ClubSport Universal Hub V2",
+  "shortName": "Fanatec Universal Hub V2",
+  "modules": [
+    { "code": "PBME", "verified": false },
+    { "code": "PBMR", "verified": false }
+  ]
+}

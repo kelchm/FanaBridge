@@ -1,0 +1,9 @@
+{
+  "code": "PHUB",
+  "name": "Fanatec Podium Hub",
+  "shortName": "Fanatec Podium Hub",
+  "modules": [
+    { "code": "PBME" },
+    { "code": "PBMR" }
+  ]
+}
