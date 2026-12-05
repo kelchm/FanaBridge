@@ -48,7 +48,8 @@
 
             <!-- What the basic display shows in a game and out of one: a checkbox for
                  each, with its lists underneath. Titled "Legacy Display Mode" on ITM
-                 wheels. Lists under an unticked checkbox stay in place, disabled. The
+                 wheels. Lists under an unticked checkbox stay in place, disabled, and
+                 the line under each part says what its current setting does. The
                  no-game part is left out on wheels with nothing to choose there. -->
             <styles:SHSubSection x:Name="sectionDisplayMode" Title="Display Mode">
                 <StackPanel>
@@ -80,9 +81,8 @@
                                           SelectionChanged="CmbIdleDisplayMinutes_SelectionChanged"
                                           Width="220" Margin="0,0,8,4" />
                             </WrapPanel>
-                            <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap">
-                                Off, FanaBridge blanks what it drew when a game ends. On, the screen shows for the time picked, starting again after each game.
-                            </TextBlock>
+                            <TextBlock x:Name="txtIdleHelp"
+                                       Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
                         </StackPanel>
                     </StackPanel>
                 </StackPanel>

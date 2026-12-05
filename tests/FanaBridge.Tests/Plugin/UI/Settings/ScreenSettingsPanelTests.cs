@@ -78,6 +78,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             public CheckBox NoGame => Find<CheckBox>("chkIdleScreen");
             public ComboBox NoGameScreen => Find<ComboBox>("cmbIdleDisplayMode");
             public ComboBox Limit => Find<ComboBox>("cmbIdleDisplayMinutes");
+            public string NoGameHelp => Find<TextBlock>("txtIdleHelp").Text;
             public bool NoGamePartShown => Find<StackPanel>("panelIdleDisplay").Visibility == Visibility.Visible;
 
             public static object Selected(ComboBox combo) => ((ComboBoxItem)combo.SelectedItem).Tag;
@@ -106,9 +107,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     page.Mode.Items.Cast<ComboBoxItem>().Where(i => !i.IsEnabled).Select(i => (string)i.Content));
                 Assert.Equal("Gear", Page.Selected(page.Mode));
                 Assert.True(page.Mode.IsEnabled);
-                Assert.Equal(
-                    "Off, FanaBridge writes nothing during a game, so other software can use the display.",
-                    page.InGameHelp);
+                Assert.Equal("Shows the current gear.", page.InGameHelp);
 
                 // Unticked, the lists underneath stay in place with their values.
                 Assert.True(page.NoGamePartShown);
@@ -119,6 +118,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(Limits, Items(page.Limit));
                 Assert.Equal(15, Page.Selected(page.Limit));
                 Assert.False(page.Limit.IsEnabled);
+                Assert.Equal("The display is blanked when a game ends.", page.NoGameHelp);
 
                 Assert.Equal(0, page.Changed);
             });
@@ -138,15 +138,20 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.True(page.NoGameScreen.IsEnabled);
                 Assert.True(page.Limit.IsEnabled);
                 Assert.Equal(15, settings.IdleDisplayMinutes);
+                Assert.Equal(
+                    "Shows the Fanatec logo for the first 15 minutes without a game, then blanks the display.",
+                    page.NoGameHelp);
 
                 Page.Pick(page.NoGameScreen, "LogoInverted");
                 Assert.Equal("LogoInverted", settings.IdleDisplayMode);
 
                 Page.Pick(page.Limit, 0);
                 Assert.Equal(0, settings.IdleDisplayMinutes);
+                Assert.Equal("Shows the inverted Fanatec logo whenever no game is running.", page.NoGameHelp);
 
                 page.NoGame.IsChecked = false;
                 Assert.Equal("Blank", settings.IdleDisplayMode);
+                Assert.Equal("The display is blanked when a game ends.", page.NoGameHelp);
                 Assert.False(page.NoGameScreen.IsEnabled);
                 Assert.False(page.Limit.IsEnabled);
                 Assert.Equal("LogoInverted", Page.Selected(page.NoGameScreen));
@@ -179,9 +184,11 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Page.Pick(page.Mode, "LogoInverted");
                 Assert.Equal("LogoInverted", settings.DisplayMode);
+                Assert.Equal("Shows the inverted Fanatec logo.", page.InGameHelp);
 
                 page.InGame.IsChecked = false;
                 Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
+                Assert.Equal("FanaBridge writes nothing during a game, so other software can use the display.", page.InGameHelp);
                 Assert.False(page.Mode.IsEnabled);
                 Assert.Equal("LogoInverted", Page.Selected(page.Mode));
 
@@ -191,6 +198,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Page.Pick(page.Mode, "GearAndSpeed");
                 Assert.Equal("GearAndSpeed", settings.DisplayMode);
+                Assert.Equal("Shows the speed, and the gear for a moment after each shift.", page.InGameHelp);
 
                 // None of it touched the no-game choice.
                 Assert.Equal("Logo", settings.IdleDisplayMode);
@@ -223,6 +231,10 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.True(page.NoGameScreen.IsEnabled);
                 Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
                 Assert.Equal(0, page.Changed);
+
+                page.NoGame.IsChecked = false;
+                Assert.Equal("With both off, FanaBridge never writes to this display.", page.NoGameHelp);
+                page.NoGame.IsChecked = true;
 
                 page.InGame.IsChecked = true;
                 Assert.Equal("Gear", settings.DisplayMode);
@@ -290,12 +302,12 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         [Theory]
         // LED display, hub, or a profile made with the wizard.
         [InlineData(DisplayType.Basic, false, "Use the display while a game is running",
-            "Off, FanaBridge writes nothing during a game, so other software can use the display.")]
+            "FanaBridge writes nothing during a game, so other software can use the display.")]
         // An ITM wheel's legacy page never gets built-in screens.
         [InlineData(DisplayType.Itm, true, "Show gear and speed on the legacy page",
-            "Off, FanaBridge writes nothing to the legacy page.")]
+            "FanaBridge writes nothing to the legacy page.")]
         public void WheelWithoutBuiltInScreens_HasNoNoGamePart_AndKeepsAStoredScreen(
-            DisplayType displayType, bool hasLogoScreens, string label, string help)
+            DisplayType displayType, bool hasLogoScreens, string label, string helpWhenOff)
         {
             OnStaThread(() =>
             {
@@ -309,7 +321,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 page.Panel.Bind(settings, displayType, hasLogoScreens: hasLogoScreens);
 
                 Assert.Equal(label, page.InGame.Content);
-                Assert.Equal(help, page.InGameHelp);
+                Assert.Equal("Shows the current gear.", page.InGameHelp);
                 Assert.Equal(TelemetryModes, Items(page.Mode));
                 Assert.False(page.NoGamePartShown);
 
@@ -328,6 +340,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 page.InGame.IsChecked = false;
                 Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
                 Assert.False(page.Mode.IsEnabled);
+                Assert.Equal(helpWhenOff, page.InGameHelp);
                 Assert.Equal(DisplaySettings.IdleModeLogoInverted, settings.IdleDisplayMode);
             });
         }
