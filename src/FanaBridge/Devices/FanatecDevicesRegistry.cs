@@ -73,7 +73,8 @@ namespace FanaBridge.Devices
                 var descriptor = new FanatecDeviceDescriptor(LogosDirectory, config.LogoFileNames)
                 {
                     // SimHub loads no devices at all if one has no name.
-                    Name = config.Capabilities.ShortName ?? config.Capabilities.Name ?? config.DeviceTypeId,
+                    Name = new[] { config.Capabilities.ShortName, config.Capabilities.Name }
+                        .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? config.DeviceTypeId,
                     Brand = "Fanatec",
                     DeviceTypeID = config.DeviceTypeId,
                     // SimHub caps instances across every device sharing a
