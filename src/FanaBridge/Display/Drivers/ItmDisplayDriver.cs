@@ -72,6 +72,12 @@ namespace FanaBridge.Display.Drivers
         public byte DefaultPage { get; set; } = 1;
 
         /// <summary>
+        /// When true, an unexpected drop to legacy while a game is running switches back to the
+        /// telemetry page the display was showing. Read live each frame.
+        /// </summary>
+        public bool KeepOnDuringGame { get; set; }
+
+        /// <summary>
         /// Whether the ITM display is enabled. Set false to turn ITM off (the display is gated
         /// off — the same persistent state the vendor software's ITM switch sets — and the
         /// driver goes dormant); set true to re-enable. Read live each frame; applied to the
@@ -194,6 +200,7 @@ namespace FanaBridge.Display.Drivers
             // user's on/off switch. A settings change of the default page is edge-detected and
             // requested live, so the wheel button isn't fought between changes.
             _lifecycle.DefaultPage = DefaultPage;
+            _lifecycle.KeepOnDuringGame = KeepOnDuringGame;
             _lifecycle.SetUserEnabled(Enabled);
             if (_lastRequestedPage == null)
                 _lastRequestedPage = DefaultPage;

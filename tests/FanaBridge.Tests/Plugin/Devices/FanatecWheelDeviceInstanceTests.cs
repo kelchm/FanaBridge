@@ -1109,6 +1109,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             ["itmShowLapTotal"] = false,
             ["itmShowPositionTotal"] = true,
             ["itmDefaultPage"] = 3,
+            ["itmKeepOnDuringGame"] = true,
             ["futureExtension"] = new JObject { ["nested"] = "keep-me" },
         };
 
@@ -1340,10 +1341,55 @@ namespace FanaBridge.Tests.Plugin.Devices
             var doc = FullDocument();
             doc["displayMode"] = "Gear";
             doc["itmDefaultPage"] = 5;
+            doc["itmKeepOnDuringGame"] = true;
             inst.SetSettings(doc, isDefault: false);
 
             Assert.Equal("Gear", inst.DisplaySettingsForTest.DisplayMode);
             Assert.Equal(5, inst.DisplaySettingsForTest.ItmDefaultPage);
+            Assert.True(inst.DisplaySettingsForTest.ItmKeepOnDuringGame);
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_DefaultsOff_AndReachesLiveLifecycleWithoutRestart()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            WriteHubProfile(profiles, "wh-itm-keepon.json", "WH_ITM_KEEPON", display: "itm", revLeds: 0);
+            profiles.Reload();
+
+            var profile = WheelProfileStore.GetById("WH_ITM_KEEPON");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) });
+            var plugin = PluginWithHub("WHEELHUB", out _, out _,
+                withDisplayEncoder: true, withAllEncoders: true);
+            inst.PluginResolver = () => plugin;
+
+            // Default is off, and a saved document without the key loads with it off.
+            Assert.False(inst.DisplaySettingsForTest.ItmKeepOnDuringGame);
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "WHEELHUB",
+                ["displayMode"] = "Gear",
+                ["itmEnabled"] = true,
+            }, isDefault: false);
+
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            var driver = inst.ItmDisplayForTest;
+            Assert.NotNull(driver);
+            Assert.False(driver!.KeepOnDuringGame);
+            Assert.False(driver.Lifecycle.KeepOnDuringGame);
+
+            // Turning it on takes effect on the same live lifecycle without rebuilding the driver.
+            inst.DisplaySettingsForTest.ItmKeepOnDuringGame = true;
+            inst.SettingsForTest.UpdateDisplay(inst.DisplaySettingsForTest);
+            inst.DataUpdate(null, ref data);
+
+            Assert.Same(driver, inst.ItmDisplayForTest);
+            Assert.True(driver.KeepOnDuringGame);
+            Assert.True(driver.Lifecycle.KeepOnDuringGame);
+            Assert.Equal(true, (bool?)((JObject)inst.GetSettings(false, false)!)["itmKeepOnDuringGame"]);
         }
 
         [Fact]
