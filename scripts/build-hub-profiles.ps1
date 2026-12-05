@@ -23,10 +23,10 @@
     Write nothing. Fail if a file is missing or differs from what would be written.
 
 .EXAMPLE
-    .\build-hub-module-profiles.ps1
+    .\build-hub-profiles.ps1
 
 .EXAMPLE
-    .\build-hub-module-profiles.ps1 -Check
+    .\build-hub-profiles.ps1 -Check
 #>
 param([switch]$Check)
 
@@ -208,7 +208,7 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'hubs') -Filter '*.json' | 
 
 if ($Check -and $stale) {
     Write-Host "Out of date: $($stale -join ', ')"
-    Write-Host 'Run scripts\build-hub-module-profiles.ps1 and commit the result.'
+    Write-Host 'Run scripts\build-hub-profiles.ps1 and commit the result.'
     exit 1
 }
 Write-Host "$count hub + module profiles, $(if ($Check) { 'all' } else { $count - $stale.Count }) up to date."
