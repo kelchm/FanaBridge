@@ -308,26 +308,29 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(1, CatalogEntry(primary: true, chooserOpen: null).Icon.PixelWidth);
         }
 
-        // A hub without a logo would show its module on its tile in SimHub's
-        // hub chooser, the same picture as every other tile.
+        // Every device gets its wheel's or hub's picture. A hub without one
+        // would also show its module on its tile in SimHub's hub chooser, the
+        // same picture as every other tile.
         [Fact]
-        public void EveryBuiltInHubModule_ShipsALogoForItsHubAndItsModule()
+        public void EveryBuiltInDevice_ShipsALogoForItsWheelOrHub_AndItsModule()
         {
             string logos = Path.Combine(RepoRoot(), "src", "FanaBridge", "Resources", "DeviceLogos");
             var needed = WheelProfileStore.GetAll()
-                .Where(p => p.Source == ProfileSource.BuiltIn && !string.IsNullOrEmpty(p.Match?.ModuleType))
-                .SelectMany(p => new[]
-                {
-                    "Fanatec_" + p.Match.WheelType + ".png",
-                    "Fanatec_Module_" + p.Match.ModuleType + ".png",
-                })
+                .Where(p => p.Source == ProfileSource.BuiltIn && !p.IsBare)
+                .SelectMany(p => string.IsNullOrEmpty(p.Match.ModuleType)
+                    ? new[] { "Fanatec_" + p.Match.WheelType + ".png" }
+                    : new[]
+                    {
+                        "Fanatec_" + p.Match.WheelType + ".png",
+                        "Fanatec_Module_" + p.Match.ModuleType + ".png",
+                    })
                 .Distinct()
                 .ToList();
 
             Assert.NotEmpty(needed);
             var missing = needed
-                // Discontinued, and Fanatec no longer publishes its picture.
-                .Where(file => file != "Fanatec_CSSWUHX.png")
+                // Discontinued, and Fanatec no longer publishes their pictures.
+                .Where(file => file != "Fanatec_CSSWUH.png" && file != "Fanatec_CSSWUHX.png")
                 .Where(file => !File.Exists(Path.Combine(logos, file)))
                 .ToList();
             Assert.Empty(missing);
