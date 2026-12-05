@@ -103,10 +103,12 @@ namespace FanaBridge.Core.Display.Session
             new int[] { 5_000, 30_000, 300_000 };
 
         /// <summary>Maximum times to restore from an unexpected legacy drop within <see cref="KeepOnWindowMs"/>.</summary>
-        public int KeepOnMaxRestores { get; set; } = 3;
+        public int KeepOnMaxRestores { get; set; } = DefaultKeepOnMaxRestores;
+        public const int DefaultKeepOnMaxRestores = 3;
 
         /// <summary>Sliding window (ms) for <see cref="KeepOnMaxRestores"/>.</summary>
-        public int KeepOnWindowMs { get; set; } = 30_000;
+        public int KeepOnWindowMs { get; set; } = DefaultKeepOnWindowMs;
+        public const int DefaultKeepOnWindowMs = 30_000;
 
         /// <summary>The page the display starts on: targeted by cold entries (connect / wheel
         /// change / power cycle) and re-established at each game start. The wheel button
@@ -217,6 +219,11 @@ namespace FanaBridge.Core.Display.Session
         // Sliding-window cap for KeepOnDuringGame restores (prevents a tug of war).
         private readonly Queue<long> _keepOnRestoreTimes = new Queue<long>();
         private bool _keepOnLimitLogged;
+        private long _liveSince;           // when the game now running started
+        // Why page recovery left the display on legacy, shown in the status line until
+        // the page next changes (SyncGeneration moves on).
+        private string _keepOnNote;
+        private int _keepOnNoteGeneration;
         // The switch in flight is a KeepOnDuringGame restore, not a host request.
         private bool _keepOnRestore;
 
@@ -249,7 +256,8 @@ namespace FanaBridge.Core.Display.Session
             {
                 case ItmLifecycleState.Synced:
                     return "Synced — page " + (CurrentPage == 0 ? "?" : CurrentPage.ToString())
-                        + ", " + _subs.Count + " params";
+                        + ", " + _subs.Count + " params"
+                        + (_keepOnNote != null && _keepOnNoteGeneration == SyncGeneration ? " — " + _keepOnNote : "");
                 case ItmLifecycleState.Recovery:
                     return "Recovering (" + RungName(_rung) + ", target page " + _targetPage + ")";
                 case ItmLifecycleState.Unavailable:
@@ -510,6 +518,8 @@ namespace FanaBridge.Core.Display.Session
             // legacy is reserved for the recovery escape hatch, never idle. Only from Synced
             // (there's a page to clear); a mid-transition exit just lets its procedure resolve.
             bool becameLive = telemetryLive && !_wasLive;
+            if (becameLive)
+                _liveSince = now;
             if (_wasLive && !telemetryLive && State == ItmLifecycleState.Synced)
                 QueueStep(Cmd.Reset);
             // Game start (telemetry returns) from a settled Synced display: re-establish the
@@ -560,7 +570,10 @@ namespace FanaBridge.Core.Display.Session
                                 _keepOnRestoreTimes.Enqueue(now);
                                 _keepOnLimitLogged = false;
                                 CurrentPage = legacy;
-                                _log("ITM: display dropped to legacy during a game — restoring page " + previousPage);
+                                _log("ITM: display dropped to legacy during a game, " + ((now - _liveSince) / 1000)
+                                     + " s after it started — restoring page " + previousPage
+                                     + " (restore " + _keepOnRestoreTimes.Count + " of " + KeepOnMaxRestores
+                                     + " allowed in " + (KeepOnWindowMs / 1000) + " s)");
                                 BeginSwitch(previousPage);
                                 _keepOnRestore = true;
                             }
@@ -568,6 +581,8 @@ namespace FanaBridge.Core.Display.Session
                             {
                                 CurrentPage = legacy;
                                 SyncGeneration++;
+                                NoteKeepOnStopped("page recovery paused after " + KeepOnMaxRestores
+                                    + " restores in " + (KeepOnWindowMs / 1000) + " s");
                                 if (!_keepOnLimitLogged)
                                 {
                                     _keepOnLimitLogged = true;
@@ -773,6 +788,7 @@ namespace FanaBridge.Core.Display.Session
             State = ItmLifecycleState.Synced;
             CurrentPage = LegacyPageNumber();
             SyncGeneration++;
+            NoteKeepOnStopped("page recovery could not bring the page back");
             _log("ITM: could not bring page " + target + " back — leaving the display on legacy");
 
             byte pending = _pendingRequest;
@@ -1045,6 +1061,12 @@ namespace FanaBridge.Core.Display.Session
                 _judgeAtDrain = false;
                 JudgeAccumulation(now);
             }
+        }
+
+        private void NoteKeepOnStopped(string note)
+        {
+            _keepOnNote = note;
+            _keepOnNoteGeneration = SyncGeneration;
         }
 
         private void PruneKeepOnRestores(long now)
