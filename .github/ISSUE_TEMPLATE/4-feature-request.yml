@@ -1,0 +1,26 @@
+name: Feature request
+description: Suggest a new feature or improvement.
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: What would you like?
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why is it useful?
+      description: The workflow or problem it solves. Context helps shape the design.
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      description: Wheelbase (or conversion kit) and wheel or hub, if hardware-specific.
+      placeholder: CSL DD, Podium Hub + Button Module Endurance
+  - type: textarea
+    id: debug-info
+    attributes:
+      label: Debug info
+      description: If hardware-specific, attach it, open FanaBridge in SimHub, click **Copy Debug Info**, and paste below.

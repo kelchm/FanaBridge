@@ -1,0 +1,53 @@
+name: Bug report
+description: Report a bug or broken LED/display behavior in FanaBridge.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: Describe the problem and what you expected instead. Photos or a short video help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Steps to trigger the issue, the game (if relevant), and whether it happens every time.
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      description: Wheelbase (or conversion kit) and attached wheel or hub (+ button module, if any).
+      placeholder: CSL DD, Podium Hub + Button Module Endurance
+    validations:
+      required: true
+  - type: input
+    id: simhub-version
+    attributes:
+      label: SimHub version
+      placeholder: "9.13.9"
+  - type: dropdown
+    id: fanatec-app
+    attributes:
+      label: Fanatec App LED/Display output
+      description: Fanatec App and FanaLab fight FanaBridge over LEDs and displays if left on.
+      options:
+        - Disabled
+        - Not installed
+        - Enabled
+        - Not sure
+    validations:
+      required: true
+  - type: textarea
+    id: debug-info
+    attributes:
+      label: Debug info
+      description: Attach your wheel or hub, open FanaBridge in SimHub, click **Copy Debug Info**, and paste below. If FanaBridge won't open, explain why instead.
+    validations:
+      required: true
+  - type: textarea
+    id: simhub-log
+    attributes:
+      label: SimHub log
+      description: For crashes, updater errors, or missing devices, drag and drop `simhub.txt` from `C:\Program Files (x86)\SimHub\Logs`.
