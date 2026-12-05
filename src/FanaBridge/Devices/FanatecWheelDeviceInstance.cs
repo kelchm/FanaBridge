@@ -514,10 +514,15 @@ namespace FanaBridge.Devices
             // While the settings page's display test owns the 7-segment display,
             // skip the legacy col01 drive so the test text isn't overwritten each
             // frame (LEDs and the col03 ITM display are unaffected). On handback,
-            // the driver invalidates its latches and repaints (or blanks & releases
-            // in mode "None" / no-display) on this same frame.
+            // the driver is told here, ahead of anything below that can fail, so
+            // it repaints (or blanks & releases in mode "None" / no-display) the
+            // next time it runs.
             bool displayTest = plugin.DisplayTestActive;
-            bool displayTestEnded = !displayTest && _displayTestWasActive;
+            if (!displayTest && _displayTestWasActive)
+            {
+                _displayManager?.OnDisplayTestEnded();
+                _legacyBlanked = false;
+            }
             _displayTestWasActive = displayTest;
 
             // Switched away from ITM (e.g. override to a basic-display profile,
@@ -625,7 +630,7 @@ namespace FanaBridge.Devices
                     // adds col01 traffic interleaved with col03 ITM, which can destabilise the
                     // firmware under load, so it is opt-in — the "Legacy Display Mode" dropdown,
                     // where "None" leaves it off.
-                    UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest, displayTestEnded);
+                    UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest);
                 }
                 catch (Exception ex)
                 {
@@ -643,18 +648,13 @@ namespace FanaBridge.Devices
                 // Same drive (and mode-"None" gate) as the ITM legacy page: "None"
                 // stops all display writes so another application can own the screen
                 // while FanaBridge keeps driving the LEDs.
-                UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest, displayTestEnded);
+                UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest);
             }
             else
             {
                 // Capabilities dropped the display (e.g. last profile deleted or
                 // overridden to a no-display profile): blank the 7-segment display
                 // once and release ownership so it isn't left frozen on stale text.
-                if (displayTestEnded)
-                {
-                    _legacyBlanked = false;
-                    _displayManager?.OnDisplayTestEnded();
-                }
                 BlankAndReleaseSegmentDisplay(plugin, displayTest);
             }
 
@@ -733,7 +733,7 @@ namespace FanaBridge.Devices
         /// so in-game "None" combined with an idle built-in screen works seamlessly.
         /// </summary>
         private void UpdateSegmentDisplay(
-            FanatecPlugin plugin, GameData data, bool hasLogoScreens, bool displayTest, bool displayTestEnded)
+            FanatecPlugin plugin, GameData data, bool hasLogoScreens, bool displayTest)
         {
             // No encoder means this generation cannot reach a display at all;
             // a driver built around one could only throw.
@@ -748,8 +748,6 @@ namespace FanaBridge.Devices
                 return;
 
             _displayManager.HasLogoScreens = hasLogoScreens;
-            if (displayTestEnded)
-                _displayManager.OnDisplayTestEnded();
             if (!displayTest)
                 _displayManager.Update(data);
             _legacyBlanked = false;
