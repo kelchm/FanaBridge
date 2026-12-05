@@ -111,18 +111,29 @@
                             </styles:SHButtonPrimary>
                         </Grid>
                     </Border>
-                    <StackPanel Orientation="Horizontal" Margin="0,8">
-                        <styles:SHButtonPrimary x:Name="btnReconnect" Click="BtnReconnect_Click" HorizontalAlignment="Left">
+                    <WrapPanel Margin="0,8">
+                        <styles:SHButtonPrimary x:Name="btnReconnect" Click="BtnReconnect_Click" HorizontalAlignment="Left" Margin="0,0,12,0">
                             Reconnect
                         </styles:SHButtonPrimary>
-                        <TextBlock VerticalAlignment="Center" Margin="12,0,0,0" Foreground="#AAAAAA" FontSize="11">
-                          <Hyperlink Click="BtnCopyDiagnostics_Click"
-                                      Foreground="#4FC3F7" TextDecorations="None"
-                                      ToolTip="Copy a detailed, read-only detection report to the clipboard for pasting into a GitHub issue">
-                              Copy Debug Info
-                          </Hyperlink>
-                        </TextBlock>
-                    </StackPanel>
+                        <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,4">
+                            <TextBlock VerticalAlignment="Center" Foreground="#AAAAAA" FontSize="11">
+                              <Hyperlink Click="BtnCopyDiagnostics_Click"
+                                          Foreground="#4FC3F7" TextDecorations="None"
+                                          ToolTip="Copy a detailed, read-only detection report to the clipboard for pasting into a GitHub issue">
+                                  Copy Debug Info
+                              </Hyperlink>
+                            </TextBlock>
+                            <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#666666" FontSize="11" Text="&#x00B7;" />
+                            <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#AAAAAA" FontSize="11">
+                              <Hyperlink NavigateUri="https://github.com/kelchm/FanaBridge/issues/new/choose"
+                                         RequestNavigate="RepoLink_RequestNavigate"
+                                         Foreground="#4FC3F7" TextDecorations="None"
+                                         ToolTip="Open the GitHub issue chooser for bug reports, compatibility reports, profile submissions, and feature requests. Click Copy Debug Info first to paste your hardware report.">
+                                  Open a GitHub Issue
+                              </Hyperlink>
+                            </TextBlock>
+                        </StackPanel>
+                    </WrapPanel>
                 </StackPanel>
             </styles:SHSection>
 
@@ -221,12 +232,7 @@
                             Background="#1AFFCC00" BorderBrush="#FFCC00" BorderThickness="1"
                             CornerRadius="4" Padding="10,8" Margin="0,0,0,12">
                         <TextBlock Foreground="#FFEEBB" FontSize="12" TextWrapping="Wrap">
-                            &#x26A0;  This wheel profile has not been tested on hardware. You may experience issues.
-                            <Hyperlink Click="BtnReportIssue_Click"
-                                       Foreground="#4FC3F7" TextDecorations="None"
-                                       ToolTip="Open a GitHub issue to share feedback on this profile">
-                                Share feedback on GitHub
-                            </Hyperlink>
+                            &#x26A0;  This profile has not been tested on hardware. You may experience issues. To report how it works, click <Bold>Open a GitHub Issue</Bold> above and choose <Bold>Wheel compatibility report</Bold>.
                         </TextBlock>
                     </Border>
 
@@ -258,13 +264,8 @@
                                 Background="#1A4488CC" BorderBrush="#4488CC" BorderThickness="1"
                                 CornerRadius="4" Padding="10,6" Margin="0,10,0,0"
                                 HorizontalAlignment="Left">
-                            <TextBlock Foreground="#AADDFF" FontSize="12">
-                                &#x2139;  This profile could help others!
-                                <Hyperlink Click="BtnContributeProfile_Click"
-                                           Foreground="#4FC3F7" TextDecorations="None"
-                                           ToolTip="Open a pre-filled GitHub issue to share this profile">
-                                    Share it on GitHub
-                                </Hyperlink>
+                            <TextBlock Foreground="#AADDFF" FontSize="12" TextWrapping="Wrap">
+                                &#x2139;  This profile could help others. To share it, click <Bold>Open a GitHub Issue</Bold> above and choose <Bold>Profile submission</Bold>.
                             </TextBlock>
                         </Border>
                         <StackPanel Orientation="Horizontal" Margin="0,10,0,0"

@@ -31,8 +31,8 @@ namespace FanaBridge.UI.Settings
 
         /// <summary>
         /// Profile capabilities last rendered into the profile section so the
-        /// Delete, Contribute, and Report Issue actions operate on the profile
-        /// the page showed rather than re-reading whatever is attached when clicked.
+        /// Delete action operates on the profile the page showed rather than
+        /// re-reading whatever is attached when clicked.
         /// </summary>
         private WheelCapabilities _displayedCaps;
 
@@ -1081,68 +1081,6 @@ namespace FanaBridge.UI.Settings
             string userDir = WheelProfileStore.GetUserProfileDirectory();
             if (userDir != null)
                 Process.Start(new ProcessStartInfo { FileName = userDir, UseShellExecute = true });
-        }
-
-        private void BtnContributeProfile_Click(object sender, RoutedEventArgs e)
-        {
-            var caps = _displayedCaps;
-            if (caps?.Profile == null || caps.ProfileSource != ProfileSource.User)
-                return;
-
-            var profile = caps.Profile;
-            string fileName = !string.IsNullOrEmpty(caps.ProfileSourcePath)
-                ? System.IO.Path.GetFileName(caps.ProfileSourcePath)
-                : profile.Id + ".json";
-
-            // Open a pre-filled GitHub issue
-            string title = Uri.EscapeDataString("Wheel profile: " + profile.Id);
-            string label = Uri.EscapeDataString("wheel profile");
-            string body = Uri.EscapeDataString(
-                "## Wheel Profile Submission\n\n" +
-                "**Wheel:** " + (profile.Match?.WheelType ?? "Unknown") + "\n" +
-                "**Module:** " + (profile.Match?.ModuleType ?? "None") + "\n\n" +
-                "Please drag and drop `" + fileName + "` into this issue.\n" +
-                "You can find it via **Open Profiles Folder** in the FanaBridge settings.");
-
-            string url = "https://github.com/kelchm/FanaBridge/issues/new" +
-                         "?title=" + title + "&labels=" + label + "&body=" + body;
-
-            try
-            {
-                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                SimHub.Logging.Current.Warn("FanaBridge: Failed to open GitHub: " + ex.Message);
-            }
-        }
-
-        private void BtnReportIssue_Click(object sender, RoutedEventArgs e)
-        {
-            var caps = _displayedCaps;
-            string profileId = caps?.Profile?.Id ?? "unknown";
-            string title = Uri.EscapeDataString("Feedback: " + profileId + " profile");
-            string label = Uri.EscapeDataString("wheel profile");
-            string body = Uri.EscapeDataString(
-                "## Profile Feedback\n\n" +
-                "**Profile:** " + profileId + "\n" +
-                "**Wheel:** " + (caps?.Name ?? "Unknown") + "\n\n" +
-                "Please describe your experience:\n" +
-                "- Did the LEDs work correctly?\n" +
-                "- Did the display work correctly?\n" +
-                "- Any issues or unexpected behavior?\n");
-
-            string url = "https://github.com/kelchm/FanaBridge/issues/new" +
-                         "?title=" + title + "&labels=" + label + "&body=" + body;
-
-            try
-            {
-                Process.Start(new ProcessStartInfo(url) { UseShellExecute = true });
-            }
-            catch (Exception ex)
-            {
-                SimHub.Logging.Current.Warn("FanaBridge: Failed to open GitHub: " + ex.Message);
-            }
         }
 
         private void RepoLink_RequestNavigate(object sender, RequestNavigateEventArgs e)
