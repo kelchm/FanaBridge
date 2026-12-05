@@ -37,7 +37,7 @@
 
 Built-in profiles are included for 19 wheels and 2 hub + module combinations, covering most Fanatec steering wheels with LEDs or displays. See the [full supported devices list](docs/supported-devices.md) for details.
 
-If your wheel isn't listed, use the **Wheel Profile Wizard** (see [Usage](#usage)) to generate a profile. Created profiles can be [shared on GitHub](../../issues) to benefit other users.
+If your wheel or hub isn't listed, use the **New Profile Wizard** (see [Usage](#usage)) to generate a profile. Created profiles can be [shared on GitHub](https://github.com/kelchm/FanaBridge/issues/new/choose) (choose **Profile submission**) to benefit other users.
 
 ## Requirements
 

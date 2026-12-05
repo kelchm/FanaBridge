@@ -21,7 +21,7 @@ These profiles have been verified on hardware.
 
 ## Unverified
 
-These profiles are based on SDK data and should work, but have not been tested on hardware. If you have one of these wheels, please [report any issues](../../issues) or confirm it works.
+These profiles are based on SDK data and should work, but have not been tested on hardware. If you have one of these devices, please [submit a report](https://github.com/kelchm/FanaBridge/issues/new/choose) (choose **Wheel compatibility report**) — even if everything works.
 
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|

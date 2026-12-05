@@ -1,0 +1,42 @@
+name: Profile submission
+description: Submit a profile from the New Profile Wizard for built-in support.
+labels: ["wheel profile"]
+body:
+  - type: input
+    id: wheel
+    attributes:
+      label: Wheel or hub
+      description: Fanatec product name. For a hub, include any attached button module.
+      placeholder: ClubSport Universal Hub V2 + Button Module Rally
+    validations:
+      required: true
+  - type: input
+    id: wheelbase
+    attributes:
+      label: Wheelbase
+      description: Wheelbase or conversion kit.
+      placeholder: CSL DD
+    validations:
+      required: true
+  - type: textarea
+    id: profile
+    attributes:
+      label: Profile JSON
+      description: Open FanaBridge in SimHub, click **Open Profiles Folder**, open your `.json` file, and paste its full contents below.
+      render: json
+    validations:
+      required: true
+  - type: textarea
+    id: how-it-works
+    attributes:
+      label: How well does it work?
+      description: Note how the LEDs and display behave, and any manual edits made after the wizard.
+    validations:
+      required: true
+  - type: textarea
+    id: debug-info
+    attributes:
+      label: Debug info
+      description: Attach your wheel or hub, open FanaBridge in SimHub, click **Copy Debug Info**, and paste below.
+    validations:
+      required: true
