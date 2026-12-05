@@ -30,13 +30,17 @@ namespace FanaBridge.Tests.Core.Display.Session
             public List<byte[]> Sent { get; } = new List<byte[]>();
             public bool SendReturns { get; set; } = true;
             public Func<byte[], bool>? Decide { get; set; }
+            public Action<byte[]>? OnAccepted { get; set; }
 
             public bool SendCol03(byte[] data)
             {
                 var copy = new byte[data.Length];
                 Array.Copy(data, copy, data.Length);
                 Sent.Add(copy);
-                return Decide?.Invoke(copy) ?? SendReturns;
+                bool ok = Decide?.Invoke(copy) ?? SendReturns;
+                if (ok)
+                    OnAccepted?.Invoke(copy);
+                return ok;
             }
 
             public bool SendCol01(byte[] data) => true;
@@ -1387,6 +1391,329 @@ namespace FanaBridge.Tests.Core.Display.Session
         {
             c.OnPush(entries);
             Tick(c, clock, c.AccumulateWindowMs);
+        }
+
+        // ── Keep ITM on during a game ────────────────────────────────────
+
+        // Minimal fake display modelling the gate-on/gate-off distinction:
+        // - When ITM is switched off externally, PageSets are ignored until a full
+        //   gate-off -> PageSet -> gate-on cycle runs.
+        // - When ITM is still on (display only moved to Legacy), PageSet answers at once.
+        private sealed class FakeItmDisplay
+        {
+            private readonly ItmLifecycleController _controller;
+            private readonly byte _deviceId;
+            private readonly byte _legacyPage;
+            private bool _gateOn = true;
+            private byte _displayedPage;
+            private byte _stagedPage;
+            private bool _sawGateOff;
+            private bool _sawPageSetWhileOff;
+
+            public bool GateCycleOccurred { get; private set; }
+
+            public FakeItmDisplay(ItmLifecycleController controller, RecordingTransport transport,
+                byte initialPage, byte deviceId = 3)
+            {
+                _controller = controller;
+                _deviceId = deviceId;
+                _legacyPage = LegacyPage();
+                _displayedPage = initialPage;
+                transport.OnAccepted = OnFrame;
+            }
+
+            public void ExternalSwitchItmOff()
+            {
+                _gateOn = false;
+                _stagedPage = 0;
+                _sawGateOff = false;
+                _sawPageSetWhileOff = false;
+                _displayedPage = _legacyPage;
+                _controller.OnPush(UnsubAll(8));
+            }
+
+            public void WheelButtonToLegacy()
+            {
+                _displayedPage = _legacyPage;
+                _controller.OnPush(UnsubAll(8));
+            }
+
+            public void WheelButtonToPage(byte page)
+            {
+                _displayedPage = page;
+                if (page == _legacyPage)
+                    _controller.OnPush(UnsubAll(8));
+                else
+                    _controller.OnPush(UnsubAll(8).Concat(PushFor(page, deviceId: _deviceId)).ToList());
+            }
+
+            private void OnFrame(byte[] frame)
+            {
+                if (IsGateOff(frame))
+                {
+                    _gateOn = false;
+                    _stagedPage = 0;
+                    _sawGateOff = true;
+                    _sawPageSetWhileOff = false;
+                }
+                else if (IsPageSet(frame) && frame[3] == _deviceId)
+                {
+                    byte page = frame[4];
+                    if (!_gateOn)
+                    {
+                        _stagedPage = page;
+                        if (_sawGateOff)
+                            _sawPageSetWhileOff = true;
+                    }
+                    else if (page != _displayedPage)
+                    {
+                        _displayedPage = page;
+                        if (page == _legacyPage)
+                            _controller.OnPush(UnsubAll(8));
+                        else
+                            _controller.OnPush(UnsubAll(8).Concat(PushFor(page, deviceId: _deviceId)).ToList());
+                    }
+                }
+                else if (IsGateOn(frame))
+                {
+                    if (!_gateOn && _sawGateOff && _sawPageSetWhileOff)
+                    {
+                        GateCycleOccurred = true;
+                        _gateOn = true;
+                        byte target = _stagedPage;
+                        _stagedPage = 0;
+                        _sawGateOff = false;
+                        _sawPageSetWhileOff = false;
+                        if (target != _displayedPage)
+                        {
+                            _displayedPage = target;
+                            if (target == _legacyPage)
+                                _controller.OnPush(UnsubAll(8));
+                            else
+                                _controller.OnPush(PushFor(target, deviceId: _deviceId));
+                        }
+                    }
+                }
+            }
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_ItmSwitchedOff_RestoresPreviousPageViaGateCycle_ValuesSuspended()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+
+            // Move to page 3 with the wheel button so the restore target (3) differs from DefaultPage (1).
+            Push(c, clock, UnsubAll(8).Concat(PushFor(3)).ToList());
+            Assert.Equal(3, c.CurrentPage);
+
+            var fake = new FakeItmDisplay(c, t, initialPage: 3);
+            c.KeepOnDuringGame = true;
+            t.Sent.Clear();
+
+            // Another program switches ITM off while the game is running.
+            fake.ExternalSwitchItmOff();
+            Assert.False(c.ValuesAllowed);
+
+            // Step through accumulation, grace, switch, and recovery until confirmation.
+            bool confirmed = false;
+            for (int i = 0; i < 400; i++)
+            {
+                Tick(c, clock, 10, live: true);
+                if (c.State == ItmLifecycleState.Synced && c.CurrentPage == 3 && c.ValuesAllowed)
+                {
+                    confirmed = true;
+                    break;
+                }
+                Assert.False(c.ValuesAllowed);
+            }
+
+            Assert.True(confirmed, "display should re-sync on page 3 after gate cycle");
+            Assert.True(fake.GateCycleOccurred, "restore must reach the gate-cycle rung when ITM was gated off");
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(3, c.CurrentPage);
+            Assert.DoesNotContain(t.Sent, IsValueUpdate);
+            Assert.Contains(logs, m => m.Contains("dropped to legacy during a game") && m.Contains("page 3"));
+
+            int off = t.Sent.FindIndex(IsGateOff);
+            int page = t.Sent.FindIndex(off >= 0 ? off : 0, r => IsPageSetTo(3)(r));
+            int on = t.Sent.FindIndex(page >= 0 ? page : 0, IsGateOn);
+            Assert.True(off >= 0 && page > off && on > page, "gate-off -> PageSet(3) -> gate-on order");
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_MovedToLegacyPage_RestoresPreviousPageInOnePageSet_NoRecovery()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+
+            Push(c, clock, UnsubAll(8).Concat(PushFor(3)).ToList());
+            Assert.Equal(3, c.CurrentPage);
+
+            var fake = new FakeItmDisplay(c, t, initialPage: 3);
+            c.KeepOnDuringGame = true;
+            t.Sent.Clear();
+            logs.Clear();
+
+            // Display moved to Legacy (ITM gate still on): PageSet answers immediately.
+            fake.WheelButtonToLegacy();
+            Assert.False(c.ValuesAllowed);
+
+            bool confirmed = false;
+            for (int i = 0; i < 100; i++)
+            {
+                Tick(c, clock, 10, live: true);
+                if (c.State == ItmLifecycleState.Synced && c.CurrentPage == 3 && c.ValuesAllowed)
+                {
+                    confirmed = true;
+                    break;
+                }
+                Assert.False(c.ValuesAllowed);
+            }
+
+            Assert.True(confirmed, "display should re-sync on page 3 immediately");
+            Assert.Equal(1, t.Sent.Count(IsPageSet));
+            Assert.Contains(t.Sent, IsPageSetTo(3));
+            Assert.DoesNotContain(t.Sent, IsGateOff);
+            Assert.DoesNotContain(t.Sent, IsGateOn);
+            Assert.DoesNotContain(logs, m => m.Contains("ITM recovery:"));
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_NoGameRunning_AdoptsLegacy()
+        {
+            var c = Make(out var t, out var clock);
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock, live: false);
+            t.Sent.Clear();
+
+            c.OnPush(UnsubAll(6));
+            Tick(c, clock, c.AccumulateWindowMs, live: false);
+            Tick(c, clock, c.UnsubGraceMs + 1, live: false);
+
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(LegacyPage(), c.CurrentPage);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_HostRequestedLegacy_ConfirmedAndStays()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock);
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock);
+            t.Sent.Clear();
+
+            c.RequestPage(legacy);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(legacy));
+            t.Sent.Clear();
+
+            c.OnPush(UnsubAll(6));
+            Tick(c, clock, c.AccumulateWindowMs);
+            Tick(c, clock, c.UnsubGraceMs + 1000);
+
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(legacy, c.CurrentPage);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_StartingPageLegacyAtGameStart_ConfirmedAndStays()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock);
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock, live: false);          // synced on page 1 while idle
+            c.DefaultPage = legacy;
+            t.Sent.Clear();
+
+            // Game starts -> switches to Starting Page (Legacy).
+            Tick(c, clock, 100, live: true);
+            Assert.Equal(ItmLifecycleState.Switching, c.State);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs, live: true);
+            Assert.Contains(t.Sent, IsPageSetTo(legacy));
+            t.Sent.Clear();
+
+            c.OnPush(UnsubAll(6));
+            Tick(c, clock, c.AccumulateWindowMs, live: true);
+            Tick(c, clock, c.UnsubGraceMs + 1000, live: true);
+
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(legacy, c.CurrentPage);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_LimitReached_AdoptsLegacyAndLogsOnce_ThenRestoresAfterWindow()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock, out var logs);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+            Push(c, clock, UnsubAll(8).Concat(PushFor(3)).ToList());
+
+            var fake = new FakeItmDisplay(c, t, initialPage: 3);
+            c.KeepOnDuringGame = true;
+            t.Sent.Clear();
+            logs.Clear();
+
+            void DropAndWaitForRestore()
+            {
+                fake.WheelButtonToLegacy();
+                for (int i = 0; i < 100; i++)
+                {
+                    Tick(c, clock, 10, live: true);
+                    if (c.State == ItmLifecycleState.Synced && c.CurrentPage == 3 && c.ValuesAllowed)
+                        return;
+                }
+                Assert.Fail("expected restore to page 3");
+            }
+
+            // Three drops within the 30 s window are each restored.
+            DropAndWaitForRestore();
+            Tick(c, clock, 2_000, live: true);
+            DropAndWaitForRestore();
+            Tick(c, clock, 2_000, live: true);
+            DropAndWaitForRestore();
+            Assert.Equal(3, c.CurrentPage);
+
+            // Fourth drop within the window hits the limit: adopts Legacy and logs once.
+            t.Sent.Clear();
+            Tick(c, clock, 2_000, live: true);
+            fake.WheelButtonToLegacy();
+            Tick(c, clock, c.AccumulateWindowMs, live: true);
+            Tick(c, clock, c.UnsubGraceMs + 1, live: true);
+
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(legacy, c.CurrentPage);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+            Assert.Single(logs, m => m.Contains("keeps dropping to legacy") && m.Contains("leaving it alone"));
+
+            // Another drop while still in the same window is also adopted without re-logging.
+            fake.WheelButtonToPage(3);
+            Tick(c, clock, c.AccumulateWindowMs, live: true);
+            Assert.Equal(3, c.CurrentPage);
+            fake.WheelButtonToLegacy();
+            Tick(c, clock, c.AccumulateWindowMs, live: true);
+            Tick(c, clock, c.UnsubGraceMs + 1, live: true);
+
+            Assert.Equal(legacy, c.CurrentPage);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+            Assert.Single(logs, m => m.Contains("keeps dropping to legacy") && m.Contains("leaving it alone"));
+
+            // Once the window has passed, a later drop is restored again.
+            Tick(c, clock, c.KeepOnWindowMs + 1_000, live: true);
+            fake.WheelButtonToPage(3);
+            Tick(c, clock, c.AccumulateWindowMs, live: true);
+            Assert.Equal(3, c.CurrentPage);
+
+            DropAndWaitForRestore();
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(3, c.CurrentPage);
         }
     }
 }
