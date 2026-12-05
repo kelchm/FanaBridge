@@ -1,0 +1,36 @@
+name: Bug report
+description: Something FanaBridge does wrong, or has stopped doing.
+labels: ["bug"]
+body:
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened?
+      description: What you saw, and what you expected instead. Photos or a short video help.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: How to make it happen
+      description: The steps that lead to it, which game if it matters, and whether it happens every time.
+  - type: input
+    id: hardware
+    attributes:
+      label: Hardware
+      description: Your wheelbase (or conversion kit) and the wheel or hub attached to it. If you use a hub, include any button module.
+      placeholder: CSL DD, Podium Hub + Button Module Endurance
+    validations:
+      required: true
+  - type: input
+    id: simhub-version
+    attributes:
+      label: SimHub version
+      placeholder: "9.13.9"
+  - type: textarea
+    id: debug-info
+    attributes:
+      label: Debug info
+      description: With your wheel or hub attached, open the FanaBridge page in SimHub, click **Copy Debug Info**, and paste it here. If you can't copy debug info, explain why here.
+    validations:
+      required: true
