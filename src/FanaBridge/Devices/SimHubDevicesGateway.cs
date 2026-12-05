@@ -42,8 +42,8 @@ namespace FanaBridge.Devices
         /// <summary>
         /// Whether the user has added a device with this DeviceTypeID.
         /// Flattens composite devices the same way SimHub's own device list
-        /// does. An exact-id check matches SimHub's instance limit because
-        /// FanaBridge descriptors set no ParentDeviceTypeID, which SimHub
+        /// does. An exact-id check matches SimHub's instance limit because no
+        /// two FanaBridge devices share a ParentDeviceTypeID, which SimHub
         /// would otherwise use to count several device types as one.
         /// </summary>
         public static bool IsDeviceAdded(DevicesPlugin devices, string deviceTypeId)
@@ -51,8 +51,16 @@ namespace FanaBridge.Devices
             if (devices?.DevicesPluginSettings == null || deviceTypeId == null)
                 return false;
 
-            return devices.GetDevices().Any(d =>
-                string.Equals(d?.DeviceDescriptor?.DeviceTypeID, deviceTypeId, StringComparison.Ordinal));
+            return devices.GetDevices().Any(d => IsDeviceOfType(d, deviceTypeId));
         }
+
+        /// <summary>
+        /// A device still holding a catalog entry counts as the device that
+        /// entry adds: SimHub's limit already treats the two as one.
+        /// </summary>
+        internal static bool IsDeviceOfType(DeviceInstance device, string deviceTypeId) =>
+            string.Equals(
+                ModuleCatalogDescriptor.Unwrap(device?.DeviceDescriptor)?.DeviceTypeID,
+                deviceTypeId, StringComparison.Ordinal);
     }
 }

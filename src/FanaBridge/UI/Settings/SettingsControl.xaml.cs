@@ -391,7 +391,8 @@ namespace FanaBridge.UI.Settings
             }
 
             var caps = snap.Capabilities;
-            bool identified = caps.Name != null;
+            // Whether a profile matched, not whether it has a name: a blank name is no name.
+            bool identified = caps.Profile != null;
             _displayedCaps = identified ? caps : null;
 
             // The chain shows what's attached whether or not a profile matched.
@@ -483,21 +484,21 @@ namespace FanaBridge.UI.Settings
 
         private async void BtnAddDevice_Click(object sender, RoutedEventArgs e)
         {
+            string prompted = _promptDeviceTypeId;
+            if (Plugin == null || prompted == null)
+                return;
+
+            // The banner may be older than what is attached or added now.
+            // Refreshing re-reads both: add only if it still offers the same
+            // device, otherwise leave the user looking at the current banner.
+            UpdateStatus();
             string deviceTypeId = _promptDeviceTypeId;
-            if (Plugin == null || deviceTypeId == null)
+            if (deviceTypeId == null || deviceTypeId != prompted)
                 return;
 
             var devices = SimHubDevicesGateway.Resolve(Plugin.PluginManager);
             if (devices == null)
                 return;
-
-            // Re-check right before adding — a double-add would end in SimHub's
-            // instance-cap error dialog.
-            if (SimHubDevicesGateway.IsDeviceAdded(devices, deviceTypeId))
-            {
-                UpdateStatus();
-                return;
-            }
 
             btnAddDevice.IsEnabled = false;
             try
@@ -799,7 +800,7 @@ namespace FanaBridge.UI.Settings
             _noticeRegistered = registered;
             _noticeAwaitingDeviceTypeId = null;
 
-            if (caps?.Name == null)
+            if (caps?.Profile == null)
             {
                 txtRestartNotice.Visibility = Visibility.Collapsed;
                 return;

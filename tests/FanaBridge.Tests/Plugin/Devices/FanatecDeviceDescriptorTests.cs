@@ -3,15 +3,18 @@ using System.IO;
 using System.Linq;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Devices;
+using FanaBridge.Tests.TestDoubles;
+using SimHub.Plugins.Devices;
 using Xunit;
 
 namespace FanaBridge.Tests.Plugin.Devices
 {
     /// <summary>
-    /// Hub + module devices must not share a ParentDeviceTypeID (SimHub caps
-    /// instances across devices that do, issue #133), so the descriptor
-    /// supplies the shared module logo itself.
+    /// No two devices may share a ParentDeviceTypeID (SimHub caps instances
+    /// across devices that do, issue #133), so the descriptor supplies the
+    /// shared module logo itself.
     /// </summary>
     public class FanatecDeviceDescriptorTests : IDisposable
     {
@@ -38,14 +41,102 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
-        public void Registration_SetsNoParentDeviceTypeId()
+        public void Registration_NoTwoDevicesShareAParentId()
         {
-            var descriptors = new FanatecDevicesRegistry().GetDevices(() => null).ToList();
+            var devices = new FanatecDevicesRegistry().GetDevices(() => null)
+                .Where(d => !(d is ModuleCatalogDescriptor))
+                .ToList();
 
-            Assert.Contains(descriptors, d => d.DeviceTypeID == "Fanatec_PHUB_PBME");
-            Assert.All(descriptors, d => Assert.Null(d.ParentDeviceTypeID));
-            // The logo the parent id used to provide now comes from the descriptor.
-            Assert.All(descriptors, d => Assert.IsType<FanatecDeviceDescriptor>(d));
+            Assert.Contains(devices, d => d.DeviceTypeID == "Fanatec_PHUB_PBME");
+            Assert.All(devices, d => Assert.True(
+                d.ParentDeviceTypeID == null || d.ParentDeviceTypeID == d.DeviceTypeID,
+                d.DeviceTypeID + " has parent " + d.ParentDeviceTypeID));
+            // The logo a shared parent id used to provide comes from the descriptor.
+            Assert.All(devices, d => Assert.IsType<FanatecDeviceDescriptor>(d));
+        }
+
+        [Fact]
+        public void Registration_ListsHubModuleDevicesUnderTheirModule()
+        {
+            var listed = new FanatecDevicesRegistry().GetDevices(() => null).ToList();
+
+            Assert.Null(ModuleCatalog.FindProblem(listed));
+            foreach (string module in new[] { "PBME", "PBMR" })
+            {
+                var device = listed.Single(d => d.DeviceTypeID == "Fanatec_PHUB_" + module);
+                var entry = Assert.IsType<ModuleCatalogDescriptor>(
+                    listed.Single(d => d.DeviceTypeID == "FanatecCatalog_PHUB_" + module));
+
+                Assert.False(device.PrimaryVariant);
+                Assert.True(entry.PrimaryVariant);
+                Assert.Same(device, entry.Device);
+                Assert.IsType<HubModuleDeviceInstance>(device.Factory());
+                // Both name the device as parent: SimHub then refuses a second
+                // add of it whichever of the two it is attempted through.
+                Assert.Equal(device.DeviceTypeID, device.ParentDeviceTypeID);
+                Assert.Equal(device.DeviceTypeID, entry.ParentDeviceTypeID);
+            }
+            // Wheels are listed and built as before.
+            var wheel = listed.Single(d => d.DeviceTypeID == "Fanatec_PSWBMW");
+            Assert.Null(wheel.ParentDeviceTypeID);
+            Assert.True(wheel.PrimaryVariant);
+            Assert.IsType<FanatecWheelDeviceInstance>(wheel.Factory());
+        }
+
+        [Fact]
+        public void Registration_WithoutTheSwap_ListsEveryDeviceOnItsOwn()
+        {
+            var listed = new FanatecDevicesRegistry().GetDevices(() => null, swapSupported: false).ToList();
+
+            Assert.Contains(listed, d => d.DeviceTypeID == "Fanatec_PHUB_PBME");
+            Assert.All(listed, d => Assert.IsType<FanatecDeviceDescriptor>(d));
+            Assert.All(listed, d => Assert.True(d.PrimaryVariant));
+            // The class that overrides SimHub's property must not even be loaded.
+            Assert.All(listed, d => Assert.IsType<FanatecWheelDeviceInstance>(d.Factory()));
+        }
+
+        [Fact]
+        public void Registration_AUsersOwnHubModuleProfile_JoinsItsModulesGroup()
+        {
+            using (var profiles = new TempUserProfiles())
+            {
+                profiles.Write("test-catalog-user-pair.json", "CSUHV2_PBME_USER", "CSUHV2", "PBME");
+                profiles.Reload();
+
+                var entries = new FanatecDevicesRegistry().GetDevices(() => null)
+                    .OfType<ModuleCatalogDescriptor>()
+                    .Where(e => e.VariantGroup == "FanatecCatalog_PBME")
+                    .ToList();
+
+                Assert.Equal(
+                    new[] { "FanatecCatalog_CSUHV2_PBME", "FanatecCatalog_PHUB_PBME" },
+                    entries.Select(e => e.DeviceTypeID).OrderBy(id => id, StringComparer.Ordinal));
+                Assert.Single(entries, e => e.PrimaryVariant);
+            }
+        }
+
+        // SimHub loads no devices at all, of any brand, if one has no name, and
+        // a blank one would cost every hub + module device its catalog entry.
+        [Theory]
+        [InlineData("", "Fanatec_NAMELESSWHEEL")]
+        [InlineData(@"""shortName"": """", ""name"": "" "",", "Fanatec_NAMELESSWHEEL")]
+        [InlineData(@"""shortName"": """", ""name"": ""Full name"",", "Full name")]
+        public void Registration_AProfileWithoutAName_IsNamedByWhatItHas(string names, string expected)
+        {
+            using (var profiles = new TempUserProfiles())
+            {
+                profiles.WriteJson("test-nameless.json", @"{
+                  ""schemaVersion"": 2, ""id"": ""NAMELESS"", " + names + @"
+                  ""match"": { ""wheelType"": ""NAMELESSWHEEL"" }, ""display"": ""none"",
+                  ""leds"": [ { ""channel"": ""revRgb"", ""hwIndex"": 0, ""role"": ""rev"", ""label"": ""Rev 1"" } ]
+                }");
+                profiles.Reload();
+
+                var listed = new FanatecDevicesRegistry().GetDevices(() => null).ToList();
+
+                Assert.Equal(expected, listed.Single(d => d.DeviceTypeID == "Fanatec_NAMELESSWHEEL").Name);
+                Assert.Contains(listed, d => d is ModuleCatalogDescriptor);
+            }
         }
 
         [Fact]
@@ -105,6 +196,93 @@ namespace FanaBridge.Tests.Plugin.Devices
             File.WriteAllBytes(Path.Combine(_dir, "corrupt.png"), new byte[] { 1, 2, 3 });
 
             Assert.Null(FanatecDeviceDescriptor.LoadLogo(_dir, fileName));
+        }
+
+        // ── Catalog entries: the module on the card, the hub on the tile ──
+
+        /// <summary>With <paramref name="chooserOpen"/> null, the entry asks SimHub itself.</summary>
+        private ModuleCatalogDescriptor CatalogEntry(bool primary, bool? chooserOpen)
+        {
+            var config = new DeviceConfig
+            {
+                Profile = new WheelProfile
+                {
+                    Id = "test",
+                    Match = new ProfileMatch { WheelType = "PHUB", ModuleType = "PBME" },
+                },
+            };
+            var device = new DeviceDescriptor { DeviceTypeID = config.DeviceTypeId, MaximumInstances = 1 };
+            var entry = new ModuleCatalogDescriptor(_dir, config, device, primary);
+            if (chooserOpen.HasValue)
+                entry.ChooserIsOpen = () => chooserOpen.Value;
+            return entry;
+        }
+
+        [Theory]
+        // The primary entry is the list's card until the chooser opens, then a tile.
+        [InlineData(true, false, 1)]
+        [InlineData(true, true, 2)]
+        // Any other entry is only ever a tile.
+        [InlineData(false, false, 2)]
+        [InlineData(false, true, 2)]
+        public void CatalogIcon_ShowsTheModuleOnTheCard_TheHubOnATile(bool primary, bool chooserOpen, int expected)
+        {
+            WritePng("Fanatec_Module_PBME.png", 1);
+            WritePng("Fanatec_PHUB.png", 2);
+            // The device's own picture is for the device, never for the list.
+            WritePng("Fanatec_PHUB_PBME.png", 3);
+
+            Assert.Equal(expected, CatalogEntry(primary, chooserOpen).Icon.PixelWidth);
+        }
+
+        [Fact]
+        public void CatalogIcon_HubWithoutALogo_ShowsTheModule()
+        {
+            WritePng("Fanatec_Module_PBME.png", 1);
+
+            Assert.Equal(1, CatalogEntry(primary: false, chooserOpen: true).Icon.PixelWidth);
+        }
+
+        // No SimHub to ask (or a SimHub that no longer answers): the card.
+        [Fact]
+        public void CatalogIcon_WhenItCannotTellWhetherTheChooserIsOpen_IsTheCard()
+        {
+            WritePng("Fanatec_Module_PBME.png", 1);
+            WritePng("Fanatec_PHUB.png", 2);
+
+            Assert.Equal(1, CatalogEntry(primary: true, chooserOpen: null).Icon.PixelWidth);
+        }
+
+        // A hub without a logo would show its module on its tile in SimHub's
+        // hub chooser, the same picture as every other tile.
+        [Fact]
+        public void EveryBuiltInHubModule_ShipsALogoForItsHubAndItsModule()
+        {
+            string logos = Path.Combine(RepoRoot(), "src", "FanaBridge", "Resources", "DeviceLogos");
+            var needed = WheelProfileStore.GetAll()
+                .Where(p => p.Source == ProfileSource.BuiltIn && !string.IsNullOrEmpty(p.Match?.ModuleType))
+                .SelectMany(p => new[]
+                {
+                    "Fanatec_" + p.Match.WheelType + ".png",
+                    "Fanatec_Module_" + p.Match.ModuleType + ".png",
+                })
+                .Distinct()
+                .ToList();
+
+            Assert.NotEmpty(needed);
+            var missing = needed.Where(file => !File.Exists(Path.Combine(logos, file))).ToList();
+            Assert.Empty(missing);
+        }
+
+        private static string RepoRoot()
+        {
+            for (string? dir = AppDomain.CurrentDomain.BaseDirectory; !string.IsNullOrEmpty(dir);
+                dir = Path.GetDirectoryName(dir))
+            {
+                if (File.Exists(Path.Combine(dir, "FanaBridge.sln")))
+                    return dir!;
+            }
+            throw new InvalidOperationException("Could not locate FanaBridge.sln.");
         }
     }
 }
