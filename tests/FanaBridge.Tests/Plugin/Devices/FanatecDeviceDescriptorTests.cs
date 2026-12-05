@@ -283,9 +283,12 @@ namespace FanaBridge.Tests.Plugin.Devices
                 .ToList();
 
             Assert.NotEmpty(needed);
-            var missing = needed.Where(file => !File.Exists(Path.Combine(logos, file))).ToList();
-            // Discontinued, and Fanatec no longer publishes its picture.
-            Assert.Equal(new[] { "Fanatec_CSSWUHX.png" }, missing);
+            var missing = needed
+                // Discontinued, and Fanatec no longer publishes its picture.
+                .Where(file => file != "Fanatec_CSSWUHX.png")
+                .Where(file => !File.Exists(Path.Combine(logos, file)))
+                .ToList();
+            Assert.Empty(missing);
         }
 
         private static string RepoRoot()
