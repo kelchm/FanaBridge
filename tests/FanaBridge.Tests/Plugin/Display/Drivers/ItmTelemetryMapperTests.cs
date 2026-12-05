@@ -448,6 +448,108 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             Assert.False(ItmTelemetryMapper.TryGetTotalSuffix(ItmParam.Fuel, Wrap(s), out _));
         }
 
+        // ── Multi-class position reporting ───────────────────────────────
+
+        private static object MultiClassStatus(
+            int position = 12,
+            int opponentsCount = 30,
+            bool hasMultipleClasses = true,
+            int classPosition = 3,
+            int classOpponentsCount = 10)
+        {
+            var s = NewStatus();
+            Set(s, "Position", position);
+            Set(s, "OpponentsCount", opponentsCount);
+            Set(s, "HasMultipleClassOpponents", hasMultipleClasses);
+            Set(s, "PlayerClassPosition", classPosition);
+            Set(s, "PlayerClassOpponentsCount", classOpponentsCount);
+            return s;
+        }
+
+        [Fact]
+        public void ClassPosition_WhenEnabledInMultiClass_UsesClassPositionAndClassSize()
+        {
+            var data = Wrap(MultiClassStatus(position: 12, opponentsCount: 30, classPosition: 3, classOpponentsCount: 10));
+
+            Assert.True(ItmTelemetryMapper.TryEncodeParam(ItmParam.Position, 3, data, 0, useClassPosition: true, out var pos));
+            Assert.Equal((byte)3, AsU8(pos));
+            Assert.True(ItmTelemetryMapper.TryGetTotalSuffix(ItmParam.Position, data, useClassPosition: true, out var suffix));
+            Assert.Equal("/10", suffix);
+
+            var values = ItmTelemetryMapper.BuildValues(ItmPage.LapInfo, data, useClassPosition: true);
+            Assert.Equal((byte)3, AsU8(values[3]));
+        }
+
+        [Fact]
+        public void ClassPosition_WhenDisabled_UsesOverallPositionAndFieldSize()
+        {
+            var data = Wrap(MultiClassStatus(position: 12, opponentsCount: 30, classPosition: 3, classOpponentsCount: 10));
+
+            Assert.True(ItmTelemetryMapper.TryEncodeParam(ItmParam.Position, 3, data, 0, useClassPosition: false, out var pos));
+            Assert.Equal((byte)12, AsU8(pos));
+            Assert.True(ItmTelemetryMapper.TryGetTotalSuffix(ItmParam.Position, data, useClassPosition: false, out var suffix));
+            Assert.Equal("/30", suffix);
+        }
+
+        [Theory]
+        [InlineData(7, 20, 7, 20)]   // single-class: class numbers match overall
+        [InlineData(7, 20, 0, 0)]    // unclassed game: class numbers absent
+        [InlineData(7, 20, 1, 1)]    // single-class / unclassed game with spurious 1/1 class figures
+        public void ClassPosition_WhenSingleClassOrNoClass_FallsBackToOverall(
+            int overallPos, int overallCount, int classPos, int classCount)
+        {
+            var data = Wrap(MultiClassStatus(
+                position: overallPos,
+                opponentsCount: overallCount,
+                hasMultipleClasses: false,
+                classPosition: classPos,
+                classOpponentsCount: classCount));
+
+            Assert.True(ItmTelemetryMapper.TryEncodeParam(ItmParam.Position, 3, data, 0, useClassPosition: true, out var pos));
+            Assert.Equal((byte)overallPos, AsU8(pos));
+            Assert.True(ItmTelemetryMapper.TryGetTotalSuffix(ItmParam.Position, data, useClassPosition: true, out var suffix));
+            Assert.Equal("/" + overallCount, suffix);
+        }
+
+        [Theory]
+        [InlineData(12, 30, 0, 10)]    // missing class position
+        [InlineData(12, 30, 3, 0)]     // missing class count (must not mix class pos with overall total)
+        [InlineData(12, 30, -1, 10)]   // negative class position
+        [InlineData(12, 30, 3, -5)]    // negative class count
+        [InlineData(12, 30, 11, 10)]   // class position exceeds class count
+        [InlineData(2, 30, 5, 10)]     // class position worse than overall position
+        [InlineData(12, 20, 3, 25)]    // class count exceeds overall field size
+        public void ClassPosition_WhenClassNumbersMissingOrImplausible_FallsBackToOverall(
+            int overallPos, int overallCount, int classPos, int classCount)
+        {
+            var data = Wrap(MultiClassStatus(
+                position: overallPos,
+                opponentsCount: overallCount,
+                hasMultipleClasses: true,
+                classPosition: classPos,
+                classOpponentsCount: classCount));
+
+            Assert.True(ItmTelemetryMapper.TryEncodeParam(ItmParam.Position, 3, data, 0, useClassPosition: true, out var pos));
+            Assert.Equal((byte)overallPos, AsU8(pos));
+            Assert.True(ItmTelemetryMapper.TryGetTotalSuffix(ItmParam.Position, data, useClassPosition: true, out var suffix));
+            Assert.Equal("/" + overallCount, suffix);
+        }
+
+        [Fact]
+        public void ClassPosition_SoloCarInClassDuringMultiClassRace_ShowsP1WithoutTotalSuffix()
+        {
+            var data = Wrap(MultiClassStatus(
+                position: 5,
+                opponentsCount: 20,
+                hasMultipleClasses: true,
+                classPosition: 1,
+                classOpponentsCount: 1));
+
+            Assert.True(ItmTelemetryMapper.TryEncodeParam(ItmParam.Position, 3, data, 0, useClassPosition: true, out var pos));
+            Assert.Equal((byte)1, AsU8(pos));
+            Assert.False(ItmTelemetryMapper.TryGetTotalSuffix(ItmParam.Position, data, useClassPosition: true, out _));
+        }
+
         [Fact]
         public void TyreTemps_EncodesAllFourCorners()
         {

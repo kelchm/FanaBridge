@@ -209,6 +209,7 @@ namespace FanaBridge.Devices
             _displaySettings.ItmEnabled = current.ItmEnabled;
             _displaySettings.ItmShowLapTotal = current.ItmShowLapTotal;
             _displaySettings.ItmShowPositionTotal = current.ItmShowPositionTotal;
+            _displaySettings.ItmShowClassPosition = current.ItmShowClassPosition;
             _displaySettings.ItmDefaultPage = current.ItmDefaultPage;
         }
 
@@ -580,6 +581,7 @@ namespace FanaBridge.Devices
                         _itmDisplay.Start();   // idempotent — re-arms bring-up after a disconnect
                     _itmDisplay.ShowLapTotal = _displaySettings.ItmShowLapTotal;
                     _itmDisplay.ShowPositionTotal = _displaySettings.ItmShowPositionTotal;
+                    _itmDisplay.ShowClassPosition = _displaySettings.ItmShowClassPosition;
                     _itmDisplay.DefaultPage = _displaySettings.ItmDefaultPage;
 
                     // A wheel/hub/module change (identity layer, FF 08) resets the display to
