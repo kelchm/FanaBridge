@@ -1,0 +1,59 @@
+name: Wheel compatibility report
+description: Tell us how a wheel or hub works with its built-in profile, especially one not yet tested on hardware.
+labels: ["wheel profile"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Confirming everything works is just as useful as reporting a problem. Hardware reports are what let a profile be marked as tested.
+  - type: input
+    id: wheel
+    attributes:
+      label: Wheel or hub
+      description: The wheel or hub as FanaBridge names it. If you use a hub, include any button module.
+      placeholder: ClubSport Steering Wheel Formula V3
+    validations:
+      required: true
+  - type: input
+    id: wheelbase
+    attributes:
+      label: Wheelbase
+      description: Your wheelbase, or the conversion kit you use.
+      placeholder: CSL DD
+    validations:
+      required: true
+  - type: dropdown
+    id: leds
+    attributes:
+      label: LEDs
+      description: Rev, flag, button, and encoder LEDs.
+      options:
+        - All work
+        - Some work, or some are wrong
+        - None work
+        - No LEDs
+    validations:
+      required: true
+  - type: dropdown
+    id: display
+    attributes:
+      label: Display
+      options:
+        - Works
+        - Works, with problems
+        - Doesn't work
+        - No display
+    validations:
+      required: true
+  - type: textarea
+    id: details
+    attributes:
+      label: Details
+      description: Anything that doesn't work or looks wrong, and how you tested (which game, which LED profile). Photos help.
+  - type: textarea
+    id: debug-info
+    attributes:
+      label: Debug info
+      description: With your wheel or hub attached, open the FanaBridge page in SimHub, click **Copy Debug Info**, and paste it here.
+    validations:
+      required: true
