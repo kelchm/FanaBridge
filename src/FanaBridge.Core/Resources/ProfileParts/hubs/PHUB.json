@@ -2,6 +2,7 @@
   "code": "PHUB",
   "name": "Fanatec Podium Hub",
   "shortName": "Fanatec Podium Hub",
+  "display": "none",
   "modules": [
     { "code": "PBME" },
     { "code": "PBMR" }

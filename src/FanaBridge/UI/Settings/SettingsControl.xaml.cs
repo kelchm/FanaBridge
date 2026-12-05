@@ -168,8 +168,7 @@ namespace FanaBridge.UI.Settings
                 txtWheelKind.Visibility = Visibility.Collapsed;
             }
 
-            bool showModule = snap.WheelDetected && snap.IsHub
-                && (snap.ModuleCode != null || snap.ModuleWireCode != 0);
+            bool showModule = snap.WheelDetected && snap.IsHub && snap.ModuleCode != null;
             connWheelModule.Visibility = nodeModule.Visibility =
                 showModule ? Visibility.Visible : Visibility.Collapsed;
             if (showModule)
@@ -271,9 +270,7 @@ namespace FanaBridge.UI.Settings
                 : string.Format("Unrecognized (0x{0:X2})", snap.WheelWireCode));
 
         private static string ChainModuleText(WheelbaseSnapshot snap)
-            => snap.ModuleFriendlyName
-            ?? snap.ModuleCode
-            ?? string.Format("Unknown (0x{0:X2})", snap.ModuleWireCode);
+            => snap.ModuleFriendlyName ?? snap.ModuleCode;
 
         private void OnLoaded(object sender, RoutedEventArgs e)
         {

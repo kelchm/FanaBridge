@@ -531,6 +531,75 @@ namespace FanaBridge.Tests.Core.Devices
             Assert.Same(WheelCapabilities.None, wb.CurrentCapabilities);
         }
 
+        // ── A hub, with and without a module ─────────────────────────────
+
+        public enum IdentityFrom { TheBase, AConversionKit }
+
+        // The same hub and module byte, as a base reports them and as a
+        // conversion kit does.
+        private static FanatecWheelbase WithHub(IdentityFrom source, string hub, byte module)
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            if (source == IdentityFrom.TheBase)
+            {
+                bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+                Assert.True(wb.AutoConnect());
+                CommitIdentity(wb, t, clock, Ff08(0x0C, HubWire(hub), module));
+            }
+            else
+            {
+                bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+                Assert.True(wb.AutoConnect());
+                t.Srm.Enqueue(new byte[] { 0xFF, 0xDD, 0x06, 0x12, HubWire(hub), 0x00, module, 0x00 });
+                clock.T += 10;
+                wb.UpdateIdentity();
+            }
+
+            Assert.Equal(source == IdentityFrom.AConversionKit, wb.IsSrmConverter);
+            Assert.True(wb.IsHub);
+            Assert.Equal(hub, wb.WheelCode);
+            Assert.Equal(module, wb.ModuleWireCode);
+            return wb;
+        }
+
+        [Theory]
+        [InlineData(IdentityFrom.TheBase)]
+        [InlineData(IdentityFrom.AConversionKit)]
+        public void AHubWithNoModule_GetsTheHubsOwnProfile(IdentityFrom source)
+        {
+            var wb = WithHub(source, "CSUHV2", module: 0);
+
+            Assert.Null(wb.ModuleCode);
+            Assert.Equal("CSUHV2", wb.CurrentCapabilities.Profile?.Id);
+            Assert.Equal(DisplayType.Basic, wb.CurrentCapabilities.Display);
+        }
+
+        [Theory]
+        [InlineData(IdentityFrom.TheBase)]
+        [InlineData(IdentityFrom.AConversionKit)]
+        public void AHubWithAModuleThatHasNoProfile_GetsNothing(IdentityFrom source)
+        {
+            var wb = WithHub(source, "CSSWUHX", module: 0x02);
+
+            Assert.Equal("PBMR", wb.ModuleCode);
+            Assert.Same(WheelCapabilities.None, wb.CurrentCapabilities);
+        }
+
+        // Before the hubs had profiles of their own this hub was taken for one
+        // with no module, which would now write to its display.
+        [Theory]
+        [InlineData(IdentityFrom.TheBase)]
+        [InlineData(IdentityFrom.AConversionKit)]
+        public void AHubWithAModuleNobodyKnows_IsNotTakenForTheHubAlone(IdentityFrom source)
+        {
+            var wb = WithHub(source, "CSUHV2", module: 0x03);
+
+            Assert.Equal("UNKNOWN03", wb.ModuleCode);
+            Assert.Same(WheelCapabilities.None, wb.CurrentCapabilities);
+            Assert.Equal("CSUHV2 + Module 0x03 (please report)", wb.DisplayName);
+            Assert.Equal("Unknown module (0x03)", wb.ModuleFriendlyName);
+        }
+
         [Fact]
         public void ExtInfoWire_0xFF_GetsTheDedicatedReportMarker()
         {
