@@ -467,8 +467,8 @@ namespace FanaBridge
         internal void RequestItmPage(ItmPage page) =>
             DispatchItmAction(inst => inst.RequestItmPage(page));
 
-        // Actions fire on SimHub's input thread; copy the device list under _deviceInstancesLock
-        // and only record requests into each active ITM driver's leaf-locked mailbox.
+        // An action may fire on any thread. It only records a request with each ITM driver;
+        // the driver applies it on its own device thread.
         private void DispatchItmAction(Action<FanatecWheelDeviceInstance> action)
         {
             var wheelbase = _wheelbase;
