@@ -53,7 +53,8 @@ function Assert-Fields($Object, [string]$Where, [hashtable]$Fields, [string[]]$O
     if ($Object -isnot [pscustomobject]) { throw "$Where must be an object." }
     $present = @($Object.PSObject.Properties | ForEach-Object { $_.Name })
     foreach ($name in $present) {
-        if (-not $Fields.ContainsKey($name)) { throw "$Where has an unknown field `"$name`"." }
+        # A hashtable finds keys whatever their case; "Verified" is not "verified".
+        if (@($Fields.Keys) -cnotcontains $name) { throw "$Where has an unknown field `"$name`"." }
     }
     foreach ($name in $Fields.Keys) {
         if ($present -cnotcontains $name) {
