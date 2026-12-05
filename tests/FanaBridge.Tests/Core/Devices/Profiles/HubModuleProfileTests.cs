@@ -73,23 +73,29 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
 
         // ── The parts ────────────────────────────────────────────────────
 
-        public static IEnumerable<object[]> ListedPairs()
+        /// <summary>Every pair a hub lists; with <paramref name="written"/>, only those the script writes.</summary>
+        private static IEnumerable<object[]> Pairs(bool written)
         {
             foreach (string hubFile in Directory.GetFiles(Path.Combine(Resources, "ProfileParts", "hubs"), "*.json"))
             {
                 var hub = JObject.Parse(File.ReadAllText(hubFile));
                 foreach (var entry in (JArray)hub["modules"]!)
-                    yield return new object[] { (string)hub["code"]!, (string)entry["code"]! };
+                {
+                    if (!written || (bool?)entry["handWritten"] != true)
+                        yield return new object[] { (string)hub["code"]!, (string)entry["code"]! };
+                }
             }
         }
+
+        public static IEnumerable<object[]> WrittenPairs() => Pairs(written: true);
 
         /// <summary>
         /// CI fails a profile that differs from what the script writes. This
         /// says the same about its content, where it runs with the other tests.
         /// </summary>
         [Theory]
-        [MemberData(nameof(ListedPairs))]
-        public void EveryListedPair_HasTheProfileItsPartsDescribe(string hubCode, string moduleCode)
+        [MemberData(nameof(WrittenPairs))]
+        public void EveryWrittenPair_HasTheProfileItsPartsDescribe(string hubCode, string moduleCode)
         {
             var parts = Path.Combine(Resources, "ProfileParts");
             var hub = JObject.Parse(File.ReadAllText(Path.Combine(parts, "hubs", hubCode + ".json")));
@@ -125,7 +131,8 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         [Fact]
         public void TheShippedPairs_AreTheListedPairs()
         {
-            var listed = ListedPairs().Select(p => p[0] + "_" + p[1]).OrderBy(id => id, StringComparer.Ordinal);
+            var listed = Pairs(written: false)
+                .Select(p => p[0] + "_" + p[1]).OrderBy(id => id, StringComparer.Ordinal);
             var shipped = WheelProfileStore.GetAll()
                 .Where(p => p.Source == ProfileSource.BuiltIn && !string.IsNullOrEmpty(p.Match?.ModuleType))
                 .Select(p => p.Id)
@@ -174,9 +181,14 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
             Assert.Equal(reported.DisplayType, builtIn.DisplayType);
             Assert.Equal(reported.ColorFormat, builtIn.ColorFormat);
             // The owner's file calls every LED a button. Which three sit on the
-            // encoders is taken from the Podium Hub, and still to be confirmed.
+            // encoders is taken from the Podium Hub and still to be confirmed,
+            // but it fits: those three are the ones they mapped to the three
+            // highest-numbered inputs.
             Assert.All(reported.Leds, l => Assert.Equal(LedRole.Button, l.Role));
-            Assert.Equal(3, builtIn.Leds.Count(l => l.Role == LedRole.Encoder));
+            int InputNumber(LedDefinition led) => int.Parse(led.Input.Substring(led.Input.LastIndexOf('B') + 1));
+            var highestInputs = reported.Leds.OrderByDescending(InputNumber).Take(3).Select(l => l.HwIndex);
+            var encoders = builtIn.Leds.Where(l => l.Role == LedRole.Encoder).Select(l => l.HwIndex);
+            Assert.Equal(encoders.OrderBy(i => i), highestInputs.OrderBy(i => i));
         }
 
         [Theory]

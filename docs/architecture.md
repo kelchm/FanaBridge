@@ -77,7 +77,7 @@ A button module brings the same LEDs and display to every hub it fits, so a hub 
 - `modules/<module>.json`: what the module brings (names, display, color format, LEDs).
 - `hubs/<hub>.json`: the hub's names and the modules it takes. Not every hub takes every module. Each entry is marked `"verified": false` until someone has run that hub + module on hardware.
 
-The written profiles are ordinary profiles and are checked in, so everything that reads profiles sees plain files. CI runs the script with `-Check` and fails if a profile differs from what its parts describe. To add a module to a hub, add it to the hub's list and run the script. To give one hub + module a profile of its own, take the module out of the hub's list and write the file by hand.
+The written profiles are ordinary profiles and are checked in, so everything that reads profiles sees plain files. CI runs the script with `-Check` and fails if a profile differs from what its parts describe. To add a module to a hub, add it to the hub's list and run the script. To give one hub + module a profile of its own, mark its entry in the hub's list `"handWritten": true` and write the file by hand; the script then leaves that file alone.
 
 ## Frozen names
 
