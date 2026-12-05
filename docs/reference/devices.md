@@ -340,8 +340,8 @@ Keyed by the [system report](protocol.md#0x08--system-report-identity) wire code
 | `0x04` | CSSWUH | ClubSport Universal Hub | No | No | Yes |
 | `0x06` | CSSWUHX | ClubSport Universal Hub for Xbox One | **Yes** | No | Yes |
 | `0x0C` | PHUB | Podium Hub | **Yes** | **Yes** | No |
-| `0x11` | CSLSWUH | CSL Universal Hub | No | No | No |
-| `0x15` | CSUHV2 | ClubSport Universal Hub V2 | **Yes** | **Yes** | No |
+| `0x11` | CSLSWUH | CSL Universal Hub | No | No | Yes |
+| `0x15` | CSUHV2 | ClubSport Universal Hub V2 | **Yes** | **Yes** | Yes |
 | `0x1E` | WHEELHUB | Wheel Hub (a.k.a. Sideswipe) | No | No | No |
 
 > **Module compatibility follows Fanatec's published lists, and differs per module.** The **PBMR** fits the Podium Hub, ClubSport Universal Hub V2, and ClubSport Universal Hub V2 for Xbox. The **PBME** fits those three **plus** the ClubSport Universal Hub for Xbox One (`0x06`). A "No" means the hub is absent from that module's list; the plain ClubSport Universal Hub (`0x04`), CSL Universal Hub (`0x11`), and Wheel Hub / Sideswipe (`0x1E`) take neither.
@@ -350,7 +350,7 @@ Keyed by the [system report](protocol.md#0x08--system-report-identity) wire code
 
 > **Inferred:** The Wheel Hub / Sideswipe (`0x1E`) is treated as tentative — its hub classification and capabilities are partly inferred.
 
-> **Unverified:** How the built-in 7-segment display on CSSWUH/CSSWUHX interacts with a module's display (if a module is connected simultaneously) is not yet confirmed.
+> **Unverified:** How a hub's own 7-segment display interacts with a module's display (if a module is connected simultaneously) is not yet confirmed. FanaBridge drives the hub's own display only while no module is fitted; with a module, the hub + module profile describes the module's display.
 
 > Hubs share the same identity code space as wheels; shortened Codes are used here for clarity.
 
@@ -378,7 +378,7 @@ Hub (native features) + Module (provided features) = Effective capabilities
 
 This model is not hardcoded to specific modules. If a new module were released with different capabilities, any compatible hub would gain those capabilities by connecting it.
 
-> **Note:** Some hubs (CSSWUH, CSSWUHX) have a native 7-segment display. How this interacts with a module's display when both are present is [unverified](#hub-types).
+> **Note:** Some hubs (CSSWUH, CSSWUHX, CSLSWUH, CSUHV2) have a native 7-segment display. How this interacts with a module's display when both are present is [unverified](#hub-types).
 
 ### Module Types
 
@@ -387,7 +387,7 @@ This model is not hardcoded to specific modules. If a new module were released w
 | `0x01` | PBME | Podium Button Module Endurance |
 | `0x02` | PBMR | Podium Button Module Rally |
 
-> `0x00` means no module attached.
+> `0x00` means no module attached. Any other value that is not in this table is a module FanaBridge doesn't know. It gets a placeholder code, `UNKNOWN` followed by the byte in hex (`UNKNOWN03` for `0x03`), so its hub is never taken for a hub with no module. No built-in profile matches a placeholder.
 
 ### PBME (Podium Button Module Endurance)
 

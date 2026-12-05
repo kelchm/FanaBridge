@@ -31,8 +31,11 @@ These profiles are based on SDK data and should work, but have not been tested o
 | ClubSport Formula Carbon | On/Off | — | — | 3-digit |
 | ClubSport Formula V3 | Full color | Full color | — | ITM |
 | ClubSport Porsche 918 RSR | On/Off | — | — | 3-digit |
+| ClubSport Universal Hub | — | — | — | 3-digit |
+| ClubSport Universal Hub V2 | — | — | — | 3-digit |
 | ClubSport Universal Hub V2 + Button Module Endurance | Full color | Full color | — | ITM |
 | ClubSport Universal Hub V2 + Button Module Rally | — | — | Full color | 3-digit |
+| ClubSport Universal Hub for Xbox One | — | — | — | 3-digit |
 | ClubSport Universal Hub for Xbox One + Button Module Endurance | Full color | Full color | — | ITM |
 | CSL Elite McLaren GT3 V1.0 | — | — | — | 3-digit |
 | CSL Elite McLaren GT3 V2 | — | — | — | 3-digit |
@@ -41,9 +44,12 @@ These profiles are based on SDK data and should work, but have not been tested o
 | CSL Elite Porsche Vision GT | — | — | — | 3-digit |
 | CSL Elite WRC | 8 colors (RevStripe) | — | — | 3-digit |
 | CSL GT3 | — | — | — | 3-digit |
+| CSL Universal Hub | — | — | — | 3-digit |
 | GT PRO | 8 colors | — | — | 3-digit |
 | Podium Bentley GT3 | Full color | Full color | — | ITM |
 
 > **Hubs with a button module:** a button module is expected to behave the same on every hub it fits, so these profiles reuse what was tested on the Podium Hub. The ClubSport Universal Hub V2 profiles also match profiles their owners reported working. If you have one of these, please confirm it works.
 
-> **Hubs without a button module:** The ClubSport Universal Hub, CSL Universal Hub, ClubSport Universal Hub V2 and ClubSport Universal Hub for Xbox One are recognized by FanaBridge on their own but do not yet have built-in profiles. Use the Wheel Profile Wizard to create one.
+> **Hubs without a button module:** these profiles drive the hub's own 3-digit display, and apply only while no button module is fitted. The ClubSport Universal Hub V2 and CSL Universal Hub profiles match profiles their owners posted; the other two follow Fanatec's documentation. If you have one of these, please confirm it works. The Podium Hub has nothing to drive without a module.
+
+> **A button module FanaBridge doesn't recognize:** the hub is shown as carrying an unknown module and nothing is driven, rather than treating it as a hub with no module. Please [report it](../../issues); the Wheel Profile Wizard can create a profile for it in the meantime.

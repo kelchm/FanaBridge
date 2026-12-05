@@ -36,6 +36,16 @@ namespace FanaBridge.Tests.Core.Devices.Identity
         }
 
         [Fact]
+        public void Decode_HubWithAModuleNobodyKnows_GetsThePlaceholder()
+        {
+            var buf = new byte[] { 0x00, 0xDD, 0x07, 0x00, 0x15, 0x00, 0x03, 0x00 };
+            var r = SrmConverterIdentity.Decode(buf, 1, buf.Length);
+            Assert.Equal("CSUHV2", r.WheelCode);
+            Assert.Equal(3, r.ModuleRaw);
+            Assert.Equal("UNKNOWN03", r.ModuleCode);
+        }
+
+        [Fact]
         public void DecodeSrmWheel_0x17_IsWrcNotPswbmw()
         {
             // The one collision: SRM 0x17 = CSL WRC V2, NOT the Fanatec wire 0x17 alias (PSWBMW).

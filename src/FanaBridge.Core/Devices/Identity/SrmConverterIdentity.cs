@@ -18,7 +18,7 @@ namespace FanaBridge.Core.Devices.Identity
             public byte WheelId;       // == the Fanatec wire byte (except 0x17)
             public string WheelCode;   // FanaBridge/SWTYPE code ("CSSWFORMV2", "PHUB", …), or null if unknown id
             public byte ModuleRaw;     // 0/1/2 — the SAME encoding as FF 08 byte 0x1F
-            public string ModuleCode;  // "PBME"/"PBMR"/null
+            public string ModuleCode;  // "PBME"/"PBMR", a placeholder for an unknown module, or null
             public string KitFirmware; // e.g. "6.12"
             public byte[] Raw;         // the 0xDD reply frame, for diagnostics
         }

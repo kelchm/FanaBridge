@@ -1,0 +1,13 @@
+{
+  "$schema": "wheel-profile.schema.json",
+  "schemaVersion": 2,
+  "id": "CSSWUH",
+  "name": "Fanatec ClubSport Universal Hub",
+  "shortName": "Fanatec Universal Hub",
+  "match": {
+    "wheelType": "CSSWUH"
+  },
+  "display": "basic",
+  "verified": false,
+  "leds": []
+}

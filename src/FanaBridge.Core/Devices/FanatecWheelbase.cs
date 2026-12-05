@@ -175,13 +175,16 @@ namespace FanaBridge.Core.Devices
         /// <summary>Whether the attachment is a hub (accepts a button module).</summary>
         public bool IsHub => _snapshot.IsHub;
 
-        /// <summary>FanaBridge button-module code ("PBME"/"PBMR"), or null when none.</summary>
+        /// <summary>
+        /// FanaBridge button-module code ("PBME"/"PBMR"), or null when none. A module
+        /// not in the decode table has a placeholder code
+        /// (<see cref="FanatecIdentity.IsUnknownModule"/>).
+        /// </summary>
         public string ModuleCode => _snapshot.ModuleCode;
 
         /// <summary>
         /// Raw module wire byte (FF 08 byte 0x1F) — the deepest module identifier.
-        /// A non-zero value with a null <see cref="ModuleCode"/> means a module is
-        /// present but not in the decode table (report it). 0 when no module.
+        /// 0 when no module.
         /// </summary>
         public byte ModuleWireCode => _snapshot.ModuleWireCode;
 
