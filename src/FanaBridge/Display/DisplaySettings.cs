@@ -51,5 +51,13 @@ namespace FanaBridge.Display
         /// on the display device — see <c>ItmDeviceCatalog.PagesFor</c>.
         /// </summary>
         public byte ItmDefaultPage { get; set; } = DefaultItmDefaultPage;
+
+        public const bool DefaultItmKeepOnDuringGame = false;
+        /// <summary>
+        /// When true, an unexpected drop to legacy during live telemetry switches back to the
+        /// telemetry page the display was showing (helpful if the Fanatec software switches ITM
+        /// off when a game starts). Off by default so the wheel's button can still select Legacy.
+        /// </summary>
+        public bool ItmKeepOnDuringGame { get; set; } = DefaultItmKeepOnDuringGame;
     }
 }

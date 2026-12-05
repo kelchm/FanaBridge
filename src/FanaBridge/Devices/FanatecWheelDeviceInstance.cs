@@ -113,6 +113,7 @@ namespace FanaBridge.Devices
         /// persisted document.
         /// </summary>
         internal DisplaySettings DisplaySettingsForTest => _displaySettings;
+        internal ItmDisplayDriver ItmDisplayForTest => _itmDisplay;
 
         // ITM status snapshot for the Device Status panel / diagnostics. Composed on the
         // DataUpdate thread (the only thread that mutates the lifecycle) and read from the
@@ -208,6 +209,7 @@ namespace FanaBridge.Devices
             _displaySettings.ItmShowLapTotal = current.ItmShowLapTotal;
             _displaySettings.ItmShowPositionTotal = current.ItmShowPositionTotal;
             _displaySettings.ItmDefaultPage = current.ItmDefaultPage;
+            _displaySettings.ItmKeepOnDuringGame = current.ItmKeepOnDuringGame;
         }
 
         // ── LED module setup ─────────────────────────────────────────────
@@ -590,6 +592,7 @@ namespace FanaBridge.Devices
                     _itmDisplay.ShowLapTotal = _displaySettings.ItmShowLapTotal;
                     _itmDisplay.ShowPositionTotal = _displaySettings.ItmShowPositionTotal;
                     _itmDisplay.DefaultPage = _displaySettings.ItmDefaultPage;
+                    _itmDisplay.KeepOnDuringGame = _displaySettings.ItmKeepOnDuringGame;
 
                     // A wheel/hub/module change (identity layer, FF 08) resets the display to
                     // a cold state that is invisible on the ITM channel — restart the ITM

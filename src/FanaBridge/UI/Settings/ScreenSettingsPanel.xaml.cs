@@ -38,6 +38,7 @@ namespace FanaBridge.UI.Settings
 
             SelectByTag(cmbDisplayMode, _settings.DisplayMode ?? DisplaySettings.DefaultMode);
             chkEnableItm.IsChecked = _settings.ItmEnabled;
+            chkKeepOnDuringGame.IsChecked = _settings.ItmKeepOnDuringGame;
             chkShowLapTotal.IsChecked = _settings.ItmShowLapTotal;
             chkShowPositionTotal.IsChecked = _settings.ItmShowPositionTotal;
 
@@ -87,6 +88,7 @@ namespace FanaBridge.UI.Settings
             if (_suppressEvents || _settings == null) return;
 
             _settings.ItmEnabled = chkEnableItm.IsChecked == true;
+            _settings.ItmKeepOnDuringGame = chkKeepOnDuringGame.IsChecked == true;
             _settings.ItmShowLapTotal = chkShowLapTotal.IsChecked == true;
             _settings.ItmShowPositionTotal = chkShowPositionTotal.IsChecked == true;
             UpdateItmEnabledState();   // enabling/disabling ITM greys the dependent options
@@ -140,6 +142,7 @@ namespace FanaBridge.UI.Settings
         {
             bool on = chkEnableItm.IsChecked == true;
             panelDefaultPage.IsEnabled = on;
+            chkKeepOnDuringGame.IsEnabled = on;
             panelTotals.IsEnabled = on;
         }
     }

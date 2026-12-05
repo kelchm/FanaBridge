@@ -1020,5 +1020,61 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             Push(driver, clock, TyrePush, Data(s));      // fresh push after re-seat
             Assert.Contains(t.Sent, IsValueUpdate);      // repainted
         }
+
+        [Fact]
+        public void KeepOnDuringGame_DefaultsOff_TakesEffectLive_AndSuspendsValuesDuringRestore()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            Assert.False(driver.KeepOnDuringGame);
+            Assert.False(driver.Lifecycle.KeepOnDuringGame);
+
+            var s = NewStatus();
+            Set(s, "TyreTemperatureFrontLeft", 80.0);
+            driver.DefaultPage = 5;
+            Sync(driver, clock, TyrePush, Data(s));
+            t.Sent.Clear();
+
+            // Option off: drop to legacy is adopted, no PageSet back.
+            driver.OnSubscriptionReport(UnsubReport(0, 1, 2, 3, 4, 5));
+            clock.T += driver.Lifecycle.AccumulateWindowMs;
+            driver.Update(Data(s));
+            clock.T += driver.Lifecycle.UnsubGraceMs + 1;
+            driver.Update(Data(s));
+
+            Assert.Equal(6, driver.Lifecycle.CurrentPage);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+
+            // Return to page 5, then turn the option on live without restarting.
+            Push(driver, clock, TyrePush, Data(s));
+            Assert.Equal(5, driver.Lifecycle.CurrentPage);
+            driver.KeepOnDuringGame = true;
+            t.Sent.Clear();
+
+            // Drop to legacy while telemetry keeps changing: values stay suspended through
+            // accumulation, grace, switch quiet window, and until the page-5 push confirms.
+            driver.OnSubscriptionReport(UnsubReport(0, 1, 2, 3, 4, 5));
+            Set(s, "TyreTemperatureFrontLeft", 85.0);
+            clock.T += driver.Lifecycle.AccumulateWindowMs;
+            driver.Update(Data(s));
+            Set(s, "TyreTemperatureFrontLeft", 90.0);
+            clock.T += driver.Lifecycle.UnsubGraceMs + 1;
+            driver.Update(Data(s));
+            Set(s, "TyreTemperatureFrontLeft", 95.0);
+            clock.T += driver.Lifecycle.SwitchQuietMs + driver.Lifecycle.PageSetSpacingMs;
+            driver.Update(Data(s));
+
+            Assert.True(driver.Lifecycle.KeepOnDuringGame);
+            Assert.Contains(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x05);
+            Assert.DoesNotContain(t.Sent, IsValueUpdate);
+
+            // Confirm page 5 -> values resume.
+            driver.OnSubscriptionReport(TyrePush);
+            clock.T += driver.Lifecycle.AccumulateWindowMs;
+            driver.Update(Data(s));
+
+            Assert.True(driver.IsRunning);
+            Assert.Equal(5, driver.Lifecycle.CurrentPage);
+            Assert.Contains(t.Sent, IsValueUpdate);
+        }
     }
 }

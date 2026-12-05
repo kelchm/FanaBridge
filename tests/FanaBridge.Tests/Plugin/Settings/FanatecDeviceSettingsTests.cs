@@ -52,6 +52,7 @@ namespace FanaBridge.Tests.Plugin.Settings
             ["itmShowLapTotal"] = false,
             ["itmShowPositionTotal"] = true,
             ["itmDefaultPage"] = 3,
+            ["itmKeepOnDuringGame"] = true,
             ["encoderMode"] = "mode-b",
             // Written by a build that knows something this one doesn't.
             ["futureExtension"] = new JObject { ["nested"] = "keep-me" },
@@ -144,6 +145,30 @@ namespace FanaBridge.Tests.Plugin.Settings
             var saved = settings.Capture(false, false);
 
             Assert.Equal("PSWBMW", (string?)saved["wheelType"]);
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_DefaultsOff_MissingKeyLoadsOff_AndRoundTrips()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            Assert.False(settings.Current.ItmKeepOnDuringGame);
+
+            var stored = StoredDocument();
+            stored.Remove("itmKeepOnDuringGame");
+            settings.Apply(stored, isDefault: false);
+
+            Assert.False(settings.Current.ItmKeepOnDuringGame);
+            Assert.Equal(false, (bool?)settings.Capture(false, false)["itmKeepOnDuringGame"]);
+
+            settings.UpdateDisplay(new DisplaySettings { ItmKeepOnDuringGame = true });
+
+            Assert.True(settings.Current.ItmKeepOnDuringGame);
+            Assert.Equal(true, (bool?)settings.Capture(false, false)["itmKeepOnDuringGame"]);
+
+            settings.LoadDefaults();
+
+            Assert.False(settings.Current.ItmKeepOnDuringGame);
+            Assert.Equal(false, (bool?)settings.Capture(false, false)["itmKeepOnDuringGame"]);
         }
 
         [Fact]

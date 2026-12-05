@@ -18,6 +18,7 @@ namespace FanaBridge.Settings
         public bool ItmShowLapTotal { get; private set; }
         public bool ItmShowPositionTotal { get; private set; }
         public byte ItmDefaultPage { get; private set; }
+        public bool ItmKeepOnDuringGame { get; private set; }
 
         /// <summary>
         /// The wheel's encoder mode, or null when the stored document never had
@@ -34,6 +35,7 @@ namespace FanaBridge.Settings
             ItmShowLapTotal = DisplaySettings.DefaultShowLapTotal,
             ItmShowPositionTotal = DisplaySettings.DefaultShowPositionTotal,
             ItmDefaultPage = DisplaySettings.DefaultItmDefaultPage,
+            ItmKeepOnDuringGame = DisplaySettings.DefaultItmKeepOnDuringGame,
             EncoderMode = null,
         };
 
@@ -50,6 +52,8 @@ namespace FanaBridge.Settings
             ItmShowPositionTotal =
                 (bool?)source["itmShowPositionTotal"] ?? DisplaySettings.DefaultShowPositionTotal,
             ItmDefaultPage = (byte?)source["itmDefaultPage"] ?? DisplaySettings.DefaultItmDefaultPage,
+            ItmKeepOnDuringGame =
+                (bool?)source["itmKeepOnDuringGame"] ?? DisplaySettings.DefaultItmKeepOnDuringGame,
             EncoderMode = (string)source["encoderMode"],
         };
 
@@ -61,6 +65,7 @@ namespace FanaBridge.Settings
             target["itmShowLapTotal"] = ItmShowLapTotal;
             target["itmShowPositionTotal"] = ItmShowPositionTotal;
             target["itmDefaultPage"] = ItmDefaultPage;
+            target["itmKeepOnDuringGame"] = ItmKeepOnDuringGame;
 
             // Absent stays absent: writing a null would turn "never set" into a
             // stored value and change what a later build reads.
@@ -81,6 +86,7 @@ namespace FanaBridge.Settings
                 ItmShowLapTotal = display.ItmShowLapTotal,
                 ItmShowPositionTotal = display.ItmShowPositionTotal,
                 ItmDefaultPage = display.ItmDefaultPage,
+                ItmKeepOnDuringGame = display.ItmKeepOnDuringGame,
                 EncoderMode = EncoderMode,
             };
 
@@ -92,6 +98,7 @@ namespace FanaBridge.Settings
                 ItmShowLapTotal = ItmShowLapTotal,
                 ItmShowPositionTotal = ItmShowPositionTotal,
                 ItmDefaultPage = ItmDefaultPage,
+                ItmKeepOnDuringGame = ItmKeepOnDuringGame,
                 EncoderMode = encoderMode,
             };
     }
