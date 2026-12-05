@@ -20,7 +20,7 @@
 
 - **RGB button and encoder LEDs** — Full RGB color and 8-level intensity per LED, including Rev/RPM and Flag/status LED strips where present
 - **3-digit display** — Wheels with a basic display show gear, speed, gear-then-speed overlay, or gear with upshift brackets. Basic OLED wheels can also show the built-in Fanatec logo (normal or inverted) while a game is running, when none is, or both, and blank it after a set time without a game
-- **Experimental: ITM telemetry display** — Wheels/modules with a graphical ITM display (e.g. Button Module Endurance) show live SimHub telemetry across all pages — speed, gear, lap times, position (overall or in-class), fuel/ERS/DRS, car settings, tire temps. Pages are selected with the wheel's display button
+- **Experimental: ITM telemetry display** — Wheels/modules with a graphical ITM display (e.g. Button Module Endurance) show live SimHub telemetry across all pages — speed, gear, lap times, position (overall or in-class), fuel/ERS/DRS, car settings, tire temps. Pages can be changed with the wheel's display button or bound to any button through SimHub's Controls and Events actions
 - **SimHub LED profiles** — Wheels appear in SimHub's Devices view with standard LED Editor support
 - **Compatible with LED profile plugins** — Works with [ATSR Hub EVO](https://github.com/ATSR-Alex/ATSR-Hub-EVO) and other SimHub LED profile plugins
 - **Automatic detection** — Detects connected wheels, hubs and button modules directly over HID and matches to a profile
@@ -62,6 +62,15 @@ If your wheel or hub isn't listed, use the **New Profile Wizard** (see [Usage](#
    - Open the **FanaBridge** settings tab and click **Add to SimHub** on the prompt that appears when a detected wheel or hub hasn't been added yet, or
    - In SimHub, go to **Devices**, click **Add** (+), then **Add New Device**, and choose your wheel. For a hub with a button module, choose the button module; if SimHub then asks which hub, pick the one it is on. A hub with a display of its own and no button module is listed under the hub's name
 4. Configure LED profiles using SimHub's built-in LED Editor, or with a third-party LED profile plugin like [ATSR Hub EVO](https://github.com/ATSR-Alex/ATSR-Hub-EVO)
+
+### SimHub controls for ITM pages
+
+On wheels and modules with an ITM display, FanaBridge registers SimHub actions under **Controls and Events** so you can bind any wheel button or button box input to change pages without using the wheel's tuning button combination:
+
+- `FanatecPlugin.ItmNextPage` / `FanatecPlugin.ItmPreviousPage` — cycle forward or backward through the active display's pages (wrapping around, relative to the page currently showing)
+- `FanatecPlugin.ItmPageLapInfo`, `FanatecPlugin.ItmPageFuelErsDrs`, `FanatecPlugin.ItmPageCarSettings`, `FanatecPlugin.ItmPageLapTimes`, `FanatecPlugin.ItmPageTireTemps`, `FanatecPlugin.ItmPageLegacy` — jump directly to a specific page (pages not present on the connected display, such as Car Settings on the Bentley GT3, are ignored)
+
+These actions change the page shown now without modifying the saved **Starting Page** in the device's Screen settings, and do nothing while ITM is off, unavailable, recovering, or no ITM wheel is attached.
 
 ### Adding an unsupported wheel
 

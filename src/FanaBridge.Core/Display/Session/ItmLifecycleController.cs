@@ -369,6 +369,58 @@ namespace FanaBridge.Core.Display.Session
         }
 
         /// <summary>
+        /// Steps the displayed page by <paramref name="delta"/> (positive = next, negative =
+        /// previous), wrapping around this device's catalog pages relative to the active or
+        /// targeted page. Ignored outside Synced/Switching; never changes <see cref="DefaultPage"/>.
+        /// </summary>
+        public void StepPage(int delta) => ApplyPageAction(null, delta);
+
+        /// <summary>
+        /// Jumps to the wire page for <paramref name="page"/> in this device's catalog. Ignored
+        /// if this device has no such page or outside Synced/Switching; never changes
+        /// <see cref="DefaultPage"/>.
+        /// </summary>
+        public void JumpToPage(ItmPage page) => ApplyPageAction(page, 0);
+
+        /// <summary>
+        /// Applies a coalesced user page action (an optional jump target followed by a relative
+        /// step delta). Ignored outside Synced/Switching so presses while off, recovering,
+        /// unavailable, or bringing up are never queued to replay later; never changes
+        /// <see cref="DefaultPage"/>.
+        /// </summary>
+        public void ApplyPageAction(ItmPage? jump, int stepDelta)
+        {
+            if (State != ItmLifecycleState.Synced && State != ItmLifecycleState.Switching)
+                return;
+
+            byte target;
+            if (jump.HasValue)
+            {
+                target = PageNumberFor(jump.Value);
+                if (target == 0)
+                {
+                    if (stepDelta != 0)
+                        StepPage(stepDelta);
+                    return;
+                }
+                if (stepDelta != 0)
+                    target = StepCatalogPage(target, stepDelta);
+            }
+            else
+            {
+                if (stepDelta == 0)
+                    return;
+                byte anchor = State == ItmLifecycleState.Switching
+                    ? (_pendingRequest != 0 ? _pendingRequest : _targetPage)
+                    : CurrentPage;
+                target = StepCatalogPage(anchor, stepDelta);
+            }
+
+            if (target != 0)
+                RequestPage(target);
+        }
+
+        /// <summary>
         /// A wheel/hub/module change reported by the identity layer (FF 08). A hot-swap resets
         /// the display to a cold state that is invisible on the ITM channel itself, so this is
         /// treated as a full cold start: the handle map is dropped and bring-up re-runs.
@@ -1010,6 +1062,40 @@ namespace FanaBridge.Core.Display.Session
         {
             var info = PageInfoFor(page);
             return info != null && info.IsLegacy;
+        }
+
+        // The wire page number for a content page on this device, or 0 if not offered.
+        private byte PageNumberFor(ItmPage page)
+        {
+            foreach (var p in ItmDeviceCatalog.PagesFor(_deviceId))
+                if (p.Page == page)
+                    return p.Number;
+            return 0;
+        }
+
+        // Steps from a known catalog page by delta (wrapping around this device's pages),
+        // or returns 0 if fromPage is not in the catalog.
+        private byte StepCatalogPage(byte fromPage, int delta)
+        {
+            var pages = ItmDeviceCatalog.PagesFor(_deviceId);
+            int count = pages.Count;
+            if (count == 0)
+                return 0;
+
+            int index = -1;
+            for (int i = 0; i < count; i++)
+            {
+                if (pages[i].Number == fromPage)
+                {
+                    index = i;
+                    break;
+                }
+            }
+            if (index < 0)
+                return 0;
+
+            int nextIndex = (int)((((long)index + delta) % count + count) % count);
+            return pages[nextIndex].Number;
         }
 
         // The device's legacy page number, or 0 if it has none.

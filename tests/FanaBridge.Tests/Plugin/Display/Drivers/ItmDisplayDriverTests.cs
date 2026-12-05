@@ -1115,5 +1115,176 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             Push(driver, clock, TyrePush, Data(s));      // fresh push after re-seat
             Assert.Contains(t.Sent, IsValueUpdate);      // repainted
         }
+
+        // ── Page actions (cross-thread mailbox) ──────────────────────────
+
+        [Fact]
+        public void RequestNextAndPreviousPage_SwitchLive_WithoutChangingDefaultPage()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.DefaultPage = 1;
+            Sync(driver, clock);   // synced on page 1
+            t.Sent.Clear();
+
+            driver.RequestNextPage();
+            clock.T += 200;
+            driver.Update(EmptyData());   // drains mailbox → Switching (quiet window)
+            clock.T += 60;
+            driver.Update(EmptyData());   // sends PageSet(2)
+
+            Assert.Contains(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x02);
+            Assert.Equal(1, driver.DefaultPage);
+            Assert.Equal(1, driver.Lifecycle.DefaultPage);
+
+            // Confirm page 2, then step previous back to page 1.
+            driver.OnSubscriptionReport(UnsubReport(0, 1, 2, 3, 4, 5));
+            driver.OnSubscriptionReport(FuelPush);
+            clock.T += 50;
+            driver.Update(EmptyData());
+            clock.T += 20;
+            driver.Update(EmptyData());
+            Assert.Equal(2, driver.Lifecycle.CurrentPage);
+            t.Sent.Clear();
+
+            driver.RequestPreviousPage();
+            clock.T += 200;
+            driver.Update(EmptyData());
+            clock.T += 60;
+            driver.Update(EmptyData());
+
+            Assert.Contains(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x01);
+            Assert.Equal(1, driver.DefaultPage);
+        }
+
+        [Fact]
+        public void RequestPage_Jump_SwitchesLive_AndDefaultPageChangeStillWorksAfter()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.DefaultPage = 1;
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            driver.RequestPage(ItmPage.TyreTemps);   // page 5
+            clock.T += 200;
+            driver.Update(EmptyData());
+            clock.T += 60;
+            driver.Update(EmptyData());
+
+            Assert.Contains(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x05);
+            Assert.Equal(1, driver.DefaultPage);
+
+            // Confirm page 5.
+            driver.OnSubscriptionReport(UnsubReport(0, 1, 2, 3, 4, 5));
+            driver.OnSubscriptionReport(TyrePush);
+            clock.T += 50;
+            driver.Update(EmptyData());
+            clock.T += 20;
+            driver.Update(EmptyData());
+            Assert.Equal(5, driver.Lifecycle.CurrentPage);
+            t.Sent.Clear();
+
+            // Changing DefaultPage in settings still triggers a live switch.
+            driver.DefaultPage = 2;
+            clock.T += 200;
+            driver.Update(EmptyData());
+            clock.T += 60;
+            driver.Update(EmptyData());
+            Assert.Contains(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x02);
+        }
+
+        [Fact]
+        public void RapidSameFramePresses_CoalesceToSinglePageSet()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            Sync(driver, clock);   // page 1
+            t.Sent.Clear();
+
+            // Three rapid Next presses before Update runs: 1 → 4 in one PageSet.
+            driver.RequestNextPage();
+            driver.RequestNextPage();
+            driver.RequestNextPage();
+            clock.T += 200;
+            driver.Update(EmptyData());
+            clock.T += 60;
+            driver.Update(EmptyData());
+
+            var pageSets = t.Sent.Where(IsPageSet).ToList();
+            Assert.Single(pageSets);
+            Assert.Equal(0x04, pageSets[0][4]);
+        }
+
+        [Fact]
+        public void RapidSameFramePresses_JumpOverridesEarlierSteps_AndNextPreviousCancel()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            Sync(driver, clock);   // page 1
+            t.Sent.Clear();
+
+            // Next then Previous in the same frame cancel out → no PageSet.
+            driver.RequestNextPage();
+            driver.RequestPreviousPage();
+            clock.T += 200;
+            driver.Update(EmptyData());
+            clock.T += 60;
+            driver.Update(EmptyData());
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+
+            // Steps followed by a Jump → Jump wins (page 5).
+            driver.RequestNextPage();
+            driver.RequestNextPage();
+            driver.RequestPage(ItmPage.TyreTemps);
+            clock.T += 200;
+            driver.Update(EmptyData());
+            clock.T += 60;
+            driver.Update(EmptyData());
+
+            var pageSets = t.Sent.Where(IsPageSet).ToList();
+            Assert.Single(pageSets);
+            Assert.Equal(0x05, pageSets[0][4]);
+        }
+
+        [Fact]
+        public void RequestPageAction_WhileDisabledOrStopped_DroppedAndNotReplayed()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            Sync(driver, clock);
+
+            // Disable ITM, press Next, then re-enable: must bring up DefaultPage (1), not 2.
+            driver.Enabled = false;
+            driver.Update(EmptyData());
+            driver.RequestNextPage();
+            driver.Update(EmptyData());
+
+            t.Sent.Clear();
+            driver.Enabled = true;
+            driver.Start();
+            clock.T += 200;
+            driver.Update(EmptyData());
+            driver.OnSubscriptionReport(LapInfoPush);
+            clock.T += 50;
+            driver.Update(EmptyData());
+            clock.T += 200;
+            driver.Update(EmptyData());
+
+            Assert.Equal(1, driver.Lifecycle.CurrentPage);
+            Assert.DoesNotContain(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x02);
+
+            // Press Next, then Stop (disconnect), then reconnect: dropped, not replayed.
+            driver.RequestNextPage();
+            driver.Stop();
+            t.Sent.Clear();
+
+            driver.Start();
+            clock.T += 200;
+            driver.Update(EmptyData());
+            driver.OnSubscriptionReport(LapInfoPush);
+            clock.T += 50;
+            driver.Update(EmptyData());
+            clock.T += 200;
+            driver.Update(EmptyData());
+
+            Assert.Equal(1, driver.Lifecycle.CurrentPage);
+            Assert.DoesNotContain(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x02);
+        }
     }
 }
