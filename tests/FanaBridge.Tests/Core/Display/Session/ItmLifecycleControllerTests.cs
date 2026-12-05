@@ -2099,5 +2099,72 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(3, c.CurrentPage);
             Assert.DoesNotContain(t.Sent, IsPageSet);
         }
+
+        [Fact]
+        public void KeepOnDuringGame_SlowPageChangeAtTheWheel_DropsARequestQueuedBehindTheRestore()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+            c.KeepOnDuringGame = true;
+
+            // As above, with a page request arriving while the restore is waiting to send.
+            var page3 = PushFor(3);
+            long start = clock.T;
+            c.OnPush(UnsubAll(8));
+            bool requested = false, sentFirst = false, sentRest = false;
+            while (clock.T - start < 600)
+            {
+                Tick(c, clock, 10, live: true);
+                long at = clock.T - start;
+                if (!requested && c.State == ItmLifecycleState.Switching) { requested = true; c.RequestPage(5); }
+                if (!sentFirst && at >= 160) { sentFirst = true; c.OnPush(page3.Take(1).ToList()); }
+                if (!sentRest && at >= 240) { sentRest = true; c.OnPush(page3.Skip(1).ToList()); }
+            }
+            Assert.True(requested);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(3, c.CurrentPage);
+
+            // A later page change goes where it was asked to, and stays there.
+            c.RequestPage(2);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs, live: true);
+            c.OnPush(UnsubAll(8).Concat(PushFor(2)).ToList());
+            Tick(c, clock, c.AccumulateWindowMs, live: true);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs, live: true);
+
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(2, c.CurrentPage);
+            Assert.DoesNotContain(t.Sent, IsPageSetTo(5));
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_RestoreThatNeverConfirms_DropsFieldsPickedUpOnTheWay()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+            Push(c, clock, UnsubAll(8).Concat(PushFor(3)).ToList());
+            c.KeepOnDuringGame = true;
+            byte legacy = LegacyPage();
+
+            // The restore fails, and part of a page turns up while it is trying.
+            c.OnPush(UnsubAll(8));
+            bool fragmentSent = false, settled = false;
+            for (int i = 0; i < 1000 && !settled; i++)
+            {
+                Tick(c, clock, 10, live: true);
+                if (!fragmentSent && c.State == ItmLifecycleState.Recovery)
+                {
+                    fragmentSent = true;
+                    c.OnPush(PushFor(3).Take(2).ToList());
+                }
+                settled = c.State == ItmLifecycleState.Synced && c.CurrentPage == legacy;
+            }
+
+            Assert.True(fragmentSent);
+            Assert.True(settled);
+            Assert.Equal(0, c.SubscriptionCount);
+            Assert.Empty(c.Subscriptions);
+        }
     }
 }

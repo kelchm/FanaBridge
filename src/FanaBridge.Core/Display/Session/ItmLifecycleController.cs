@@ -767,6 +767,9 @@ namespace FanaBridge.Core.Display.Session
         {
             byte target = _targetPage;
             AbandonInFlight();
+            // Legacy has no fields: anything picked up during the failed restore is not a page.
+            _subs.Clear();
+            _subsSnapshot = null;
             State = ItmLifecycleState.Synced;
             CurrentPage = LegacyPageNumber();
             SyncGeneration++;
@@ -865,10 +868,12 @@ namespace FanaBridge.Core.Display.Session
 
             // A restore that has not sent its page command yet yields to a change the display
             // is making by itself: the drop was the front of a slow page change, not ITM going
-            // off. Back to Synced, where grace waits for the rest.
+            // off. Back to Synced, where grace waits for the rest. A page request queued behind
+            // the restore is dropped, as it is for any change the display makes by itself.
             if (_keepOnRestore && State == ItmLifecycleState.Switching && _quietUntil != 0 && matchedPage == 0)
             {
                 _keepOnRestore = false;
+                _pendingRequest = 0;
                 _quietUntil = 0;
                 State = ItmLifecycleState.Synced;
                 _graceUntil = now + UnsubGraceMs;
