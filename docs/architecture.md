@@ -68,7 +68,7 @@ These strings are invisible to the C# namespace analyzer but **breaking to renam
 | **`FanaBridge.FanatecPlugin`** | Fully-qualified plugin type name persisted by SimHub. |
 | **`Profiles` path segment** (under Core's embedded resources) | The built-in wheel-profile loader matches manifest names on a `.Profiles.` substring and `.json` suffix; keep profile JSON under a `Profiles/` folder. |
 | **`FanatecPlugin.FanaBridgeSettings.json`** | On-disk settings file under SimHub `PluginsData/Common/`. |
-| **`AttachDelegate` / `AddEvent` keys** | Property and event names registered with SimHub (`FanaBridge.*` properties, `DeviceConnected`, `DeviceDisconnected`, `WheelChanged`, …). Dashboards and automations bind to these strings. |
+| **`AttachDelegate` / `AddEvent` / `AddAction` keys** | Property, event, and action names registered with SimHub (`FanaBridge.*` properties, `DeviceConnected`, `DeviceDisconnected`, `WheelChanged`, `ItmNextPage`, `ItmPreviousPage`, `ItmPage*`, …). Dashboards, automations, and Controls and Events mappings bind to these strings. |
 | **`Fanatec_<wheel>[_<module>]`** | `DeviceTypeID` format for SimHub device descriptors; also the name of each device's logo in `DevicesLogos\`, with `Fanatec_Module_<module>.png` as the shared fallback for hubs with that module. |
 | **`FS_WHEEL_SWTYPE_<code>`** | Control Mapper variant ids (`FanaBridgeVariantProvider`); persisted in users' Control Mapper settings. |
 

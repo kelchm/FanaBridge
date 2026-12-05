@@ -71,7 +71,7 @@ namespace FanaBridge
         /// survive those restarts — SimHub's DevicesPlugin keeps our
         /// DeviceInstances alive across them, and they drive output through this
         /// instance's encoders (issue #37). Per-manager registrations
-        /// (AttachDelegate/AddEvent) still re-run on every Init.
+        /// (AttachDelegate/AddEvent/AddAction) still re-run on every Init.
         /// </summary>
         private bool _coreInitialized;
 
@@ -447,6 +447,46 @@ namespace FanaBridge
         /// </summary>
         public string ItmCoDriverWarning => _fanatecSoftware.Warning;
 
+        internal static readonly IReadOnlyList<KeyValuePair<string, ItmPage>> ItmPageJumpActions =
+            Array.AsReadOnly(new[]
+            {
+                new KeyValuePair<string, ItmPage>("ItmPageLapInfo", ItmPage.LapInfo),
+                new KeyValuePair<string, ItmPage>("ItmPageFuelErsDrs", ItmPage.FuelErsDrs),
+                new KeyValuePair<string, ItmPage>("ItmPageCarSettings", ItmPage.CarSettings),
+                new KeyValuePair<string, ItmPage>("ItmPageLapTimes", ItmPage.LapTimes),
+                new KeyValuePair<string, ItmPage>("ItmPageTireTemps", ItmPage.TyreTemps),
+                new KeyValuePair<string, ItmPage>("ItmPageLegacy", ItmPage.Legacy),
+            });
+
+        internal void RequestItmNextPage() =>
+            DispatchItmAction(inst => inst.RequestItmNextPage());
+
+        internal void RequestItmPreviousPage() =>
+            DispatchItmAction(inst => inst.RequestItmPreviousPage());
+
+        internal void RequestItmPage(ItmPage page) =>
+            DispatchItmAction(inst => inst.RequestItmPage(page));
+
+        // An action may fire on any thread. It only records a request with each ITM driver;
+        // the driver applies it on its own device thread.
+        private void DispatchItmAction(Action<FanatecWheelDeviceInstance> action)
+        {
+            var wheelbase = _wheelbase;
+            if (WizardActive || wheelbase == null || !wheelbase.IsConnected)
+                return;
+
+            FanatecWheelDeviceInstance[] snapshot;
+            lock (_deviceInstancesLock)
+            {
+                if (_deviceInstances.Count == 0)
+                    return;
+                snapshot = _deviceInstances.ToArray();
+            }
+
+            for (int i = 0; i < snapshot.Length; i++)
+                action(snapshot[i]);
+        }
+
         /// <summary>
         /// Runs the TTL-cached co-driver check (the monitor logs detection edges itself).
         /// Called from the ITM path while the display is in a failure state, so the
@@ -566,6 +606,15 @@ namespace FanaBridge
             this.AddEvent("DeviceConnected");
             this.AddEvent("DeviceDisconnected");
             this.AddEvent("WheelChanged");
+
+            // --- Actions ---
+            this.AddAction("ItmNextPage", (a, b) => RequestItmNextPage());
+            this.AddAction("ItmPreviousPage", (a, b) => RequestItmPreviousPage());
+            foreach (var entry in ItmPageJumpActions)
+            {
+                var page = entry.Value;
+                this.AddAction(entry.Key, (a, b) => RequestItmPage(page));
+            }
 
             SimHub.Logging.Current.Info(
                 $"FanaBridge: Init complete, connected={_connectionMonitor.IsConnected}");

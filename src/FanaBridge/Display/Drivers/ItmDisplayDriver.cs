@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using FanaBridge.Core.Display.Catalog;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Core.Display.Session;
 using GameReaderCommon;
@@ -98,6 +99,14 @@ namespace FanaBridge.Display.Drivers
         private string _lastSlotDefsSig = "";   // last ParamDefs suffix set, to skip redundant writes
         private long _defTap2DueMs;               // when to fire the tight second def tap (0 = none)
         private List<ItmParamDef> _defTap2Defs;   // the defs to re-send as that second tap
+        // Page-action mailbox. An action may fire on any thread and only records a request
+        // here; Update() applies it on the device's own thread. Leaf lock: nothing else is
+        // taken while it is held.
+        private readonly object _actionLock = new object();
+        private bool _hasPendingAction;
+        private ItmPage? _pendingJump;
+        private int _pendingSteps;
+
         // Reused per-tick send buffer (avoids a per-frame allocation).
         private readonly List<ItmValue> _valueBuf = new List<ItmValue>();
         // Subscribed paramIds we've already warned have no encoder — log each once.
@@ -144,8 +153,85 @@ namespace FanaBridge.Display.Drivers
         /// </summary>
         public void Stop()
         {
+            ClearPendingAction();
             _lifecycle.Stop();
             ResetSendState();
+        }
+
+        /// <summary>
+        /// Records a request to step to the next ITM page (wraps around). Safe to call from
+        /// any thread; applied on the next <see cref="Update"/> on the owning device thread.
+        /// </summary>
+        public void RequestNextPage() => RecordStep(1);
+
+        /// <summary>
+        /// Records a request to step to the previous ITM page (wraps around). Safe to call from
+        /// any thread; applied on the next <see cref="Update"/> on the owning device thread.
+        /// </summary>
+        public void RequestPreviousPage() => RecordStep(-1);
+
+        /// <summary>
+        /// Records a request to jump to a specific ITM page. Safe to call from any thread;
+        /// applied on the next <see cref="Update"/> on the owning device thread. Does not
+        /// change <see cref="DefaultPage"/>.
+        /// </summary>
+        public void RequestPage(ItmPage page)
+        {
+            // A page this display lacks is no request at all: it must not cancel earlier presses.
+            if (!HasPage(page))
+                return;
+
+            lock (_actionLock)
+            {
+                _hasPendingAction = true;
+                _pendingJump = page;
+                _pendingSteps = 0;
+            }
+        }
+
+        private bool HasPage(ItmPage page)
+        {
+            foreach (var p in ItmDeviceCatalog.PagesFor(_deviceId))
+                if (p.Page == page)
+                    return true;
+            return false;
+        }
+
+        private void RecordStep(int delta)
+        {
+            lock (_actionLock)
+            {
+                _hasPendingAction = true;
+                _pendingSteps += delta;
+            }
+        }
+
+        private void ClearPendingAction()
+        {
+            lock (_actionLock)
+            {
+                _hasPendingAction = false;
+                _pendingJump = null;
+                _pendingSteps = 0;
+            }
+        }
+
+        private void DrainPendingAction()
+        {
+            ItmPage? jump;
+            int steps;
+            lock (_actionLock)
+            {
+                if (!_hasPendingAction)
+                    return;
+                jump = _pendingJump;
+                steps = _pendingSteps;
+                _hasPendingAction = false;
+                _pendingJump = null;
+                _pendingSteps = 0;
+            }
+
+            _lifecycle.ApplyPageAction(jump, steps);
         }
 
         /// <summary>
@@ -155,6 +241,7 @@ namespace FanaBridge.Display.Drivers
         /// </summary>
         public void OnWheelChanged()
         {
+            ClearPendingAction();
             // The cold entry runs immediately — make sure it targets the current setting.
             _lifecycle.DefaultPage = DefaultPage;
             _lifecycle.OnWheelChanged();
@@ -204,6 +291,11 @@ namespace FanaBridge.Display.Drivers
             }
 
             _lifecycle.Tick(telemetryLive);
+
+            // After the tick, so a press is resolved against the page the display has just
+            // confirmed, follows a game-start return to the starting page, and is dropped
+            // if this frame ended in recovery.
+            DrainPendingAction();
 
             // A new sync generation = a push was adopted (bring-up, page change, resume,
             // recovery). The firmware may be showing stale cached values and its suffix
