@@ -52,4 +52,4 @@ These profiles are based on SDK data and should work, but have not been tested o
 
 > **Hubs without a button module:** these profiles drive the hub's own 3-digit display, and apply only while no button module is fitted. The ClubSport Universal Hub V2 and CSL Universal Hub profiles match profiles their owners posted; the other two follow Fanatec's documentation. If you have one of these, please confirm it works. The Podium Hub has nothing to drive without a module.
 
-> **A button module FanaBridge doesn't recognize:** the hub is shown as carrying an unknown module and nothing is driven, rather than treating it as a hub with no module. Please [report it](../../issues); the Wheel Profile Wizard can create a profile for it in the meantime.
+> **A button module FanaBridge doesn't recognize:** the hub is shown as carrying an unknown module and is not treated as a hub with no module, so nothing is driven until there is a profile for that hub with that module. The Wheel Profile Wizard can create one in the meantime; please also [report it](../../issues).
