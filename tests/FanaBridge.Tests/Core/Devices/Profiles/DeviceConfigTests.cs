@@ -70,5 +70,16 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
                 },
                 ConfigFor("CSUHV2", "PBME").LogoFileNames);
         }
+
+        // SimHub's Add-device list shows a module on its own and a hub on its own.
+        [Fact]
+        public void ModuleAndHubLogoFileNames_NameEachPartAlone()
+        {
+            var config = ConfigFor("CSUHV2", "PBME");
+
+            Assert.Equal(new[] { "Fanatec_Module_PBME.png", "Fanatec_Module_PBME.jpg" }, config.ModuleLogoFileNames);
+            Assert.Equal(new[] { "Fanatec_CSUHV2.png", "Fanatec_CSUHV2.jpg" }, config.HubLogoFileNames);
+            Assert.Empty(ConfigFor("PSWBMW").ModuleLogoFileNames);
+        }
     }
 }

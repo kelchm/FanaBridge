@@ -14,7 +14,9 @@ namespace FanaBridge.Devices
     /// <summary>
     /// Registers one DeviceDescriptor per loaded <see cref="WheelProfile"/> so each
     /// appears as a separate entry in SimHub's Devices view with its own
-    /// settings (.shdevice) and connected/disconnected status.
+    /// settings (.shdevice) and connected/disconnected status. Hub + module
+    /// devices are reached through their module in SimHub's manual Add-device
+    /// list (see <see cref="ModuleCatalog"/>).
     ///
     /// All descriptors share the Fanatec VID (0x0EB7). Detection is based on
     /// the FF 08 wheel identity, not USB PID, because all wheel rims share the
@@ -45,30 +47,47 @@ namespace FanaBridge.Devices
             GetDevices(() => FanatecPlugin.Instance);
 
         /// <summary>Test seam: registration against a given plugin generation.</summary>
-        internal IEnumerable<DeviceDescriptor> GetDevices(Func<FanatecPlugin> resolvePlugin)
+        internal IEnumerable<DeviceDescriptor> GetDevices(Func<FanatecPlugin> resolvePlugin) =>
+            GetDevices(resolvePlugin, ModuleCatalog.SwapSupported);
+
+        /// <summary>
+        /// One device per config. A hub + module device is then hidden from
+        /// SimHub's manual list behind its module's catalog entry, unless
+        /// <see cref="ModuleCatalog"/> can't be used, in which case every
+        /// device is listed on its own.
+        /// </summary>
+        internal IEnumerable<DeviceDescriptor> GetDevices(Func<FanatecPlugin> resolvePlugin, bool swapSupported)
         {
             SimHub.Logging.Current.Info("FanatecDevicesRegistry: GetDevices() called");
 
             // At most one device per call, even if the attachment changes mid-loop.
             bool detected = false;
+            var devices = new List<KeyValuePair<DeviceConfig, DeviceDescriptor>>();
 
             foreach (var config in BuildConfigs())
             {
                 // Capture for closure
                 var capturedConfig = config;
+                bool hubModule = config.ModuleCode != null;
 
-                // No ParentDeviceTypeID: SimHub caps instances across every
-                // device sharing one, so each device must stand alone.
                 var descriptor = new FanatecDeviceDescriptor(LogosDirectory, config.LogoFileNames)
                 {
-                    Name = config.Capabilities.ShortName ?? config.Capabilities.Name,
+                    // SimHub loads no devices at all if one has no name.
+                    Name = config.Capabilities.ShortName ?? config.Capabilities.Name ?? config.DeviceTypeId,
                     Brand = "Fanatec",
                     DeviceTypeID = config.DeviceTypeId,
+                    // SimHub caps instances across every device sharing a
+                    // parent id, so no two devices may share one (issue #133).
+                    // A hub + module device names itself: its catalog entry
+                    // names it too, which puts the pair under one limit.
+                    ParentDeviceTypeID = hubModule ? config.DeviceTypeId : null,
                     // The composition root for a device: it supplies the panel
                     // factory so the settings tabs do not depend on the plugin
                     // being enabled (SimHub shows them either way).
-                    Factory = () => new FanatecWheelDeviceInstance(
-                        capturedConfig, PanelFactory, null),
+                    Factory = hubModule && swapSupported
+                        ? () => new HubModuleDeviceInstance(capturedConfig, PanelFactory, null)
+                        : (Func<DeviceInstance>)(() => new FanatecWheelDeviceInstance(
+                            capturedConfig, PanelFactory, null)),
                     MaximumInstances = 1,
                     IsGeneric = false,
                     IsOEM = false,
@@ -76,7 +95,30 @@ namespace FanaBridge.Devices
                 };
                 if (!detected)
                     detected = ApplyDetection(descriptor, capturedConfig, resolvePlugin);
-                yield return descriptor;
+                devices.Add(new KeyValuePair<DeviceConfig, DeviceDescriptor>(capturedConfig, descriptor));
+            }
+
+            var listed = ModuleCatalog.AddTo(devices, LogosDirectory, swapSupported, out string problem);
+            LogCatalogProblemIfChanged(problem);
+            return listed;
+        }
+
+        private static string _lastCatalogProblem;
+
+        /// <summary>SimHub asks for the devices repeatedly; say why the catalog is off once.</summary>
+        private static void LogCatalogProblemIfChanged(string problem)
+        {
+            lock (DecisionLogLock)
+            {
+                if (string.Equals(problem, _lastCatalogProblem, StringComparison.Ordinal))
+                    return;
+                _lastCatalogProblem = problem;
+            }
+
+            if (problem != null)
+            {
+                SimHub.Logging.Current.Warn(
+                    "FanatecDevicesRegistry: Listing each hub + module device on its own: " + problem);
             }
         }
 

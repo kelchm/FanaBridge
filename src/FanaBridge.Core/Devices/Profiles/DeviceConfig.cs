@@ -48,11 +48,30 @@ namespace FanaBridge.Core.Devices.Profiles
             {
                 yield return DeviceTypeId + ".png";
                 yield return DeviceTypeId + ".jpg";
-                if (ModuleCode != null)
-                {
-                    yield return "Fanatec_Module_" + ModuleCode + ".png";
-                    yield return "Fanatec_Module_" + ModuleCode + ".jpg";
-                }
+                foreach (string name in ModuleLogoFileNames)
+                    yield return name;
+            }
+        }
+
+        /// <summary>The module's own logo, or nothing for a config without a module.</summary>
+        public IEnumerable<string> ModuleLogoFileNames
+        {
+            get
+            {
+                if (ModuleCode == null)
+                    yield break;
+                yield return "Fanatec_Module_" + ModuleCode + ".png";
+                yield return "Fanatec_Module_" + ModuleCode + ".jpg";
+            }
+        }
+
+        /// <summary>The logo of the wheel or hub on its own, whatever module it carries.</summary>
+        public IEnumerable<string> HubLogoFileNames
+        {
+            get
+            {
+                yield return "Fanatec_" + WheelCode + ".png";
+                yield return "Fanatec_" + WheelCode + ".jpg";
             }
         }
 

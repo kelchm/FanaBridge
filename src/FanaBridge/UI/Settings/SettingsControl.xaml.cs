@@ -483,21 +483,21 @@ namespace FanaBridge.UI.Settings
 
         private async void BtnAddDevice_Click(object sender, RoutedEventArgs e)
         {
+            string prompted = _promptDeviceTypeId;
+            if (Plugin == null || prompted == null)
+                return;
+
+            // The banner may be older than what is attached or added now.
+            // Refreshing re-reads both: add only if it still offers the same
+            // device, otherwise leave the user looking at the current banner.
+            UpdateStatus();
             string deviceTypeId = _promptDeviceTypeId;
-            if (Plugin == null || deviceTypeId == null)
+            if (deviceTypeId == null || deviceTypeId != prompted)
                 return;
 
             var devices = SimHubDevicesGateway.Resolve(Plugin.PluginManager);
             if (devices == null)
                 return;
-
-            // Re-check right before adding — a double-add would end in SimHub's
-            // instance-cap error dialog.
-            if (SimHubDevicesGateway.IsDeviceAdded(devices, deviceTypeId))
-            {
-                UpdateStatus();
-                return;
-            }
 
             btnAddDevice.IsEnabled = false;
             try
