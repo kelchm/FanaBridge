@@ -46,32 +46,33 @@
                 </StackPanel>
             </styles:SHSubSection>
 
-            <!-- 7-segment display mode. Title becomes "Legacy Display Mode" on ITM wheels;
-                 plain "Display Mode" on basic wheels. "None" turns the drive off entirely,
-                 leaving the display to the firmware or another application. -->
+            <!-- What the basic display is for, then which one. Title becomes "Legacy
+                 Display Mode" on ITM wheels. "Disabled" keeps FanaBridge off the display
+                 entirely, so another application can drive it. -->
             <styles:SHSubSection x:Name="sectionDisplayMode" Title="Display Mode">
                 <StackPanel>
-                    <TextBlock x:Name="lblDisplayMode" Text="While a game is running"
-                               FontWeight="SemiBold" Margin="0,0,0,4" Visibility="Collapsed" />
-                    <ComboBox x:Name="cmbDisplayMode"
-                              SelectionChanged="CmbDisplayMode_SelectionChanged"
-                              Width="200" HorizontalAlignment="Left" />
+                    <StackPanel Orientation="Horizontal">
+                        <ComboBox x:Name="cmbDisplayKind"
+                                  SelectionChanged="CmbDisplayKind_SelectionChanged"
+                                  Width="140" />
+                        <ComboBox x:Name="cmbDisplayMode"
+                                  SelectionChanged="CmbDisplayMode_SelectionChanged"
+                                  Width="200" Margin="8,0,0,0" />
+                    </StackPanel>
 
                     <StackPanel x:Name="panelIdleDisplay" Margin="0,12,0,0" Visibility="Collapsed">
                         <TextBlock Text="When no game is running" FontWeight="SemiBold" Margin="0,0,0,4" />
                         <ComboBox x:Name="cmbIdleDisplayMode"
                                   SelectionChanged="CmbIdleDisplayMode_SelectionChanged"
                                   Width="200" HorizontalAlignment="Left" />
+                    </StackPanel>
 
-                        <StackPanel x:Name="panelIdleTimeout" Margin="0,12,0,0">
-                            <TextBlock Text="Turn off after" FontWeight="SemiBold" Margin="0,0,0,4" />
-                            <ComboBox x:Name="cmbIdleDisplayMinutes"
-                                      SelectionChanged="CmbIdleDisplayMinutes_SelectionChanged"
-                                      Width="200" HorizontalAlignment="Left" />
-                            <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0">
-                                The screen goes dark after this long without a game. Starting and stopping a game shows it again.
-                            </TextBlock>
-                        </StackPanel>
+                    <StackPanel x:Name="panelIdleTimeout" Margin="0,12,0,0" Visibility="Collapsed">
+                        <TextBlock x:Name="lblIdleTimeout" Text="Blank after"
+                                   FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <ComboBox x:Name="cmbIdleDisplayMinutes"
+                                  SelectionChanged="CmbIdleDisplayMinutes_SelectionChanged"
+                                  Width="200" HorizontalAlignment="Left" />
                     </StackPanel>
                 </StackPanel>
             </styles:SHSubSection>

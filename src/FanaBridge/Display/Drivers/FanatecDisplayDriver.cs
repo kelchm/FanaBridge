@@ -40,9 +40,10 @@ namespace FanaBridge.Display.Drivers
         private byte? _shownBuiltInScreen;
         private DateTime _lastScreenSentAt = DateTime.MinValue;
 
-        // Idle timeout tracking: null while a game is running, set when idle starts
-        // or when either idle setting changes.
+        // No-game time limit: null while a game is running, set when the game
+        // stops or when a display setting changes.
         private DateTime? _idleSince;
+        private string _lastModeSetting;
         private string _lastIdleDisplayMode;
         private int _lastIdleDisplayMinutes;
 
@@ -71,6 +72,7 @@ namespace FanaBridge.Display.Drivers
             HasLogoScreens = hasLogoScreens;
             _clock = clock ?? (() => DateTime.UtcNow);
             _knownWrites = display.WriteCount;
+            _lastModeSetting = _settings.DisplayMode ?? DisplaySettings.DefaultMode;
             _lastIdleDisplayMode = _settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
             _lastIdleDisplayMinutes = _settings.IdleDisplayMinutes;
         }
@@ -131,8 +133,12 @@ namespace FanaBridge.Display.Drivers
 
             string idleMode = settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
             int idleMinutes = settings.IdleDisplayMinutes;
-            if (idleMode != _lastIdleDisplayMode || idleMinutes != _lastIdleDisplayMinutes)
+            string modeSetting = settings.DisplayMode ?? DisplaySettings.DefaultMode;
+            if (modeSetting != _lastModeSetting
+                || idleMode != _lastIdleDisplayMode || idleMinutes != _lastIdleDisplayMinutes)
             {
+                // A changed choice starts its time afresh, so it shows at once.
+                _lastModeSetting = modeSetting;
                 _lastIdleDisplayMode = idleMode;
                 _lastIdleDisplayMinutes = idleMinutes;
                 if (_idleSince.HasValue)

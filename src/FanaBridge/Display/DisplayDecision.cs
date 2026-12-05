@@ -25,8 +25,7 @@ namespace FanaBridge.Display
     {
         /// <summary>
         /// Decides what the basic display should show for the current frame.
-        /// <paramref name="gameRunning"/> picks between the in-game mode and the
-        /// idle screen; <paramref name="hasTelemetry"/> says whether the game has
+        /// <paramref name="hasTelemetry"/> says whether the running game has
         /// supplied a sample for the modes that draw one.
         /// </summary>
         public static DisplayContent Decide(
@@ -38,17 +37,21 @@ namespace FanaBridge.Display
         {
             string displayMode = settings?.DisplayMode ?? DisplaySettings.DefaultMode;
 
+            // Disabled: FanaBridge keeps out, game or no game.
+            if (displayMode == DisplaySettings.ModeNone)
+                return DisplayContent.LeaveAlone;
+
+            // A built-in screen chosen as the mode needs no game, so it is up all
+            // the time; telemetry modes fall to the idle choice when no game runs.
+            DisplayContent? screen = hasLogoScreens ? ScreenFor(displayMode) : null;
+
             if (gameRunning)
             {
-                if (displayMode == DisplaySettings.ModeNone)
-                    return DisplayContent.LeaveAlone;
-                if (hasLogoScreens && displayMode == DisplaySettings.ModeLogo)
-                    return DisplayContent.Logo;
-                if (hasLogoScreens && displayMode == DisplaySettings.ModeLogoInverted)
-                    return DisplayContent.LogoInverted;
+                if (screen.HasValue)
+                    return screen.Value;
 
-                // Everything else draws telemetry. With no sample there is nothing
-                // current to draw, and the last values must not stay up.
+                // With no sample there is nothing current to draw, and the last
+                // values must not stay up.
                 if (!hasTelemetry)
                     return DisplayContent.Blank;
 
@@ -61,32 +64,35 @@ namespace FanaBridge.Display
                     case "GearUpshiftBrackets":
                         return DisplayContent.GearUpshiftBrackets;
                     default:
-                        // Includes a logo mode saved for a wheel that cannot show it.
+                        // Includes a built-in screen saved for a wheel that cannot show it.
                         return DisplayContent.Gear;
                 }
             }
 
-            if (hasLogoScreens)
-            {
-                string idleMode = settings?.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
-                DisplayContent? idleScreen = null;
-                if (idleMode == DisplaySettings.IdleModeLogo)
-                    idleScreen = DisplayContent.Logo;
-                else if (idleMode == DisplaySettings.IdleModeLogoInverted)
-                    idleScreen = DisplayContent.LogoInverted;
+            if (hasLogoScreens && !screen.HasValue)
+                screen = ScreenFor(settings?.IdleDisplayMode);
 
-                if (idleScreen.HasValue)
-                {
-                    int limitMinutes = settings?.IdleDisplayMinutes ?? DisplaySettings.DefaultIdleMinutes;
-                    if (limitMinutes <= 0 || idleElapsed < TimeSpan.FromMinutes(limitMinutes))
-                        return idleScreen.Value;
-                }
+            if (screen.HasValue)
+            {
+                int limitMinutes = settings?.IdleDisplayMinutes ?? DisplaySettings.DefaultIdleMinutes;
+                if (limitMinutes <= 0 || idleElapsed < TimeSpan.FromMinutes(limitMinutes))
+                    return screen.Value;
             }
 
-            // Mode "None" gives the display up whether or not a game is running.
-            return displayMode == DisplaySettings.ModeNone
-                ? DisplayContent.LeaveAlone
-                : DisplayContent.Blank;
+            return DisplayContent.Blank;
+        }
+
+        private static DisplayContent? ScreenFor(string mode)
+        {
+            switch (mode)
+            {
+                case DisplaySettings.ModeLogo:
+                    return DisplayContent.Logo;
+                case DisplaySettings.ModeLogoInverted:
+                    return DisplayContent.LogoInverted;
+                default:
+                    return null;
+            }
         }
     }
 }

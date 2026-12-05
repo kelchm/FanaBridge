@@ -1181,7 +1181,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             ["wheelType"] = "PSWBMW",
             ["moduleType"] = "",
             ["displayMode"] = "Speed",
-            ["idleDisplayMode"] = "Off",
+            ["idleDisplayMode"] = "Blank",
             ["idleDisplayMinutes"] = 15,
             ["itmEnabled"] = true,
             ["itmShowLapTotal"] = false,
@@ -2193,12 +2193,12 @@ namespace FanaBridge.Tests.Plugin.Devices
             inst.PluginResolver = () => plugin;
 
             var doc = FullDocument();
-            doc["displayMode"] = "LogoInverted";
+            doc["displayMode"] = "Gear";
             doc["idleDisplayMode"] = "Logo";
             doc["idleDisplayMinutes"] = 5;
             inst.SetSettings(doc, isDefault: false);
 
-            Assert.Equal("LogoInverted", inst.DisplaySettingsForTest.DisplayMode);
+            Assert.Equal("Gear", inst.DisplaySettingsForTest.DisplayMode);
             Assert.Equal("Logo", inst.DisplaySettingsForTest.IdleDisplayMode);
             Assert.Equal(5, inst.DisplaySettingsForTest.IdleDisplayMinutes);
 
@@ -2207,11 +2207,19 @@ namespace FanaBridge.Tests.Plugin.Devices
             var logoFrame = Assert.Single(ScreenFrames(transport));
             Assert.Equal(DisplayEncoder.ScreenLogo, logoFrame[5]);
 
+            // A built-in screen chosen as the mode shows at once, with no game.
+            transport.Col01Sent.Clear();
+            doc["displayMode"] = "LogoInverted";
+            inst.SetSettings(doc, isDefault: false);
+            inst.DataUpdate(null, ref idle);
+            var invertedFrame = Assert.Single(ScreenFrames(transport));
+            Assert.Equal(DisplayEncoder.ScreenLogoInverted, invertedFrame[5]);
+
+            // And it is still the one showing once a game runs.
             transport.Col01Sent.Clear();
             var running = RunningData("3");
             inst.DataUpdate(null, ref running);
-            var invertedFrame = Assert.Single(ScreenFrames(transport));
-            Assert.Equal(DisplayEncoder.ScreenLogoInverted, invertedFrame[5]);
+            Assert.Empty(DisplayFrames(transport));
         }
 
         [Fact]
@@ -2275,39 +2283,59 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
-        public void BuiltInScreen_InGameNonePlusIdleLogo_BlanksOnEndWhileIdle_AndReleasesInGame()
+        public void BuiltInScreen_SwitchingToDisabled_BlanksOnceAndGivesTheDisplayUp()
         {
             var plugin = PluginWithWheel("PSWBMW", out _, out var transport);
             var inst = InstanceWith(new FakeLedModuleHost(), "PSWBMW");
             inst.PluginResolver = () => plugin;
 
             var doc = FullDocument();
-            doc["displayMode"] = "None";
+            doc["displayMode"] = "Logo";
             doc["idleDisplayMode"] = "Logo";
-            doc["idleDisplayMinutes"] = 15;
+            doc["idleDisplayMinutes"] = 0;
             inst.SetSettings(doc, isDefault: false);
 
-            // Idle: shows logo.
             var idle = IdleData();
             inst.DataUpdate(null, ref idle);
             Assert.Single(ScreenFrames(transport));
             Assert.True(plugin.Display.HasWritten);
 
-            // Game starts: blanks once and releases display.
+            // Disabled: the logo is cleared once and the display given up, and the
+            // no-game choice no longer brings anything back.
+            transport.Col01Sent.Clear();
+            doc["displayMode"] = "None";
+            inst.SetSettings(doc, isDefault: false);
+            inst.DataUpdate(null, ref idle);
+            inst.DataUpdate(null, ref idle);
+            var handoffBlank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, handoffBlank[5]);
+            Assert.Empty(ScreenFrames(transport));
+            Assert.False(plugin.Display.HasWritten);
+
             transport.Col01Sent.Clear();
             var running = RunningData("2");
             inst.DataUpdate(null, ref running);
-            var handoffBlank = Assert.Single(DisplayFrames(transport));
-            Assert.Equal(SevenSegment.Blank, handoffBlank[5]);
-            Assert.False(plugin.Display.HasWritten);
+            inst.DataUpdate(null, ref idle);
+            Assert.Empty(transport.Col01Sent);
+        }
 
-            // Game stops: logo returns.
-            transport.Col01Sent.Clear();
+        [Fact]
+        public void BuiltInScreen_EndWithALogoShowing_BlanksIt()
+        {
+            var plugin = PluginWithWheel("PSWBMW", out _, out var transport);
+            var inst = InstanceWith(new FakeLedModuleHost(), "PSWBMW");
+            inst.PluginResolver = () => plugin;
+
+            var doc = FullDocument();
+            doc["displayMode"] = "Gear";
+            doc["idleDisplayMode"] = "Logo";
+            doc["idleDisplayMinutes"] = 15;
+            inst.SetSettings(doc, isDefault: false);
+
+            var idle = IdleData();
             inst.DataUpdate(null, ref idle);
             Assert.Single(ScreenFrames(transport));
-            Assert.True(plugin.Display.HasWritten);
 
-            // End while idle logo is showing: must blank the logo.
             transport.Col01Sent.Clear();
             inst.End();
             var exitBlank = Assert.Single(DisplayFrames(transport));
