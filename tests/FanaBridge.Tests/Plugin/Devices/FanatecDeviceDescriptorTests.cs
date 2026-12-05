@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Windows.Media;
@@ -308,29 +309,24 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(1, CatalogEntry(primary: true, chooserOpen: null).Icon.PixelWidth);
         }
 
-        // A hub without a logo would show its module on its tile in SimHub's
+        // Every device gets a picture, under a name its descriptor looks for.
+        // A hub without one would also show its module on its tile in SimHub's
         // hub chooser, the same picture as every other tile.
         [Fact]
-        public void EveryBuiltInHubModule_ShipsALogoForItsHubAndItsModule()
+        public void EveryBuiltInDevice_ShipsThePicturesItsDescriptorLooksFor()
         {
             string logos = Path.Combine(RepoRoot(), "src", "FanaBridge", "Resources", "DeviceLogos");
-            var needed = WheelProfileStore.GetAll()
-                .Where(p => p.Source == ProfileSource.BuiltIn && !string.IsNullOrEmpty(p.Match?.ModuleType))
-                .SelectMany(p => new[]
-                {
-                    "Fanatec_" + p.Match.WheelType + ".png",
-                    "Fanatec_Module_" + p.Match.ModuleType + ".png",
-                })
-                .Distinct()
+            bool Ships(IEnumerable<string> names) => names.Any(n => File.Exists(Path.Combine(logos, n)));
+
+            var builtIn = FanatecDevicesRegistry.BuildConfigs()
+                .Where(c => c.Profile.Source == ProfileSource.BuiltIn)
                 .ToList();
 
-            Assert.NotEmpty(needed);
-            var missing = needed
-                // Discontinued, and Fanatec no longer publishes its picture.
-                .Where(file => file != "Fanatec_CSSWUHX.png")
-                .Where(file => !File.Exists(Path.Combine(logos, file)))
-                .ToList();
-            Assert.Empty(missing);
+            Assert.NotEmpty(builtIn);
+            Assert.Empty(builtIn.Where(c => !Ships(c.LogoFileNames)).Select(c => c.DeviceTypeId));
+            Assert.Empty(builtIn
+                .Where(c => c.ModuleCode != null && !Ships(c.HubLogoFileNames))
+                .Select(c => c.DeviceTypeId));
         }
 
         private static string RepoRoot()
