@@ -52,6 +52,16 @@
                  The no-game row is left out on wheels with nothing to choose there. -->
             <styles:SHSubSection x:Name="sectionDisplayMode" Title="Display Mode">
                 <StackPanel>
+                    <!-- What the choices below add up to. Room for two lines is kept so
+                         the lists below stay put as the sentence changes. -->
+                    <Border x:Name="borderDisplayExplainer"
+                            Background="#1A4488CC" BorderBrush="#4488CC" BorderThickness="1"
+                            CornerRadius="4" Padding="10,8" Margin="0,0,0,12">
+                        <TextBlock Foreground="#AADDFF" FontSize="12" TextWrapping="Wrap" MinHeight="32">
+                            <Run Text="&#x2139;  " /><Run x:Name="runDisplayExplainer" />
+                        </TextBlock>
+                    </Border>
+
                     <TextBlock Text="While a game is running" FontWeight="SemiBold" Margin="0,0,0,4" />
                     <WrapPanel>
                         <ComboBox x:Name="cmbDisplayKind"
@@ -81,16 +91,6 @@
                                       Width="220" Margin="0,0,8,4" />
                         </WrapPanel>
                     </StackPanel>
-
-                    <!-- What the choices above add up to. -->
-                    <Border x:Name="borderDisplayExplainer"
-                            Background="#1A4488CC" BorderBrush="#4488CC" BorderThickness="1"
-                            CornerRadius="4" Padding="10,8" Margin="0,8,0,0"
-                            HorizontalAlignment="Left" MaxWidth="700">
-                        <TextBlock Foreground="#AADDFF" FontSize="12" TextWrapping="Wrap">
-                            <Run Text="&#x2139;  " /><Run x:Name="runDisplayExplainer" />
-                        </TextBlock>
-                    </Border>
                 </StackPanel>
             </styles:SHSubSection>
 
