@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using FanaBridge.Core.Display.Catalog;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Core.Display.Session;
 using GameReaderCommon;
@@ -98,9 +99,9 @@ namespace FanaBridge.Display.Drivers
         private string _lastSlotDefsSig = "";   // last ParamDefs suffix set, to skip redundant writes
         private long _defTap2DueMs;               // when to fire the tight second def tap (0 = none)
         private List<ItmParamDef> _defTap2Defs;   // the defs to re-send as that second tap
-        // Cross-thread page-action mailbox (leaf lock — never nests with any other lock).
-        // SimHub actions run on an input thread and only record a coalesced request here;
-        // Update() drains and applies it on the owning device thread.
+        // Page-action mailbox. An action may fire on any thread and only records a request
+        // here; Update() applies it on the device's own thread. Leaf lock: nothing else is
+        // taken while it is held.
         private readonly object _actionLock = new object();
         private bool _hasPendingAction;
         private ItmPage? _pendingJump;
@@ -176,12 +177,24 @@ namespace FanaBridge.Display.Drivers
         /// </summary>
         public void RequestPage(ItmPage page)
         {
+            // A page this display lacks is no request at all: it must not cancel earlier presses.
+            if (!HasPage(page))
+                return;
+
             lock (_actionLock)
             {
                 _hasPendingAction = true;
                 _pendingJump = page;
                 _pendingSteps = 0;
             }
+        }
+
+        private bool HasPage(ItmPage page)
+        {
+            foreach (var p in ItmDeviceCatalog.PagesFor(_deviceId))
+                if (p.Page == page)
+                    return true;
+            return false;
         }
 
         private void RecordStep(int delta)
@@ -277,9 +290,12 @@ namespace FanaBridge.Display.Drivers
                 _lifecycle.RequestPage(DefaultPage);
             }
 
-            DrainPendingAction();
-
             _lifecycle.Tick(telemetryLive);
+
+            // After the tick, so a press is resolved against the page the display has just
+            // confirmed, follows a game-start return to the starting page, and is dropped
+            // if this frame ended in recovery.
+            DrainPendingAction();
 
             // A new sync generation = a push was adopted (bring-up, page change, resume,
             // recovery). The firmware may be showing stale cached values and its suffix

@@ -70,7 +70,7 @@ On wheels and modules with an ITM display, FanaBridge registers SimHub actions u
 - `FanatecPlugin.ItmNextPage` / `FanatecPlugin.ItmPreviousPage` — cycle forward or backward through the active display's pages (wrapping around, relative to the page currently showing)
 - `FanatecPlugin.ItmPageLapInfo`, `FanatecPlugin.ItmPageFuelErsDrs`, `FanatecPlugin.ItmPageCarSettings`, `FanatecPlugin.ItmPageLapTimes`, `FanatecPlugin.ItmPageTireTemps`, `FanatecPlugin.ItmPageLegacy` — jump directly to a specific page (pages not present on the connected display, such as Car Settings on the Bentley GT3, are ignored)
 
-These actions change the page shown now without modifying the saved **Starting Page** in the device's Screen settings, and do nothing while ITM is off, unavailable, recovering, or no ITM wheel is attached.
+These actions change the page shown now without modifying the saved **Starting Page** in the device's Screen settings, and do nothing while ITM is off, unavailable, recovering, or no ITM wheel is attached. When a game starts, the display still returns to the Starting Page first.
 
 ### Adding an unsupported wheel
 

@@ -1191,5 +1191,86 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             Assert.Equal(1, driver.Lifecycle.CurrentPage);
             Assert.DoesNotContain(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x02);
         }
+
+        [Fact]
+        public void NextPressedAsAWheelButtonChangeIsConfirmed_StepsFromTheNewPage()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            Sync(driver, clock);   // page 1
+            t.Sent.Clear();
+
+            // The wheel's own button moved the display to page 2; its push is ready to judge.
+            driver.OnSubscriptionReport(UnsubReport(0, 1, 2, 3, 4, 5));
+            driver.OnSubscriptionReport(FuelPush);
+            clock.T += 50;
+            driver.RequestNextPage();
+            driver.Update(EmptyData());   // judges page 2, then applies the press
+            Assert.Equal(2, driver.Lifecycle.CurrentPage);
+            clock.T += 60;
+            driver.Update(EmptyData());
+
+            var pageSets = t.Sent.Where(IsPageSet).ToList();
+            Assert.Single(pageSets);
+            Assert.Equal(0x03, pageSets[0][4]);
+        }
+
+        [Fact]
+        public void PressOnTheFrameAGameStarts_FollowsTheReturnToTheStartingPage()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.DefaultPage = 1;
+            Sync(driver, clock);   // page 1, game running
+
+            // The wheel's button moves to page 5, then the game exits.
+            driver.OnSubscriptionReport(UnsubReport(0, 1, 2, 3, 4, 5));
+            Push(driver, clock, TyrePush);
+            Assert.Equal(5, driver.Lifecycle.CurrentPage);
+            for (int i = 0; i < 3; i++)
+            {
+                clock.T += 200;
+                driver.Update(NotRunningData());
+            }
+            t.Sent.Clear();
+
+            // A jump lands on the first frame of the next game.
+            driver.RequestPage(ItmPage.FuelErsDrs);
+            clock.T += 200;
+            driver.Update(EmptyData());
+            clock.T += 60;
+            driver.Update(EmptyData());   // PageSet(1): the starting page comes first
+            driver.OnSubscriptionReport(UnsubReport(0, 1, 2, 3, 4, 5));
+            driver.OnSubscriptionReport(LapInfoPush);
+            for (int i = 0; i < 4; i++)
+            {
+                clock.T += 110;
+                driver.Update(EmptyData());   // page 1 confirmed, then PageSet(2)
+            }
+
+            var pages = t.Sent.Where(IsPageSet).Select(r => r[4]).ToList();
+            Assert.Equal(new byte[] { 0x01, 0x02 }, pages);
+        }
+
+        [Fact]
+        public void JumpToAPageTheDisplayLacks_DoesNotCancelAnEarlierPress()
+        {
+            var t = new RecordingTransport();
+            var clock = new Clock();
+            var driver = new ItmDisplayDriver(new ItmEncoder(t), clock.Now, deviceId: 4);   // Bentley: no Car Settings
+            Sync(driver, clock, push: HexToBytes(
+                "ff0501" + "0400010034" + "0401040012" + "0482f90132" + "0483f50132" + "0404fd012a" + "0405fe012a"));
+            t.Sent.Clear();
+
+            driver.RequestNextPage();
+            driver.RequestPage(ItmPage.CarSettings);
+            clock.T += 200;
+            driver.Update(EmptyData());
+            clock.T += 60;
+            driver.Update(EmptyData());
+
+            var pageSets = t.Sent.Where(IsPageSet).ToList();
+            Assert.Single(pageSets);
+            Assert.Equal(0x04, pageSets[0][3]);
+            Assert.Equal(0x02, pageSets[0][4]);
+        }
     }
 }
