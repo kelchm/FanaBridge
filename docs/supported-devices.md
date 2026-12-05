@@ -31,6 +31,9 @@ These profiles are based on SDK data and should work, but have not been tested o
 | ClubSport Formula V3 | Full color | Full color | — | ITM |
 | ClubSport Porsche 918 RSR | On/Off | — | — | 3-digit |
 | ClubSport RS | On/Off | — | — | 3-digit |
+| ClubSport Universal Hub V2 + Button Module Endurance | Full color | Full color | — | ITM |
+| ClubSport Universal Hub V2 + Button Module Rally | — | — | Full color | 3-digit |
+| ClubSport Universal Hub for Xbox One + Button Module Endurance | Full color | Full color | — | ITM |
 | CSL Elite McLaren GT3 V1.0 | — | — | — | 3-digit |
 | CSL Elite McLaren GT3 V2 | — | — | — | 3-digit |
 | CSL Elite P1 (Xbox) | 8 colors (RevStripe) | — | — | 3-digit |
@@ -41,4 +44,6 @@ These profiles are based on SDK data and should work, but have not been tested o
 | GT PRO | 8 colors | — | — | 3-digit |
 | Podium Bentley GT3 | Full color | Full color | — | ITM |
 
-> **Other hubs:** The ClubSport Universal Hub, CSL Universal Hub, and ClubSport Universal Hub V2 are recognized by FanaBridge but do not yet have built-in profiles. Use the Wheel Profile Wizard to create one.
+> **Hubs with a button module:** a button module is expected to behave the same on every hub it fits, so these profiles reuse what was tested on the Podium Hub. The ClubSport Universal Hub V2 profiles also match profiles their owners reported working. If you have one of these, please confirm it works.
+
+> **Hubs without a button module:** The ClubSport Universal Hub, CSL Universal Hub, ClubSport Universal Hub V2 and ClubSport Universal Hub for Xbox One are recognized by FanaBridge on their own but do not yet have built-in profiles. Use the Wheel Profile Wizard to create one.

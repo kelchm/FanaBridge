@@ -1,0 +1,134 @@
+{
+  "$schema": "wheel-profile.schema.json",
+  "schemaVersion": 2,
+  "id": "csuhv2-pbmr",
+  "name": "CSUHV2 + PBMR",
+  "shortName": "CSUHV2 + PBMR",
+  "match": {
+    "wheelType": "CSUHV2",
+    "moduleType": "PBMR"
+  },
+  "display": "basic",
+  "colorFormat": "rgb555",
+  "leds": [
+    {
+      "channel": "buttonRgb",
+      "role": "button",
+      "label": "Button LED 1",
+      "input": "JoystickPlugin.FANATEC_Wheel_B02",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B02"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 1,
+      "role": "button",
+      "label": "Button LED 2",
+      "input": "JoystickPlugin.FANATEC_Wheel_B51",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B51"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 2,
+      "role": "button",
+      "label": "Button LED 3",
+      "input": "JoystickPlugin.FANATEC_Wheel_B01",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B01"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 3,
+      "role": "button",
+      "label": "Button LED 4",
+      "input": "JoystickPlugin.FANATEC_Wheel_B06",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B06"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 4,
+      "role": "button",
+      "label": "Button LED 5",
+      "input": "JoystickPlugin.FANATEC_Wheel_B09",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B09"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 5,
+      "role": "button",
+      "label": "Button LED 6",
+      "input": "JoystickPlugin.FANATEC_Wheel_B07",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B07"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 6,
+      "role": "button",
+      "label": "Button LED 7",
+      "input": "JoystickPlugin.FANATEC_Wheel_B08",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B08"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 7,
+      "role": "button",
+      "label": "Button LED 8",
+      "input": "JoystickPlugin.FANATEC_Wheel_B00",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B00"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 8,
+      "role": "button",
+      "label": "Button LED 9",
+      "input": "JoystickPlugin.FANATEC_Wheel_B38",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B38"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 9,
+      "role": "button",
+      "label": "Button LED 10",
+      "input": "JoystickPlugin.FANATEC_Wheel_B03",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B03"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 10,
+      "role": "button",
+      "label": "Button LED 11",
+      "input": "JoystickPlugin.FANATEC_Wheel_B21",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B21"
+      }
+    },
+    {
+      "channel": "buttonRgb",
+      "hwIndex": 11,
+      "role": "button",
+      "label": "Button LED 12",
+      "input": "JoystickPlugin.FANATEC_Wheel_B68",
+      "inputMapping": {
+        "button": "JoystickPlugin.FANATEC_Wheel_B68"
+      }
+    }
+  ]
+}

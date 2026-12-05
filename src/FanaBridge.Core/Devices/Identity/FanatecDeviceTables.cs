@@ -133,7 +133,7 @@ namespace FanaBridge.Core.Devices.Identity
             { "CSLSWGT3",    "CSL GT3" },
             // Hubs
             { "CSSWUH",      "ClubSport Universal Hub" },
-            { "CSSWUHX",     "ClubSport Universal Hub (Xbox)" },
+            { "CSSWUHX",     "ClubSport Universal Hub for Xbox One" },
             { "PHUB",        "Podium Hub" },
             { "CSLSWUH",     "CSL Universal Hub" },
             { "CSUHV2",      "ClubSport Universal Hub V2" },
