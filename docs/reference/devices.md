@@ -278,6 +278,8 @@ Wheels have several distinct display technologies. The display type determines w
 
 **OLED (Basic)** displays render 7-segment-style content and are addressed with the same col01 commands as physical LED 7-segment displays. A dedicated "SmallOLED" ITM mode (Device ID 2, with its own 11-page layout) was planned but is disabled in current firmware.
 
+Built-in logo screens via col01 operation [`0x50`](protocol.md#0x50--built-in-oled-screen) (normal Fanatec logo `0x01` and inverted Fanatec logo `0x02`) have been seen on the **Podium Steering Wheel BMW M4 GT3 (`PSWBMW`)** and the **Podium Button Module Rally (`PBMR`)**. FanaBridge offers both logo options on every display classified in its profile as a basic OLED (`"display": "basic"` with `"displayPanel": "oled"`); behaviour on the other basic OLED devices has not been confirmed on hardware. Profiles created by the Wheel Profile Wizard do not set `displayPanel`, and the field (`"oled"` or `"segment"`) can be added to a profile by hand.
+
 **OLED (ITM)** and **LCD** displays support full telemetry dashboards via the col03 ITM protocol. They can also operate in **legacy mode** — the last ITM page (page 6 for most devices, page 5 for Bentley), which renders 7-segment-style content when no telemetry data is being sent.
 
 #### Per-Wheel Display Matrix
@@ -297,7 +299,7 @@ Wheels have several distinct display technologies. The display type determines w
 | CSSWFORMV2 | OLED (Basic) | — | |
 | CSLESWMCLV2 | OLED (Basic) | — | |
 | GTSWPRO | OLED (Basic) | — | |
-| PSWBMW | OLED (Basic) | — | |
+| PSWBMW | OLED (Basic) | — | Built-in logo and inverted logo screens seen on hardware ([col01 `0x50`](protocol.md#0x50--built-in-oled-screen)) |
 | CSSWPVGT | OLED (Basic) | — | Round display; SmallOLED ITM mode planned but disabled in current firmware |
 | CSSWFORMV3 | OLED (ITM) | TBD | ITM Device ID unconfirmed |
 | CSLSWGT3 | OLED (Basic) | — | |
@@ -422,6 +424,6 @@ The PBMR is a simpler module focused on rally-style controls with button and enc
 #### Device-Specific Notes
 
 - Uses **RGB555** color encoding (5 bits per channel) instead of the standard RGB565, resulting in a slightly reduced color range.
-- The OLED display is only addressable via col01 7-segment commands despite being a dot-matrix display.
+- The OLED display is only addressable via col01 commands despite being a dot-matrix display; built-in logo and inverted logo screens ([col01 `0x50`](protocol.md#0x50--built-in-oled-screen)) have been seen on hardware.
 - Display ownership (subcmd `0x18`) is a no-op. Display conflict management must be handled by pausing host writes.
 - **Compatible hubs** (per Fanatec): Podium Hub, ClubSport Universal Hub V2, and ClubSport Universal Hub V2 for Xbox. The older universal hubs and the CSL Universal Hub are not listed. See [Hub Types](#hub-types).
