@@ -63,7 +63,9 @@ function Assert-Fields($Object, [string]$Where, [hashtable]$Fields, [string[]]$O
         $value = $Object.PSObject.Properties[$name].Value
         $rule = $Fields[$name]
         $ok = if ($rule -is [array]) {
-            ($value -is [string] -or $value -is [int] -or $value -is [long]) -and $rule -ccontains $value
+            # -contains would convert: "0x1" is not the number 1.
+            $wanted = if ($rule[0] -is [string]) { $value -is [string] } else { $value -is [int] -or $value -is [long] }
+            $wanted -and $rule -ccontains $value
         } else {
             switch ($rule) {
                 'string' { $value -is [string] -and $value.Trim().Length -gt 0 -and $value -notmatch '[\x00-\x1F]' }
