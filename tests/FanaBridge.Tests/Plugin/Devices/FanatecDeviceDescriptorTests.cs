@@ -71,9 +71,14 @@ namespace FanaBridge.Tests.Plugin.Devices
                 Assert.True(entry.PrimaryVariant);
                 Assert.Same(device, entry.Device);
                 Assert.IsType<HubModuleDeviceInstance>(device.Factory());
+                // Both name the device as parent: SimHub then refuses a second
+                // add of it whichever of the two it is attempted through.
+                Assert.Equal(device.DeviceTypeID, device.ParentDeviceTypeID);
+                Assert.Equal(device.DeviceTypeID, entry.ParentDeviceTypeID);
             }
             // Wheels are listed and built as before.
             var wheel = listed.Single(d => d.DeviceTypeID == "Fanatec_PSWBMW");
+            Assert.Null(wheel.ParentDeviceTypeID);
             Assert.True(wheel.PrimaryVariant);
             Assert.IsType<FanatecWheelDeviceInstance>(wheel.Factory());
         }
@@ -110,23 +115,27 @@ namespace FanaBridge.Tests.Plugin.Devices
             }
         }
 
-        // SimHub loads no devices at all, of any brand, if one has no name.
-        [Fact]
-        public void Registration_AProfileWithoutAName_IsNamedByItsId()
+        // SimHub loads no devices at all, of any brand, if one has no name, and
+        // a blank one would cost every hub + module device its catalog entry.
+        [Theory]
+        [InlineData("", "Fanatec_NAMELESSWHEEL")]
+        [InlineData(@"""shortName"": """", ""name"": "" "",", "Fanatec_NAMELESSWHEEL")]
+        [InlineData(@"""shortName"": """", ""name"": ""Full name"",", "Full name")]
+        public void Registration_AProfileWithoutAName_IsNamedByWhatItHas(string names, string expected)
         {
             using (var profiles = new TempUserProfiles())
             {
                 profiles.WriteJson("test-nameless.json", @"{
-                  ""schemaVersion"": 2, ""id"": ""NAMELESS"",
+                  ""schemaVersion"": 2, ""id"": ""NAMELESS"", " + names + @"
                   ""match"": { ""wheelType"": ""NAMELESSWHEEL"" }, ""display"": ""none"",
                   ""leds"": [ { ""channel"": ""revRgb"", ""hwIndex"": 0, ""role"": ""rev"", ""label"": ""Rev 1"" } ]
                 }");
                 profiles.Reload();
 
-                var device = new FanatecDevicesRegistry().GetDevices(() => null)
-                    .Single(d => d.DeviceTypeID == "Fanatec_NAMELESSWHEEL");
+                var listed = new FanatecDevicesRegistry().GetDevices(() => null).ToList();
 
-                Assert.Equal("Fanatec_NAMELESSWHEEL", device.Name);
+                Assert.Equal(expected, listed.Single(d => d.DeviceTypeID == "Fanatec_NAMELESSWHEEL").Name);
+                Assert.Contains(listed, d => d is ModuleCatalogDescriptor);
             }
         }
 

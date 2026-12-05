@@ -25,9 +25,9 @@ namespace FanaBridge.Devices
         {
         }
 
+        // Only the setter, which is all ModuleCatalog.SwapSupported vouches for.
         public override DeviceDescriptor DeviceDescriptor
         {
-            get => base.DeviceDescriptor;
             set => base.DeviceDescriptor = ModuleCatalogDescriptor.Unwrap(value);
         }
 

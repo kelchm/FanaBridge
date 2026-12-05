@@ -135,7 +135,7 @@ namespace FanaBridge.Devices
                     return id + " allows no instances";
 
                 string group = descriptor.VariantGroup;
-                if (string.IsNullOrEmpty(group))
+                if (group == null)
                     continue;
                 primaries.TryGetValue(group, out int count);
                 primaries[group] = count + (descriptor.PrimaryVariant ? 1 : 0);

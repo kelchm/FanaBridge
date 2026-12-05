@@ -99,6 +99,8 @@ namespace FanaBridge.Tests.Plugin.Devices
         {
             var devices = Devices(("PHUB", "PBME"));
             var device = devices[0].Value;
+            device.DetectionDescriptor = new USBRequest(0x0EB7, 1, true);
+            device.CompatibilityTest = () => true;
 
             var entry = Assert.Single(Listed(devices).OfType<ModuleCatalogDescriptor>());
 
@@ -191,6 +193,34 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.All(listed, d => Assert.True(d.PrimaryVariant));
         }
 
+        [Fact]
+        public void AListTheEntriesWouldBreak_IsReturnedAsItCame()
+        {
+            var devices = Devices(("PHUB", "PBME"));
+            devices.Add(new KeyValuePair<DeviceConfig, DeviceDescriptor>(
+                Config("OTHER"), Plain("FanatecCatalog_PHUB_PBME")));
+
+            var listed = ModuleCatalog.AddTo(devices, "", swapSupported: true, out string problem);
+
+            Assert.Equal("two devices share the id FanatecCatalog_PHUB_PBME", problem);
+            Assert.Equal(devices.Select(d => d.Value), listed);
+            Assert.All(listed, d => Assert.True(d.PrimaryVariant));
+        }
+
+        [Fact]
+        public void BuildingTheEntriesThrows_TheListIsReturnedAsItCame()
+        {
+            var devices = Devices(("PHUB", "PBME"));
+            // Throws after the first entry has been built.
+            devices.Add(new KeyValuePair<DeviceConfig, DeviceDescriptor>(null!, Plain("broken")));
+
+            var listed = ModuleCatalog.AddTo(devices, "", swapSupported: true, out string problem);
+
+            Assert.StartsWith("NullReferenceException", problem);
+            Assert.Equal(devices.Select(d => d.Value), listed);
+            Assert.All(listed, d => Assert.True(d.PrimaryVariant));
+        }
+
         // ── What SimHub rejects ──────────────────────────────────────────
 
         private static DeviceDescriptor Plain(string id, string? group = null, bool primary = true) =>
@@ -222,6 +252,8 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal("a allows no instances",
                 Problem(new DeviceDescriptor { DeviceTypeID = "a", Name = "a" }));
             Assert.Equal("group g has 2 primary entries", Problem(Plain("a", "g"), Plain("b", "g")));
+            // Only a null group means no group.
+            Assert.Equal("group  has 2 primary entries", Problem(Plain("a", ""), Plain("b", "")));
             // Legal for SimHub, but the group would have no card to pick it from.
             Assert.Equal("group g has 0 primary entries", Problem(Plain("a", "g", primary: false)));
         }
