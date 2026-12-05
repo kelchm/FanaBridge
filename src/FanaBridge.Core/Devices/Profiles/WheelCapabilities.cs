@@ -149,8 +149,9 @@ namespace FanaBridge.Core.Devices.Profiles
         public WheelCapabilities(WheelProfile profile)
         {
             Profile = profile ?? throw new System.ArgumentNullException(nameof(profile));
-            Name = profile.Name;
-            ShortName = profile.ShortName;
+            // A blank name is no name: readers fall back with "ShortName ?? Name".
+            Name = string.IsNullOrWhiteSpace(profile.Name) ? null : profile.Name;
+            ShortName = string.IsNullOrWhiteSpace(profile.ShortName) ? null : profile.ShortName;
             Display = profile.DisplayType;
             ItmDeviceId = profile.ItmDeviceId;
             ProfileSource = profile.Source;
