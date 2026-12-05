@@ -86,6 +86,13 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             public static void Pick(ComboBox combo, object tag) =>
                 combo.SelectedItem = combo.Items.Cast<ComboBoxItem>().Single(i => Equals(i.Tag, tag));
 
+            public bool Shown(string name) =>
+                ((FrameworkElement)Panel.FindName(name)).Visibility == Visibility.Visible;
+            public bool Enabled(string name) => ((FrameworkElement)Panel.FindName(name)).IsEnabled;
+            public CheckBox Check(string name) => Find<CheckBox>(name);
+            public string Text(string name) => Find<TextBlock>(name).Text;
+            public ComboBox StartingPage => Find<ComboBox>("cmbDefaultPage");
+
             private T Find<T>(string name) => Assert.IsType<T>(Panel.FindName(name));
         }
 
@@ -342,6 +349,122 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.False(page.Mode.IsEnabled);
                 Assert.Equal(helpWhenOff, page.InGameHelp);
                 Assert.Equal(DisplaySettings.IdleModeLogoInverted, settings.IdleDisplayMode);
+            });
+        }
+
+        private const string TotalsHint = " Turn a total off for games that don't report it.";
+
+        [Fact]
+        public void ItmSections_AreShownOnlyOnItmWheels()
+        {
+            OnStaThread(() =>
+            {
+                var basic = new Page();
+                basic.Panel.Bind(new DisplaySettings(), DisplayType.Basic, hasLogoScreens: true);
+                Assert.False(basic.Shown("sectionItmOptions"));
+                Assert.False(basic.Shown("sectionExperimental"));
+
+                var itm = new Page();
+                itm.Panel.Bind(new DisplaySettings(), DisplayType.Itm);
+                Assert.True(itm.Shown("sectionItmOptions"));
+                Assert.True(itm.Shown("sectionDisplayMode"));
+                Assert.True(itm.Shown("sectionExperimental"));
+            });
+        }
+
+        [Fact]
+        public void ItmDefaults_EachLineSaysWhatItsSettingDoes()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings();
+
+                page.Panel.Bind(settings, DisplayType.Itm);
+
+                Assert.True(page.Check("chkEnableItm").IsChecked);
+                Assert.Equal(
+                    "Live telemetry on the wheel's pages. Switch between them with the wheel's "
+                    + "display button or a SimHub control.",
+                    page.Text("txtItmHelp"));
+                string start = (string)((ComboBoxItem)page.StartingPage.SelectedItem).Content;
+                Assert.Equal("Each game starts on the " + start + " page.", page.Text("txtDefaultPageHelp"));
+                Assert.Equal("Reads Lap 5 / 34 and P3 / 20." + TotalsHint, page.Text("txtTotalsHelp"));
+                Assert.False(page.Check("chkKeepOnDuringGame").IsChecked);
+                Assert.Equal(
+                    "Most setups don't need this. Turn it on if the display falls back to the basic "
+                    + "gear view when a game starts.",
+                    page.Text("txtKeepOnHelp"));
+                Assert.Equal(0, page.Changed);
+            });
+        }
+
+        [Fact]
+        public void ItmLines_FollowTheSettingsAsTheyChange()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings();
+                page.Panel.Bind(settings, DisplayType.Itm);
+
+                page.Check("chkShowLapTotal").IsChecked = false;
+                Assert.False(settings.ItmShowLapTotal);
+                Assert.Equal("Reads Lap 5 and P3 / 20." + TotalsHint, page.Text("txtTotalsHelp"));
+
+                page.Check("chkShowClassPosition").IsChecked = true;
+                Assert.True(settings.ItmShowClassPosition);
+                Assert.Equal(
+                    "Reads Lap 5 and P3 / 20 (in class, in multi-class races)." + TotalsHint,
+                    page.Text("txtTotalsHelp"));
+
+                page.Check("chkShowPositionTotal").IsChecked = false;
+                Assert.Equal(
+                    "Reads Lap 5 and P3 (in class, in multi-class races)." + TotalsHint,
+                    page.Text("txtTotalsHelp"));
+
+                page.StartingPage.SelectedIndex = 2;
+                var picked = (ComboBoxItem)page.StartingPage.SelectedItem;
+                Assert.Equal((byte)picked.Tag, settings.ItmDefaultPage);
+                Assert.Equal("Each game starts on the " + picked.Content + " page.", page.Text("txtDefaultPageHelp"));
+
+                page.Check("chkKeepOnDuringGame").IsChecked = true;
+                Assert.True(settings.ItmKeepOnDuringGame);
+                Assert.StartsWith(
+                    "If the display falls back to the basic gear view during a game, FanaBridge brings back",
+                    page.Text("txtKeepOnHelp"));
+
+                Assert.Equal(5, page.Changed);
+            });
+        }
+
+        [Fact]
+        public void ItmOff_GreysEverythingThatDependsOnIt_AndSaysSo()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings();
+                page.Panel.Bind(settings, DisplayType.Itm);
+                Assert.True(page.Enabled("panelItmOptions"));
+                Assert.True(page.Enabled("chkKeepOnDuringGame"));
+
+                page.Check("chkEnableItm").IsChecked = false;
+
+                Assert.False(settings.ItmEnabled);
+                Assert.Equal("FanaBridge switches the ITM display off.", page.Text("txtItmHelp"));
+                Assert.False(page.Enabled("panelItmOptions"));
+                Assert.False(page.Enabled("cmbDefaultPage"));
+                Assert.False(page.Enabled("chkShowLapTotal"));
+                Assert.False(page.Enabled("chkKeepOnDuringGame"));
+                // The legacy page does not depend on it.
+                Assert.True(page.InGame.IsEnabled);
+
+                var reopened = new Page();
+                reopened.Panel.Bind(settings, DisplayType.Itm);
+                Assert.False(reopened.Enabled("panelItmOptions"));
+                Assert.False(reopened.Enabled("chkKeepOnDuringGame"));
+                Assert.Equal(0, reopened.Changed);
             });
         }
     }

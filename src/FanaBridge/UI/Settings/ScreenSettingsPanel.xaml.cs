@@ -42,8 +42,8 @@ namespace FanaBridge.UI.Settings
             _suppressEvents = true;
 
             // ITM displays are firmware-driven (pages chosen on the wheel), so they get
-            // the info banner plus the ITM Options section. Built-in screens are
-            // offered only on basic OLED displays.
+            // the ITM Display and Experimental sections. Built-in screens are offered
+            // only on basic OLED displays.
             _isItm = displayType == DisplayType.Itm;
             _logoOptions = displayType == DisplayType.Basic && hasLogoScreens;
 
@@ -85,16 +85,17 @@ namespace FanaBridge.UI.Settings
             PopulateDefaultPages(itmDeviceId);
             SelectByPageNumber(cmbDefaultPage, _settings.ItmDefaultPage);
 
-            borderItmInfo.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
             sectionItmOptions.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
+            sectionExperimental.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
             // The mode selector drives the simple 7-seg gear/speed — the only display on
             // basic wheels, and the optional legacy page on an ITM OLED. Shown in both
-            // cases, but titled "Legacy Display Mode" on ITM wheels.
-            sectionDisplayMode.Title = _isItm ? "Legacy Display Mode" : "Display Mode";
+            // cases, but titled "Legacy Page" on ITM wheels.
+            sectionDisplayMode.Title = _isItm ? "Legacy Page" : "Display Mode";
             sectionDisplayMode.Visibility = Visibility.Visible;
             panelIdleDisplay.Visibility = _logoOptions ? Visibility.Visible : Visibility.Collapsed;
 
             UpdateItmEnabledState();   // grey out the ITM sub-options when the display is off
+            UpdateItmHelp();
             UpdateHelp();
 
             _suppressEvents = false;
@@ -283,6 +284,7 @@ namespace FanaBridge.UI.Settings
             _settings.ItmShowPositionTotal = chkShowPositionTotal.IsChecked == true;
             _settings.ItmShowClassPosition = chkShowClassPosition.IsChecked == true;
             UpdateItmEnabledState();   // enabling/disabling ITM greys the dependent options
+            UpdateItmHelp();
             SettingsChanged?.Invoke();
         }
 
@@ -323,19 +325,40 @@ namespace FanaBridge.UI.Settings
             if (cmbDefaultPage.SelectedItem is ComboBoxItem selected && selected.Tag is byte pageNumber)
             {
                 _settings.ItmDefaultPage = pageNumber;
+                UpdateItmHelp();
                 SettingsChanged?.Invoke();
             }
         }
 
-        // Grey out the ITM sub-options (default page, totals) when the display is disabled —
-        // they have no effect until ITM is turned back on.
+        // Grey out everything that depends on the ITM display when it is off — none of
+        // it has any effect until ITM is turned back on.
         private void UpdateItmEnabledState()
         {
             bool on = chkEnableItm.IsChecked == true;
-            panelDefaultPage.IsEnabled = on;
+            panelItmOptions.IsEnabled = on;
             chkKeepOnDuringGame.IsEnabled = on;
-            panelTotals.IsEnabled = on;
-            panelPosition.IsEnabled = on;
+        }
+
+        // The line under each ITM part says what its current setting does.
+        private void UpdateItmHelp()
+        {
+            txtItmHelp.Text = chkEnableItm.IsChecked == true
+                ? "Live telemetry on the wheel's pages. Switch between them with the wheel's display button or a SimHub control."
+                : "FanaBridge switches the ITM display off.";
+
+            string page = (cmbDefaultPage.SelectedItem as ComboBoxItem)?.Content as string;
+            txtDefaultPageHelp.Text = page == null ? "" : "Each game starts on the " + page + " page.";
+
+            string lap = chkShowLapTotal.IsChecked == true ? "Lap 5 / 34" : "Lap 5";
+            string position = chkShowPositionTotal.IsChecked == true ? "P3 / 20" : "P3";
+            txtTotalsHelp.Text = "Reads " + lap + " and " + position
+                + (chkShowClassPosition.IsChecked == true ? " (in class, in multi-class races)" : "")
+                + ". Turn a total off for games that don't report it.";
+
+            txtKeepOnHelp.Text = chkKeepOnDuringGame.IsChecked == true
+                ? "If the display falls back to the basic gear view during a game, FanaBridge brings back the page it was showing. "
+                    + "While this is on, the Legacy page can't be picked from the wheel during a game."
+                : "Most setups don't need this. Turn it on if the display falls back to the basic gear view when a game starts.";
         }
 
         private static string SelectedTag(ComboBox combo) =>
