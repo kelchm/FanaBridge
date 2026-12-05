@@ -12,7 +12,7 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
     /// <summary>
     /// A button module brings the same LEDs and display to every hub it fits,
     /// so each hub + module profile is written by
-    /// scripts/build-hub-module-profiles.ps1 from the parts in
+    /// scripts/build-hub-profiles.ps1 from the parts in
     /// Resources/ProfileParts. These check what ships, the parts it came from,
     /// and the profiles owners posted before a built-in existed.
     /// </summary>
@@ -125,7 +125,7 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
                 Path.Combine(Resources, "Profiles", hubCode + "_" + moduleCode + ".json")));
 
             Assert.True(JToken.DeepEquals(expected, actual),
-                "Run scripts\\build-hub-module-profiles.ps1.\nExpected:\n" + expected + "\nActual:\n" + actual);
+                "Run scripts\\build-hub-profiles.ps1.\nExpected:\n" + expected + "\nActual:\n" + actual);
         }
 
         [Fact]

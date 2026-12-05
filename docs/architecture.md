@@ -72,7 +72,7 @@ This relies on SimHub behaviour that is public but not a documented contract. At
 
 ## Hub + module profiles
 
-A button module brings the same LEDs and display to every hub it fits, so a hub + module profile is not written by hand. `scripts/build-hub-module-profiles.ps1` writes `Resources/Profiles/<hub>_<module>.json` from two parts in `src/FanaBridge.Core/Resources/ProfileParts`:
+A button module brings the same LEDs and display to every hub it fits, so a hub + module profile is not written by hand. `scripts/build-hub-profiles.ps1` writes `Resources/Profiles/<hub>_<module>.json` from two parts in `src/FanaBridge.Core/Resources/ProfileParts`:
 
 - `modules/<module>.json`: what the module brings (names, display, color format, LEDs).
 - `hubs/<hub>.json`: the hub's names and the modules it takes. Not every hub takes every module. Each entry is marked `"verified": false` until someone has run that hub + module on hardware.

@@ -40,7 +40,7 @@ jobs:
 
       - name: Check hub + module profiles
         shell: pwsh
-        run: ./scripts/build-hub-module-profiles.ps1 -Check
+        run: ./scripts/build-hub-profiles.ps1 -Check
 
       - name: Resolve SimHub version
         shell: pwsh
