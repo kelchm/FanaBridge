@@ -4,6 +4,7 @@ using System.Windows.Controls;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Display.Catalog;
 using FanaBridge.Core.Display.Protocol;
+using FanaBridge.Core.Display.Session;
 using FanaBridge.Display;
 
 namespace FanaBridge.UI.Settings
@@ -356,9 +357,11 @@ namespace FanaBridge.UI.Settings
                 + ". Turn a total off for games that don't report it.";
 
             txtKeepOnHelp.Text = chkKeepOnDuringGame.IsChecked == true
-                ? "If the display falls back to the basic gear view during a game, FanaBridge brings back the page it was showing. "
-                    + "While this is on, the Legacy page can't be picked from the wheel during a game."
-                : "Most setups don't need this. Turn it on if the display falls back to the basic gear view when a game starts.";
+                ? "During a game, a drop to the basic gear view is undone, up to "
+                    + ItmLifecycleController.DefaultKeepOnMaxRestores + " times in "
+                    + (ItmLifecycleController.DefaultKeepOnWindowMs / 1000) + " seconds. "
+                    + "That includes picking Legacy with the wheel's button; use a SimHub control to go there instead."
+                : "Most setups don't need this. Turn it on if the display drops to the basic gear view during a game.";
         }
 
         private static string SelectedTag(ComboBox combo) =>

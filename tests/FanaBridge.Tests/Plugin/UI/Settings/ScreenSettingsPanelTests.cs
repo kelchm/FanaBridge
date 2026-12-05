@@ -392,8 +392,8 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Reads Lap 5 / 34 and P3 / 20." + TotalsHint, page.Text("txtTotalsHelp"));
                 Assert.False(page.Check("chkKeepOnDuringGame").IsChecked);
                 Assert.Equal(
-                    "Most setups don't need this. Turn it on if the display falls back to the basic "
-                    + "gear view when a game starts.",
+                    "Most setups don't need this. Turn it on if the display drops to the basic gear "
+                    + "view during a game.",
                     page.Text("txtKeepOnHelp"));
                 Assert.Equal(0, page.Changed);
             });
@@ -430,8 +430,10 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 page.Check("chkKeepOnDuringGame").IsChecked = true;
                 Assert.True(settings.ItmKeepOnDuringGame);
-                Assert.StartsWith(
-                    "If the display falls back to the basic gear view during a game, FanaBridge brings back",
+                Assert.Equal(
+                    "During a game, a drop to the basic gear view is undone, up to 3 times in 30 seconds. "
+                    + "That includes picking Legacy with the wheel's button; use a SimHub control to go "
+                    + "there instead.",
                     page.Text("txtKeepOnHelp"));
 
                 Assert.Equal(5, page.Changed);

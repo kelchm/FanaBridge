@@ -91,7 +91,7 @@
             <styles:SHSubSection x:Name="sectionExperimental" Title="Experimental" Visibility="Collapsed">
                 <StackPanel>
                     <CheckBox x:Name="chkKeepOnDuringGame" FontWeight="SemiBold"
-                              Content="Recover the ITM page if it drops out during a game"
+                              Content="Bring the ITM page back if it drops out during a game"
                               Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,2,0,6" />
                     <TextBlock x:Name="txtKeepOnHelp" Margin="24,0,0,0"
                                Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
