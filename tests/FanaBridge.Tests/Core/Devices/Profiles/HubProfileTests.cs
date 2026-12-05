@@ -138,6 +138,8 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
                 ["match"] = new JObject { ["wheelType"] = hubCode },
                 ["display"] = hub["display"],
             };
+            if (hub["displayPanel"] != null)
+                expected["displayPanel"] = hub["displayPanel"];
             if ((bool?)hub["verified"] == false)
                 expected["verified"] = false;
             expected["leds"] = new JArray();
@@ -185,6 +187,9 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
                 ["match"] = new JObject { ["wheelType"] = hubCode, ["moduleType"] = moduleCode },
                 ["display"] = module["display"],
             };
+            var panelSource = (string?)module["display"] != "none" ? module : hub;
+            if (panelSource["displayPanel"] != null)
+                expected["displayPanel"] = panelSource["displayPanel"];
             foreach (string optional in new[] { "itmDeviceId", "colorFormat" })
             {
                 if (module[optional] != null)

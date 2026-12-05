@@ -22,8 +22,17 @@ namespace FanaBridge.Core.Devices.Profiles
         /// <summary>Display type.</summary>
         public DisplayType Display { get; }
 
+        /// <summary>Physical panel technology behind a basic display (Unknown when unclassified).</summary>
+        public DisplayPanel DisplayPanel { get; }
+
         /// <summary>ITM display wire id — which device the ITM screen is (base=1, wheel OLED/PBME/GTSWX=3, Bentley=4).</summary>
         public byte ItmDeviceId { get; }
+
+        /// <summary>
+        /// True when this device has a basic OLED display and therefore offers the
+        /// built-in Fanatec logo screens (normal and inverted).
+        /// </summary>
+        public bool HasLogoScreens => Display == DisplayType.Basic && DisplayPanel == DisplayPanel.Oled;
 
         /// <summary>The source profile this was built from (null for the None sentinel).</summary>
         public WheelProfile Profile { get; }
@@ -153,6 +162,7 @@ namespace FanaBridge.Core.Devices.Profiles
             Name = string.IsNullOrWhiteSpace(profile.Name) ? null : profile.Name;
             ShortName = string.IsNullOrWhiteSpace(profile.ShortName) ? null : profile.ShortName;
             Display = profile.DisplayType;
+            DisplayPanel = profile.DisplayPanel;
             ItmDeviceId = profile.ItmDeviceId;
             ProfileSource = profile.Source;
             ProfileSourcePath = profile.SourcePath;

@@ -8,6 +8,7 @@
     "wheelType": "CSSWUH"
   },
   "display": "basic",
+  "displayPanel": "segment",
   "verified": false,
   "leds": []
 }

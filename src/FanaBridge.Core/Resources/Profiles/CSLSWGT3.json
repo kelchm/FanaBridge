@@ -8,6 +8,7 @@
     "wheelType": "CSLSWGT3"
   },
   "display": "basic",
+  "displayPanel": "oled",
   "verified": false,
   "leds": []
 }

@@ -9,6 +9,7 @@
     "moduleType": "PBMR"
   },
   "display": "basic",
+  "displayPanel": "oled",
   "colorFormat": "rgb555",
   "verified": false,
   "leds": [

@@ -3,6 +3,7 @@
   "name": "Fanatec ClubSport Universal Hub V2",
   "shortName": "Fanatec Universal Hub V2",
   "display": "basic",
+  "displayPanel": "segment",
   "verified": false,
   "modules": [
     { "code": "PBME", "verified": false },

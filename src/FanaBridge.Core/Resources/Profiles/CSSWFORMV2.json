@@ -8,6 +8,7 @@
     "wheelType": "CSSWFORMV2"
   },
   "display": "basic",
+  "displayPanel": "oled",
   "leds": [
     { "channel": "revRgb",  "hwIndex": 0, "role": "rev",  "label": "Rev LED 1" },
     { "channel": "revRgb",  "hwIndex": 1, "role": "rev",  "label": "Rev LED 2" },

@@ -8,6 +8,7 @@
     "wheelType": "CSSWPVGT"
   },
   "display": "basic",
+  "displayPanel": "oled",
   "verified": false,
   "leds": []
 }
