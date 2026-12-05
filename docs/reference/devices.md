@@ -415,7 +415,7 @@ The PBMR is a simpler module focused on rally-style controls with button and enc
 
 | Feature | Details | Protocol |
 |---------|---------|----------|
-| Button LEDs | 7 LEDs, RGB555 color (5-5-5 bit) | Modern (col03) |
+| Button LEDs | 9 LEDs, RGB555 color (5-5-5 bit) | Modern (col03) |
 | Encoder LEDs | 3 LEDs, RGB555 color | Modern (col03) |
 | Display | OLED (Basic) — ~1", 7-seg protocol only | col01 |
 
