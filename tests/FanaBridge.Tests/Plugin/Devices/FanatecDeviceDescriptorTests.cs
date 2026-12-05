@@ -329,8 +329,6 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             Assert.NotEmpty(needed);
             var missing = needed
-                // Discontinued, and Fanatec no longer publishes its picture.
-                .Where(file => file != "Fanatec_CSSWUH.png")
                 .Where(file => !File.Exists(Path.Combine(logos, file)))
                 .ToList();
             Assert.Empty(missing);
