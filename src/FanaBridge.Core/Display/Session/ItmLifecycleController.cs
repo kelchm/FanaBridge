@@ -72,6 +72,10 @@ namespace FanaBridge.Core.Display.Session
     ///   only during a game, and a restore answered before its gate cycle found ITM still on,
     ///   so the legacy page was picked at the wheel: the display goes back to it, and the
     ///   restore is not counted.
+    /// - Where the wheel shows the button used to change pages (<see cref="DisplayButtonTouched"/>),
+    ///   that settles whose drop it was: with the button touched it is the user's and is never
+    ///   restored, even inside a window; with it untouched it is restored the same way as a
+    ///   drop inside a window, during a game or not.
     ///
     /// This class is a pure state machine: injected clock, no HID reads, no threads. It consumes
     /// parsed pushes (<see cref="OnPush"/>), telemetry-liveness edges (<see cref="Tick"/>), user
@@ -139,6 +143,11 @@ namespace FanaBridge.Core.Display.Session
         /// unknown. Asked only when the display drops to legacy, since asking means listing
         /// processes.</summary>
         public Func<long?> VendorServiceAgeMs { get; set; }
+
+        /// <summary>Whether the button used to change pages is held or was just let go: true,
+        /// false, or null when that can't be told. Unset where the wheel doesn't show it. Asked
+        /// as each push arrives.</summary>
+        public Func<bool?> DisplayButtonTouched { get; set; }
 
         /// <summary>The page the display starts on: targeted by cold entries (connect / wheel
         /// change / power cycle) and re-established at each game start. The wheel button
@@ -271,6 +280,11 @@ namespace FanaBridge.Core.Display.Session
         // When the last push arrived: a drop is put down to the vendor service by when it
         // happened, not by when the wait for a following push ran out.
         private long _lastPushAt;
+        // Whether the display button was touched as the pushes of the change being judged
+        // arrived (null: can't be told).
+        private bool? _pushTouched;
+        // Stands for "the display button was not touched" where a cause is named.
+        private const string ButtonUntouched = "the display button was left alone";
 
         // The user's on/off setting, and whether it has been enforced since the last
         // Stop(). Un-applied after every Stop so a reconnect re-asserts "off" — the
@@ -584,6 +598,16 @@ namespace FanaBridge.Core.Display.Session
 
             long now = _now();
             _lastPushAt = now;
+            bool? touched = null;
+            if (DisplayButtonTouched != null)
+            {
+                try { touched = DisplayButtonTouched(); }
+                catch { }
+            }
+            _pushTouched = _accumCloseAt == 0 && _graceUntil == 0 ? touched
+                : _pushTouched == true || touched == true ? true
+                : _pushTouched == null || touched == null ? (bool?)null
+                : false;
             if (_accumCloseAt == 0)
                 _accumCloseAt = now + AccumulateWindowMs;
             // The display is still being moved about: wait for it to go quiet.
@@ -662,18 +686,32 @@ namespace FanaBridge.Core.Display.Session
                         byte previousPage = CurrentPage;
                         byte legacy = LegacyPageNumber();
                         bool restorable = KeepOnDuringGame && previousPage != 0 && !IsLegacyPage(previousPage);
-                        string outside = restorable ? OutsideCause(_lastPushAt) : null;
-                        if (outside != null)
+                        bool? touched = restorable ? _pushTouched : null;
+                        string outside = restorable && touched != true
+                            ? OutsideCause(_lastPushAt) ?? (touched == false ? ButtonUntouched : null)
+                            : null;
+                        if (touched == true)
                         {
-                            // The vendor service is part-way through resetting the display:
-                            // restoring now would lose to the rest of it. Wait it out.
+                            // Picked with the display button: the user's choice, whatever else
+                            // is going on.
+                            CurrentPage = legacy;
+                            SyncGeneration++;
+                            _settlePage = 0;
+                            _log("ITM: Legacy page picked with the display button — leaving it there");
+                        }
+                        else if (outside != null)
+                        {
+                            // Moved by other software, possibly part-way through a burst:
+                            // restoring now could lose to the rest of it. Wait it out.
                             CurrentPage = legacy;
                             SyncGeneration++;
                             _settlePage = previousPage;
                             _settleRestoreAt = now + SettleQuietMs;
-                            _log("ITM: display dropped to the Legacy page " + ((_lastPushAt - (_settleUntil - SettleWindowMs)) / 1000)
-                                 + " s after " + outside + " — bringing page " + previousPage
-                                 + " back once Fanatec's software has finished with it");
+                            _log("ITM: display dropped to the Legacy page "
+                                 + (ReferenceEquals(outside, ButtonUntouched)
+                                     ? "with " + outside
+                                     : ((_lastPushAt - (_settleUntil - SettleWindowMs)) / 1000) + " s after " + outside)
+                                 + " — bringing page " + previousPage + " back once it is left alone");
                         }
                         else if (_settlePage != 0)
                         {
@@ -751,7 +789,7 @@ namespace FanaBridge.Core.Display.Session
                     if (_keepOnRestoreTimes.Count < KeepOnMaxRestores)
                     {
                         _keepOnLimitLogged = false;
-                        _log("ITM: Fanatec's software has finished with the display — restoring page " + page);
+                        _log("ITM: display left alone — restoring page " + page);
                         BeginSwitch(page);
                         _keepOnRestore = true;
                         _restoringOutsideDrop = true;

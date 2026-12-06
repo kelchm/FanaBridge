@@ -58,6 +58,11 @@ namespace FanaBridge.Devices
         // ITM display driver — null until a wheel with an ITM display is driven.
         // Volatile so SimHub action callbacks on other threads read a safely published driver.
         private volatile ItmDisplayDriver _itmDisplay;
+
+        // Follows the display button for ITM Recovery, on an input reader thread of its own.
+        private readonly DisplayButtonFollower _displayButton;
+        private static readonly System.Diagnostics.Stopwatch s_displayButtonClock =
+            System.Diagnostics.Stopwatch.StartNew();
         // The display id the ITM driver was built against; an override changing
         // it hot-swaps the driver (deviceId is a ctor-fixed value).
         private byte _itmDeviceId;
@@ -199,6 +204,11 @@ namespace FanaBridge.Devices
             _ledHost = ledHost ?? CreateLedHost(config);
             _settings = new FanatecDeviceSettings(config, _ledHost);
             _settings.Changed += OnSettingsChanged;
+
+            _displayButton = new DisplayButtonFollower(
+                onReport => (PluginResolver()?.Wheelbase?.Transport as Core.Transport.FanatecTransport)
+                    ?.WatchCol01Input(onReport),
+                () => s_displayButtonClock.ElapsedMilliseconds);
 
             // Everything SimHub raises has to reach subscribers of the hiding
             // event, or a device that hides one property would go quiet on all
@@ -571,6 +581,7 @@ namespace FanaBridge.Devices
                 // so the stopped driver is kept until the wheel has taken the gate-on.
                 bool settled = _itmDisplay.RestoreItmIfOwed() || !_itmDisplay.ItmRestoreOwed;
                 _itmDisplay.Stop();
+                _displayButton.Stop();
                 _itmWasRunning = false;
                 _itmStatusSnapshot = null;   // stop routing page actions to it
                 _itmErrorLogged = false;
@@ -623,6 +634,9 @@ namespace FanaBridge.Devices
                     _itmDisplay.ShowClassPosition = _displaySettings.ItmShowClassPosition;
                     _itmDisplay.DefaultPage = _displaySettings.ItmDefaultPage;
                     _itmDisplay.KeepOnDuringGame = _displaySettings.ItmKeepOnDuringGame;
+                    // Only ITM Recovery asks whose drop it was.
+                    _itmDisplay.Lifecycle.DisplayButtonTouched = _displayButton.Follow(
+                        _displaySettings.ItmKeepOnDuringGame, snap.WheelCode, snap.ModuleCode);
                     _itmDisplay.BlankWhenIdle = _displaySettings.ItmBlankWhenIdle;
 
                     // A wheel/hub/module change (identity layer, FF 08) resets the display to
@@ -762,6 +776,7 @@ namespace FanaBridge.Devices
             if (restoreItm)
                 _itmDisplay?.RestoreItmIfOwed();
             _itmDisplay?.Stop();
+            _displayButton.Stop();
             _itmWasRunning = false;
             // Reset the one-shot error latch so a reconnect can log again. Leave
             // _legacyBlanked intact: a display already blanked and released must
@@ -864,6 +879,7 @@ namespace FanaBridge.Devices
                 if (ItmSwitchIsStillOurs())
                     _itmDisplay?.RestoreItmIfOwed();
                 _itmDisplay?.Stop();
+                _displayButton.Stop();
             }
             catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
 

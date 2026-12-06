@@ -2414,7 +2414,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Equal(1, c.CurrentPage);
             Assert.DoesNotContain(logs, m => m.Contains("Legacy page was picked"));
-            Assert.Contains(logs, m => m.Contains("finished with the display — restoring page 1"));
+            Assert.Contains(logs, m => m.Contains("display left alone — restoring page 1"));
         }
 
         [Fact]
@@ -2769,6 +2769,127 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.DoesNotContain(t.Sent, IsPageSetTo(1));
             Assert.Equal(legacy, c.CurrentPage);
             Assert.Contains(logs, m => m.Contains("keeps dropping to the Legacy page"));
+        }
+
+        // ── The display button ───────────────────────────────────────────
+
+        [Fact]
+        public void DisplayButton_Touched_LegacyKept_EvenJustAfterAWheelAttach()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock, out var logs);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            bool? touched = false;
+            c.DisplayButtonTouched = () => touched;
+            Sync(c, t, clock);
+            long attachedAt = AttachWheel(c, t, clock, live: true);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            touched = true;
+            fake.WheelButtonToLegacy();
+            touched = false;
+            TickUntil(c, t, clock, attachedAt + 30_000, live: true, 1);
+
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+            Assert.Equal(legacy, c.CurrentPage);
+            Assert.Contains(logs, m => m.Contains("picked with the display button"));
+        }
+
+        [Fact]
+        public void DisplayButton_Touched_DuringAGame_NotRestored()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock);
+            c.KeepOnDuringGame = true;
+            bool? touched = false;
+            c.DisplayButtonTouched = () => touched;
+            Sync(c, t, clock);
+            Tick(c, clock, 60_000);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            touched = true;
+            fake.WheelButtonToLegacy();
+            touched = false;
+            for (int i = 0; i < 2_000; i++) Tick(c, clock, 10);
+
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+            Assert.Equal(legacy, c.CurrentPage);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void DisplayButton_Untouched_RestoredOnceItIsLeftAlone(bool live)
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock, out var logs);
+            c.KeepOnDuringGame = true;
+            c.DisplayButtonTouched = () => false;
+            Sync(c, t, clock, live);
+            Tick(c, clock, 60_000, live);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            long droppedAt = clock.T;
+            fake.WheelButtonToLegacy();
+            Assert.Equal(-1, TickUntil(c, t, clock, droppedAt + c.SettleQuietMs - 10, live, 1));
+            Assert.Equal(legacy, c.CurrentPage);
+            long sentAt = TickUntil(c, t, clock, droppedAt + 10_000, live, 1);
+            Assert.InRange(sentAt, droppedAt + c.SettleQuietMs, droppedAt + c.SettleQuietMs + 1_000);
+            Assert.Single(t.Sent, IsPageSetTo(1));
+            Assert.Equal(1, c.CurrentPage);
+            Assert.Contains(logs, m => m.Contains("with the display button was left alone"));
+            Assert.DoesNotContain(logs, m => m.Contains("legacy page was picked"));
+        }
+
+        [Fact]
+        public void DisplayButton_Untouched_RecoveryOff_Adopted()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock);
+            c.DisplayButtonTouched = () => false;
+            Sync(c, t, clock);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            fake.WheelButtonToLegacy();
+            for (int i = 0; i < 2_000; i++) Tick(c, clock, 10);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+            Assert.Equal(legacy, c.CurrentPage);
+        }
+
+        [Fact]
+        public void DisplayButton_TouchedOnAnyPushOfTheChange_Counts()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock);
+            c.KeepOnDuringGame = true;
+            bool? touched = true;
+            c.DisplayButtonTouched = () => touched;
+            Sync(c, t, clock);
+            Tick(c, clock, 60_000);
+
+            c.OnPush(UnsubAll(4));
+            touched = false;
+            c.OnPush(UnsubAll(4, firstHandle: 4));
+            for (int i = 0; i < 2_000; i++) Tick(c, clock, 10);
+
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+            Assert.Equal(legacy, c.CurrentPage);
+        }
+
+        [Fact]
+        public void DisplayButton_Unknown_HandledAsBefore()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.KeepOnDuringGame = true;
+            c.DisplayButtonTouched = () => null;
+            Sync(c, t, clock);
+            Tick(c, clock, 60_000);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            fake.WheelButtonToLegacy();
+            for (int i = 0; i < 300; i++) Tick(c, clock, 10);
+            Assert.Contains(logs, m => m.Contains("dropped to legacy during a game"));
         }
     }
 }

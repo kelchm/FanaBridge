@@ -551,6 +551,98 @@ namespace FanaBridge.Core.Transport
             }
         }
 
+        // ── col01 input watches ────────────────────────────────────────────
+        // Each watch reads the base's col01 input reports (buttons and axes, about 100 a
+        // second) on a stream and thread of its own, so it takes nothing from ReadCol01.
+
+        private readonly System.Collections.Generic.List<Col01Watch> _col01Watches =
+            new System.Collections.Generic.List<Col01Watch>();   // under _writeLock
+
+        /// <summary>
+        /// Hands each col01 input report, report id first, to <paramref name="onReport"/> on a
+        /// background thread until the watch is disposed or the base disconnects. Null when
+        /// col01 isn't open.
+        /// </summary>
+        public Col01Watch WatchCol01Input(Action<byte[], int> onReport)
+        {
+            if (onReport == null) throw new ArgumentNullException(nameof(onReport));
+            lock (_writeLock)
+            {
+                var device = _displayDevice;
+                if (device == null || _displayStream == null)
+                    return null;
+                HidStream stream;
+                try { stream = device.Open(); }
+                catch { return null; }
+                int len = SafeMaxInput(device);
+                var watch = new Col01Watch(this, stream, onReport, len > 0 ? len : 34);
+                _col01Watches.Add(watch);
+                watch.Start();
+                return watch;
+            }
+        }
+
+        /// <summary>A running col01 input watch; see <see cref="WatchCol01Input"/>.</summary>
+        public sealed class Col01Watch : IInputWatch
+        {
+            private readonly FanatecTransport _owner;
+            private readonly HidStream _stream;
+            private readonly Action<byte[], int> _onReport;
+            private readonly int _length;
+            private volatile bool _alive = true;
+
+            internal Col01Watch(FanatecTransport owner, HidStream stream, Action<byte[], int> onReport, int length)
+            {
+                _owner = owner;
+                _stream = stream;
+                _onReport = onReport;
+                _length = length;
+            }
+
+            /// <summary>False once the reads have stopped, for any reason.</summary>
+            public bool IsAlive => _alive;
+
+            internal void Start()
+            {
+                new Thread(Loop) { IsBackground = true, Name = "FanaBridge col01 watch" }.Start();
+            }
+
+            private void Loop()
+            {
+                var buf = new byte[_length];
+                try { _stream.ReadTimeout = COL03_READER_TIMEOUT_MS; } catch { }
+                try
+                {
+                    while (_alive)
+                    {
+                        int n;
+                        try { n = _stream.Read(buf, 0, buf.Length); }
+                        catch (TimeoutException) { continue; }
+                        if (n <= 0)
+                            break;
+                        try { _onReport(buf, n); } catch { }
+                    }
+                }
+                catch { }   // closed by Dispose or Disconnect, or the device went away
+                finally { _alive = false; }
+            }
+
+            public void Dispose()
+            {
+                lock (_owner._writeLock)
+                    _owner._col01Watches.Remove(this);
+                Close();
+            }
+
+            // Closing the stream is what wakes a blocked read.
+            internal void Close()
+            {
+                _alive = false;
+                try { _stream.Close(); } catch { }
+                try { _stream.Dispose(); } catch { }
+            }
+        }
+
         // ── col03 reader thread ────────────────────────────────────────────
 
         private void StartCol03Reader()
@@ -800,6 +892,9 @@ namespace FanaBridge.Core.Transport
             lock (_writeLock)
             {
                 wasOpen = _ledStream != null;
+                foreach (var watch in _col01Watches)
+                    watch.Close();
+                _col01Watches.Clear();
                 try { _displayStream?.Close(); } catch { }
                 try { _displayStream?.Dispose(); } catch { }
                 try { _ledStream?.Close(); } catch { }
