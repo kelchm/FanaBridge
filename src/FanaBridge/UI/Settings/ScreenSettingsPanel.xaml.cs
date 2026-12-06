@@ -483,7 +483,7 @@ namespace FanaBridge.UI.Settings
                 + (chkShowClassPosition.IsChecked == true ? " (in class, in multi-class races)" : "")
                 + ". Turn a total off for games that don't report it.";
 
-            txtKeepOnHelp.Text = "Switches ITM back on if other software switches it off during a game, or just after a wheel is attached"
+            txtKeepOnHelp.Text = "Switches ITM back on if other software switches it off during a game, or in the first seconds after a wheel is attached or Fanatec's software starts"
                 + (chkKeepOnDuringGame.IsChecked == true
                     ? ", up to " + ItmLifecycleController.DefaultKeepOnMaxRestores + " times in "
                         + (ItmLifecycleController.DefaultKeepOnWindowMs / 1000) + " seconds."

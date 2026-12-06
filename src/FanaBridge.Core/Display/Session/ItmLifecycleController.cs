@@ -64,7 +64,8 @@ namespace FanaBridge.Core.Display.Session
     ///   restore that the recovery ladder cannot complete settles on legacy; it never retries.
     /// - Fanatec's background service resets the display and moves it to legacy, several
     ///   times over a few seconds, when it starts and when a wheel is attached. While it runs, a
-    ///   drop within <see cref="SettleWindowMs"/> of either is restored once, after the window
+    ///   drop within <see cref="SettleWindowMs"/> of either, or of the wheelbase connecting, is
+    ///   restored once, after the window
     ///   and <see cref="SettleQuietMs"/> without a push, whether or not a game is running;
     ///   anything sent sooner, a game's starting page included, loses to the rest of the burst.
     ///   A page asked for meanwhile cancels the restore. Outside those windows a drop is restored
@@ -144,8 +145,9 @@ namespace FanaBridge.Core.Display.Session
         /// navigates from there within a session. Read live.</summary>
         public byte DefaultPage { get; set; } = 1;
 
-        /// <summary>When true, an unexpected drop to legacy while a game is running switches back
-        /// to the page that was showing rather than adopting legacy. Read live.</summary>
+        /// <summary>ITM Recovery: when true, a drop to legacy made by other software switches back
+        /// to the page that was showing rather than adopting legacy; see the class remarks for
+        /// when. Read live.</summary>
         public bool KeepOnDuringGame { get; set; }
 
         // ── Observable state ─────────────────────────────────────────────
