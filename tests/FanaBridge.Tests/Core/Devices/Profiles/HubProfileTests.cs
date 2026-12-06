@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using FanaBridge.Core.Devices.Identity;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Tests.TestDoubles;
 using Newtonsoft.Json.Linq;
@@ -11,12 +12,12 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
 {
     /// <summary>
     /// A button module brings the same LEDs and display to every hub it fits,
-    /// so each hub + module profile is written by
-    /// scripts/build-hub-profiles.ps1 from the parts in
+    /// so the profiles for a hub, alone and with each module it takes, are
+    /// written by scripts/build-hub-profiles.ps1 from the parts in
     /// Resources/ProfileParts. These check what ships, the parts it came from,
     /// and the profiles owners posted before a built-in existed.
     /// </summary>
-    public class HubModuleProfileTests : IDisposable
+    public class HubProfileTests : IDisposable
     {
         private readonly TempUserProfiles _profiles = new TempUserProfiles();
 
@@ -66,9 +67,36 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         // Hubs with no module profiles at all.
         [InlineData("CSLSWUH", "PBME")]
         [InlineData("CSSWUH", "PBME")]
+        // A module FanaBridge can't name: the hub's own profile is not for it.
+        [InlineData("CSUHV2", "UNKNOWN03")]
+        [InlineData("CSLSWUH", "UNKNOWN03")]
+        [InlineData("PHUB", "UNKNOWN03")]
         public void APairNobodyListed_HasNoBuiltIn(string hub, string module)
         {
             Assert.Null(WheelProfileStore.Resolve(hub, module, null, out _));
+        }
+
+        [Theory]
+        [InlineData("CSUHV2")]
+        [InlineData("CSLSWUH")]
+        [InlineData("CSSWUH")]
+        [InlineData("CSSWUHX")]
+        public void AHubWithADisplayOfItsOwn_ResolvesToItsBuiltIn(string hub)
+        {
+            var profile = WheelProfileStore.Resolve(hub, null, null, out _);
+
+            Assert.NotNull(profile);
+            Assert.Equal(ProfileSource.BuiltIn, profile.Source);
+            Assert.Equal(hub, profile.Id);
+            Assert.Equal(DisplayType.Basic, profile.DisplayType);
+            Assert.Equal(0, profile.TotalLedCount);
+            Assert.False(profile.Verified);
+        }
+
+        [Fact]
+        public void ThePodiumHub_HasNothingOfItsOwnToDrive()
+        {
+            Assert.True(BuiltIn("PHUB").IsBare);
         }
 
         // ── The parts ────────────────────────────────────────────────────
@@ -88,6 +116,51 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         }
 
         public static IEnumerable<object[]> WrittenPairs() => Pairs(written: true);
+
+        public static IEnumerable<object[]> Hubs() =>
+            Directory.GetFiles(Path.Combine(Resources, "ProfileParts", "hubs"), "*.json")
+                .Select(file => new object[] { Path.GetFileNameWithoutExtension(file) });
+
+        [Theory]
+        [MemberData(nameof(Hubs))]
+        public void EveryHub_HasTheProfileItsPartDescribes(string hubCode)
+        {
+            var hub = JObject.Parse(File.ReadAllText(
+                Path.Combine(Resources, "ProfileParts", "hubs", hubCode + ".json")));
+
+            var expected = new JObject
+            {
+                ["$schema"] = "wheel-profile.schema.json",
+                ["schemaVersion"] = 2,
+                ["id"] = hubCode,
+                ["name"] = hub["name"],
+                ["shortName"] = hub["shortName"],
+                ["match"] = new JObject { ["wheelType"] = hubCode },
+                ["display"] = hub["display"],
+            };
+            if ((bool?)hub["verified"] == false)
+                expected["verified"] = false;
+            expected["leds"] = new JArray();
+
+            var actual = JObject.Parse(File.ReadAllText(Path.Combine(Resources, "Profiles", hubCode + ".json")));
+
+            Assert.Equal(hubCode, (string)hub["code"]!);
+            Assert.True(JToken.DeepEquals(expected, actual),
+                "Run scripts\\build-hub-profiles.ps1.\nExpected:\n" + expected + "\nActual:\n" + actual);
+        }
+
+        [Fact]
+        public void TheShippedHubs_AreTheHubsWithAPart()
+        {
+            var parts = Hubs().Select(h => (string)h[0]).OrderBy(code => code, StringComparer.Ordinal);
+            var shipped = WheelProfileStore.GetAll()
+                .Where(p => p.Source == ProfileSource.BuiltIn && string.IsNullOrEmpty(p.Match?.ModuleType)
+                    && FanatecDeviceTables.Hubs.Values.Contains(p.Match?.WheelType))
+                .Select(p => p.Id)
+                .OrderBy(id => id, StringComparer.Ordinal);
+
+            Assert.Equal(parts, shipped);
+        }
 
         /// <summary>
         /// CI fails a profile that differs from what the script writes. This
@@ -192,11 +265,55 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         }
 
         [Theory]
+        [InlineData("issue-109-cslswuh.json", "CSLSWUH")]
+        [InlineData("pr-14-csuhv2.json", "CSUHV2")]
+        public void AHubAlone_DrivesWhatItsOwnersProfileDrives(string fileName, string hub)
+        {
+            var reported = LoadReported(fileName);
+            var builtIn = BuiltIn(hub);
+
+            Assert.Equal(reported.DisplayType, builtIn.DisplayType);
+            Assert.Empty(reported.Leds);
+            Assert.Empty(builtIn.Leds);
+        }
+
+        // Resolution prefers the profile named after what is attached, and the
+        // owner's over the built-in. Both drive the same thing.
+        [Fact]
+        public void AnOwnersProfileNamedAfterItsHub_StaysInUse()
+        {
+            var reported = LoadReported("pr-14-csuhv2.json");
+
+            Assert.Same(reported, WheelProfileStore.Resolve("CSUHV2", null, null, out _));
+        }
+
+        // What the wizard saves for such a module. Its code is spelled as it is
+        // decoded, since the device id is built from it.
+        [Fact]
+        public void AnOwnersProfileForAModuleNobodyKnows_IsUsedForThatModuleOnly()
+        {
+            _profiles.WriteJson("mine.json", @"{
+                ""schemaVersion"": 2, ""id"": ""mine"", ""name"": ""Mine"", ""shortName"": ""Mine"",
+                ""match"": { ""wheelType"": ""CSUHV2"", ""moduleType"": ""unknown03"" },
+                ""display"": ""basic"", ""leds"": [] }");
+            _profiles.Reload();
+
+            var profile = WheelProfileStore.Resolve("CSUHV2", "UNKNOWN03", null, out _);
+
+            Assert.Equal("mine", profile?.Id);
+            Assert.Equal("UNKNOWN03", profile!.Match.ModuleType);
+            Assert.Equal("Fanatec_CSUHV2_UNKNOWN03", new DeviceConfig { Profile = profile }.DeviceTypeId);
+            Assert.Equal("CSUHV2", WheelProfileStore.Resolve("CSUHV2", null, null, out _)?.Id);
+            Assert.Null(WheelProfileStore.Resolve("CSUHV2", "UNKNOWN04", null, out _));
+        }
+
+        [Theory]
         [InlineData("issue-129-csuhv2-pbme-first.json", "CSUHV2", "PBME")]
         [InlineData("issue-129-csuhv2-pbme-adjusted.json", "CSUHV2", "PBME")]
         [InlineData("issue-38-csuhv2-pbmr.json", "CSUHV2", "PBMR")]
+        [InlineData("issue-109-cslswuh.json", "CSLSWUH", null)]
         public void AnOwnersOwnProfile_GivesWayToTheBuiltIn_UnlessTheyChoseIt(
-            string fileName, string hub, string module)
+            string fileName, string hub, string? module)
         {
             var reported = LoadReported(fileName);
 

@@ -1,0 +1,13 @@
+{
+  "$schema": "wheel-profile.schema.json",
+  "schemaVersion": 2,
+  "id": "CSLSWUH",
+  "name": "Fanatec CSL Universal Hub",
+  "shortName": "Fanatec CSL Universal Hub",
+  "match": {
+    "wheelType": "CSLSWUH"
+  },
+  "display": "basic",
+  "verified": false,
+  "leds": []
+}

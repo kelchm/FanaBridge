@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using FanaBridge.Core.Transport;
 
 namespace FanaBridge.Core.Display.Protocol
@@ -35,6 +36,15 @@ namespace FanaBridge.Core.Display.Protocol
         /// </summary>
         public bool HasWritten { get; private set; }
 
+        private int _writeCount;
+
+        /// <summary>
+        /// How many reports the display has accepted. Every device shares this
+        /// encoder, so a writer that skips unchanged values compares this with
+        /// its own count to learn that someone else has drawn over it.
+        /// </summary>
+        public int WriteCount => Volatile.Read(ref _writeCount);
+
         /// <summary>
         /// Marks the display as handed off (the one-shot blank into mode "None" was
         /// accepted): whatever appears on it next is another writer's, so shutdown
@@ -65,7 +75,10 @@ namespace FanaBridge.Core.Display.Protocol
 
                 bool sent = _transport.SendCol01(_reportBuf);
                 if (sent)
+                {
                     HasWritten = true;
+                    _writeCount++;
+                }
                 return sent;
             }
         }

@@ -58,7 +58,11 @@ namespace FanaBridge.Core.Devices
         /// <summary>Whether the attachment is a hub (accepts a button module).</summary>
         public bool IsHub { get; }
 
-        /// <summary>FanaBridge button-module code ("PBME"/"PBMR"), or null when none.</summary>
+        /// <summary>
+        /// FanaBridge button-module code ("PBME"/"PBMR"), or null when none. A module
+        /// FanaBridge doesn't know has a placeholder code
+        /// (<see cref="FanatecIdentity.IsUnknownModule"/>).
+        /// </summary>
         public string ModuleCode { get; }
 
         /// <summary>Raw module wire byte (FF 08 byte 0x1F). 0 when no module.</summary>
@@ -85,7 +89,7 @@ namespace FanaBridge.Core.Devices
         /// <summary>Friendly attached wheel/hub name (e.g. "Podium Hub"), or null if unrecognized.</summary>
         public string AttachmentFriendlyName => FanatecIdentity.FriendlyAttachment(WheelCode);
 
-        /// <summary>Friendly button-module name (e.g. "Button Module Rally"), or null when none/unrecognized.</summary>
+        /// <summary>Friendly button-module name (e.g. "Button Module Rally"), or null when none.</summary>
         public string ModuleFriendlyName => FanatecIdentity.FriendlyModule(ModuleCode);
 
         /// <summary>
@@ -105,9 +109,9 @@ namespace FanaBridge.Core.Devices
                     WheelWireCode == 0xFF ? "EXT_INFO (extended-identity wheel — please report)" :
                     "Unknown (0x" + WheelWireCode.ToString("X2") + ")";
                 string module =
-                    ModuleCode != null           ? " + " + ModuleCode :
-                    IsHub && ModuleWireCode != 0 ? " + Module 0x" + ModuleWireCode.ToString("X2") + " (please report)" :
-                                                   "";
+                    ModuleCode == null                        ? "" :
+                    FanatecIdentity.IsUnknownModule(ModuleCode) ? " + Module 0x" + ModuleWireCode.ToString("X2") + " (please report)" :
+                                                                " + " + ModuleCode;
                 return label + module;
             }
         }

@@ -83,6 +83,48 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.IsType<FanatecWheelDeviceInstance>(wheel.Factory());
         }
 
+        [Theory]
+        [InlineData("CSUHV2")]
+        [InlineData("CSLSWUH")]
+        [InlineData("CSSWUH")]
+        [InlineData("CSSWUHX")]
+        public void Registration_ListsAHubWithADisplayOfItsOwn_LikeAWheel(string hub)
+        {
+            var device = new FanatecDevicesRegistry().GetDevices(() => null)
+                .Single(d => d.DeviceTypeID == "Fanatec_" + hub);
+
+            Assert.True(device.PrimaryVariant);
+            Assert.Null(device.VariantGroup);
+            Assert.Null(device.ParentDeviceTypeID);
+            Assert.IsType<FanatecWheelDeviceInstance>(device.Factory());
+        }
+
+        [Theory]
+        // Nothing to drive without a module.
+        [InlineData("PHUB")]
+        [InlineData("WHEELHUB")]
+        public void Registration_AHubWithNothingOfItsOwn_HasNoDevice(string hub)
+        {
+            Assert.DoesNotContain(new FanatecDevicesRegistry().GetDevices(() => null),
+                d => d.DeviceTypeID == "Fanatec_" + hub);
+        }
+
+        // What Settings offers to add, and what a device reports Connected for.
+        [Theory]
+        [InlineData("CSUHV2", null, "Fanatec_CSUHV2")]
+        [InlineData("CSUHV2", "PBME", "Fanatec_CSUHV2_PBME")]
+        // A module with no profile on this hub.
+        [InlineData("CSSWUHX", "PBMR", null)]
+        // A module FanaBridge can't name: not the hub alone.
+        [InlineData("CSUHV2", "UNKNOWN03", null)]
+        [InlineData("CSLSWUH", "UNKNOWN03", null)]
+        public void AnAttachedHub_IsOfferedTheDeviceForExactlyWhatIsOnIt(
+            string hub, string? module, string? expected)
+        {
+            Assert.Equal(expected,
+                FanatecDevicesRegistry.FindConfigForAttachment(true, hub, module)?.DeviceTypeId);
+        }
+
         [Fact]
         public void Registration_WithoutTheSwap_ListsEveryDeviceOnItsOwn()
         {

@@ -25,6 +25,10 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         [InlineData("PHUB", "PBME", true, "PHUB", "PBME", true)]
         [InlineData("PHUB", null, true, "PHUB", "PBME", false)]
         [InlineData("PHUB", "PBME", true, "PHUB", null, false)]
+        // A module FanaBridge can't name is still a module.
+        [InlineData("CSUHV2", null, true, "CSUHV2", "UNKNOWN03", false)]
+        [InlineData("CSUHV2", "PBME", true, "CSUHV2", "UNKNOWN03", false)]
+        [InlineData("CSUHV2", "unknown03", true, "CSUHV2", "UNKNOWN03", true)]
         public void MatchesExactly_OnWheelAndModule(
             string wheelType, string? moduleType,
             bool detected, string attachedWheel, string? attachedModule, bool expected)

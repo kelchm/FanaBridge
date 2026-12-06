@@ -51,6 +51,51 @@ namespace FanaBridge.Tests.Core.Devices.Identity
             Assert.Null(FanatecIdentity.FriendlyModule(null));
         }
 
+        // ── A module the table doesn't know ──────────────────────────────
+
+        [Fact]
+        public void DecodeModule_ZeroIsNoModule()
+            => Assert.Null(FanatecIdentity.DecodeModule(0));
+
+        [Fact]
+        public void DecodeModule_NamesKnownModules()
+        {
+            Assert.Equal("PBME", FanatecIdentity.DecodeModule(0x01));
+            Assert.Equal("PBMR", FanatecIdentity.DecodeModule(0x02));
+        }
+
+        [Fact]
+        public void DecodeModule_GivesEveryOtherByteAPlaceholderOfItsOwn()
+        {
+            for (int raw = 1; raw <= 0xFF; raw++)
+            {
+                if (FanatecDeviceTables.Modules.ContainsKey((byte)raw))
+                    continue;
+                string code = FanatecIdentity.DecodeModule((byte)raw);
+                Assert.Equal("UNKNOWN" + raw.ToString("X2"), code);
+                Assert.True(FanatecIdentity.IsUnknownModule(code));
+                Assert.Equal("Unknown module (0x" + raw.ToString("X2") + ")", FanatecIdentity.FriendlyModule(code));
+            }
+        }
+
+        [Theory]
+        [InlineData("UNKNOWN03", true)]
+        [InlineData("unknown0a", true)]
+        [InlineData(null, false)]
+        [InlineData("", false)]
+        [InlineData("PBME", false)]
+        [InlineData("UNKNOWN", false)]
+        [InlineData("UNKNOWN3", false)]
+        [InlineData("UNKNOWN0G", false)]
+        [InlineData("UNKNOWN003", false)]
+        [InlineData("UNKNOWN 3", false)]
+        // Bytes that never decode to a placeholder: no module, and the known ones.
+        [InlineData("UNKNOWN00", false)]
+        [InlineData("UNKNOWN01", false)]
+        [InlineData("UNKNOWN02", false)]
+        public void IsUnknownModule_OnlyForThePlaceholder(string? code, bool expected)
+            => Assert.Equal(expected, FanatecIdentity.IsUnknownModule(code));
+
         // Every code the decode tables can produce must have a non-empty friendly name.
         private static void AssertCovers(
             IEnumerable<string> codes, IReadOnlyDictionary<string, string> names)

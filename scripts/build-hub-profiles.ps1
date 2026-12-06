@@ -1,6 +1,7 @@
 <#
 .SYNOPSIS
-    Writes the built-in profile for every hub + button module pair.
+    Writes the built-in profiles for every hub that has a part file, alone and
+    with each button module it takes.
 
 .DESCRIPTION
     A button module brings the same LEDs and display to every hub it fits, so
@@ -8,12 +9,15 @@
     src/FanaBridge.Core/Resources/ProfileParts:
 
       modules/<module>.json  what the module brings: names, display, LEDs
-      hubs/<hub>.json        the hub's names and the modules it takes, each
-                             marked "verified": false until someone has run
-                             that pair on hardware
+      hubs/<hub>.json        the hub's names, the display it has with no
+                             module, and the modules it takes
 
-    For each pair a hub lists, this writes Resources/Profiles/<hub>_<module>.json.
-    Those files are checked in, and CI runs this with -Check.
+    A hub, and each module in its list, is marked "verified": false until
+    someone has run it on hardware.
+
+    For each hub this writes Resources/Profiles/<hub>.json, and for each pair
+    it lists, <hub>_<module>.json. Those files are checked in, and CI runs
+    this with -Check.
 
     To give one pair a profile of its own, mark its entry in the hub's list
     "handWritten": true and write <hub>_<module>.json by hand. This then
@@ -40,6 +44,7 @@ $Utf8 = New-Object System.Text.UTF8Encoding $false
 
 # The values wheel-profile.schema.json allows.
 $Displays = 'none', 'basic', 'itm'
+$HubDisplays = 'none', 'basic'
 $ColorFormats = 'rgb565', 'rgb555'
 $ItmDeviceIds = 1, 3, 4
 $Channels = 'revRgb', 'flagRgb', 'buttonRgb', 'buttonAuxIntensity',
@@ -127,29 +132,70 @@ function Test-Field($Object, [string]$Name) {
     return $null -ne $Object.PSObject.Properties[$Name]
 }
 
-function Format-Profile($Hub, $Module, $Entry) {
+# Verified is what a profile is unless its part says otherwise.
+function Test-Unverified($Object) {
+    return (Test-Field $Object 'verified') -and -not $Object.verified
+}
+
+# The profile for a hub with $Module, or for the hub alone when $Module is $null.
+function Format-Profile($Hub, $Module, [bool]$Unverified) {
+    $id = $Hub.code
+    $name = $Hub.name
+    $shortName = $Hub.shortName
+    if ($Module) {
+        $id += "_$($Module.code)"
+        $name += " + $($Module.name)"
+        $shortName += " + $($Module.shortName)"
+    }
     $lines = @(
         '{'
         '  "$schema": "wheel-profile.schema.json",'
         '  "schemaVersion": 2,'
-        '  "id": ' + (Format-String "$($Hub.code)_$($Module.code)") + ','
-        '  "name": ' + (Format-String "$($Hub.name) + $($Module.name)") + ','
-        '  "shortName": ' + (Format-String "$($Hub.shortName) + $($Module.shortName)") + ','
+        '  "id": ' + (Format-String $id) + ','
+        '  "name": ' + (Format-String $name) + ','
+        '  "shortName": ' + (Format-String $shortName) + ','
         '  "match": {'
-        '    "wheelType": ' + (Format-String $Hub.code) + ','
-        '    "moduleType": ' + (Format-String $Module.code)
-        '  },'
-        '  "display": ' + (Format-String $Module.display) + ','
     )
-    if (Test-Field $Module 'itmDeviceId') { $lines += '  "itmDeviceId": ' + $Module.itmDeviceId + ',' }
-    if (Test-Field $Module 'colorFormat') { $lines += '  "colorFormat": ' + (Format-String $Module.colorFormat) + ',' }
-    # Verified is what a profile is unless it says otherwise.
-    if ((Test-Field $Entry 'verified') -and -not $Entry.verified) { $lines += '  "verified": false,' }
-    $lines += '  "leds": ['
-    if (@($Module.leds).Count) { $lines += Format-Leds $Module.leds }
-    $lines += '  ]'
+    if ($Module) {
+        $lines += '    "wheelType": ' + (Format-String $Hub.code) + ','
+        $lines += '    "moduleType": ' + (Format-String $Module.code)
+    } else {
+        $lines += '    "wheelType": ' + (Format-String $Hub.code)
+    }
+    $lines += '  },'
+    # With a module fitted, the display and LEDs are the module's.
+    $source = if ($Module) { $Module } else { $Hub }
+    $lines += '  "display": ' + (Format-String $source.display) + ','
+    if (Test-Field $source 'itmDeviceId') { $lines += '  "itmDeviceId": ' + $source.itmDeviceId + ',' }
+    if (Test-Field $source 'colorFormat') { $lines += '  "colorFormat": ' + (Format-String $source.colorFormat) + ',' }
+    if ($Unverified) { $lines += '  "verified": false,' }
+    if ($Module) {
+        $lines += '  "leds": ['
+        $lines += Format-Leds $Module.leds
+        $lines += '  ]'
+    } else {
+        $lines += '  "leds": []'
+    }
     $lines += '}'
     return ($lines -join "`n") + "`n"
+}
+
+$stale = @()
+$count = 0
+
+# Writes one profile, or with -Check only notes that it is out of date.
+function Update-Profile([string]$Name, [string]$Text) {
+    $script:count++
+    $path = Join-Path $ProfilesDir $Name
+    # Line endings aside (a Windows checkout may hold CRLF), every character counts.
+    $current = if (Test-Path $path) { [IO.File]::ReadAllText($path, $Utf8).Replace("`r`n", "`n") } else { $null }
+    if ([string]::Equals($current, $Text, [StringComparison]::Ordinal)) { return }
+
+    $script:stale += $Name
+    if (-not $Check) {
+        [IO.File]::WriteAllText($path, $Text, $Utf8)
+        Write-Host "Wrote $Name"
+    }
 }
 
 $modules = @{}
@@ -160,6 +206,7 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
         code = 'string'; name = 'string'; shortName = 'string'
         display = $Displays; itmDeviceId = $ItmDeviceIds; colorFormat = $ColorFormats; leds = 'array'
     } 'itmDeviceId', 'colorFormat'
+    if (-not @($module.leds).Count) { throw "$($file.FullName) has no LEDs." }
     foreach ($led in $module.leds) {
         Assert-Fields $led "$($file.FullName): an LED" @{
             channel = $Channels; hwIndex = 'int'; role = $Roles; label = 'string'
@@ -168,12 +215,14 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
     $modules[$module.code] = $module
 }
 
-$stale = @()
-$count = 0
 foreach ($file in Get-ChildItem (Join-Path $PartsDir 'hubs') -Filter '*.json' | Sort-Object Name) {
     $hub = Read-Part $file.FullName
     Assert-Code $hub $file.FullName
-    Assert-Fields $hub $file.FullName @{ code = 'string'; name = 'string'; shortName = 'string'; modules = 'array' }
+    Assert-Fields $hub $file.FullName @{
+        code = 'string'; name = 'string'; shortName = 'string'
+        display = $HubDisplays; verified = 'bool'; modules = 'array'
+    } 'verified'
+    Update-Profile "$($hub.code).json" (Format-Profile $hub $null (Test-Unverified $hub))
 
     $listed = @{}
     foreach ($entry in $hub.modules) {
@@ -188,24 +237,15 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'hubs') -Filter '*.json' | 
         $listed[$code] = $true
 
         $name = "$($hub.code)_$code.json"
-        $path = Join-Path $ProfilesDir $name
-        $count++
-
         if ((Test-Field $entry 'handWritten') -and $entry.handWritten) {
-            if (-not (Test-Path $path)) { throw "$name is marked hand-written in $($file.Name) but does not exist." }
+            if (-not (Test-Path (Join-Path $ProfilesDir $name))) {
+                throw "$name is marked hand-written in $($file.Name) but does not exist."
+            }
+            $count++
             continue
         }
 
-        $text = Format-Profile $hub $modules[$code] $entry
-        # Line endings aside (a Windows checkout may hold CRLF), every character counts.
-        $current = if (Test-Path $path) { [IO.File]::ReadAllText($path, $Utf8).Replace("`r`n", "`n") } else { $null }
-        if ([string]::Equals($current, $text, [StringComparison]::Ordinal)) { continue }
-
-        $stale += $name
-        if (-not $Check) {
-            [IO.File]::WriteAllText($path, $text, $Utf8)
-            Write-Host "Wrote $name"
-        }
+        Update-Profile $name (Format-Profile $hub $modules[$code] (Test-Unverified $entry))
     }
 }
 
@@ -214,4 +254,4 @@ if ($Check -and $stale) {
     Write-Host 'Run scripts\build-hub-profiles.ps1 and commit the result.'
     exit 1
 }
-Write-Host "$count hub + module profiles, $(if ($Check) { 'all' } else { $count - $stale.Count }) up to date."
+Write-Host "$count hub profiles, $(if ($Check) { 'all' } else { $count - $stale.Count }) up to date."

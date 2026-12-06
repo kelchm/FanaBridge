@@ -1,0 +1,12 @@
+{
+  "$schema": "wheel-profile.schema.json",
+  "schemaVersion": 1,
+  "id": "csuhv2",
+  "name": "CSUHV2",
+  "shortName": "CSUHV2",
+  "match": {
+    "wheelType": "CSUHV2"
+  },
+  "display": "basic",
+  "leds": []
+}

@@ -2,6 +2,8 @@
   "code": "CSSWUHX",
   "name": "Fanatec ClubSport Universal Hub for Xbox One",
   "shortName": "Fanatec Universal Hub Xbox One",
+  "display": "basic",
+  "verified": false,
   "modules": [
     { "code": "PBME", "verified": false }
   ]

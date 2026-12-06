@@ -432,8 +432,7 @@ namespace FanaBridge.Diagnostics
                             + (snap.IsHub ? " [hub]" : "")
                         : "(nothing attached)"));
                     if (snap.IsHub)
-                        sb.AppendLine(Kv("Button module", (snap.ModuleCode
-                            ?? (snap.ModuleWireCode != 0 ? string.Format("Unknown (0x{0:X2})", snap.ModuleWireCode) : "(none)"))
+                        sb.AppendLine(Kv("Button module", (snap.ModuleCode ?? "(none)")
                             + (snap.ModuleWireCode != 0 ? "   [converter-module decode UNVALIDATED — please report]" : "")));
                     sb.AppendLine(Kv("Kit firmware", snap.SrmKitFirmware ?? "?"));
                     return;
@@ -466,8 +465,8 @@ namespace FanaBridge.Diagnostics
                 if (snap.IsHub) wheel += " [hub]";
                 sb.AppendLine(Row("Steering wheel", wheel, 0x18, snap.WheelWireCode, fw?.SteeringWheel));
 
-                if (snap.IsHub && (snap.ModuleCode != null || snap.ModuleWireCode != 0))
-                    sb.AppendLine(Row("Button module", snap.ModuleCode ?? "Unknown", 0x1F, snap.ModuleWireCode, fw?.ButtonModule));
+                if (snap.IsHub && snap.ModuleCode != null)
+                    sb.AppendLine(Row("Button module", snap.ModuleCode, 0x1F, snap.ModuleWireCode, fw?.ButtonModule));
             }
 
             sb.AppendLine(Kv("Identifier", BuildIdentifier(snap) + (snap.IdentityStable ? "" : "  (settling)")));

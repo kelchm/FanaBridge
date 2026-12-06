@@ -38,7 +38,7 @@ jobs:
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
-      - name: Check hub + module profiles
+      - name: Check hub profiles
         shell: pwsh
         run: ./scripts/build-hub-profiles.ps1 -Check
 

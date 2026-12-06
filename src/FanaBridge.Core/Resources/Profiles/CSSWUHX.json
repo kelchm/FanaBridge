@@ -1,0 +1,13 @@
+{
+  "$schema": "wheel-profile.schema.json",
+  "schemaVersion": 2,
+  "id": "CSSWUHX",
+  "name": "Fanatec ClubSport Universal Hub for Xbox One",
+  "shortName": "Fanatec Universal Hub Xbox One",
+  "match": {
+    "wheelType": "CSSWUHX"
+  },
+  "display": "basic",
+  "verified": false,
+  "leds": []
+}

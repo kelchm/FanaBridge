@@ -67,6 +67,31 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
             Assert.Contains("6.12", text);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AppendSystemReport_NamesAModuleNobodyKnowsByItsByte(bool conversionKit)
+        {
+            var snap = new WheelbaseSnapshot(
+                connected: true, productId: 0x0020, productName: "ClubSport DD+", wheelChangeCount: 1,
+                identityStable: true, baseType: (byte)(conversionKit ? 0 : 0x0C),
+                baseCode: conversionKit ? null : "CSDDPlus",
+                wheelDetected: true, wheelCode: "CSUHV2", wheelWireCode: 0x15,
+                isHub: true, moduleCode: FanatecIdentity.DecodeModule(0x03), moduleWireCode: 0x03,
+                isSrmConverter: conversionKit, srmKitFirmware: conversionKit ? "6.12" : null,
+                capabilities: WheelCapabilities.None);
+
+            var sb = new StringBuilder();
+            DiagnosticsReport.AppendSystemReport(
+                sb, snap, conversionKit ? null : RawFf08(0x0C, 0x15, 0x03), connected: true, statusDetail: null);
+            string text = sb.ToString();
+
+            Assert.Contains("CSUHV2 [hub]", text);
+            // The module's own row, not the identifier that also carries the code.
+            Assert.Contains(text.Split('\n'), line => line.Contains("Button module:") && line.Contains("UNKNOWN03"));
+            Assert.DoesNotContain("(none)", text);
+        }
+
         [Fact]
         public void AppendSystemReport_WhenDisconnected_IncludesStatusDetail()
         {

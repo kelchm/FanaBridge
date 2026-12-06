@@ -22,6 +22,29 @@ namespace FanaBridge.Tests.Core.Diagnostics
             return b;
         }
 
+        private static byte[] Ff08(byte wire, byte module)
+        {
+            var b = new byte[64];
+            b[0] = 0xFF; b[1] = 0x08;
+            b[0x02] = 0x0C;
+            b[0x18] = wire;
+            b[0x1F] = module;
+            return b;
+        }
+
+        [Theory]
+        [InlineData(0x15, 0x00, "CSUHV2", "module [0x1F]=0x00 none")]
+        [InlineData(0x15, 0x01, "CSUHV2", "module [0x1F]=0x01 PBME")]
+        [InlineData(0x15, 0x03, "CSUHV2", "module [0x1F]=0x03 UNKNOWN03")]
+        // Not a hub: whatever the byte holds, it names no module.
+        [InlineData(0x0F, 0x03, "PSWBMW", "module [0x1F]=0x03 none")]
+        public void Ff08_NamesAModuleOnlyOnAHub(byte wire, byte module, string rim, string expected)
+        {
+            string line = ConverterCaptureProbe.DescribeFf08(Ff08(wire, module), 0);
+            Assert.Contains(rim, line);
+            Assert.EndsWith(expected, line);
+        }
+
         [Fact]
         public void Col01Tail_DirectRim_NamesTheHub()
         {
