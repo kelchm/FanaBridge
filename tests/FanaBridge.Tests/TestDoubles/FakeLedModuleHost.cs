@@ -135,10 +135,10 @@ namespace FanaBridge.Tests.TestDoubles
             CanDrive = canDrive;
             ReportedConnected = connected;
         }
-        /// <summary>What <see cref="ButtonPowerOnColors"/> returns; null for a device without color buttons.</summary>
-        public System.Drawing.Color[]? PowerOnColors { get; set; }
+        public FanaBridge.Core.Leds.ButtonLightingSettings? AppliedButtonLighting { get; private set; }
 
-        public System.Drawing.Color[]? ButtonPowerOnColors() => PowerOnColors;
+        public void ApplyButtonLighting(FanaBridge.Core.Leds.ButtonLightingSettings lighting) =>
+            AppliedButtonLighting = lighting;
 
         public int HotSwapCount { get; private set; }
         public WheelCapabilities? LastHotSwapCaps { get; private set; }

@@ -38,6 +38,8 @@
   <ItemGroup>
     <!-- Framework assembly (self-updater HTTP client); not an external dependency. -->
     <Reference Include="System.Net.Http" />
+    <!-- SimHub's dialogs report their result as a Windows Forms DialogResult. -->
+    <Reference Include="System.Windows.Forms" />
     <!-- SimHub references (from install directory) -->
     <Reference Include="GameReaderCommon">
       <HintPath>$(SimHubDir)GameReaderCommon.dll</HintPath>

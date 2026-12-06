@@ -53,12 +53,10 @@ namespace FanaBridge.Leds
         void StopDriving();
 
         /// <summary>
-        /// What the button LEDs show once output stops, and what the wheel
-        /// powers on with: the active default lighting preset, or dark when
-        /// default lighting is off. One color per button LED in profile order;
-        /// null when the device has no color button LEDs.
+        /// Sets the button colors the module shows while SimHub runs, when it
+        /// shows them, and what the buttons show once output stops.
         /// </summary>
-        System.Drawing.Color[] ButtonPowerOnColors();
+        void ApplyButtonLighting(Core.Leds.ButtonLightingSettings lighting);
 
         /// <summary>Tells the module the active profile may have changed.</summary>
         void HotSwapIfNeeded(WheelCapabilities currentCaps);

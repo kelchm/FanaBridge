@@ -217,27 +217,49 @@ namespace FanaBridge.Tests.Plugin.Settings
         }
 
         [Fact]
-        public void WhatWasSavedToTheWheel_RoundTrips()
+        public void ButtonLighting_RoundTrips_KeepingValuesFromALaterBuild()
         {
-            var settings = SettingsWith(new FakeLedModuleHost());
+            var host = new FakeLedModuleHost();
+            var settings = SettingsWith(host);
             var stored = StoredDocument();
-            stored["buttonLighting"] = new JObject { ["savedToWheel"] = "PSWBMW:abc" };
+            stored["buttonLighting"] = new JObject
+            {
+                ["whileRunning"] = "someFutureMode",
+                ["onExit"] = "off",
+                ["colors"] = new JArray("#FF0000", "#00FF00"),
+                ["savedToWheel"] = "PSWBMW:abc",
+            };
 
             settings.Apply(stored, isDefault: false);
 
-            Assert.Equal("PSWBMW:abc", settings.Current.ButtonLightingSavedToWheel);
-            Assert.True(JToken.DeepEquals(stored, settings.Capture(false, false)));
+            var lighting = settings.Current.ButtonLighting;
+            Assert.Same(lighting, host.AppliedButtonLighting);
+            Assert.True(lighting.ShowWhileRunning);
+            Assert.False(lighting.KeepOnExit);
+            Assert.True(JToken.DeepEquals(stored["buttonLighting"], settings.Capture(false, false)["buttonLighting"]));
         }
 
         [Fact]
-        public void Defaults_RememberWhatTheWheelHolds()
+        public void Defaults_ResetTheButtonLighting_ButRememberWhatTheWheelHolds()
         {
             var settings = SettingsWith(new FakeLedModuleHost());
-            settings.UpdateButtonLightingSavedToWheel("PSWBMW:abc");
+            var stored = StoredDocument();
+            stored["buttonLighting"] = new JObject
+            {
+                ["whileRunning"] = "off",
+                ["onExit"] = "off",
+                ["colors"] = new JArray("#FF0000"),
+                ["savedToWheel"] = "PSWBMW:abc",
+            };
+            settings.Apply(stored, isDefault: false);
 
             settings.LoadDefaults();
 
-            Assert.Equal("PSWBMW:abc", settings.Current.ButtonLightingSavedToWheel);
+            var lighting = settings.Current.ButtonLighting;
+            Assert.Null(lighting.Colors);
+            Assert.True(lighting.ShowWhileRunning);
+            Assert.True(lighting.KeepOnExit);
+            Assert.Equal("PSWBMW:abc", lighting.SavedToWheel);
         }
 
         [Fact]
