@@ -23,6 +23,15 @@ namespace FanaBridge.UI.Settings
         private string _lastMode = DisplaySettings.DefaultMode;
         private string _lastIdleScreen = DisplaySettings.ModeLogo;
 
+        // ITM devices: the in-game list picks one of these modes, and _lastMode is
+        // what the Basic one shows. The two checkboxes that only count in the ITM
+        // mode are remembered while another mode has them unticked and disabled.
+        private const string ModeItm = "Itm";
+        private const string ModeBasic = "Basic";
+        private string _itmMode = ModeItm;
+        private bool _legacyPage = true;
+        private bool _idlePage = true;
+
         /// <summary>Fired when the user changes a setting. The parent should persist.</summary>
         public event Action SettingsChanged;
 
@@ -42,9 +51,8 @@ namespace FanaBridge.UI.Settings
             _settings = settings ?? new DisplaySettings();
             _suppressEvents = true;
 
-            // ITM displays are firmware-driven (pages chosen on the wheel), so they get
-            // the ITM Display and Experimental sections. Built-in screens are offered
-            // only on basic OLED displays.
+            // ITM devices pick a mode, ITM or Basic, and get a settings section for
+            // each. Built-in screens are offered only on basic OLED displays.
             _isItm = displayType == DisplayType.Itm;
             _logoOptions = displayType == DisplayType.Basic && hasLogoScreens;
 
@@ -60,13 +68,27 @@ namespace FanaBridge.UI.Settings
             bool idleScreen = _logoOptions && IsScreen(_settings.IdleDisplayMode);
             _lastIdleScreen = idleScreen ? _settings.IdleDisplayMode : DisplaySettings.ModeLogo;
 
-            chkDisplayInGame.Content = _isItm
-                ? "Show gear and speed on the legacy page"
-                : "Use the display while a game is running";
+            if (_isItm)
+            {
+                // ITM on is the ITM mode, where the stored mode says whether the Legacy
+                // page is drawn on. ITM off with a mode stored is Basic, and with
+                // "None" nothing is in use; the list then shows ITM, the default.
+                bool drawsBasic = inGame;
+                inGame = _settings.ItmEnabled || drawsBasic;
+                _itmMode = _settings.ItmEnabled || !drawsBasic ? ModeItm : ModeBasic;
+                _legacyPage = !_settings.ItmEnabled || drawsBasic;
+                _idlePage = !_settings.ItmBlankWhenIdle;
+            }
+
             chkDisplayInGame.IsChecked = inGame;
             FillModes();
-            SelectByTag(cmbDisplayMode, _lastMode);
+            SelectByTag(cmbDisplayMode, _isItm ? _itmMode : _lastMode);
             cmbDisplayMode.IsEnabled = inGame;
+
+            cmbBasicMode.Items.Clear();
+            AddTelemetry(cmbBasicMode);
+            SelectByTag(cmbBasicMode, _lastMode);
+            chkLegacyPage.IsChecked = _legacyPage;
 
             chkIdleScreen.IsChecked = idleScreen;
             cmbIdleDisplayMode.Items.Clear();
@@ -76,7 +98,6 @@ namespace FanaBridge.UI.Settings
             cmbIdleDisplayMode.IsEnabled = idleScreen;
             cmbIdleDisplayMinutes.IsEnabled = idleScreen;
 
-            chkEnableItm.IsChecked = _settings.ItmEnabled;
             chkKeepOnDuringGame.IsChecked = _settings.ItmKeepOnDuringGame;
             chkShowLapTotal.IsChecked = _settings.ItmShowLapTotal;
             chkShowPositionTotal.IsChecked = _settings.ItmShowPositionTotal;
@@ -87,15 +108,11 @@ namespace FanaBridge.UI.Settings
             SelectByPageNumber(cmbDefaultPage, _settings.ItmDefaultPage);
 
             sectionItmOptions.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
-            sectionExperimental.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
-            // The mode selector drives the simple 7-seg gear/speed — the only display on
-            // basic wheels, and the optional legacy page on an ITM OLED. Shown in both
-            // cases, but titled "Legacy Page" on ITM wheels.
-            sectionDisplayMode.Title = _isItm ? "Legacy Page" : "Display Mode";
-            sectionDisplayMode.Visibility = Visibility.Visible;
+            sectionBasic.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
+            panelItmIdle.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
             panelIdleDisplay.Visibility = _logoOptions ? Visibility.Visible : Visibility.Collapsed;
 
-            UpdateItmEnabledState();   // grey out the ITM sub-options when the display is off
+            UpdateItmModeState();
             UpdateItmHelp();
             UpdateHelp();
 
@@ -108,22 +125,35 @@ namespace FanaBridge.UI.Settings
         private static bool IsTelemetryMode(string mode) =>
             mode == "Gear" || mode == "Speed" || mode == "GearAndSpeed" || mode == "GearUpshiftBrackets";
 
-        // The in-game list: the telemetry modes, then the built-in screens on a
-        // wheel that has them, each group under its own heading.
+        // The in-game list. On an ITM device, the two modes. Otherwise the telemetry
+        // modes, then the built-in screens on a wheel that has them, each group
+        // under its own heading.
         private void FillModes()
         {
             cmbDisplayMode.Items.Clear();
+            if (_isItm)
+            {
+                cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "ITM", Tag = ModeItm });
+                cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Basic", Tag = ModeBasic });
+                return;
+            }
+
             if (_logoOptions)
                 cmbDisplayMode.Items.Add(GroupHeading("Telemetry"));
-            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Gear", Tag = "Gear" });
-            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Speed", Tag = "Speed" });
-            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Gear + Speed", Tag = "GearAndSpeed" });
-            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Gear + Upshift Brackets", Tag = "GearUpshiftBrackets" });
+            AddTelemetry(cmbDisplayMode);
             if (_logoOptions)
             {
                 cmbDisplayMode.Items.Add(GroupHeading("Built-in screen"));
                 AddScreens(cmbDisplayMode);
             }
+        }
+
+        private static void AddTelemetry(ComboBox combo)
+        {
+            combo.Items.Add(new ComboBoxItem { Content = "Gear", Tag = "Gear" });
+            combo.Items.Add(new ComboBoxItem { Content = "Speed", Tag = "Speed" });
+            combo.Items.Add(new ComboBoxItem { Content = "Gear + Speed", Tag = "GearAndSpeed" });
+            combo.Items.Add(new ComboBoxItem { Content = "Gear + Upshift Brackets", Tag = "GearUpshiftBrackets" });
         }
 
         // A heading inside a list: shown, but it cannot be picked.
@@ -170,10 +200,14 @@ namespace FanaBridge.UI.Settings
         private void UpdateHelp()
         {
             bool inGame = chkDisplayInGame.IsChecked == true;
+            if (_isItm)
+            {
+                UpdateItmModeHelp(inGame);
+                return;
+            }
+
             if (inGame)
                 txtDisplayInGameHelp.Text = "Shows " + Says(SelectedTag(cmbDisplayMode)) + ".";
-            else if (_isItm)
-                txtDisplayInGameHelp.Text = "FanaBridge writes nothing to the legacy page.";
             else
                 txtDisplayInGameHelp.Text = "FanaBridge writes nothing during a game, so other software can use the display.";
 
@@ -190,6 +224,35 @@ namespace FanaBridge.UI.Settings
             txtIdleHelp.Text = minutes <= 0
                 ? "Shows " + screen + " whenever no game is running."
                 : "Shows " + screen + " for the first " + Span(minutes) + " without a game, then blanks the display.";
+        }
+
+        private void UpdateItmModeHelp(bool inGame)
+        {
+            bool itm = inGame && _itmMode == ModeItm;
+            if (!inGame)
+                txtDisplayInGameHelp.Text = "FanaBridge switches ITM off and writes nothing else to the display.";
+            else if (itm)
+                txtDisplayInGameHelp.Text = "Shows live telemetry on the ITM pages. "
+                    + "Change page with the wheel's display button or a SimHub control.";
+            else
+                txtDisplayInGameHelp.Text = "Switches ITM off and shows " + Says(_lastMode) + ".";
+
+            if (!inGame)
+                txtItmIdleHelp.Text = "FanaBridge writes nothing to the display.";
+            else if (!itm)
+                txtItmIdleHelp.Text = "Blanks the display when the game ends.";
+            else if (_idlePage)
+                txtItmIdleHelp.Text = "Leaves the ITM page up, with its fields empty.";
+            else
+                txtItmIdleHelp.Text = "Switches ITM off and blanks the display when the game ends. "
+                    + "ITM comes back on the Starting Page when a game starts.";
+
+            if (!itm)
+                txtLegacyPageHelp.Text = "The Legacy page is the last ITM page.";
+            else if (_legacyPage)
+                txtLegacyPageHelp.Text = "The Legacy page, the last ITM page, shows this too.";
+            else
+                txtLegacyPageHelp.Text = "FanaBridge writes nothing to the Legacy page, the last ITM page.";
         }
 
         private static string Says(string mode)
@@ -219,8 +282,11 @@ namespace FanaBridge.UI.Settings
             if (_suppressEvents || _settings == null) return;
 
             bool on = chkDisplayInGame.IsChecked == true;
-            _settings.DisplayMode = on ? _lastMode : DisplaySettings.ModeNone;
             cmbDisplayMode.IsEnabled = on;
+            if (_isItm)
+                StoreItmMode();
+            else
+                _settings.DisplayMode = on ? _lastMode : DisplaySettings.ModeNone;
             UpdateHelp();
             SettingsChanged?.Invoke();
         }
@@ -232,8 +298,84 @@ namespace FanaBridge.UI.Settings
             string mode = SelectedTag(cmbDisplayMode);
             if (mode == null) return;
 
+            if (_isItm)
+            {
+                _itmMode = mode;
+                StoreItmMode();
+            }
+            else
+            {
+                _lastMode = mode;
+                _settings.DisplayMode = mode;
+            }
+            UpdateHelp();
+            SettingsChanged?.Invoke();
+        }
+
+        // ITM devices: ITM is on only in the ITM mode, and the stored display mode is
+        // what the Basic display shows wherever it is in use, "None" where it is not.
+        private void StoreItmMode()
+        {
+            bool inGame = chkDisplayInGame.IsChecked == true;
+            bool itm = inGame && _itmMode == ModeItm;
+            bool basic = inGame && !itm;
+            _settings.ItmEnabled = itm;
+            _settings.DisplayMode = basic || (itm && _legacyPage) ? _lastMode : DisplaySettings.ModeNone;
+            UpdateItmModeState();
+        }
+
+        // Each mode's settings stay in place, disabled while the mode is not in use.
+        // The two checkboxes that only count in the ITM mode show unticked outside it.
+        private void UpdateItmModeState()
+        {
+            if (!_isItm) return;
+
+            bool inGame = chkDisplayInGame.IsChecked == true;
+            bool itm = inGame && _itmMode == ModeItm;
+            bool basicInUse = (inGame && !itm) || (itm && _legacyPage);
+
+            panelItmOptions.IsEnabled = itm;
+            sectionItmOptions.Title = itm ? "ITM" : "ITM (not in use)";
+            cmbBasicMode.IsEnabled = basicInUse;
+            chkLegacyPage.IsEnabled = itm;
+            sectionBasic.Title = basicInUse ? "Basic" : "Basic (not in use)";
+
+            bool suppressed = _suppressEvents;
+            _suppressEvents = true;
+            chkItmIdlePage.IsEnabled = itm;
+            chkItmIdlePage.IsChecked = itm && _idlePage;
+            _suppressEvents = suppressed;
+        }
+
+        private void ItmIdlePage_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_suppressEvents || _settings == null) return;
+
+            _idlePage = chkItmIdlePage.IsChecked == true;
+            _settings.ItmBlankWhenIdle = !_idlePage;
+            UpdateHelp();
+            SettingsChanged?.Invoke();
+        }
+
+        private void LegacyPage_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_suppressEvents || _settings == null) return;
+
+            _legacyPage = chkLegacyPage.IsChecked == true;
+            StoreItmMode();
+            UpdateHelp();
+            SettingsChanged?.Invoke();
+        }
+
+        private void CmbBasicMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressEvents || _settings == null) return;
+
+            string mode = SelectedTag(cmbBasicMode);
+            if (mode == null) return;
+
             _lastMode = mode;
-            _settings.DisplayMode = mode;
+            StoreItmMode();
             UpdateHelp();
             SettingsChanged?.Invoke();
         }
@@ -279,12 +421,10 @@ namespace FanaBridge.UI.Settings
         {
             if (_suppressEvents || _settings == null) return;
 
-            _settings.ItmEnabled = chkEnableItm.IsChecked == true;
             _settings.ItmKeepOnDuringGame = chkKeepOnDuringGame.IsChecked == true;
             _settings.ItmShowLapTotal = chkShowLapTotal.IsChecked == true;
             _settings.ItmShowPositionTotal = chkShowPositionTotal.IsChecked == true;
             _settings.ItmShowClassPosition = chkShowClassPosition.IsChecked == true;
-            UpdateItmEnabledState();   // enabling/disabling ITM greys the dependent options
             UpdateItmHelp();
             SettingsChanged?.Invoke();
         }
@@ -331,22 +471,9 @@ namespace FanaBridge.UI.Settings
             }
         }
 
-        // Grey out everything that depends on the ITM display when it is off — none of
-        // it has any effect until ITM is turned back on.
-        private void UpdateItmEnabledState()
-        {
-            bool on = chkEnableItm.IsChecked == true;
-            panelItmOptions.IsEnabled = on;
-            chkKeepOnDuringGame.IsEnabled = on;
-        }
-
         // The line under each ITM part says what its current setting does.
         private void UpdateItmHelp()
         {
-            txtItmHelp.Text = chkEnableItm.IsChecked == true
-                ? "Live telemetry on the wheel's pages. Switch between them with the wheel's display button or a SimHub control."
-                : "FanaBridge switches the ITM display off.";
-
             string page = (cmbDefaultPage.SelectedItem as ComboBoxItem)?.Content as string;
             txtDefaultPageHelp.Text = page == null ? "" : "Each game starts on the " + page + " page.";
 
@@ -356,12 +483,11 @@ namespace FanaBridge.UI.Settings
                 + (chkShowClassPosition.IsChecked == true ? " (in class, in multi-class races)" : "")
                 + ". Turn a total off for games that don't report it.";
 
-            txtKeepOnHelp.Text = chkKeepOnDuringGame.IsChecked == true
-                ? "During a game, a drop to the basic gear view is undone, up to "
-                    + ItmLifecycleController.DefaultKeepOnMaxRestores + " times in "
-                    + (ItmLifecycleController.DefaultKeepOnWindowMs / 1000) + " seconds. "
-                    + "That includes picking Legacy with the wheel's button; use a SimHub control to go there instead."
-                : "Most setups don't need this. Turn it on if the display drops to the basic gear view during a game.";
+            txtKeepOnHelp.Text = "Switches ITM back on if other software switches it off while a game is running"
+                + (chkKeepOnDuringGame.IsChecked == true
+                    ? ", up to " + ItmLifecycleController.DefaultKeepOnMaxRestores + " times in "
+                        + (ItmLifecycleController.DefaultKeepOnWindowMs / 1000) + " seconds."
+                    : ". Most setups don't need this.");
         }
 
         private static string SelectedTag(ComboBox combo) =>
