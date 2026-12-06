@@ -64,7 +64,7 @@ namespace FanaBridge.Core.Transport
 
         /// <summary>
         /// Acquires exclusive WRITE access to the transport for multi-report
-        /// atomic sequences (e.g. staged LED commit, tuning read-modify-write).
+        /// atomic sequences (e.g. a button LED color + intensity pair, tuning read-modify-write).
         /// Dispose the returned token to release. Reads never take this lock —
         /// the per-family streams are single-owner by design.
         /// Re-entrant: sends made inside a batch on the same thread re-acquire

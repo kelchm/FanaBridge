@@ -68,8 +68,12 @@ namespace FanaBridge.HardwareLab.Rig
             _thread.Start();
         }
 
-        public Task<StepResult> SetAsync(Step step, CancellationToken ct) =>
-            Enqueue(step.Output == "itm" ? (RigJob)new ItmJob(step) : new OnceJob(r => r.DoSet(step)), ct, 8000);
+        public Task<StepResult> SetAsync(Step step, CancellationToken ct)
+        {
+            if (step.Output == "itm") return Enqueue(new ItmJob(step), ct, 8000);
+            if (step.Output == "buttonAnimation") return Enqueue(new AnimationJob(step.Ms ?? 0), ct, (step.Ms ?? 0) + 5000);
+            return Enqueue(new OnceJob(r => r.DoSet(step)), ct, 8000);
+        }
 
         public Task<StepResult> BlankAsync(string output, CancellationToken ct) =>
             Enqueue(new OnceJob(r => r.DoBlank(output)), ct, 3000);
@@ -303,6 +307,33 @@ namespace FanaBridge.HardwareLab.Rig
             private readonly Func<StandaloneRig, StepResult> _run;
             public OnceJob(Func<StandaloneRig, StepResult> run) { _run = run; }
             public override StepResult? Tick(StandaloneRig rig, bool connected) => _run(rig);
+        }
+
+        /// <summary>
+        /// Sends a button LED animation frame every rig tick (about 60 a second)
+        /// for the step's duration, with the save bytes at 0. Leaves the last
+        /// frame showing; a later step blanks it.
+        /// </summary>
+        private sealed class AnimationJob : RigJob
+        {
+            private readonly int _ms;
+            private long _startMs = -1;
+            private int _frames, _failed;
+
+            public AnimationJob(int ms) { _ms = ms; }
+
+            public override StepResult? Tick(StandaloneRig rig, bool connected)
+            {
+                if (!connected) return StepResult.Failure("The base is not connected.");
+                long now = rig._clock.ElapsedMilliseconds;
+                if (_startMs < 0) _startMs = now;
+                long elapsed = now - _startMs;
+                if (!rig._outputs!.ButtonAnimationFrame(elapsed)) _failed++;
+                _frames++;
+                if (elapsed < _ms) return null;
+                string summary = _frames + " frames in " + elapsed + " ms, " + _failed + " not fully delivered";
+                return _failed == 0 ? StepResult.Success(summary) : StepResult.Failure(summary);
+            }
         }
 
         private sealed class ConnectJob : RigJob

@@ -22,7 +22,13 @@ namespace FanaBridge.Tests.Core.Leds
             // The next N col03 writes are recorded but report failure.
             public int FailNext { get; set; }
 
-            public bool SendCol01(byte[] data) => true;
+            public List<byte[]> Col01Reports { get; } = new List<byte[]>();
+
+            public bool SendCol01(byte[] data)
+            {
+                Col01Reports.Add((byte[])data.Clone());
+                return true;
+            }
 
             public bool SendCol03(byte[] data)
             {
@@ -49,16 +55,16 @@ namespace FanaBridge.Tests.Core.Leds
         private static byte[] LastReport(StubTransport t, byte subcmd)
             => t.Col03Reports.Last(r => r[2] == subcmd);
 
-        // ── Intensity payload / commit-byte layout ─────────────────────
+        // ── Intensity payload / save-byte layout ───────────────────────
 
         [Fact]
-        public void IntensityPayload_LastByte_ReachesWire_NotClobberedByCommit()
+        public void IntensityPayload_LastByte_ReachesWire_NotClobberedBySaveByte()
         {
             var t = new StubTransport();
             var encoder = new LedEncoder(t);
 
             // Payload with a distinctive value in the LAST slot: it must land at
-            // report offset 3 + (SIZE-1) = 17, with the commit flag after it at 18.
+            // report offset 3 + (SIZE-1) = 17, with the save flag after it at 18.
             var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
             intensities[intensities.Length - 1] = 5;
 
@@ -66,7 +72,7 @@ namespace FanaBridge.Tests.Core.Leds
 
             var report = LastReport(t, 0x03);
             Assert.Equal(5, report[3 + LedEncoder.INTENSITY_PAYLOAD_SIZE - 1]);   // offset 17
-            Assert.Equal(1, report[3 + LedEncoder.INTENSITY_PAYLOAD_SIZE]);       // commit at 18
+            Assert.Equal(0, report[3 + LedEncoder.INTENSITY_PAYLOAD_SIZE]);       // save flag at 18 stays 0
         }
 
         [Fact]
@@ -80,7 +86,7 @@ namespace FanaBridge.Tests.Core.Leds
             t.Col03Reports.Clear();
 
             // Change only the last slot — the resend must carry the change
-            // (historically the commit byte overwrote this slot, so the change
+            // (historically the save byte overwrote this slot, so the change
             // was sent as identical bytes and then latched as delivered).
             intensities[intensities.Length - 1] = 7;
             Assert.True(encoder.SetButtonLedState(null, intensities));
@@ -98,6 +104,67 @@ namespace FanaBridge.Tests.Core.Leds
             Assert.False(encoder.SetButtonLedState(null, new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE + 1]));
             Assert.False(encoder.SetButtonLedState(null, new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE - 1]));
             Assert.Empty(t.Col03Reports);
+        }
+
+        // ── Save flags: nothing becomes the wheel's power-on state ─────
+
+        [Fact]
+        public void ButtonReports_NeverSetTheSaveFlags()
+        {
+            // Byte 27 (colours) and byte 18 (brightness) make the wheel keep the
+            // report as its power-on state. Every combination of changes must
+            // leave both at 0: colour and brightness together, colour only, and
+            // brightness only.
+            var t = new StubTransport();
+            var encoder = new LedEncoder(t);
+            var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            intensities[0] = 7;
+
+            encoder.SetButtonLedState(new ushort[] { 0xF800 }, intensities);
+            encoder.SetButtonLedState(new ushort[] { 0x0000 }, intensities);
+            intensities[12] = 3;
+            encoder.SetButtonLedState(new ushort[] { 0x0000 }, intensities);
+
+            Assert.Equal(2, t.Col03Reports.Count(r => r[2] == 0x02));
+            Assert.Equal(2, t.Col03Reports.Count(r => r[2] == 0x03));
+            Assert.All(t.Col03Reports.Where(r => r[2] == 0x02), r => Assert.Equal(0, r[27]));
+            Assert.All(t.Col03Reports.Where(r => r[2] == 0x03), r => Assert.Equal(0, r[18]));
+        }
+
+        [Fact]
+        public void ColourOnlyChange_SendsOnlyTheColourReport()
+        {
+            // Each report applies on its own, so an unchanged brightness is not
+            // resent alongside a colour change.
+            var t = new StubTransport();
+            var encoder = new LedEncoder(t);
+            var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            encoder.SetButtonLedState(new ushort[] { 0xF800 }, intensities);
+            t.Col03Reports.Clear();
+
+            Assert.True(encoder.SetButtonLedState(new ushort[] { 0x07E0 }, intensities));
+
+            Assert.Single(t.Col03Reports);
+            Assert.Equal(0x02, t.Col03Reports[0][2]);
+        }
+
+        [Fact]
+        public void RestoreFactoryButtonColors_SendsTheSavedFactoryReset_AndRepaintsNextFrame()
+        {
+            var t = new StubTransport();
+            var encoder = new LedEncoder(t);
+            var colors = new ushort[] { 0x0000 };
+            var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            encoder.SetButtonLedState(colors, intensities);
+            t.Col03Reports.Clear();
+
+            Assert.True(encoder.RestoreFactoryButtonColors());
+            Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, 0x01 }, Assert.Single(t.Col01Reports));
+
+            // The reset changed what the wheel shows, so the same frame is not "unchanged".
+            Assert.True(encoder.SetButtonLedState(colors, intensities));
+            Assert.Contains(t.Col03Reports, r => r[2] == 0x02);
+            Assert.Contains(t.Col03Reports, r => r[2] == 0x03);
         }
 
         // ── Dirty tracking / ForceDirty ────────────────────────────────
@@ -177,7 +244,7 @@ namespace FanaBridge.Tests.Core.Leds
         [Fact]
         public void SetButtonLedState_AfterAPartialWrite_ReturningToThePreviousStateResends()
         {
-            // The color stage fails but the intensity commit still lands, so the
+            // The color report fails but the intensity report lands, so the
             // wheel shows B's intensity. Going back to A must rewrite both rather
             // than look unchanged against the last state that fully succeeded.
             var t = new StubTransport();

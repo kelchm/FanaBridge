@@ -370,6 +370,7 @@ namespace FanaBridge.UI.Settings
                 txtCapabilities.Text = "—";
                 borderUnverifiedAlert.Visibility = Visibility.Collapsed;
                 UpdateProfilePicker(false, null, null, null);
+                UpdateButtonLights(null);
                 return;
             }
 
@@ -384,6 +385,7 @@ namespace FanaBridge.UI.Settings
                 txtCapabilities.Text = "—";
                 borderUnverifiedAlert.Visibility = Visibility.Collapsed;
                 UpdateProfilePicker(false, null, null, null);
+                UpdateButtonLights(null);
                 return;
             }
 
@@ -408,6 +410,35 @@ namespace FanaBridge.UI.Settings
             UpdateProfilePicker(
                 snap.WheelDetected, snap.WheelCode, snap.ModuleCode,
                 identified ? caps : null);
+            UpdateButtonLights(identified ? caps : null);
+        }
+
+        // =====================================================================
+        // BUTTON LIGHTS
+        //
+        // Older versions saved every button colour change as the wheel's
+        // power-on colours, so many wheels now boot with whatever FanaBridge
+        // showed last (often black). The wheel's own factory reset undoes that.
+        // =====================================================================
+
+        private void UpdateButtonLights(WheelCapabilities caps)
+        {
+            bool show = caps != null && caps.ButtonRgbCount > 0;
+            if (!show) txtRestoreButtonColors.Text = "";
+            sectionButtonLights.Visibility = show ? Visibility.Visible : Visibility.Collapsed;
+        }
+
+        private void BtnRestoreButtonColors_Click(object sender, RoutedEventArgs e)
+        {
+            var leds = Plugin?.IsDeviceConnected == true ? Plugin.Leds : null;
+            bool ok = false;
+            try { ok = leds?.RestoreFactoryButtonColors() == true; }
+            catch (Exception ex) { SimHub.Logging.Current.Warn("SettingsControl: factory button colour reset failed: " + ex.Message); }
+
+            SimHub.Logging.Current.Info("SettingsControl: factory button colour reset " + (ok ? "sent" : "not delivered"));
+            txtRestoreButtonColors.Text = ok
+                ? "Done. The wheel will use its factory colours from its next power-on."
+                : "The wheel didn't receive it. Check that it's connected, then try again.";
         }
 
         // =====================================================================
