@@ -27,6 +27,8 @@ namespace FanaBridge.Leds
 
         public void StopDriving() { }
 
+        public void ApplyButtonLighting(Core.Leds.ButtonLightingSettings lighting) { }
+
         public void HotSwapIfNeeded(WheelCapabilities currentCaps) { }
 
         public IEnumerable<DynamicButtonAction> GetDynamicActions() =>

@@ -135,6 +135,11 @@ namespace FanaBridge.Tests.TestDoubles
             CanDrive = canDrive;
             ReportedConnected = connected;
         }
+        public FanaBridge.Core.Leds.ButtonLightingSettings? AppliedButtonLighting { get; private set; }
+
+        public void ApplyButtonLighting(FanaBridge.Core.Leds.ButtonLightingSettings lighting) =>
+            AppliedButtonLighting = lighting;
+
         public int HotSwapCount { get; private set; }
         public WheelCapabilities? LastHotSwapCaps { get; private set; }
 

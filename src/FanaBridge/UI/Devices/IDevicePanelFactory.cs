@@ -22,5 +22,12 @@ namespace FanaBridge.UI.Devices
 
         /// <summary>A bound Tuning settings panel.</summary>
         Control CreateTuningPanel(FanatecDeviceSettings settings);
+
+        /// <summary>
+        /// A bound Button Lighting panel. <paramref name="isAttached"/> and
+        /// <paramref name="isSaved"/> feed its status line.
+        /// </summary>
+        Control CreateButtonLightingPanel(
+            FanatecDeviceSettings settings, DeviceConfig config, Func<bool> isAttached, Func<bool> isSaved);
     }
 }

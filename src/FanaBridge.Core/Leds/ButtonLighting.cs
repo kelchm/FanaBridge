@@ -8,10 +8,9 @@ using FanaBridge.Core.Devices.Profiles;
 namespace FanaBridge.Core.Leds
 {
     /// <summary>
-    /// A wheel's button lighting outside the running frames: the colors SimHub
-    /// starts its default lighting presets from, what the button LEDs show once
-    /// FanaBridge stops, and the user's explicit writes to the wheel's
-    /// power-on lighting.
+    /// A wheel's button lighting outside SimHub's effects: each button LED's
+    /// default color, the frame the buttons show once FanaBridge stops, and
+    /// the wheel's power-on lighting.
     /// </summary>
     /// <remarks>
     /// "Button LEDs" here are the profile's buttonRgb and buttonAuxIntensity
@@ -54,47 +53,69 @@ namespace FanaBridge.Core.Leds
         }
 
         /// <summary>
-        /// Hands the button LEDs back to the wheel once FanaBridge stops: they
-        /// show the colors the wheel powers on with, at full brightness, and
-        /// nothing is saved. Blanks first, so a wheel that ignores the reload is
-        /// left dark rather than on the last frame SimHub drew.
+        /// Shows <paramref name="colors"/>, one per button LED in profile order,
+        /// without saving anything. Null, or a missing entry, is dark. This is
+        /// what the buttons show once FanaBridge stops.
         /// </summary>
-        public static bool HandBack(LedEncoder leds, WheelCapabilities caps)
+        public static bool Show(LedEncoder leds, WheelCapabilities caps, IReadOnlyList<Color> colors)
         {
             if (leds == null) throw new ArgumentNullException(nameof(leds));
             if (caps == null) throw new ArgumentNullException(nameof(caps));
 
-            if (!AppliesTo(caps))
-            {
-                // Nothing to hand back to: brightness-only LEDs just go dark.
-                return leds.SetButtonLedState(new ushort[ButtonColorSlotCount(caps)], Intensities(caps, auxLevel: 0));
-            }
-
-            bool blanked = leds.SetButtonLedState(new ushort[ButtonColorSlotCount(caps)], Intensities(caps, FullBrightness));
-            return leds.ShowSavedButtonColors() && blanked;
+            BuildFrame(caps, colors, out var slots, out var intensities);
+            return leds.SetButtonLedState(slots, intensities);
         }
 
         /// <summary>
-        /// Saves <paramref name="colors"/>, one per button LED in SimHub's
-        /// order, as the wheel's power-on lighting, and shows them. For an
-        /// explicit user action only. Missing entries are saved dark.
+        /// Saves <paramref name="colors"/>, one per button LED in profile order,
+        /// as the wheel's power-on lighting, and shows them. Missing entries are
+        /// saved dark. Only for a change the user made (or the one-time save of
+        /// their setting to a wheel that has never had it): the wheel stores
+        /// this, so it must never run per frame.
         /// </summary>
         public static bool Save(LedEncoder leds, WheelCapabilities caps, IReadOnlyList<Color> colors)
         {
             if (leds == null) throw new ArgumentNullException(nameof(leds));
             if (!AppliesTo(caps) || colors == null) return false;
 
+            BuildFrame(caps, colors, out var slots, out var intensities);
+            return leds.SaveButtonLedState(slots, intensities);
+        }
+
+        /// <summary>
+        /// Identifies the power-on lighting <see cref="Save"/> would write for
+        /// these colors on this profile, so a device can tell whether the wheel
+        /// already has it.
+        /// </summary>
+        public static string PowerOnSignature(WheelCapabilities caps, IReadOnlyList<Color> colors)
+        {
+            if (caps == null) throw new ArgumentNullException(nameof(caps));
+
+            BuildFrame(caps, colors, out var slots, out var intensities);
+            return (caps.Profile?.Id ?? "") + ":" +
+                   string.Concat(slots.Select(v => v.ToString("X4", CultureInfo.InvariantCulture))) + ":" +
+                   string.Concat(intensities.Select(v => v.ToString("X1", CultureInfo.InvariantCulture)));
+        }
+
+        /// <summary>
+        /// The color and brightness reports for <paramref name="colors"/>. Color
+        /// buttons go at full brightness, since their color is what darkens
+        /// them; a brightness-only LED takes the brightness of its color.
+        /// </summary>
+        private static void BuildFrame(
+            WheelCapabilities caps, IReadOnlyList<Color> colors, out ushort[] slots, out byte[] intensities)
+        {
             Func<Color, ushort> toWire = caps.ColorFormat == ColorFormat.Rgb555
                 ? (Func<Color, ushort>)ColorHelper.ToRgb555Premultiplied
                 : ColorHelper.ToRgb565Premultiplied;
 
-            var slots = new ushort[ButtonColorSlotCount(caps)];
-            var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            slots = new ushort[ButtonColorSlotCount(caps)];
+            intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
             var buttonLeds = ButtonLeds(caps.Profile);
             for (int i = 0; i < buttonLeds.Count; i++)
             {
                 var led = buttonLeds[i];
-                var color = i < colors.Count ? colors[i] : Color.Black;
+                var color = colors != null && i < colors.Count ? colors[i] : Color.Black;
                 if (led.HwIndex < 0 || led.HwIndex >= intensities.Length)
                     continue;
 
@@ -109,8 +130,6 @@ namespace FanaBridge.Core.Leds
                     intensities[led.HwIndex] = ColorHelper.ColorToIntensity(color);
                 }
             }
-
-            return leds.SaveButtonLedState(slots, intensities);
         }
 
         /// <summary>
@@ -126,27 +145,6 @@ namespace FanaBridge.Core.Leds
                     max = led.HwIndex;
             }
             return max + 1;
-        }
-
-        /// <summary>
-        /// The brightness payload: color buttons at full brightness, and
-        /// brightness-only slots such as the PSWBMW encoders at
-        /// <paramref name="auxLevel"/>, since brightness is the only way to
-        /// turn those off.
-        /// </summary>
-        public static byte[] Intensities(WheelCapabilities caps, byte auxLevel)
-        {
-            var payload = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
-            foreach (var led in caps?.Profile?.Leds ?? Enumerable.Empty<LedDefinition>())
-            {
-                if (led.HwIndex < 0 || led.HwIndex >= payload.Length)
-                    continue;
-                if (led.Channel == LedChannel.ButtonRgb)
-                    payload[led.HwIndex] = FullBrightness;
-                else if (led.Channel == LedChannel.ButtonAuxIntensity)
-                    payload[led.HwIndex] = auxLevel;
-            }
-            return payload;
         }
 
         /// <summary>Parses <c>#RRGGBB</c>; null for anything else.</summary>

@@ -122,13 +122,15 @@
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
         "editorPosition": {
-          "description": "Where this LED's color swatch sits on the device photo in SimHub's button lighting editor, as fractions of the photo's width (x) and height (y) from its top-left corner. The photo layout is used only when every button LED has one.",
+          "description": "Where this LED's marker sits on the device photo in the Button Lighting tab: its center as fractions of the photo's width (x) and height (y) from the top-left corner, and its size as fractions of the photo's width. The photo layout is used only when every button LED has one.",
           "type": "object",
           "required": ["x", "y"],
           "additionalProperties": false,
           "properties": {
             "x": { "type": "number", "minimum": 0, "maximum": 1 },
-            "y": { "type": "number", "minimum": 0, "maximum": 1 }
+            "y": { "type": "number", "minimum": 0, "maximum": 1 },
+            "size": { "description": "The marker's width: a circle's diameter, or a rectangle's width. Defaults to a small circle.", "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+            "height": { "description": "Makes the marker a rectangle this tall. Omit for a circle.", "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
           }
         }
       }

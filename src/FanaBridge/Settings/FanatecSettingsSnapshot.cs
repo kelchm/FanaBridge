@@ -1,4 +1,6 @@
-﻿using FanaBridge.Display;
+﻿using System.Linq;
+using FanaBridge.Core.Leds;
+using FanaBridge.Display;
 using Newtonsoft.Json.Linq;
 
 namespace FanaBridge.Settings
@@ -31,6 +33,9 @@ namespace FanaBridge.Settings
         /// when a tuning command is actually sent.
         /// </summary>
         public string EncoderMode { get; private set; }
+
+        /// <summary>The Button Lighting tab's settings. Never null.</summary>
+        public ButtonLightingSettings ButtonLighting { get; private set; } = ButtonLightingSettings.Default;
 
         public static FanatecSettingsSnapshot Defaults() => new FanatecSettingsSnapshot
         {
@@ -76,7 +81,35 @@ namespace FanaBridge.Settings
                 ItmBlankWhenIdle =
                     (bool?)source["itmBlankWhenIdle"] ?? DisplaySettings.DefaultItmBlankWhenIdle,
                 EncoderMode = (string)source["encoderMode"],
+                ButtonLighting = ReadButtonLighting(source["buttonLighting"] as JObject),
             };
+        }
+
+        private static ButtonLightingSettings ReadButtonLighting(JObject source)
+        {
+            if (source == null)
+                return ButtonLightingSettings.Default;
+
+            var colors = (source["colors"] as JArray)?.Select(c => c.Type == JTokenType.String ? (string)c : null).ToList();
+            return new ButtonLightingSettings(
+                colors,
+                source["whileRunning"]?.Type == JTokenType.String ? (string)source["whileRunning"] : null,
+                source["onExit"]?.Type == JTokenType.String ? (string)source["onExit"] : null,
+                source["savedToWheel"]?.Type == JTokenType.String ? (string)source["savedToWheel"] : null);
+        }
+
+        private static JObject WriteButtonLighting(ButtonLightingSettings lighting)
+        {
+            var result = new JObject
+            {
+                ["whileRunning"] = lighting.WhileRunning,
+                ["onExit"] = lighting.OnExit,
+            };
+            if (lighting.Colors != null)
+                result["colors"] = new JArray(lighting.Colors.Cast<object>().ToArray());
+            if (lighting.SavedToWheel != null)
+                result["savedToWheel"] = lighting.SavedToWheel;
+            return result;
         }
 
         /// <summary>Writes these values into a document being persisted.</summary>
@@ -92,6 +125,9 @@ namespace FanaBridge.Settings
             target["itmDefaultPage"] = ItmDefaultPage;
             target["itmKeepOnDuringGame"] = ItmKeepOnDuringGame;
             target["itmBlankWhenIdle"] = ItmBlankWhenIdle;
+            // Never set stays absent, like the encoder mode below.
+            if (!ReferenceEquals(ButtonLighting, ButtonLightingSettings.Default))
+                target["buttonLighting"] = WriteButtonLighting(ButtonLighting);
 
             // Absent stays absent: writing a null would turn "never set" into a
             // stored value and change what a later build reads.
@@ -120,6 +156,7 @@ namespace FanaBridge.Settings
                 ItmKeepOnDuringGame = display.ItmKeepOnDuringGame,
                 ItmBlankWhenIdle = display.ItmBlankWhenIdle,
                 EncoderMode = EncoderMode,
+                ButtonLighting = ButtonLighting,
             };
 
         public FanatecSettingsSnapshot WithEncoderMode(string encoderMode) =>
@@ -136,6 +173,24 @@ namespace FanaBridge.Settings
                 ItmKeepOnDuringGame = ItmKeepOnDuringGame,
                 ItmBlankWhenIdle = ItmBlankWhenIdle,
                 EncoderMode = encoderMode,
+                ButtonLighting = ButtonLighting,
+            };
+
+        public FanatecSettingsSnapshot WithButtonLighting(ButtonLightingSettings buttonLighting) =>
+            new FanatecSettingsSnapshot
+            {
+                DisplayMode = DisplayMode,
+                IdleDisplayMode = IdleDisplayMode,
+                IdleDisplayMinutes = IdleDisplayMinutes,
+                ItmEnabled = ItmEnabled,
+                ItmShowLapTotal = ItmShowLapTotal,
+                ItmShowPositionTotal = ItmShowPositionTotal,
+                ItmShowClassPosition = ItmShowClassPosition,
+                ItmDefaultPage = ItmDefaultPage,
+                ItmKeepOnDuringGame = ItmKeepOnDuringGame,
+                ItmBlankWhenIdle = ItmBlankWhenIdle,
+                EncoderMode = EncoderMode,
+                ButtonLighting = buttonLighting ?? ButtonLightingSettings.Default,
             };
     }
 }

@@ -52,6 +52,12 @@ namespace FanaBridge.Leds
         /// </summary>
         void StopDriving();
 
+        /// <summary>
+        /// Sets the button colors the module shows while SimHub runs, when it
+        /// shows them, and what the buttons show once output stops.
+        /// </summary>
+        void ApplyButtonLighting(Core.Leds.ButtonLightingSettings lighting);
+
         /// <summary>Tells the module the active profile may have changed.</summary>
         void HotSwapIfNeeded(WheelCapabilities currentCaps);
 

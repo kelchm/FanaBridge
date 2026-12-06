@@ -216,22 +216,6 @@ namespace FanaBridge.Core.Leds
         }
 
         /// <summary>
-        /// Shows the button colors the wheel has saved as its power-on colors:
-        /// col01 <c>F8 09 0D</c>, mode 2, without saving anything. This is how
-        /// the Fanatec app hands the buttons back after its LED test. Brightness
-        /// is left alone, and the next frame repaints the colors.
-        /// </summary>
-        public bool ShowSavedButtonColors()
-        {
-            lock (_sync)
-            {
-                bool ok = _transport.SendCol01(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x02, 0x00, 0x00, 0x00 });
-                _lastColors.Remove(SUBCMD_BUTTON_COLORS);
-                return ok;
-            }
-        }
-
-        /// <summary>
         /// Sets Rev LED colors via col03 (subcmd 0x00, per-LED RGB565).
         /// Color 0x0000 = off; non-zero = on with that color.
         /// Array length defines the LED count; dirty tracking is automatic.

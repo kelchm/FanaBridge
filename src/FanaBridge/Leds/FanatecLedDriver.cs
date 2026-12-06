@@ -93,8 +93,13 @@ namespace FanaBridge.Leds
         // Stopwatch timestamp of the last write scheduled, frame thread only.
         private long _lastWriteTimestamp;
 
-        public FanatecLedDriver(WheelCapabilities caps, LedEncoder leds, LegacyLedEncoder legacyLeds)
+        private readonly Func<ButtonLightingSettings> _buttonLighting;
+
+        public FanatecLedDriver(
+            WheelCapabilities caps, LedEncoder leds, LegacyLedEncoder legacyLeds,
+            Func<ButtonLightingSettings> buttonLighting = null)
         {
+            _buttonLighting = buttonLighting;
             _caps = caps ?? throw new ArgumentNullException(nameof(caps));
             _leds = leds ?? throw new ArgumentNullException(nameof(leds));
             _legacyLeds = legacyLeds;
@@ -156,9 +161,16 @@ namespace FanaBridge.Leds
                     _leds.SetRevLedColors(new ushort[_caps.RevRgbCount]);
                 if (_caps.HasFlagRgb)
                     _leds.SetFlagLedColors(new ushort[_caps.FlagRgbCount]);
-                // Button LEDs go back to what the wheel powers on with.
+                // Button LEDs show what the wheel powers on with: the user's
+                // colors, or dark. Live only; the device saves it separately.
                 if (_buttonRgbSlotCount > 0 || _caps.ButtonAuxIntensityCount > 0)
-                    ButtonLighting.HandBack(_leds, _caps);
+                {
+                    var lighting = _buttonLighting?.Invoke();
+                    var colors = lighting != null && ButtonLighting.AppliesTo(_caps)
+                        ? lighting.PowerOnColors(_caps.Profile)
+                        : null;
+                    ButtonLighting.Show(_leds, _caps, colors);
+                }
                 if ((_caps.HasLegacyRevOnOff || _caps.HasLegacyRevStripe || _caps.HasLegacyRev3Bit || _caps.HasLegacyFlag3Bit) && _legacyLeds != null)
                     _legacyLeds.Clear();
             }

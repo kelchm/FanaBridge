@@ -6,6 +6,7 @@ using FanaBridge;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Identity;
 using FanaBridge.Core.Devices.Profiles;
+using FanaBridge.Core.Leds;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Devices;
 using FanaBridge.Display;
@@ -1241,14 +1242,86 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal("keep-me", (string?)saved["futureExtension"]?["nested"]);
         }
 
-        [Fact]
-        public void SavePresetToWheel_IsRefused_WhenItsWheelIsNotAttached()
-        {
-            var inst = InstanceWith(new FakeLedModuleHost());
-            inst.PluginResolver = () => null;
-            IButtonLightingOwner owner = inst;
+        // ── Wheel power-on lighting ────────────────────────────────────────
 
-            Assert.False(owner.SaveButtonColorsToWheel(new[] { System.Drawing.Color.White }));
+        // Button reports sent with the save flag: colors (byte 27) or brightness (byte 18).
+        private static int PowerOnSaves(FakeTransport t) =>
+            t.Col03Sent.Count(r => r.Length == 64 && r[0] == 0xFF && r[1] == 0x01
+                && ((r[2] == 0x02 && r[27] == 1) || (r[2] == 0x03 && r[18] == 1)));
+
+        [Fact]
+        public void PowerOnLighting_IsSavedOnce_WhenTheWheelFirstConnects()
+        {
+            // A wheel FanaBridge has never saved to may still hold the black an
+            // older build left there, so the setting is written on first sight.
+            var inst = InstanceWithHost("PSWBMW", new FakeLedModuleHost());
+            var plugin = PluginWithWheel("PSWBMW", out _, out var transport, withDisplayEncoder: false);
+            plugin.InstallEncodersForTest();
+            inst.PluginResolver = () => plugin;
+            inst.PowerOnLightingSaveDelay = TimeSpan.Zero;
+
+            var data = new GameData();
+            inst.DataUpdate(null, ref data);
+            inst.DataUpdate(null, ref data);
+
+            Assert.Equal(2, PowerOnSaves(transport));
+            Assert.NotNull(inst.SettingsForTest.Current.ButtonLighting.SavedToWheel);
+            Assert.True(inst.PowerOnLightingSaved());
+        }
+
+        [Fact]
+        public void PowerOnLighting_WaitsForEditsToSettle_ThenSavesTheNewColors()
+        {
+            var inst = InstanceWithHost("PSWBMW", new FakeLedModuleHost());
+            var plugin = PluginWithWheel("PSWBMW", out _, out var transport, withDisplayEncoder: false);
+            plugin.InstallEncodersForTest();
+            inst.PluginResolver = () => plugin;
+            inst.PowerOnLightingSaveDelay = TimeSpan.Zero;
+            var data = new GameData();
+            inst.DataUpdate(null, ref data);
+            int initial = PowerOnSaves(transport);
+
+            inst.PowerOnLightingSaveDelay = TimeSpan.FromHours(1);
+            var settings = inst.SettingsForTest;
+            settings.UpdateButtonLighting(settings.Current.ButtonLighting.WithOnExit(ButtonLightingSettings.Off));
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(initial, PowerOnSaves(transport));
+            Assert.False(inst.PowerOnLightingSaved());
+
+            inst.PowerOnLightingSaveDelay = TimeSpan.Zero;
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(initial + 2, PowerOnSaves(transport));
+            Assert.True(inst.PowerOnLightingSaved());
+        }
+
+        [Fact]
+        public void PowerOnLighting_IsNotSaved_ToAnotherWheel()
+        {
+            var inst = InstanceWithHost("PSWBMW", new FakeLedModuleHost());
+            var plugin = PluginWithWheel("GTSWX", out _, out var transport, withDisplayEncoder: false);
+            plugin.InstallEncodersForTest();
+            inst.PluginResolver = () => plugin;
+            inst.PowerOnLightingSaveDelay = TimeSpan.Zero;
+
+            var data = new GameData();
+            inst.DataUpdate(null, ref data);
+
+            Assert.Equal(0, PowerOnSaves(transport));
+            Assert.Null(inst.SettingsForTest.Current.ButtonLighting.SavedToWheel);
+        }
+
+        [Fact]
+        public void ButtonLighting_ReachesTheLedModule_OnLoadAndOnEdit()
+        {
+            var host = new FakeLedModuleHost();
+            var inst = InstanceWithHost("PSWBMW", host);
+            Assert.Same(ButtonLightingSettings.Default, host.AppliedButtonLighting);
+
+            var settings = inst.SettingsForTest;
+            var edited = settings.Current.ButtonLighting.WithWhileRunning(ButtonLightingSettings.InGame);
+            settings.UpdateButtonLighting(edited);
+
+            Assert.Same(edited, host.AppliedButtonLighting);
         }
 
         [Fact]
@@ -1273,6 +1346,10 @@ namespace FanaBridge.Tests.Plugin.Devices
                 => new System.Windows.Controls.ContentControl();
 
             public System.Windows.Controls.Control CreateTuningPanel(FanatecDeviceSettings settings)
+                => new System.Windows.Controls.ContentControl();
+
+            public System.Windows.Controls.Control CreateButtonLightingPanel(
+                FanatecDeviceSettings settings, DeviceConfig config, Func<bool> isAttached, Func<bool> isSaved)
                 => new System.Windows.Controls.ContentControl();
         }
 
