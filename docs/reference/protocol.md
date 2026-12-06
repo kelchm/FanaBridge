@@ -600,7 +600,7 @@ Hardware-tested on a PSWBMW (lab probes 1–4):
 - **At power-on the buttons show the last saved colors.** Saved black colors boot dark, saved cyan boots cyan.
 - **The encoder slots (12–14) always boot bright.** Saving 0 or 1 for them makes no difference, so a host can only switch them off while it's connected.
 
-Earlier FanaBridge versions treated these bytes as commits and set them on almost every update. A colour-only change saved the colors, so SimHub's black idle frame and the black exit blank became the wheel's power-on colors, and the buttons booted dark while the encoders booted bright. FanaBridge now always sends `0x00`. A wheel left with saved black colors is repaired with the [factory reset](#0x0d--button-led-colors-reload-or-factory-reset).
+Earlier FanaBridge versions treated these bytes as commits and set them on almost every update. A color-only change saved the colors, so SimHub's black idle frame and the black exit blank became the wheel's power-on colors, and the buttons booted dark while the encoders booted bright. FanaBridge now always sends `0x00`. A wheel left with saved black colors is repaired with the [factory reset](#0x0d--button-led-colors-reload-or-factory-reset).
 
 ### 0x02 — ITM Enable
 

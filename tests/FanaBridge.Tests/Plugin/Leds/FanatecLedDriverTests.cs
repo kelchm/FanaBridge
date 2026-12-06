@@ -257,7 +257,7 @@ namespace FanaBridge.Tests.Plugin.Leds
         public void Clear_BlanksLiveWithoutSaving_ButtonsStayAtFullBrightness_AuxSlotsGoDark()
         {
             // The blank is the frame a running profile sends with every LED black:
-            // colour buttons are darkened by their colour and keep brightness 7, the
+            // color buttons are darkened by their color and keep brightness 7, the
             // brightness-only encoders go to 0. Neither report asks the wheel to save.
             var caps = Caps(("buttonRgb", 12), ("buttonAuxIntensity", 3));
             var transport = new RecordingTransport();

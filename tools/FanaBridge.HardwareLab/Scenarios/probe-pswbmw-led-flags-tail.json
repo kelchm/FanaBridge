@@ -1,7 +1,7 @@
 {
   "id": "probe-pswbmw-led-flags-tail",
   "title": "Probe 2: what the PSWBMW has saved, and whether saved encoder brightness matters at boot",
-  "description": "Follows probe-pswbmw-led-flags. Shows the button colours the wheel has saved (FanaBridge saves colours on colour-only updates), then checks whether a saved encoder brightness of 1 (not 0) survives a power cycle, then saves brightness 7 everywhere and power-cycles again to leave the wheel normal. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed. The lab stays connected through both power cycles.",
+  "description": "Follows probe-pswbmw-led-flags. Shows the button colors the wheel has saved (FanaBridge saves colors on color-only updates), then checks whether a saved encoder brightness of 1 (not 0) survives a power cycle, then saves brightness 7 everywhere and power-cycles again to leave the wheel normal. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed. The lab stays connected through both power cycles.",
   "mode": "standalone",
   "estimatedMinutes": 6,
 
@@ -10,7 +10,7 @@
       {
         "type": "observe", "id": "look", "text": "Look at the PSWBMW {{when}}.",
         "questions": [
-          { "id": "buttons", "prompt": "Button lights (12) — if lit, note the colour(s)", "answers": ["Dark", "Lit, all one colour", "Lit, mixed colours"] },
+          { "id": "buttons", "prompt": "Button lights (12) — if lit, note the color(s)", "answers": ["Dark", "Lit, all one color", "Lit, mixed colors"] },
           { "id": "encoders", "prompt": "Encoder lights (3)", "answers": ["Bright", "Dim", "Dark"] }
         ]
       }
@@ -24,10 +24,10 @@
 
     { "type": "set", "id": "s.bright", "output": "raw", "ch": "col03", "title": "Brightness 7 on all 15 slots, save flag 0 (live only)",
       "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
-    { "type": "use", "template": "look", "prefix": "s", "with": { "when": "after live brightness 7 (the buttons now show whatever colours they currently hold)" } },
-    { "type": "set", "id": "r.user-default", "output": "raw", "ch": "col01", "title": "Reload the wheel's saved colours (01 F8 09 0D 02, no save)",
+    { "type": "use", "template": "look", "prefix": "s", "with": { "when": "after live brightness 7 (the buttons now show whatever colors they currently hold)" } },
+    { "type": "set", "id": "r.user-default", "output": "raw", "ch": "col01", "title": "Reload the wheel's saved colors (01 F8 09 0D 02, no save)",
       "hex": "01 F8 09 0D 02 00 00 00" },
-    { "type": "use", "template": "look", "prefix": "r", "with": { "when": "after asking the wheel to reload its saved colours — these are the colours it would boot with" } },
+    { "type": "use", "template": "look", "prefix": "r", "with": { "when": "after asking the wheel to reload its saved colors — these are the colors it would boot with" } },
 
     { "type": "set", "id": "e1.save", "output": "raw", "ch": "col03", "allowPersistent": true,
       "title": "Save brightness: buttons 7, encoders 1 (byte 18 = 1)",

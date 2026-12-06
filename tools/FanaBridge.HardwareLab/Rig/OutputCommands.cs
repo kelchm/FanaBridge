@@ -116,10 +116,10 @@ namespace FanaBridge.HardwareLab.Rig
 
         /// <summary>
         /// Sends one frame of the button LED animation, <paramref name="elapsedMs"/>
-        /// into it: a rainbow chase on the 12 button colours and a breathing
+        /// into it: a rainbow chase on the 12 button colors and a breathing
         /// 0–7 sweep on the three brightness-only slots (12–14), each a third
         /// of a cycle apart. Both reports go out with their save byte (27 on
-        /// the colour report, 18 on the brightness report) at 0, so nothing
+        /// the color report, 18 on the brightness report) at 0, so nothing
         /// is written to the wheel's power-on state. Written raw, not through
         /// <see cref="LedEncoder"/>, which sets those bytes. Returns false when
         /// a report was not delivered.
@@ -283,7 +283,7 @@ namespace FanaBridge.HardwareLab.Rig
         {
             string hex = (color ?? "").Trim().TrimStart('#');
             if (hex.Length != 6 || !uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb))
-                throw new ArgumentException("'" + color + "' is not a #RRGGBB colour.");
+                throw new ArgumentException("'" + color + "' is not a #RRGGBB color.");
             byte r = (byte)(rgb >> 16), g = (byte)(rgb >> 8), b = (byte)rgb;
             return format == "rgb555" ? ColorHelper.RgbToRgb555(r, g, b) : ColorHelper.RgbToRgb565(r, g, b);
         }
@@ -357,14 +357,14 @@ namespace FanaBridge.HardwareLab.Rig
                 if (b[1] == 0x05 && b[2] == 0x02)
                     return "the persistent ITM gate (FF 05 02)";
                 if (b[1] == 0x01 && b[2] == 0x02 && b.Length > 27 && b[27] != 0)
-                    return "the wheel's power-on button colours (FF 01 02 with byte 27 set)";
+                    return "the wheel's power-on button colors (FF 01 02 with byte 27 set)";
                 if (b[1] == 0x01 && b[2] == 0x03 && b.Length > 18 && b[18] != 0)
                     return "the wheel's power-on button brightness (FF 01 03 with byte 18 set)";
             }
             if (ch == "col01" && b.Length >= 4 && b[1] == 0xF8 && b[2] == 0x09 && b[3] == 0x06)
                 return "the RevStripe enable setting (01 F8 09 06)";
             if (ch == "col01" && b.Length >= 8 && b[1] == 0xF8 && b[2] == 0x09 && b[3] == 0x0D && b[7] != 0)
-                return "the wheel's power-on button colours (01 F8 09 0D with the save byte set)";
+                return "the wheel's power-on button colors (01 F8 09 0D with the save byte set)";
             return null;
         }
     }
