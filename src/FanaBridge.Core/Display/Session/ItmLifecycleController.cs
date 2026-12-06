@@ -42,13 +42,17 @@ namespace FanaBridge.Core.Display.Session
     /// - A PageSet to the already-displayed page yields no push, so "no push" after one PageSet
     ///   is ambiguous; the ladder's flip-away-and-back forces a genuine change to convert
     ///   silence into signal.
-    /// - The <c>FF 05 02</c> gate is the real screen control, but it is <b>never used at idle</b>
-    ///   — a game exit clears the fields to placeholders (DisplayReset) and keeps the ITM page
-    ///   visible, so the display never drops to the legacy 7-segment view on its own. Cold
-    ///   entries also DisplayReset so the page comes up showing placeholders, never a previous
-    ///   session's cached values. Gate-off is reserved for the user's explicit ITM-off and for
-    ///   the recovery ladder's last-resort gate-cycle rung (its brief drop to legacy is the
-    ///   escape hatch that re-establishes a wedged display).
+    /// - The <c>FF 05 02</c> gate is the real screen control. Gate-off is sent in four places:
+    ///   the user's explicit ITM-off; while no game is running, when asked to blank then (see
+    ///   <see cref="SetUserEnabled"/>); at the head of every cold entry, whose PageSet is sent
+    ///   while gated off and applied by the gate-on that follows; and in the retry ladder's
+    ///   last-resort gate-cycle rung (its brief drop to legacy is the escape hatch that
+    ///   re-establishes a wedged display). Otherwise a game exit clears the fields to
+    ///   placeholders (DisplayReset) and keeps the ITM page visible. Cold entries also
+    ///   DisplayReset so the page comes up showing placeholders, never a previous session's
+    ///   cached values.
+    /// - The gate setting persists on the wheel, so every gate-off but the user's own is owed
+    ///   a gate-on before leaving (<see cref="ItmRestoreOwed"/>).
     /// - The runtime session does not survive a power cycle or wheel re-seat even though the
     ///   gate <i>setting</i> persists — every cold entry re-runs the full bring-up, and a
     ///   wheel-change event (from the identity layer) is treated as a cold start.
