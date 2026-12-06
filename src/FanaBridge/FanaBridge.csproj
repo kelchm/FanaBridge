@@ -65,6 +65,11 @@
       <HintPath>$(SimHubDir)MahApps.Metro.IconPacks.Material.dll</HintPath>
       <Private>false</Private>
     </Reference>
+    <!-- Xceed's ColorCanvas, the color picker SimHub's own color dialog uses. -->
+    <Reference Include="Xceed.Wpf.Toolkit">
+      <HintPath>$(SimHubDir)Xceed.Wpf.Toolkit.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
     <Reference Include="log4net">
       <HintPath>$(SimHubDir)log4net.dll</HintPath>
       <Private>false</Private>

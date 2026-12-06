@@ -1,7 +1,8 @@
 <ui:SHDialogContentBase x:Class="FanaBridge.UI.Devices.ButtonColorsDialog"
                         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
                         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-                        xmlns:ui="clr-namespace:SimHub.Plugins.UI;assembly=SimHub.Plugins">
+                        xmlns:ui="clr-namespace:SimHub.Plugins.UI;assembly=SimHub.Plugins"
+                        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit">
     <Grid Margin="8">
         <Grid.ColumnDefinitions>
             <ColumnDefinition Width="Auto" />
@@ -19,10 +20,10 @@
 
             <StackPanel x:Name="colorEditor">
                 <WrapPanel x:Name="palette" Margin="0,0,0,8" />
-                <StackPanel Orientation="Horizontal">
-                    <TextBlock Text="Hex" VerticalAlignment="Center" Margin="0,0,8,0" Foreground="#999999" />
-                    <TextBox x:Name="txtHex" Width="90" KeyDown="TxtHex_KeyDown" LostFocus="TxtHex_LostFocus" />
-                </StackPanel>
+                <!-- The same picker SimHub's own color dialog uses. -->
+                <xctk:ColorCanvas x:Name="colorCanvas" UsingAlphaChannel="False"
+                                  Background="Transparent" BorderThickness="0"
+                                  SelectedColorChanged="ColorCanvas_SelectedColorChanged" />
             </StackPanel>
 
             <StackPanel x:Name="brightnessEditor" Visibility="Collapsed">

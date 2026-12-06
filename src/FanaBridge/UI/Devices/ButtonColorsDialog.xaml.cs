@@ -97,8 +97,9 @@ namespace FanaBridge.UI.Devices
                 bool brightnessOnly = led.Channel == LedChannel.ButtonAuxIntensity;
                 colorEditor.Visibility = brightnessOnly ? Visibility.Collapsed : Visibility.Visible;
                 brightnessEditor.Visibility = brightnessOnly ? Visibility.Visible : Visibility.Collapsed;
-                if (!txtHex.IsKeyboardFocused)
-                    txtHex.Text = ButtonLightingSettings.ToHex(color);
+                var media = ButtonLightingPhoto.ToMedia(color);
+                if (colorCanvas.SelectedColor != media)
+                    colorCanvas.SelectedColor = media;
                 sldBrightness.Value = ColorHelper.ColorToIntensity(color);
             }
             finally
@@ -122,24 +123,12 @@ namespace FanaBridge.UI.Devices
             Refresh();
         }
 
-        private void TxtHex_KeyDown(object sender, KeyEventArgs e)
+        private void ColorCanvas_SelectedColorChanged(object sender, RoutedPropertyChangedEventArgs<Color?> e)
         {
-            if (e.Key == Key.Enter)
-                ApplyHex();
-        }
-
-        private void TxtHex_LostFocus(object sender, RoutedEventArgs e) => ApplyHex();
-
-        private void ApplyHex()
-        {
-            string text = (txtHex.Text ?? "").Trim();
-            if (!text.StartsWith("#"))
-                text = "#" + text;
-            var color = ButtonLighting.ParseColor(text);
-            if (color.HasValue)
-                SetSelected(color.Value);
-            else
-                Refresh();
+            if (_suppress || !e.NewValue.HasValue)
+                return;
+            var color = e.NewValue.Value;
+            SetSelected(DColor.FromArgb(color.R, color.G, color.B));
         }
 
         private void SldBrightness_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
