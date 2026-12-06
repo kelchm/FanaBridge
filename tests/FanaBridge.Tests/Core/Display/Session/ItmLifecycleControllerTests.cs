@@ -2932,8 +2932,9 @@ namespace FanaBridge.Tests.Core.Display.Session
             var fake = new FakeItmDisplay(c, t, initialPage: 1);
 
             fake.WheelButtonToLegacy();
-            while (!logs.Exists(m => m.Contains("restoring page 1")))
+            for (int i = 0; i < 3_000 && !logs.Exists(m => m.Contains("restoring page 1")); i++)
                 Tick(c, clock, 10);
+            Assert.Contains(logs, m => m.Contains("restoring page 1"));
             touched = true;
             fake.WheelButtonToLegacy();
             touched = false;
@@ -2941,6 +2942,38 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             Assert.DoesNotContain(t.Sent, IsPageSet);
             Assert.Equal(legacy, c.CurrentPage);
+            Assert.Contains(logs, m => m.Contains("chosen at the wheel (tuning-menu button in use)"));
+        }
+
+        [Fact]
+        public void DisplayButton_TuningMenuEnteredAsTheRestoreIsSent_GivesUpTheRestore()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock, out var logs);
+            c.KeepOnDuringGame = true;
+            bool? touched = false;
+            c.DisplayButtonTouched = () => touched;
+            Sync(c, t, clock);
+            Tick(c, clock, 60_000);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            fake.WheelButtonToLegacy();
+            for (int i = 0; i < 3_000 && !logs.Exists(m => m.Contains("restoring page 1")); i++)
+                Tick(c, clock, 10);
+            // The tuning menu is open: the restore's page command goes unanswered.
+            t.OnAccepted = null;
+            for (int i = 0; i < 300 && !t.Sent.Exists(IsPageSetTo(1)); i++)
+                Tick(c, clock, 10);
+            Assert.Contains(t.Sent, IsPageSetTo(1));
+            touched = true;
+            c.OnPush(UnsubAll(8));
+            touched = false;
+            t.Sent.Clear();
+            for (int i = 0; i < 2_000; i++) Tick(c, clock, 10);
+
+            Assert.Empty(t.Sent);   // no retries into the menu
+            Assert.Equal(legacy, c.CurrentPage);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Contains(logs, m => m.Contains("chosen at the wheel (tuning-menu button in use)"));
         }
 

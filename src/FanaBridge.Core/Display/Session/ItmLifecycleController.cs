@@ -1044,15 +1044,16 @@ namespace FanaBridge.Core.Display.Session
                     ConfirmSync(_targetPage, "on the Legacy page");
                     return;
                 }
-                // - A restore that has not sent its page yet, and Legacy picked with the display
-                //   button: the user's choice wins.
-                if (_keepOnRestore && _pushTouched == true
-                    && State == ItmLifecycleState.Switching && _quietUntil != 0)
+                // - A restore, and Legacy or the tuning menu picked with the tuning-menu button:
+                //   the user's choice wins. A page command already sent is ignored in the tuning
+                //   menu, or brings its page, which is then taken as a change made at the wheel.
+                if (_keepOnRestore && _pushTouched == true && ExpectsTargetPush())
                 {
-                    _keepOnRestore = false;
-                    _restoringOutsideDrop = false;
+                    bool sent = !(State == ItmLifecycleState.Switching && _quietUntil != 0);
+                    AbandonInFlight();
+                    if (sent)
+                        ForgetLastKeepOnRestore();
                     _pendingRequest = 0;
-                    _quietUntil = 0;
                     _settlePage = 0;
                     State = ItmLifecycleState.Synced;
                     CurrentPage = LegacyPageNumber();
