@@ -170,27 +170,6 @@ namespace FanaBridge.Core.Leds
         }
 
         /// <summary>
-        /// Puts the button LEDs back to the colours the wheel came with, and
-        /// saves them as its power-on colours: col01 <c>F8 09 0D</c>, mode 1
-        /// (factory default), save flag 1. This is what the Fanatec app's
-        /// default-colour button sends; the palette comes from the wheel's own
-        /// firmware, so the same report suits every wheel with button LEDs.
-        /// Repairs a wheel that kept colours an older FanaBridge saved. While
-        /// FanaBridge drives the LEDs its next frame repaints over the result,
-        /// so the button LED state is marked dirty for that frame to go out.
-        /// </summary>
-        public bool RestoreFactoryButtonColors()
-        {
-            lock (_sync)
-            {
-                bool ok = _transport.SendCol01(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, 0x01 });
-                _lastColors.Remove(SUBCMD_BUTTON_COLORS);
-                _lastIntensities = null;
-                return ok;
-            }
-        }
-
-        /// <summary>
         /// Sets Rev LED colors via col03 (subcmd 0x00, per-LED RGB565).
         /// Color 0x0000 = off; non-zero = on with that color.
         /// Array length defines the LED count; dirty tracking is automatic.

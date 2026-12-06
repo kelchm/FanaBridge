@@ -316,7 +316,7 @@ Replaces the live [button colors](#0x02--button-colors) with a set the wheel kee
 - **`01 F8 09 0D 01 00 00 01`** is the Fanatec app's "default RGB LED color" button. It restores the wheel's factory palette and saves it. The palette comes from the wheel's firmware, so the same report suits every device. On a PSWBMW the factory colors appear straight away and survive a power cycle (hardware-tested).
 - **`01 F8 09 0D 02 00 00 00`** shows the saved power-on colors without changing anything. Fanatec's app sends it to hand the button LEDs back after its LED test. It reloads colors only: brightness, including the PSWBMW's brightness-only encoder slots, stays as it was.
 
-FanaBridge sends the factory reset only from the settings page's **Restore Factory Colours** button.
+FanaBridge doesn't send either report yet.
 
 #### 0x01 — Extended Operations (Group)
 

@@ -148,25 +148,6 @@ namespace FanaBridge.Tests.Core.Leds
             Assert.Equal(0x02, t.Col03Reports[0][2]);
         }
 
-        [Fact]
-        public void RestoreFactoryButtonColors_SendsTheSavedFactoryReset_AndRepaintsNextFrame()
-        {
-            var t = new StubTransport();
-            var encoder = new LedEncoder(t);
-            var colors = new ushort[] { 0x0000 };
-            var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
-            encoder.SetButtonLedState(colors, intensities);
-            t.Col03Reports.Clear();
-
-            Assert.True(encoder.RestoreFactoryButtonColors());
-            Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, 0x01 }, Assert.Single(t.Col01Reports));
-
-            // The reset changed what the wheel shows, so the same frame is not "unchanged".
-            Assert.True(encoder.SetButtonLedState(colors, intensities));
-            Assert.Contains(t.Col03Reports, r => r[2] == 0x02);
-            Assert.Contains(t.Col03Reports, r => r[2] == 0x03);
-        }
-
         // ── Dirty tracking / ForceDirty ────────────────────────────────
 
         [Fact]
