@@ -76,6 +76,7 @@ namespace FanaBridge.UI.Settings
             cmbIdleDisplayMinutes.IsEnabled = idleScreen;
 
             chkEnableItm.IsChecked = _settings.ItmEnabled;
+            chkKeepOnDuringGame.IsChecked = _settings.ItmKeepOnDuringGame;
             chkShowLapTotal.IsChecked = _settings.ItmShowLapTotal;
             chkShowPositionTotal.IsChecked = _settings.ItmShowPositionTotal;
             chkShowClassPosition.IsChecked = _settings.ItmShowClassPosition;
@@ -277,6 +278,7 @@ namespace FanaBridge.UI.Settings
             if (_suppressEvents || _settings == null) return;
 
             _settings.ItmEnabled = chkEnableItm.IsChecked == true;
+            _settings.ItmKeepOnDuringGame = chkKeepOnDuringGame.IsChecked == true;
             _settings.ItmShowLapTotal = chkShowLapTotal.IsChecked == true;
             _settings.ItmShowPositionTotal = chkShowPositionTotal.IsChecked == true;
             _settings.ItmShowClassPosition = chkShowClassPosition.IsChecked == true;
@@ -331,6 +333,7 @@ namespace FanaBridge.UI.Settings
         {
             bool on = chkEnableItm.IsChecked == true;
             panelDefaultPage.IsEnabled = on;
+            chkKeepOnDuringGame.IsEnabled = on;
             panelTotals.IsEnabled = on;
             panelPosition.IsEnabled = on;
         }

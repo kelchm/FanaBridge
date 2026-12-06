@@ -31,6 +31,10 @@
                         </TextBlock>
                     </StackPanel>
 
+                    <CheckBox x:Name="chkKeepOnDuringGame" Content="Keep ITM on during a game"
+                              ToolTip="If the display falls back to the basic gear view while a game is running, bring back the page it was showing. Turn this on if the Fanatec software switches ITM off when a game starts. While it is on, the Legacy page cannot be chosen with the wheel's own button during a game."
+                              Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,0,0,12" />
+
                     <!-- "/total" suffixes -->
                     <StackPanel x:Name="panelTotals" Margin="0,0,0,12">
                         <TextBlock Text="Totals" FontWeight="SemiBold" Margin="0,0,0,4" />

@@ -53,7 +53,11 @@ namespace FanaBridge.Core.Display.Session
     ///   gate <i>setting</i> persists — every cold entry re-runs the full bring-up, and a
     ///   wheel-change event (from the identity layer) is treated as a cold start.
     /// - Unexpected pushes are adopted in every state (wheel-button page changes, late pushes
-    ///   from a boot-cold base): the firmware is the source of truth and is never fought.
+    ///   from a boot-cold base): the firmware is the source of truth and is never fought, with
+    ///   one opt-in exception — when <see cref="KeepOnDuringGame"/> is on, an unexpected drop to
+    ///   legacy during live telemetry switches back to the previous telemetry page, up to
+    ///   <see cref="KeepOnMaxRestores"/> times per <see cref="KeepOnWindowMs"/> window. A
+    ///   restore that the recovery ladder cannot complete settles on legacy; it never retries.
     ///
     /// This class is a pure state machine: injected clock, no HID reads, no threads. It consumes
     /// parsed pushes (<see cref="OnPush"/>), telemetry-liveness edges (<see cref="Tick"/>), user
@@ -98,10 +102,22 @@ namespace FanaBridge.Core.Display.Session
         public IReadOnlyList<int> UnavailableBackoffMs { get; set; } =
             new int[] { 5_000, 30_000, 300_000 };
 
+        /// <summary>Maximum times to restore from an unexpected legacy drop within <see cref="KeepOnWindowMs"/>.</summary>
+        public int KeepOnMaxRestores { get; set; } = DefaultKeepOnMaxRestores;
+        public const int DefaultKeepOnMaxRestores = 3;
+
+        /// <summary>Sliding window (ms) for <see cref="KeepOnMaxRestores"/>.</summary>
+        public int KeepOnWindowMs { get; set; } = DefaultKeepOnWindowMs;
+        public const int DefaultKeepOnWindowMs = 30_000;
+
         /// <summary>The page the display starts on: targeted by cold entries (connect / wheel
         /// change / power cycle) and re-established at each game start. The wheel button
         /// navigates from there within a session. Read live.</summary>
         public byte DefaultPage { get; set; } = 1;
+
+        /// <summary>When true, an unexpected drop to legacy while a game is running switches back
+        /// to the page that was showing rather than adopting legacy. Read live.</summary>
+        public bool KeepOnDuringGame { get; set; }
 
         // ── Observable state ─────────────────────────────────────────────
         public ItmLifecycleState State { get; private set; } = ItmLifecycleState.Idle;
@@ -200,6 +216,17 @@ namespace FanaBridge.Core.Display.Session
         // Telemetry-liveness edge tracking (game exit clears fields; game return repaints).
         private bool _wasLive;
 
+        // Sliding-window cap for KeepOnDuringGame restores (prevents a tug of war).
+        private readonly Queue<long> _keepOnRestoreTimes = new Queue<long>();
+        private bool _keepOnLimitLogged;
+        private long _liveSince;           // when the game now running started
+        // Why page recovery left the display on legacy, shown in the status line until
+        // the page next changes (SyncGeneration moves on).
+        private string _keepOnNote;
+        private int _keepOnNoteGeneration;
+        // The switch in flight is a KeepOnDuringGame restore, not a host request.
+        private bool _keepOnRestore;
+
         // The user's on/off setting, and whether it has been enforced since the last
         // Stop(). Un-applied after every Stop so a reconnect re-asserts "off" — the
         // re-appearing device (power cycle, re-seat) comes up with whatever gate setting
@@ -229,7 +256,8 @@ namespace FanaBridge.Core.Display.Session
             {
                 case ItmLifecycleState.Synced:
                     return "Synced — page " + (CurrentPage == 0 ? "?" : CurrentPage.ToString())
-                        + ", " + _subs.Count + " params";
+                        + ", " + _subs.Count + " params"
+                        + (_keepOnNote != null && _keepOnNoteGeneration == SyncGeneration ? " — " + _keepOnNote : "");
                 case ItmLifecycleState.Recovery:
                     return "Recovering (" + RungName(_rung) + ", target page " + _targetPage + ")";
                 case ItmLifecycleState.Unavailable:
@@ -301,6 +329,8 @@ namespace FanaBridge.Core.Display.Session
             _pendingRequest = 0;
             _backoffIdx = 0;
             _wasLive = false;
+            _keepOnRestoreTimes.Clear();
+            _keepOnLimitLogged = false;
             _startPending = false;
             _enabledApplied = false;
         }
@@ -488,6 +518,8 @@ namespace FanaBridge.Core.Display.Session
             // legacy is reserved for the recovery escape hatch, never idle. Only from Synced
             // (there's a page to clear); a mid-transition exit just lets its procedure resolve.
             bool becameLive = telemetryLive && !_wasLive;
+            if (becameLive)
+                _liveSince = now;
             if (_wasLive && !telemetryLive && State == ItmLifecycleState.Synced)
                 QueueStep(Cmd.Reset);
             // Game start (telemetry returns) from a settled Synced display: re-establish the
@@ -528,13 +560,46 @@ namespace FanaBridge.Core.Display.Session
                     var set = SubscribedParamSet();
                     if (set.Count == 0)
                     {
-                        // An unsubscribe-all with nothing following means the display moved to
-                        // the legacy ITM page (no telemetry parameters) — the wheel button
-                        // reaches it, and it's a valid destination. Adopt it; never fight it
-                        // back to a telemetry page (that was the "can't select legacy" bug).
-                        CurrentPage = LegacyPageNumber();
-                        SyncGeneration++;
-                        _log("ITM: on the legacy ITM page (no telemetry parameters)");
+                        byte previousPage = CurrentPage;
+                        byte legacy = LegacyPageNumber();
+                        if (KeepOnDuringGame && _wasLive && previousPage != 0 && !IsLegacyPage(previousPage))
+                        {
+                            PruneKeepOnRestores(now);
+                            if (_keepOnRestoreTimes.Count < KeepOnMaxRestores)
+                            {
+                                _keepOnRestoreTimes.Enqueue(now);
+                                _keepOnLimitLogged = false;
+                                CurrentPage = legacy;
+                                _log("ITM: display dropped to legacy during a game, " + ((now - _liveSince) / 1000)
+                                     + " s after it started — restoring page " + previousPage
+                                     + " (restore " + _keepOnRestoreTimes.Count + " of " + KeepOnMaxRestores
+                                     + " allowed in " + (KeepOnWindowMs / 1000) + " s)");
+                                BeginSwitch(previousPage);
+                                _keepOnRestore = true;
+                            }
+                            else
+                            {
+                                CurrentPage = legacy;
+                                SyncGeneration++;
+                                NoteKeepOnStopped("page recovery paused after " + KeepOnMaxRestores
+                                    + " restores in " + (KeepOnWindowMs / 1000) + " s");
+                                if (!_keepOnLimitLogged)
+                                {
+                                    _keepOnLimitLogged = true;
+                                    _log("ITM: display keeps dropping to legacy — leaving it there");
+                                }
+                            }
+                        }
+                        else
+                        {
+                            // An unsubscribe-all with nothing following means the display moved to
+                            // the legacy ITM page (no telemetry parameters) — the wheel button
+                            // reaches it, and it's a valid destination. Adopt it; never fight it
+                            // back to a telemetry page (that was the "can't select legacy" bug).
+                            CurrentPage = legacy;
+                            SyncGeneration++;
+                            _log("ITM: on the legacy ITM page (no telemetry parameters)");
+                        }
                     }
                     else
                     {
@@ -594,6 +659,8 @@ namespace FanaBridge.Core.Display.Session
             _subsSnapshot = null;
             CurrentPage = 0;
             _pendingRequest = 0;
+            _keepOnRestoreTimes.Clear();
+            _keepOnLimitLogged = false;
 
             byte page = EffectiveDefaultPage();
             _targetPage = page;
@@ -701,8 +768,33 @@ namespace FanaBridge.Core.Display.Session
                 case Rung.FlipBack:
                     _rung = Rung.GateCycle; StartRung(); break;
                 case Rung.GateCycle:
-                    EnterUnavailable(); break;
+                    if (_keepOnRestore)
+                        GiveUpKeepOnRestore();
+                    else
+                        EnterUnavailable();
+                    break;
             }
+        }
+
+        // A restore gets one pass of the ladder. If that fails, something is holding ITM off:
+        // settle on legacy rather than keep cycling the gate against it.
+        private void GiveUpKeepOnRestore()
+        {
+            byte target = _targetPage;
+            AbandonInFlight();
+            // Legacy has no fields: anything picked up during the failed restore is not a page.
+            _subs.Clear();
+            _subsSnapshot = null;
+            State = ItmLifecycleState.Synced;
+            CurrentPage = LegacyPageNumber();
+            SyncGeneration++;
+            NoteKeepOnStopped("page recovery could not bring the page back");
+            _log("ITM: could not bring page " + target + " back — leaving the display on legacy");
+
+            byte pending = _pendingRequest;
+            _pendingRequest = 0;
+            if (pending != 0 && pending != CurrentPage)
+                BeginSwitch(pending);
         }
 
         private void EnterUnavailable()
@@ -790,6 +882,20 @@ namespace FanaBridge.Core.Display.Session
                 return;
             }
 
+            // A restore that has not sent its page command yet yields to a change the display
+            // is making by itself: the drop was the front of a slow page change, not ITM going
+            // off. Back to Synced, where grace waits for the rest. A page request queued behind
+            // the restore is dropped, as it is for any change the display makes by itself.
+            if (_keepOnRestore && State == ItmLifecycleState.Switching && _quietUntil != 0 && matchedPage == 0)
+            {
+                _keepOnRestore = false;
+                _pendingRequest = 0;
+                _quietUntil = 0;
+                State = ItmLifecycleState.Synced;
+                _graceUntil = now + UnsubGraceMs;
+                return;
+            }
+
             // Unexpected push: adopt, never fight.
             switch (State)
             {
@@ -852,6 +958,7 @@ namespace FanaBridge.Core.Display.Session
         private void ConfirmSync(byte page, string why)
         {
             bool recovered = State == ItmLifecycleState.Recovery || State == ItmLifecycleState.Unavailable;
+            _keepOnRestore = false;
             State = ItmLifecycleState.Synced;
             CurrentPage = page;
             _rung = Rung.None;
@@ -956,6 +1063,18 @@ namespace FanaBridge.Core.Display.Session
             }
         }
 
+        private void NoteKeepOnStopped(string note)
+        {
+            _keepOnNote = note;
+            _keepOnNoteGeneration = SyncGeneration;
+        }
+
+        private void PruneKeepOnRestores(long now)
+        {
+            while (_keepOnRestoreTimes.Count > 0 && now - _keepOnRestoreTimes.Peek() >= KeepOnWindowMs)
+                _keepOnRestoreTimes.Dequeue();
+        }
+
         private void ClearProcedure()
         {
             _steps.Clear();
@@ -983,6 +1102,7 @@ namespace FanaBridge.Core.Display.Session
             _accumCloseAt = 0;
             _graceUntil = 0;
             _rung = Rung.None;
+            _keepOnRestore = false;
         }
 
         // ── Page catalog helpers ─────────────────────────────────────────
