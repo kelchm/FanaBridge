@@ -93,7 +93,7 @@ namespace FanaBridge.Core.Display.Session
                     catch { }
                     if (_watch != null)
                         _tracker = tracker;
-                    else if (!_watchFailLogged)
+                    if ((_watch == null || !_watch.IsAlive) && !_watchFailLogged)
                     {
                         _watchFailLogged = true;
                         _log("ITM Recovery: can't read the wheelbase's input reports — judging drops"

@@ -151,6 +151,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             public readonly List<object> StartedOn = new List<object>();
             public Action<byte[], int> Input;
             public bool Fail;
+            public bool DiesAtOnce;
             public bool NoButton;
             public int Located;
             public int Starts;
@@ -171,7 +172,7 @@ namespace FanaBridge.Tests.Core.Display.Session
                         if (Fail) return null;
                         StartedOn.Add(transport);
                         Input = cb;
-                        var w = new FakeWatch();
+                        var w = new FakeWatch { IsAlive = !DiesAtOnce };
                         Watches.Add(w);
                         return w;
                     },
@@ -310,6 +311,16 @@ namespace FanaBridge.Tests.Core.Display.Session
             r.F.Follow(true, TransportA, "GTSWX/");
             Assert.Single(r.Logs);
             Assert.Contains("reports no tuning-menu button", r.Logs[0]);
+        }
+
+        [Fact]
+        public void WatchThatDiesAtOnce_SaysItCantRead()
+        {
+            var r = new Rig { DiesAtOnce = true };
+            r.F.Follow(true, TransportA, "PHUB/PBME");
+            Assert.Contains(r.Logs, m => m.Contains("can't read the wheelbase's input reports"));
+            r.F.OnPushHandling(r.Clock.T);
+            Assert.Null(r.F.Touched());
         }
 
         [Fact]
