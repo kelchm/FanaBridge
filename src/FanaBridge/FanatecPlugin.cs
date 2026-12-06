@@ -447,6 +447,10 @@ namespace FanaBridge
         /// </summary>
         public string ItmCoDriverWarning => _fanatecSoftware.Warning;
 
+        /// <summary>Milliseconds since Fanatec's background service started; null when it
+        /// isn't running, long.MaxValue when that can't be told.</summary>
+        internal long? FanatecServiceAgeMs() => _fanatecSoftware.ServiceAgeMs();
+
         internal static readonly IReadOnlyList<KeyValuePair<string, ItmPage>> ItmPageJumpActions =
             Array.AsReadOnly(new[]
             {

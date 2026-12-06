@@ -76,8 +76,8 @@ namespace FanaBridge.Display.Drivers
         public byte DefaultPage { get; set; } = 1;
 
         /// <summary>
-        /// When true, an unexpected drop to legacy while a game is running switches back to the
-        /// telemetry page the display was showing. Read live each frame.
+        /// When true, ITM Recovery is on: see <see cref="ItmLifecycleController.KeepOnDuringGame"/>.
+        /// Read live each frame.
         /// </summary>
         public bool KeepOnDuringGame { get; set; }
 

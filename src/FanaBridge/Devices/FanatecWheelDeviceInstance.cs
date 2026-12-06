@@ -598,6 +598,7 @@ namespace FanaBridge.Devices
                         nowMs: ItmClockForTest,
                         log: msg => SimHub.Logging.Current.Info("FanaBridge: " + msg),
                         deviceId: _itmDeviceId);
+                    _itmDisplay.Lifecycle.VendorServiceAgeMs = plugin.FanatecServiceAgeMs;
                     // Baseline the wheel-change counter at creation — the driver is starting
                     // cold anyway, so changes before this point are already accounted for.
                     _itmWheelChangeCount = snap.WheelChangeCount;

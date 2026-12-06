@@ -88,5 +88,27 @@ namespace FanaBridge.Tests.Core.Diagnostics
             _ = m.DetectedProcess;                 // disappeared → logged once
             Assert.Single(logs, l => l.Contains("no longer running"));
         }
+
+        [Fact]
+        public void ServiceAgeMs_AsksForTheServiceEachTime()
+        {
+            var asked = new List<string>();
+            TimeSpan? age = TimeSpan.FromSeconds(3);
+            var m = new FanatecSoftwareMonitor(ageProbe: n => { asked.Add(n); return age; });
+
+            Assert.Equal(3_000, m.ServiceAgeMs());
+            age = null;
+            Assert.Null(m.ServiceAgeMs());
+            Assert.Equal(new[] { "FanatecService", "FanatecService" }, asked);
+        }
+
+        [Fact]
+        public void ServiceAgeMs_CantBeTold_IsMaxValue()
+        {
+            Assert.Equal(long.MaxValue,
+                new FanatecSoftwareMonitor(ageProbe: _ => throw new InvalidOperationException()).ServiceAgeMs());
+            Assert.Equal(long.MaxValue,
+                new FanatecSoftwareMonitor(ageProbe: _ => TimeSpan.MaxValue).ServiceAgeMs());
+        }
     }
 }
