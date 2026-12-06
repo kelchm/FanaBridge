@@ -1,75 +1,136 @@
 using System;
+using System.Collections.Generic;
 using FanaBridge.Core.Transport;
 
 namespace FanaBridge.Core.Display.Session
 {
     /// <summary>
     /// Keeps a <see cref="DisplayButtonTracker"/> fed for the attached wheel while it is
-    /// wanted, restarting the input watch if it stops.
+    /// wanted, and notes when each ITM push was read, so the button can be judged as it was
+    /// when the push arrived rather than when it is handled.
     /// </summary>
     public sealed class DisplayButtonFollower : IDisposable
     {
         /// <summary>How long after a watch fails to start or stops before another is tried.</summary>
         public const int RetryMs = 5_000;
 
-        private readonly Func<Action<byte[], int>, IInputWatch> _startWatch;
-        private readonly Func<long> _now;
-        private readonly object _lock = new object();
+        // Pushes read but not yet handled that are remembered; more than a frame's worth.
+        private const int MaxUnhandled = 64;
 
+        private readonly Func<object, Action<byte[], int>, IInputWatch> _startInputWatch;
+        private readonly Func<object, Action<byte[]>, IDisposable> _tapPushes;
+        private readonly Func<long> _now;
+
+        private readonly object _lock = new object();
+        private object _transport;
         private string _wheel;
         private string _module;
-        private DisplayButtonTracker _tracker;
-        private Func<bool?> _touched;
-        private IInputWatch _watch;
+        private volatile DisplayButtonTracker _tracker;
+        private volatile IInputWatch _watch;
+        private IDisposable _tap;
         private long _nextTryAt = long.MinValue / 2;
 
-        /// <param name="startWatch">Starts reading the base's input reports into the given
-        /// callback; null when it can't.</param>
-        public DisplayButtonFollower(Func<Action<byte[], int>, IInputWatch> startWatch, Func<long> nowMs)
+        // Pushes read and when, oldest first. Under itself: added on the reader thread.
+        private readonly List<KeyValuePair<byte[], long>> _read = new List<KeyValuePair<byte[], long>>();
+
+        // The button as it was when the push being handled arrived.
+        private bool? _touched;
+
+        /// <param name="startInputWatch">Starts reading the base's input reports on the given
+        /// transport into the callback; null when it can't.</param>
+        /// <param name="tapPushes">Has the given transport hand each ITM push to the callback as
+        /// it is read; null when it can't.</param>
+        public DisplayButtonFollower(
+            Func<object, Action<byte[], int>, IInputWatch> startInputWatch,
+            Func<object, Action<byte[]>, IDisposable> tapPushes,
+            Func<long> nowMs)
         {
-            _startWatch = startWatch ?? throw new ArgumentNullException(nameof(startWatch));
+            _startInputWatch = startInputWatch ?? throw new ArgumentNullException(nameof(startInputWatch));
+            _tapPushes = tapPushes ?? throw new ArgumentNullException(nameof(tapPushes));
             _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
         }
 
         /// <summary>
-        /// Follows the button for this wheel and module while <paramref name="wanted"/>.
-        /// Returns how to ask whether it was touched, or null where it can't be followed.
+        /// Follows the button for this wheel and module on <paramref name="transport"/> while
+        /// <paramref name="wanted"/>. False where it can't be followed.
         /// </summary>
-        public Func<bool?> Follow(bool wanted, string wheelCode, string moduleCode)
+        public bool Follow(bool wanted, object transport, string wheelCode, string moduleCode)
         {
             lock (_lock)
-                return FollowLocked(wanted, wheelCode, moduleCode);
-        }
-
-        private Func<bool?> FollowLocked(bool wanted, string wheelCode, string moduleCode)
-        {
-            if (!wanted || wheelCode != _wheel || moduleCode != _module)
             {
-                StopLocked();
-                _wheel = wheelCode;
-                _module = moduleCode;
-            }
-            if (!wanted)
-                return null;
-            if (_tracker == null)
-            {
-                _tracker = DisplayButtonTracker.For(wheelCode, moduleCode, _now);
+                if (!wanted || !ReferenceEquals(transport, _transport)
+                    || wheelCode != _wheel || moduleCode != _module)
+                {
+                    StopLocked();
+                    _transport = transport;
+                    _wheel = wheelCode;
+                    _module = moduleCode;
+                }
+                if (!wanted || transport == null)
+                    return false;
                 if (_tracker == null)
-                    return null;
-                _touched = _tracker.Touched;
-            }
+                {
+                    _tracker = DisplayButtonTracker.For(wheelCode, moduleCode, _now);
+                    if (_tracker == null)
+                        return false;
+                }
 
-            long now = _now();
-            if ((_watch == null || !_watch.IsAlive) && now >= _nextTryAt)
-            {
-                _watch?.Dispose();
-                _watch = null;
-                _nextTryAt = now + RetryMs;
-                try { _watch = _startWatch(_tracker.OnReport); }
-                catch { }
+                long now = _now();
+                var watch = _watch;
+                if ((watch == null || !watch.IsAlive) && now >= _nextTryAt)
+                {
+                    StopReadsLocked();
+                    _nextTryAt = now + RetryMs;
+                    try { _tap = _tapPushes(transport, OnPushRead); }
+                    catch { }
+                    try { _watch = _startInputWatch(transport, _tracker.OnReport); }
+                    catch { }
+                }
+                return true;
             }
-            return _touched;
         }
+
+        // Reader thread: note when the push was read.
+        private void OnPushRead(byte[] report)
+        {
+            long now = _now();
+            lock (_read)
+            {
+                if (_read.Count >= MaxUnhandled)
+                    _read.RemoveAt(0);
+                _read.Add(new KeyValuePair<byte[], long>(report, now));
+            }
+        }
+
+        /// <summary>
+        /// Called with each ITM push just before it is handled, from the thread that then asks
+        /// <see cref="Touched"/>.
+        /// </summary>
+        public void OnPushHandling(byte[] report)
+        {
+            long? readAt = null;
+            lock (_read)
+            {
+                for (int i = 0; i < _read.Count; i++)
+                {
+                    if (SameReport(_read[i].Key, report))
+                    {
+                        readAt = _read[i].Value;
+                        _read.RemoveRange(0, i + 1);
+                        break;
+                    }
+                }
+            }
+            var tracker = _tracker;
+            var watch = _watch;
+            _touched = readAt.HasValue && tracker != null && watch != null && watch.IsAlive
+                ? tracker.TouchedAt(readAt.Value)
+                : null;
+        }
+
+        /// <summary>Whether the button was touched when the push being handled arrived: null
+        /// when that can't be told.</summary>
+        public bool? Touched() => _touched;
 
         /// <summary>Stops following until the next <see cref="Follow"/>.</summary>
         public void Stop()
@@ -78,17 +139,36 @@ namespace FanaBridge.Core.Display.Session
                 StopLocked();
         }
 
+        public void Dispose() => Stop();
+
         private void StopLocked()
         {
-            try { _watch?.Dispose(); } catch { }
-            _watch = null;
+            StopReadsLocked();
             _tracker = null;
-            _touched = null;
+            _transport = null;
             _wheel = null;
             _module = null;
             _nextTryAt = long.MinValue / 2;
         }
 
-        public void Dispose() => Stop();
+        private void StopReadsLocked()
+        {
+            try { _watch?.Dispose(); } catch { }
+            try { _tap?.Dispose(); } catch { }
+            _watch = null;
+            _tap = null;
+            lock (_read)
+                _read.Clear();
+            _touched = null;
+        }
+
+        private static bool SameReport(byte[] a, byte[] b)
+        {
+            if (a == null || b == null || a.Length != b.Length)
+                return false;
+            for (int i = 0; i < a.Length; i++)
+                if (a[i] != b[i]) return false;
+            return true;
+        }
     }
 }

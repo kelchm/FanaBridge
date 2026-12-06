@@ -576,8 +576,13 @@ namespace FanaBridge.Core.Transport
                 catch { return null; }
                 int len = SafeMaxInput(device);
                 var watch = new Col01Watch(this, stream, onReport, len > 0 ? len : 34);
+                try { watch.Start(); }
+                catch
+                {
+                    watch.Close();
+                    return null;
+                }
                 _col01Watches.Add(watch);
-                watch.Start();
                 return watch;
             }
         }

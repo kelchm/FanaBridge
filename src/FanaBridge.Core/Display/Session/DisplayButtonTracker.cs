@@ -1,29 +1,39 @@
 using System;
-using System.Threading;
 
 namespace FanaBridge.Core.Display.Session
 {
     /// <summary>
     /// Follows the button used to change ITM pages, on the setups where the wheelbase's input
     /// report shows it, so a drop to the Legacy page can be told apart from one made by other
-    /// software. Fed from an input reader thread and read from the device update thread.
+    /// software. Fed from an input reader thread; asked from any thread.
     /// </summary>
     public sealed class DisplayButtonTracker
     {
-        /// <summary>How long after the button is let go a page change is still put down to it.
-        /// Page changes have been seen to arrive within about 0.1 s of letting go.</summary>
+        /// <summary>How long before a page push the button may have been let go for the push to
+        /// be put down to it. Pushes have been seen within about 0.1 s of letting go.</summary>
         public const int DefaultTouchWindowMs = 500;
 
-        // With no input report for this long, nothing is known about the button.
+        // The input and the push are read on different threads, so a press seen a little
+        // after the push still counts.
+        private const int ReadSkewMs = 50;
+
+        // With no input report for this long around a push, nothing is known about the button.
         private const int StaleAfterMs = 1_000;
+
+        // Presses remembered: more than can happen in the touch window.
+        private const int Remembered = 8;
 
         private readonly int _index;
         private readonly byte _mask;
         private readonly Func<long> _now;
+        private readonly object _lock = new object();
 
-        // Interlocked: 64-bit reads and writes are not atomic in a 32-bit process.
+        // Under _lock: when each remembered press started and when it was last seen held.
+        private readonly long[] _pressStart = new long[Remembered];
+        private readonly long[] _pressEnd = new long[Remembered];
+        private int _presses;
+        private bool _held;
         private long _lastReportAt = long.MinValue / 2;
-        private long _lastHeldAt = long.MinValue / 2;
 
         public int TouchWindowMs { get; set; } = DefaultTouchWindowMs;
 
@@ -52,21 +62,40 @@ namespace FanaBridge.Core.Display.Session
             if (report == null || length <= _index || report[0] != 1)
                 return;
             long now = _now();
-            if ((report[_index] & _mask) != 0)
-                Interlocked.Exchange(ref _lastHeldAt, now);
-            Interlocked.Exchange(ref _lastReportAt, now);
+            bool held = (report[_index] & _mask) != 0;
+            lock (_lock)
+            {
+                if (held)
+                {
+                    int slot = (_held ? _presses - 1 : _presses++) % Remembered;
+                    if (!_held) _pressStart[slot] = now;
+                    _pressEnd[slot] = now;
+                }
+                _held = held;
+                _lastReportAt = now;
+            }
         }
 
         /// <summary>
-        /// True while the button is held or within <see cref="TouchWindowMs"/> of letting it
-        /// go, false otherwise, or null when no input report has arrived lately.
+        /// Whether the button was held at <paramref name="at"/> or let go within
+        /// <see cref="TouchWindowMs"/> before it; null when input reports weren't arriving
+        /// around then.
         /// </summary>
-        public bool? Touched()
+        public bool? TouchedAt(long at)
         {
-            long now = _now();
-            if (now - Interlocked.Read(ref _lastReportAt) > StaleAfterMs)
-                return null;
-            return now - Interlocked.Read(ref _lastHeldAt) <= TouchWindowMs;
+            lock (_lock)
+            {
+                if (_lastReportAt < at - StaleAfterMs || _now() - _lastReportAt > StaleAfterMs)
+                    return null;
+                int count = Math.Min(_presses, Remembered);
+                for (int i = 0; i < count; i++)
+                {
+                    int slot = (_presses - 1 - i) % Remembered;
+                    if (_pressStart[slot] <= at + ReadSkewMs && _pressEnd[slot] >= at - TouchWindowMs)
+                        return true;
+                }
+                return false;
+            }
         }
     }
 }

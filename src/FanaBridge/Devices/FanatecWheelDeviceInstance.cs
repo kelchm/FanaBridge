@@ -61,6 +61,8 @@ namespace FanaBridge.Devices
 
         // Follows the display button for ITM Recovery, on an input reader thread of its own.
         private readonly DisplayButtonFollower _displayButton;
+        private readonly Func<bool?> _displayButtonTouched;
+        private readonly Action<byte[]> _handleItmPushWithButton;
         private static readonly System.Diagnostics.Stopwatch s_displayButtonClock =
             System.Diagnostics.Stopwatch.StartNew();
         // The display id the ITM driver was built against; an override changing
@@ -206,9 +208,15 @@ namespace FanaBridge.Devices
             _settings.Changed += OnSettingsChanged;
 
             _displayButton = new DisplayButtonFollower(
-                onReport => (PluginResolver()?.Wheelbase?.Transport as Core.Transport.FanatecTransport)
-                    ?.WatchCol01Input(onReport),
+                (transport, onReport) => (transport as Core.Transport.FanatecTransport)?.WatchCol01Input(onReport),
+                (transport, onPush) => (transport as Core.Transport.IDeviceTransport)?.ItmReports.Tap(onPush),
                 () => s_displayButtonClock.ElapsedMilliseconds);
+            _displayButtonTouched = _displayButton.Touched;
+            _handleItmPushWithButton = report =>
+            {
+                _displayButton.OnPushHandling(report);
+                _itmDisplay?.OnSubscriptionReport(report);
+            };
 
             // Everything SimHub raises has to reach subscribers of the hiding
             // event, or a device that hides one property would go quiet on all
@@ -635,8 +643,9 @@ namespace FanaBridge.Devices
                     _itmDisplay.DefaultPage = _displaySettings.ItmDefaultPage;
                     _itmDisplay.KeepOnDuringGame = _displaySettings.ItmKeepOnDuringGame;
                     // Only ITM Recovery asks whose drop it was.
-                    _itmDisplay.Lifecycle.DisplayButtonTouched = _displayButton.Follow(
-                        _displaySettings.ItmKeepOnDuringGame, snap.WheelCode, snap.ModuleCode);
+                    bool followButton = _displayButton.Follow(
+                        _displaySettings.ItmKeepOnDuringGame, device, snap.WheelCode, snap.ModuleCode);
+                    _itmDisplay.Lifecycle.DisplayButtonTouched = followButton ? _displayButtonTouched : null;
                     _itmDisplay.BlankWhenIdle = _displaySettings.ItmBlankWhenIdle;
 
                     // A wheel/hub/module change (identity layer, FF 08) resets the display to
@@ -655,7 +664,7 @@ namespace FanaBridge.Devices
 
                     // Feed the firmware's pushed ITM subscription reports (col03-IN) to the
                     // driver so it follows the page the wheel button selects.
-                    wheelbase.DrainItmReports(_itmDisplay.OnSubscriptionReport);
+                    wheelbase.DrainItmReports(followButton ? _handleItmPushWithButton : _itmDisplay.OnSubscriptionReport);
 
                     if (!_itmDisplay.WaitingForGame)
                         _itmIdleRevealNoted = false;

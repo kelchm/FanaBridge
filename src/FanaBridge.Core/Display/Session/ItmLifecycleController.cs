@@ -604,7 +604,7 @@ namespace FanaBridge.Core.Display.Session
                 try { touched = DisplayButtonTouched(); }
                 catch { }
             }
-            _pushTouched = _accumCloseAt == 0 && _graceUntil == 0 ? touched
+            _pushTouched = _accumCloseAt == 0 && _graceUntil == 0 && !_judgeAtDrain ? touched
                 : _pushTouched == true || touched == true ? true
                 : _pushTouched == null || touched == null ? (bool?)null
                 : false;
@@ -686,7 +686,7 @@ namespace FanaBridge.Core.Display.Session
                         byte previousPage = CurrentPage;
                         byte legacy = LegacyPageNumber();
                         bool restorable = KeepOnDuringGame && previousPage != 0 && !IsLegacyPage(previousPage);
-                        bool? touched = restorable ? _pushTouched : null;
+                        bool? touched = restorable || _settlePage != 0 ? _pushTouched : null;
                         string outside = restorable && touched != true
                             ? OutsideCause(_lastPushAt) ?? (touched == false ? ButtonUntouched : null)
                             : null;
@@ -1042,6 +1042,22 @@ namespace FanaBridge.Core.Display.Session
                     ClearExpectation();
                     _graceUntil = 0;
                     ConfirmSync(_targetPage, "on the Legacy page");
+                    return;
+                }
+                // - A restore that has not sent its page yet, and Legacy picked with the display
+                //   button: the user's choice wins.
+                if (_keepOnRestore && _pushTouched == true
+                    && State == ItmLifecycleState.Switching && _quietUntil != 0)
+                {
+                    _keepOnRestore = false;
+                    _restoringOutsideDrop = false;
+                    _pendingRequest = 0;
+                    _quietUntil = 0;
+                    _settlePage = 0;
+                    State = ItmLifecycleState.Synced;
+                    CurrentPage = LegacyPageNumber();
+                    SyncGeneration++;
+                    _log("ITM: Legacy page picked with the display button — leaving it there");
                     return;
                 }
                 // - A restore waiting on the vendor service that has not sent its page yet: the
