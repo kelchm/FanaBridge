@@ -36,9 +36,6 @@ namespace FanaBridge.Leds
         // manager always agree on which generation they are talking to.
         private readonly Func<FanatecPlugin> _pluginResolver;
 
-        // The device's button lighting choice, handed to every driver built.
-        private readonly Func<string> _buttonLighting;
-
         // The profile the current driver was built from, and the profile last
         // seen at the source. Kept apart because a driver that fails to rebuild
         // leaves _lastDriverProfile stale: comparing against that alone would
@@ -78,12 +75,10 @@ namespace FanaBridge.Leds
         /// <paramref name="config"/> — live caps when this descriptor is the
         /// connected wheel, otherwise its registration caps.
         /// </summary>
-        public FanatecLedManager(
-            DeviceConfig config, Func<FanatecPlugin> pluginResolver, Func<string> buttonLighting = null)
+        public FanatecLedManager(DeviceConfig config, Func<FanatecPlugin> pluginResolver)
         {
             _config = config;
             _pluginResolver = pluginResolver ?? (() => FanatecPlugin.Instance);
-            _buttonLighting = buttonLighting;
         }
 
         // ── LedsGenericManager<T> overrides ──────────────────────────────
@@ -121,7 +116,7 @@ namespace FanaBridge.Leds
                     return null;
                 }
 
-                var driver = new FanatecLedDriver(caps, leds, legacyLeds, _buttonLighting);
+                var driver = new FanatecLedDriver(caps, leds, legacyLeds);
 
                 _lastDriverProfile = caps.Profile;
 

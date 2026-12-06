@@ -1,5 +1,4 @@
-﻿using FanaBridge.Core.Leds;
-using FanaBridge.Display;
+﻿using FanaBridge.Display;
 using Newtonsoft.Json.Linq;
 
 namespace FanaBridge.Settings
@@ -32,13 +31,6 @@ namespace FanaBridge.Settings
         /// </summary>
         public string EncoderMode { get; private set; }
 
-        /// <summary>
-        /// What the button LEDs show when FanaBridge stops driving them (see
-        /// <see cref="ButtonLighting"/>). Kept as stored, so a choice from a
-        /// later build round-trips.
-        /// </summary>
-        public string ButtonLighting { get; private set; }
-
         public static FanatecSettingsSnapshot Defaults() => new FanatecSettingsSnapshot
         {
             DisplayMode = DisplaySettings.DefaultMode,
@@ -51,7 +43,6 @@ namespace FanaBridge.Settings
             ItmDefaultPage = DisplaySettings.DefaultItmDefaultPage,
             ItmKeepOnDuringGame = DisplaySettings.DefaultItmKeepOnDuringGame,
             EncoderMode = null,
-            ButtonLighting = Core.Leds.ButtonLighting.Default,
         };
 
         /// <summary>
@@ -81,7 +72,6 @@ namespace FanaBridge.Settings
                 ItmKeepOnDuringGame =
                     (bool?)source["itmKeepOnDuringGame"] ?? DisplaySettings.DefaultItmKeepOnDuringGame,
                 EncoderMode = (string)source["encoderMode"],
-                ButtonLighting = (string)source["buttonLighting"] ?? Core.Leds.ButtonLighting.Default,
             };
         }
 
@@ -97,7 +87,6 @@ namespace FanaBridge.Settings
             target["itmShowClassPosition"] = ItmShowClassPosition;
             target["itmDefaultPage"] = ItmDefaultPage;
             target["itmKeepOnDuringGame"] = ItmKeepOnDuringGame;
-            target["buttonLighting"] = ButtonLighting;
 
             // Absent stays absent: writing a null would turn "never set" into a
             // stored value and change what a later build reads.
@@ -125,7 +114,6 @@ namespace FanaBridge.Settings
                 ItmDefaultPage = display.ItmDefaultPage,
                 ItmKeepOnDuringGame = display.ItmKeepOnDuringGame,
                 EncoderMode = EncoderMode,
-                ButtonLighting = ButtonLighting,
             };
 
         public FanatecSettingsSnapshot WithEncoderMode(string encoderMode) =>
@@ -141,23 +129,6 @@ namespace FanaBridge.Settings
                 ItmDefaultPage = ItmDefaultPage,
                 ItmKeepOnDuringGame = ItmKeepOnDuringGame,
                 EncoderMode = encoderMode,
-                ButtonLighting = ButtonLighting,
-            };
-
-        public FanatecSettingsSnapshot WithButtonLighting(string buttonLighting) =>
-            new FanatecSettingsSnapshot
-            {
-                DisplayMode = DisplayMode,
-                IdleDisplayMode = IdleDisplayMode,
-                IdleDisplayMinutes = IdleDisplayMinutes,
-                ItmEnabled = ItmEnabled,
-                ItmShowLapTotal = ItmShowLapTotal,
-                ItmShowPositionTotal = ItmShowPositionTotal,
-                ItmShowClassPosition = ItmShowClassPosition,
-                ItmDefaultPage = ItmDefaultPage,
-                ItmKeepOnDuringGame = ItmKeepOnDuringGame,
-                EncoderMode = EncoderMode,
-                ButtonLighting = buttonLighting ?? Core.Leds.ButtonLighting.Default,
             };
     }
 }

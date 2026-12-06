@@ -4,6 +4,8 @@ using System.Linq;
 using System.Windows.Controls;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
+using FanaBridge.Core.Leds;
+using FanaBridge.Devices;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SimHub.Plugins;
@@ -29,9 +31,7 @@ namespace FanaBridge.Leds
             IButtonLightingOwner buttonLighting = null)
         {
             var caps = config.Capabilities;
-            _manager = new FanatecLedManager(
-                config, pluginResolver,
-                buttonLighting == null ? (Func<string>)null : () => buttonLighting.ButtonLighting);
+            _manager = new FanatecLedManager(config, pluginResolver);
 
             try
             {
@@ -53,11 +53,12 @@ namespace FanaBridge.Leds
                     // anything, since those never pass through it. The notice
                     // resolves capabilities when the tab is opened, so it reflects
                     // the wheel that is actually connected.
-                    //
-                    // Below it, for wheels with color button LEDs, the choice of
-                    // what those show once FanaBridge stops driving them.
-                    ExtraSettingsControlFactory = _ => ExtraSettings(currentCapabilities, pluginResolver, buttonLighting),
+                    ExtraSettingsControlFactory =
+                        _ => new UI.Devices.LedColorLimitationNotice(currentCapabilities, pluginResolver),
                 };
+
+                if (ButtonLighting.AppliesTo(caps))
+                    AddButtonLighting(options, config, buttonLighting);
 
                 _module = new LedModuleSettings<FanatecLedManager>(options)
                 {
@@ -81,19 +82,41 @@ namespace FanaBridge.Leds
                 ", total=" + caps.AllLedCount + ")");
         }
 
-        private static Control ExtraSettings(
-            Func<WheelCapabilities> currentCapabilities,
-            Func<FanatecPlugin> pluginResolver,
-            IButtonLightingOwner buttonLighting)
+        /// <summary>
+        /// Turns on SimHub's own default lighting section for wheels with color
+        /// button LEDs: the profile's factory colors as the starting preset, an
+        /// editor laid out on the device photo when the profile places every
+        /// swatch (SimHub's numbered one otherwise), and below SimHub's sections
+        /// the buttons that write the wheel's power-on lighting.
+        /// </summary>
+        private static void AddButtonLighting(
+            LedModuleOptions options, DeviceConfig config, IButtonLightingOwner owner)
         {
-            var notice = new UI.Devices.LedColorLimitationNotice(currentCapabilities, pluginResolver);
-            if (buttonLighting == null)
-                return notice;
+            var profile = config.Capabilities.Profile;
+            options.DefaultButtonsColor = ButtonLighting.DefaultColors(profile);
 
-            var panel = new StackPanel();
-            panel.Children.Add(notice);
-            panel.Children.Add(new UI.Devices.ButtonLightingPanel(buttonLighting));
-            return new ContentControl { Content = panel };
+            var photo = ButtonLighting.HasPhotoLayout(profile)
+                ? config.LogoFileNames
+                    .Select(name => FanatecDeviceDescriptor.LoadLogo(FanatecDevicesRegistry.LogosDirectory, name))
+                    .FirstOrDefault(image => image != null)
+                : null;
+
+            if (photo != null)
+            {
+                var leds = ButtonLighting.ButtonLeds(profile);
+                options.DefaultButtonsColorEditorFactory = () => new UI.Devices.ButtonColorsPhotoEditor(photo, leds);
+            }
+            else
+            {
+                options.DefaultButtonsColorEditorType =
+                    typeof(SimHub.Plugins.OutputPlugins.GraphicalDash.UI.DefaultColorsEditorStandard);
+            }
+
+            if (owner != null)
+            {
+                options.ExtraSettingsControlBottomFactory = module => new UI.Devices.ButtonLightingActions(
+                    owner, () => module.ButtonsColorManager.GetActiveColors());
+            }
         }
 
         public Control EditControl => _module.EditControl;

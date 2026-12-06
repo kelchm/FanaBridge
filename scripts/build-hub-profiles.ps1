@@ -116,7 +116,8 @@ function Format-Leds($Leds) {
             channel = '"channel": ' + (Format-String $led.channel) + ','
             hwIndex = '"hwIndex": ' + $led.hwIndex + ','
             role    = '"role": ' + (Format-String $led.role) + ','
-            label   = '"label": ' + (Format-String $led.label)
+            label   = '"label": ' + (Format-String $led.label) +
+                      $(if (Test-Field $led 'defaultColor') { ', "defaultColor": ' + (Format-String $led.defaultColor) } else { '' })
         }
     })
     $lines = foreach ($row in $rows) {
@@ -214,7 +215,10 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
     if (-not @($module.leds).Count) { throw "$($file.FullName) has no LEDs." }
     foreach ($led in $module.leds) {
         Assert-Fields $led "$($file.FullName): an LED" @{
-            channel = $Channels; hwIndex = 'int'; role = $Roles; label = 'string'
+            channel = $Channels; hwIndex = 'int'; role = $Roles; label = 'string'; defaultColor = 'string'
+        } 'defaultColor'
+        if ((Test-Field $led 'defaultColor') -and $led.defaultColor -cnotmatch '^#[0-9A-Fa-f]{6}$') {
+            throw "$($file.FullName): an LED's `"defaultColor`" must be `"#RRGGBB`"."
         }
     }
     $modules[$module.code] = $module

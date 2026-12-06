@@ -1,0 +1,24 @@
+<UserControl x:Class="FanaBridge.UI.Devices.ButtonLightingActions"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:styles="clr-namespace:SimHub.Plugins.Styles;assembly=SimHub.Plugins">
+    <!-- Below SimHub's own LED sections, in the slot SimHub leaves for device
+         extras. The only place FanaBridge writes the wheel's power-on lighting. -->
+    <styles:SHSection x:Name="root" Title="WHEEL POWER-ON LIGHTING" ShowSeparator="True" Visibility="Collapsed">
+        <StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <styles:SHButtonSecondary x:Name="btnSave" Click="BtnSave_Click"
+                                          ToolTip="Saves the active default lighting preset to the wheel">
+                    Save Preset to Wheel
+                </styles:SHButtonSecondary>
+                <styles:SHButtonSecondary x:Name="btnFactory" Click="BtnFactory_Click" Margin="8,0,0,0"
+                                          ToolTip="Saves the colors the wheel came with">
+                    Restore Factory Colors
+                </styles:SHButtonSecondary>
+                <TextBlock x:Name="txtResult" VerticalAlignment="Center" Margin="12,0,0,0"
+                           Foreground="#AAAAAA" FontSize="11" TextWrapping="Wrap" />
+            </StackPanel>
+            <TextBlock x:Name="txtHelp" Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0" />
+        </StackPanel>
+    </styles:SHSection>
+</UserControl>

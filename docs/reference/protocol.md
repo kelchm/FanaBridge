@@ -318,14 +318,15 @@ Replaces the live [button colors](#0x02--button-colors) with a set the wheel kee
 
 - **`01 F8 09 0D 01 00 00 00`**, mode 1 without the save (`FSLedColorsDefaultSet` with `bSave` false), shows the factory colors live and leaves the saved ones alone. On a PSWBMW with cyan saved, it showed factory colors, a reload then showed cyan, and the wheel booted cyan (hardware-tested, lab probe 5). Saving the factory colors this way (brightness saved first, then `0D 01` with save `0x01`) made the wheel boot with factory colors even after a live dark frame.
 
-FanaBridge uses these for each device's button lighting choice ("Factory colors" or "Off"):
+FanaBridge uses these for the button LEDs outside its running frames:
 
-| When | Factory colors | Off |
-|------|-----------------|-----|
-| Output stops (SimHub closes, the device is switched off) | Buttons black, brightness 7 on every slot, then `0D 01` with save `0x00` | Buttons black, buttons at 7, brightness-only slots at 0 |
-| The user presses **Save to Wheel** | Brightness 7 on every slot with save `0x01`, then `0D 01` with save `0x01` | The "Off" frame with both save flags `0x01` |
+| When | What FanaBridge sends |
+|------|-----------------------|
+| Output stops (SimHub closes, the device is switched off) | Buttons black, brightness 7 on every slot, then `0D 02` with save `0x00` |
+| The user presses **Save Preset to Wheel** in the LEDs tab | The preset's colors with save `0x01`, and its brightness (7 for color buttons, the color's brightness for the encoder slots) with save `0x01` |
+| The user presses **Restore Factory Colors** | Brightness 7 on every slot with save `0x01`, then `0D 01` with save `0x01` |
 
-The stop sequence blanks before the factory report, so a wheel that ignores `0D` is left dark rather than on SimHub's last frame. The save sends no color report after the reset, because one would replace it. FanaBridge never reads back what a wheel has saved: there's no report for it.
+Stopping hands the buttons back to whatever the wheel powers on with and saves nothing. It blanks before the reload, so a wheel that ignores `0D` is left dark rather than on SimHub's last frame. The factory restore sends no color report after the reset, because one would replace it. FanaBridge never reads back what a wheel has saved: there's no report for it.
 
 #### 0x01 — Extended Operations (Group)
 
@@ -609,7 +610,7 @@ Hardware-tested on a PSWBMW (lab probes 1–4):
 - **At power-on the buttons show the last saved colors.** Saved black colors boot dark, saved cyan boots cyan.
 - **The encoder slots (12–14) always boot bright.** Saving 0 or 1 for them makes no difference, so a host can only switch them off while it's connected.
 
-Earlier FanaBridge versions treated these bytes as commits and set them on almost every update. A color-only change saved the colors, so SimHub's black idle frame and the black exit blank became the wheel's power-on colors, and the buttons booted dark while the encoders booted bright. FanaBridge's running frames now always send `0x00`. It sets the flag only when the user presses **Save to Wheel** in a device's LEDs tab, which saves the device's button lighting choice (see [0x0D](#0x0d--button-led-colors-reload-or-factory-reset)). That also repairs a wheel left with saved black colors.
+Earlier FanaBridge versions treated these bytes as commits and set them on almost every update. A color-only change saved the colors, so SimHub's black idle frame and the black exit blank became the wheel's power-on colors, and the buttons booted dark while the encoders booted bright. FanaBridge's running frames now always send `0x00`. It sets the flag only when the user presses **Save Preset to Wheel** or **Restore Factory Colors** in a device's LEDs tab (see [0x0D](#0x0d--button-led-colors-reload-or-factory-reset)). Either repairs a wheel left with saved black colors.
 
 ### 0x02 — ITM Enable
 

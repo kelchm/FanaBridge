@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Drawing;
 using System.Linq;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Leds;
@@ -9,13 +10,13 @@ using Xunit;
 namespace FanaBridge.Tests.Core.Leds
 {
     /// <summary>
-    /// What the button LEDs are sent for each lighting choice, live and saved.
-    /// The rule these pin: only a save sets a save flag, and a factory save
-    /// never follows the reset with a color report that would replace it.
+    /// Button lighting outside the running frames. The rule these pin: only
+    /// the user's explicit writes set a save flag, and a factory save never
+    /// follows the reset with a color report that would replace it.
     /// </summary>
     public class ButtonLightingTests
     {
-        private static readonly byte[] FactoryLive = { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, 0x00 };
+        private static readonly byte[] ReloadSaved = { 0x01, 0xF8, 0x09, 0x0D, 0x02, 0x00, 0x00, 0x00 };
         private static readonly byte[] FactorySaved = { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, 0x01 };
 
         // 12 color buttons (hw 0-11) and 3 brightness-only encoders (hw 12-14), like a PSWBMW.
@@ -30,112 +31,147 @@ namespace FanaBridge.Tests.Core.Leds
             return new WheelCapabilities(JsonConvert.DeserializeObject<WheelProfile>(json));
         }
 
-        private static byte[][] Run(WheelCapabilities caps, string choice, bool save, out bool ok)
-        {
-            var transport = new GatedTransport();
-            ok = ButtonLighting.Apply(new LedEncoder(transport), caps, choice, save);
-            return transport.Writes;
-        }
+        private static WheelCapabilities Shipped(string wheel, string? module = null) =>
+            new WheelCapabilities(WheelProfileStore.FindByWheelType(wheel, module));
 
         private static bool IsColors(byte[] r) => r.Length == 64 && r[2] == 0x02;
         private static bool IsBrightness(byte[] r) => r.Length == 64 && r[2] == 0x03;
         private static byte[] Brightness(byte[] r) => r.Skip(3).Take(15).ToArray();
 
-        private static readonly byte[] ButtonsOnEncodersOn = Enumerable.Repeat((byte)7, 15).ToArray();
-        private static readonly byte[] ButtonsOnEncodersOff =
-            Enumerable.Repeat((byte)7, 12).Concat(new byte[] { 0, 0, 0 }).ToArray();
+        private static readonly byte[] AllOn = Enumerable.Repeat((byte)7, 15).ToArray();
 
         [Fact]
-        public void FactoryLive_BlanksThenShowsFactoryColors_EncodersOn_NothingSaved()
+        public void HandBack_BlanksThenReloadsTheSavedColors_EncodersOn_NothingSaved()
         {
-            var writes = Run(Caps(), ButtonLighting.Factory, save: false, out bool ok);
+            var transport = new GatedTransport();
 
-            Assert.True(ok);
+            Assert.True(ButtonLighting.HandBack(new LedEncoder(transport), Caps()));
+
+            var writes = transport.Writes;
             Assert.Equal(3, writes.Length);
             Assert.True(IsColors(writes[0]));
             Assert.All(writes[0].Skip(3).Take(24), b => Assert.Equal(0, b));
             Assert.Equal(0, writes[0][27]);
-            Assert.True(IsBrightness(writes[1]));
-            Assert.Equal(ButtonsOnEncodersOn, Brightness(writes[1]));
+            Assert.Equal(AllOn, Brightness(writes[1]));
             Assert.Equal(0, writes[1][18]);
-            Assert.Equal(FactoryLive, writes[2]);
+            Assert.Equal(ReloadSaved, writes[2]);
         }
 
         [Fact]
-        public void OffLive_IsTheDarkFrame_NothingSaved()
+        public void HandBack_WithoutColorButtons_JustGoesDark()
         {
-            var writes = Run(Caps(), ButtonLighting.Off, save: false, out bool ok);
+            var transport = new GatedTransport();
 
-            Assert.True(ok);
-            Assert.Equal(2, writes.Length);
-            Assert.True(IsColors(writes[0]));
-            Assert.All(writes[0].Skip(3).Take(24), b => Assert.Equal(0, b));
-            Assert.Equal(0, writes[0][27]);
-            Assert.Equal(ButtonsOnEncodersOff, Brightness(writes[1]));
-            Assert.Equal(0, writes[1][18]);
+            ButtonLighting.HandBack(new LedEncoder(transport), Caps(buttons: 0, encoders: 3));
+
+            Assert.DoesNotContain(transport.Writes, w => w.Length == 8);
+            Assert.Equal(new byte[15], Brightness(transport.Writes.Single(IsBrightness)));
         }
 
         [Fact]
-        public void FactorySave_SavesBrightnessThenTheFactoryReset_WithNoColorReport()
+        public void RestoreFactory_SavesBrightnessThenTheFactoryReset_WithNoColorReport()
         {
-            var writes = Run(Caps(), ButtonLighting.Factory, save: true, out bool ok);
+            var transport = new GatedTransport();
 
-            Assert.True(ok);
+            Assert.True(ButtonLighting.RestoreFactory(new LedEncoder(transport), Caps()));
+
+            var writes = transport.Writes;
             Assert.Equal(2, writes.Length);
-            Assert.True(IsBrightness(writes[0]));
-            Assert.Equal(ButtonsOnEncodersOn, Brightness(writes[0]));
+            Assert.Equal(AllOn, Brightness(writes[0]));
             Assert.Equal(1, writes[0][18]);
             Assert.Equal(FactorySaved, writes[1]);
         }
 
         [Fact]
-        public void OffSave_SavesBlackColorsAndTheDarkBrightness()
+        public void Save_WritesEachButtonsColorAndTheEncoderBrightness_WithBothSaveFlags()
         {
-            var writes = Run(Caps(), ButtonLighting.Off, save: true, out bool ok);
+            var transport = new GatedTransport();
+            var colors = Enumerable.Repeat(Color.Red, 12)
+                .Concat(new[] { Color.White, Color.Black, Color.FromArgb(128, 128, 128) })
+                .ToArray();
+            colors[1] = Color.FromArgb(0, 0, 255);
 
-            Assert.True(ok);
+            Assert.True(ButtonLighting.Save(new LedEncoder(transport), Caps(), colors));
+
+            var writes = transport.Writes;
             Assert.Equal(2, writes.Length);
             Assert.True(IsColors(writes[0]));
-            Assert.All(writes[0].Skip(3).Take(24), b => Assert.Equal(0, b));
+            // The same conversion the running frames use, big-endian per button.
+            ushort red = ColorHelper.ToRgb565Premultiplied(Color.Red);
+            ushort blue = ColorHelper.ToRgb565Premultiplied(Color.FromArgb(0, 0, 255));
+            Assert.Equal(new[] { (byte)(red >> 8), (byte)red, (byte)(blue >> 8), (byte)blue }, writes[0].Skip(3).Take(4));
             Assert.Equal(1, writes[0][27]);
-            Assert.Equal(ButtonsOnEncodersOff, Brightness(writes[1]));
+
+            var levels = Brightness(writes[1]);
+            Assert.All(levels.Take(12), b => Assert.Equal(7, b));
+            Assert.Equal(7, levels[12]);
+            Assert.Equal(0, levels[13]);
+            Assert.InRange(levels[14], 1, 6);
             Assert.Equal(1, writes[1][18]);
+        }
+
+        [Fact]
+        public void Writes_RefuseAProfileWithoutColorButtons()
+        {
+            var transport = new GatedTransport();
+            var leds = new LedEncoder(transport);
+            var caps = Caps(buttons: 0, encoders: 3);
+
+            Assert.False(ButtonLighting.RestoreFactory(leds, caps));
+            Assert.False(ButtonLighting.Save(leds, caps, new[] { Color.White }));
+            Assert.Empty(transport.Writes);
+        }
+
+        [Fact]
+        public void PswbmwDefaults_AreItsFactoryColors_InButtonOrder_EncodersWhite()
+        {
+            // The Fanatec app's defaults, which match the wheel and its product photo.
+            var expected = new[]
+            {
+                "#FFFFFF", "#BBFF00", "#FF0000", "#00FF00", "#FFBB00", "#00FFFF",
+                "#0000FF", "#FFFFFF", "#00FF00", "#444444", "#FF00FF", "#FFFFFF",
+                "#FFFFFF", "#FFFFFF", "#FFFFFF",
+            };
+
+            var colors = ButtonLighting.DefaultColors(Shipped("PSWBMW").Profile);
+
+            Assert.Equal(expected, colors.Select(c => "#" + c.R.ToString("X2") + c.G.ToString("X2") + c.B.ToString("X2")));
+        }
+
+        [Fact]
+        public void ShippedButtonProfiles_HaveOneDefaultPerButtonLed()
+        {
+            foreach (var caps in new[] { Shipped("PSWBMW"), Shipped("PHUB", "PBMR"), Shipped("CSUHV2", "PBMR"), Shipped("GTSWX") })
+            {
+                Assert.True(ButtonLighting.AppliesTo(caps), caps.Name);
+                Assert.Equal(caps.ButtonLedCount, ButtonLighting.DefaultColors(caps.Profile).Length);
+                Assert.All(ButtonLighting.ButtonLeds(caps.Profile), l => Assert.NotNull(ButtonLighting.ParseColor(l.DefaultColor)));
+            }
+        }
+
+        [Fact]
+        public void PhotoLayout_OnlyWhenEveryButtonLedIsPlaced()
+        {
+            Assert.True(ButtonLighting.HasPhotoLayout(Shipped("PSWBMW").Profile));
+            Assert.False(ButtonLighting.HasPhotoLayout(Shipped("PHUB", "PBMR").Profile));
+            Assert.False(ButtonLighting.HasPhotoLayout(Caps().Profile));
+
+            Assert.All(ButtonLighting.ButtonLeds(Shipped("PSWBMW").Profile), l =>
+            {
+                Assert.InRange(l.EditorPosition!.X, 0, 1);
+                Assert.InRange(l.EditorPosition!.Y, 0, 1);
+            });
         }
 
         [Theory]
         [InlineData(null)]
         [InlineData("")]
-        [InlineData("preset:from-a-newer-build")]
-        public void UnknownChoice_BehavesAsTheDefault(string choice)
+        [InlineData("FFFFFF")]
+        [InlineData("#GGGGGG")]
+        [InlineData("#FFF")]
+        public void DefaultColor_ThatDoesNotParse_IsWhite(string? value)
         {
-            Assert.Equal(ButtonLighting.Default, ButtonLighting.Resolve(choice));
-
-            var writes = Run(Caps(), choice, save: false, out _);
-
-            Assert.Equal(FactoryLive, writes.Last());
-        }
-
-        [Fact]
-        public void ProfileWithoutColorButtons_GetsTheDarkFrame_AndNoFactoryReset()
-        {
-            var caps = Caps(buttons: 0, encoders: 3);
-            Assert.False(ButtonLighting.AppliesTo(caps));
-
-            var writes = Run(caps, ButtonLighting.Factory, save: false, out bool ok);
-
-            Assert.True(ok);
-            Assert.DoesNotContain(writes, w => w.Length == 8);
-            Assert.Equal(new byte[15], Brightness(writes.Single(IsBrightness)));
-        }
-
-        [Fact]
-        public void ShippedPswbmwProfile_LaysOutAsTwelveButtonsAndThreeEncoders()
-        {
-            var caps = new WheelCapabilities(WheelProfileStore.FindByWheelType("PSWBMW"));
-
-            Assert.True(ButtonLighting.AppliesTo(caps));
-            Assert.Equal(12, ButtonLighting.ButtonColorSlotCount(caps));
-            Assert.Equal(ButtonsOnEncodersOff, ButtonLighting.Intensities(caps, auxLevel: 0));
+            Assert.Null(ButtonLighting.ParseColor(value!));
         }
     }
 }

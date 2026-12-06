@@ -86,9 +86,8 @@ namespace FanaBridge.Tests.Plugin.Leds
             return new WheelCapabilities(JsonConvert.DeserializeObject<WheelProfile>(json));
         }
 
-        private static FanatecLedDriver BuildDriver(
-            WheelCapabilities caps, IDeviceTransport transport, Func<string> buttonLighting = null)
-            => new FanatecLedDriver(caps, new LedEncoder(transport), new LegacyLedEncoder(transport), buttonLighting);
+        private static FanatecLedDriver BuildDriver(WheelCapabilities caps, IDeviceTransport transport)
+            => new FanatecLedDriver(caps, new LedEncoder(transport), new LegacyLedEncoder(transport));
 
         // Lights every LED white via raw/individual state, runs one frame, and
         // returns the recorded reports. Dispose() blocks until the async write
@@ -254,59 +253,31 @@ namespace FanaBridge.Tests.Plugin.Leds
             Assert.NotEqual(0, intensity[3 + 12]);  // aux 0 intensity
         }
 
-        // Lights a PSWBMW-shaped wheel, then stops output with the given choice.
-        private static RecordingTransport ClearAfterAFrame(Func<string> buttonLighting)
+        [Fact] // PSWBMW
+        public void Clear_HandsTheButtonsBackToTheWheelsSavedColors_EncodersOn_WithoutSaving()
         {
+            // Blank first (so a wheel that ignores the reload is left dark), full
+            // brightness everywhere, then the wheel's own saved colors. Nothing
+            // asks the wheel to save.
             var caps = Caps(("buttonRgb", 12), ("buttonAuxIntensity", 3));
             var transport = new RecordingTransport();
-            var driver = BuildDriver(caps, transport, buttonLighting);
+            var driver = BuildDriver(caps, transport);
             var raw = new Color[caps.AllLedCount];
             for (int i = 0; i < raw.Length; i++) raw[i] = Color.FromArgb(255, 255, 255, 255);
             Assert.True(driver.SendLeds(new LedDeviceState(new Color[0], new Color[0], new Color[0], new Color[0], raw), forceRefresh: true));
 
             driver.Clear();
             driver.Dispose();
-            return transport;
-        }
-
-        private static readonly byte[] FactoryLive = { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, 0x00 };
-
-        [Fact] // PSWBMW
-        public void Clear_Off_BlanksLiveWithoutSaving_ButtonsStayAtFullBrightness_AuxSlotsGoDark()
-        {
-            // The frame a running profile sends with every LED black: color
-            // buttons are darkened by their color and keep brightness 7, the
-            // brightness-only encoders go to 0. Neither report asks the wheel to save.
-            var transport = ClearAfterAFrame(() => ButtonLighting.Off);
 
             var colors = Col03Last(transport, 0x02);
             for (int i = 3; i < 3 + 24; i++) Assert.Equal(0, colors[i]);
             Assert.Equal(0, colors[27]);
 
             var intensity = Col03Last(transport, 0x03);
-            for (int i = 0; i < 12; i++) Assert.Equal(7, intensity[3 + i]);
-            for (int i = 12; i < 15; i++) Assert.Equal(0, intensity[3 + i]);
-            Assert.Equal(0, intensity[18]);
-            Assert.False(Col01Has(transport, 0x0D));
-        }
-
-        [Fact] // PSWBMW
-        public void Clear_ByDefault_HandsTheButtonsBackToFactoryColors_EncodersOn_WithoutSaving()
-        {
-            var transport = ClearAfterAFrame(buttonLighting: null);
-
-            var intensity = Col03Last(transport, 0x03);
             for (int i = 0; i < 15; i++) Assert.Equal(7, intensity[3 + i]);
             Assert.Equal(0, intensity[18]);
-            Assert.Equal(FactoryLive, transport.Col01.Last());
-        }
 
-        [Fact]
-        public void Clear_WhenTheChoiceCannotBeRead_StillBlanks_UsingTheDefault()
-        {
-            var transport = ClearAfterAFrame(() => throw new InvalidOperationException("settings gone"));
-
-            Assert.Equal(FactoryLive, transport.Col01.Last());
+            Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x02, 0x00, 0x00, 0x00 }, transport.Col01.Last());
         }
 
         [Fact] // CSL P1 / WRC
