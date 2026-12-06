@@ -735,7 +735,8 @@ namespace FanaBridge.Core.Display.Session
             // the display has been quiet, bring the page back — if the display is still on
             // legacy and nothing else is in flight.
             if (_settlePage != 0 && now >= _settleRestoreAt && now >= _settleUntil
-                && State == ItmLifecycleState.Synced && _accumCloseAt == 0 && _graceUntil == 0)
+                && State == ItmLifecycleState.Synced && _accumCloseAt == 0 && _graceUntil == 0
+                && KeepOnDuringGame && IsLegacyPage(CurrentPage))
                 // A service restarted while the restore waited may not move a display already
                 // on legacy, so nothing else would show it is at it again.
                 OutsideCause(now);
