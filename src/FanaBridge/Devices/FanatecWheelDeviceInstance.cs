@@ -659,8 +659,8 @@ namespace FanaBridge.Devices
                     // Optionally also drive the legacy 7-segment gear/speed over col01. On an
                     // ITM OLED (e.g. PBME) the firmware renders this on its legacy page. This
                     // adds col01 traffic interleaved with col03 ITM, which can destabilise the
-                    // firmware under load, so it is opt-in — the "Legacy Display Mode" dropdown,
-                    // where "None" leaves it off.
+                    // firmware under load, so it is opt-in — the Screen page's legacy page
+                    // checkbox, stored as mode "None" when it is off.
                     UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest);
                 }
                 catch (Exception ex)

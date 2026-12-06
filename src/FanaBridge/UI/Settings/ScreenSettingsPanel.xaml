@@ -5,61 +5,48 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="8">
 
-            <!-- Shown for wheels with an ITM display (pages are wheel-controlled) -->
-            <Border x:Name="borderItmInfo" Visibility="Collapsed"
-                    Background="#1A4488CC" BorderBrush="#4488CC" BorderThickness="1"
-                    CornerRadius="4" Padding="10,8" Margin="0,0,0,12">
-                <TextBlock Foreground="#AADDFF" FontSize="12" TextWrapping="Wrap">
-                    &#x2139;  This wheel has an ITM telemetry display — FanaBridge shows live SimHub telemetry on its pages (speed, gear, lap times, tire temps, and more). Pick the page each game starts on below, and use the wheel's display button to switch pages while driving. Its legacy page can show a simple gear/speed display, set under Legacy Display Mode.
-                </TextBlock>
-            </Border>
-
-            <!-- ITM display options -->
-            <styles:SHSubSection x:Name="sectionItmOptions" Title="ITM Options" Visibility="Collapsed">
+            <!-- ITM wheels only. One checkbox turns the ITM display on, with what it
+                 shows underneath; the line under each part says what its current
+                 setting does. -->
+            <styles:SHSubSection x:Name="sectionItmOptions" Title="ITM Display" Visibility="Collapsed">
                 <StackPanel>
-                    <CheckBox x:Name="chkEnableItm" Content="Enable ITM display"
-                              Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,2,0,12" />
+                    <CheckBox x:Name="chkEnableItm" FontWeight="SemiBold"
+                              Content="Show telemetry on the ITM display"
+                              Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,2,0,6" />
+                    <StackPanel Margin="24,0,0,0">
+                        <TextBlock x:Name="txtItmHelp"
+                                   Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
 
-                    <!-- Default page (choices populated per display device) -->
-                    <StackPanel x:Name="panelDefaultPage" Margin="0,0,0,12">
-                        <TextBlock Text="Starting Page" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <ComboBox x:Name="cmbDefaultPage"
-                                  SelectionChanged="CmbDefaultPage_SelectionChanged"
-                                  Width="220" HorizontalAlignment="Left" />
-                        <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0">
-                            The display returns to this page each time a game starts. Use the wheel's display button to switch pages while driving; the next game starts back here. Pick the legacy gear/speed page here if you'd rather start on that.
-                        </TextBlock>
+                        <StackPanel x:Name="panelItmOptions">
+                            <!-- Choices populated per display device -->
+                            <StackPanel x:Name="panelDefaultPage" Margin="0,12,0,0">
+                                <TextBlock Text="Starting Page" FontWeight="SemiBold" Margin="0,0,0,4" />
+                                <ComboBox x:Name="cmbDefaultPage"
+                                          AutomationProperties.Name="Starting Page"
+                                          SelectionChanged="CmbDefaultPage_SelectionChanged"
+                                          Width="220" HorizontalAlignment="Left" />
+                                <TextBlock x:Name="txtDefaultPageHelp"
+                                           Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                            </StackPanel>
+
+                            <!-- Some games report no usable total laps, field size or classes. -->
+                            <StackPanel x:Name="panelTotals" Margin="0,12,0,0">
+                                <CheckBox x:Name="chkShowLapTotal" Content="Show lap total"
+                                          Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,2" />
+                                <CheckBox x:Name="chkShowPositionTotal" Content="Show position total"
+                                          Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,4,0,2" />
+                                <CheckBox x:Name="chkShowClassPosition" Content="Show class position"
+                                          Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,4,0,2" />
+                                <TextBlock x:Name="txtTotalsHelp"
+                                           Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+                            </StackPanel>
+                        </StackPanel>
                     </StackPanel>
-
-                    <CheckBox x:Name="chkKeepOnDuringGame" Content="Keep ITM on during a game"
-                              ToolTip="If the display falls back to the basic gear view while a game is running, bring back the page it was showing. Turn this on if the Fanatec software switches ITM off when a game starts. While it is on, the Legacy page cannot be chosen with the wheel's own button during a game."
-                              Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,0,0,12" />
-
-                    <!-- "/total" suffixes -->
-                    <StackPanel x:Name="panelTotals" Margin="0,0,0,12">
-                        <TextBlock Text="Totals" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,0,0,6">
-                            Show "/total" on the lap and position fields (e.g. "Lap 5 / 34" rather than "Lap 5"). Turn off for games that don't report usable totals.
-                        </TextBlock>
-                        <CheckBox x:Name="chkShowLapTotal" Content="Show lap total (Lap 5 / 34)"
-                                  Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,2" />
-                        <CheckBox x:Name="chkShowPositionTotal" Content="Show position total (P3 / 20)"
-                                  Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,4,0,2" />
-                    </StackPanel>
-
-                    <!-- Position reporting -->
-                    <StackPanel x:Name="panelPosition" Margin="0,0,0,12">
-                        <TextBlock Text="Position" FontWeight="SemiBold" Margin="0,0,0,4" />
-                        <CheckBox x:Name="chkShowClassPosition" Content="Show class position"
-                                  ToolTip="In multi-class races, show your position in class. With Show position total on, the total is the size of your class. Other races, and games that report no classes, show overall position."
-                                  Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,2" />
-                    </StackPanel>
-
                 </StackPanel>
             </styles:SHSubSection>
 
             <!-- What the basic display shows in a game and out of one: a checkbox for
-                 each, with its lists underneath. Titled "Legacy Display Mode" on ITM
+                 each, with its lists underneath. Titled "Legacy Page" on ITM
                  wheels. Lists under an unticked checkbox stay in place, disabled, and
                  the line under each part says what its current setting does. The
                  no-game part is left out on wheels with nothing to choose there. -->
@@ -97,6 +84,17 @@
                                        Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
                         </StackPanel>
                     </StackPanel>
+                </StackPanel>
+            </styles:SHSubSection>
+
+            <!-- ITM wheels only: options most setups do not need. -->
+            <styles:SHSubSection x:Name="sectionExperimental" Title="Experimental" Visibility="Collapsed">
+                <StackPanel>
+                    <CheckBox x:Name="chkKeepOnDuringGame" FontWeight="SemiBold"
+                              Content="Bring the ITM page back if it drops out during a game"
+                              Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,2,0,6" />
+                    <TextBlock x:Name="txtKeepOnHelp" Margin="24,0,0,0"
+                               Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
                 </StackPanel>
             </styles:SHSubSection>
 
