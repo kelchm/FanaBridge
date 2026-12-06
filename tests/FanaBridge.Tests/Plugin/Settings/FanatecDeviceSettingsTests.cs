@@ -176,27 +176,27 @@ namespace FanaBridge.Tests.Plugin.Settings
         }
 
         [Fact]
-        public void BlankWhenIdle_DefaultsOff_MissingKeyLoadsOff_AndRoundTrips()
+        public void BlankWhenIdle_DefaultsOn_MissingKeyLoadsOn_AndRoundTrips()
         {
             var settings = SettingsWith(new FakeLedModuleHost());
-            Assert.False(settings.Current.ItmBlankWhenIdle);
+            Assert.True(settings.Current.ItmBlankWhenIdle);
 
             var stored = StoredDocument();
             stored.Remove("itmBlankWhenIdle");
             settings.Apply(stored, isDefault: false);
 
-            Assert.False(settings.Current.ItmBlankWhenIdle);
-            Assert.Equal(false, (bool?)settings.Capture(false, false)["itmBlankWhenIdle"]);
-
-            settings.UpdateDisplay(new DisplaySettings { ItmBlankWhenIdle = true });
-
             Assert.True(settings.Current.ItmBlankWhenIdle);
             Assert.Equal(true, (bool?)settings.Capture(false, false)["itmBlankWhenIdle"]);
 
-            settings.LoadDefaults();
+            settings.UpdateDisplay(new DisplaySettings { ItmBlankWhenIdle = false });
 
             Assert.False(settings.Current.ItmBlankWhenIdle);
             Assert.Equal(false, (bool?)settings.Capture(false, false)["itmBlankWhenIdle"]);
+
+            settings.LoadDefaults();
+
+            Assert.True(settings.Current.ItmBlankWhenIdle);
+            Assert.Equal(true, (bool?)settings.Capture(false, false)["itmBlankWhenIdle"]);
         }
 
         [Fact]

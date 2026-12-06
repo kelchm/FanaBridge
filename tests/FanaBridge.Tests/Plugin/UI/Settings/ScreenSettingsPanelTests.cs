@@ -409,9 +409,12 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Itm", Page.Selected(page.Mode));
                 Assert.Equal(ItmModeHelp, page.InGameHelp);
 
-                Assert.True(page.ItmNoGame.IsChecked);
+                Assert.False(page.ItmNoGame.IsChecked);
                 Assert.True(page.ItmNoGame.IsEnabled);
-                Assert.Equal("Leaves the ITM page up, with its fields empty.", page.ItmNoGameHelp);
+                Assert.Equal(
+                    "Switches ITM off and blanks the display when the game ends. "
+                    + "ITM comes back on the Starting Page when a game starts.",
+                    page.ItmNoGameHelp);
 
                 Assert.Equal("ITM", page.Title("sectionItmOptions"));
                 Assert.True(page.Enabled("panelItmOptions"));
@@ -507,7 +510,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             OnStaThread(() =>
             {
                 var page = new Page();
-                var settings = new DisplaySettings();
+                var settings = new DisplaySettings { ItmBlankWhenIdle = false };
                 page.Panel.Bind(settings, DisplayType.Itm);
 
                 // Basic: ITM off, and the display shows what Basic is set to.
@@ -579,8 +582,10 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             OnStaThread(() =>
             {
                 var page = new Page();
-                var settings = new DisplaySettings();
+                var settings = new DisplaySettings { ItmBlankWhenIdle = false };
                 page.Panel.Bind(settings, DisplayType.Itm);
+                Assert.True(page.ItmNoGame.IsChecked);
+                Assert.Equal("Leaves the ITM page up, with its fields empty.", page.ItmNoGameHelp);
 
                 page.ItmNoGame.IsChecked = false;
 

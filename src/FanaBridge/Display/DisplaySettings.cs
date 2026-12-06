@@ -92,7 +92,7 @@ namespace FanaBridge.Display
         /// </summary>
         public bool ItmKeepOnDuringGame { get; set; } = DefaultItmKeepOnDuringGame;
 
-        public const bool DefaultItmBlankWhenIdle = false;
+        public const bool DefaultItmBlankWhenIdle = true;
         /// <summary>
         /// When true, ITM is switched off while no game is running, so the display is dark
         /// rather than showing an ITM page with empty fields, and back on when a game starts.
