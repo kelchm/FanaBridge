@@ -82,6 +82,12 @@ namespace FanaBridge.Display.Drivers
         public bool KeepOnDuringGame { get; set; }
 
         /// <summary>
+        /// When true, ITM is switched off while no game is running and back on when one
+        /// starts. Read live each frame.
+        /// </summary>
+        public bool BlankWhenIdle { get; set; }
+
+        /// <summary>
         /// Whether the ITM display is enabled. Set false to turn ITM off (the display is gated
         /// off — the same persistent state the vendor software's ITM switch sets — and the
         /// driver goes dormant); set true to re-enable. Read live each frame; applied to the
@@ -166,6 +172,19 @@ namespace FanaBridge.Display.Drivers
             _lifecycle.Stop();
             ResetSendState();
         }
+
+        /// <summary>
+        /// Switches ITM back on if this driver has it off for any reason but the user's own
+        /// ITM-off. The wheel keeps the switch across power cycles, so it must not be left off
+        /// on the way out. A declined write stays owed, and a later call tries again.
+        /// </summary>
+        public bool RestoreItmIfOwed() => _lifecycle.RestoreItmIfOwed();
+
+        /// <summary>True while leaving now would leave ITM switched off on the wheel.</summary>
+        public bool ItmRestoreOwed => _lifecycle.ItmRestoreOwed;
+
+        /// <summary>True while ITM is switched off only until a game starts.</summary>
+        public bool WaitingForGame => _lifecycle.WaitingForGame;
 
         /// <summary>
         /// Records a request to step to the next ITM page (wraps around). Safe to call from
@@ -291,7 +310,10 @@ namespace FanaBridge.Display.Drivers
             // requested live, so the wheel button isn't fought between changes.
             _lifecycle.DefaultPage = DefaultPage;
             _lifecycle.KeepOnDuringGame = KeepOnDuringGame;
-            _lifecycle.SetUserEnabled(Enabled);
+            // A running game, not a telemetry sample, decides this: a session that pauses
+            // its samples must not switch ITM off and bring it up again.
+            bool waitingForGame = Enabled && BlankWhenIdle && !(data != null && data.GameRunning);
+            _lifecycle.SetUserEnabled(Enabled && !waitingForGame, waitingForGame);
             if (_lastRequestedPage == null)
                 _lastRequestedPage = DefaultPage;
             else if (DefaultPage != _lastRequestedPage.Value)

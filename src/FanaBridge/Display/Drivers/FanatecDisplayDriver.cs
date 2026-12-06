@@ -117,6 +117,16 @@ namespace FanaBridge.Display.Drivers
         }
 
         /// <summary>
+        /// Signals that the display has just come into view with something on it that this
+        /// driver did not draw, so the next blank clears it (retried if the write is declined).
+        /// </summary>
+        public void OnUnknownContentRevealed()
+        {
+            _hasContent = true;
+            ResetRenderedState();
+        }
+
+        /// <summary>
         /// Updates the display from telemetry. Called once per frame.
         /// </summary>
         public void Update(GameData data)

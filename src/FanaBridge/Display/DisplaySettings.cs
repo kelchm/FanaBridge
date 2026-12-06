@@ -86,10 +86,17 @@ namespace FanaBridge.Display
 
         public const bool DefaultItmKeepOnDuringGame = false;
         /// <summary>
-        /// When true, an unexpected drop to legacy during live telemetry switches back to the
+        /// When true, ITM being switched off during live telemetry is undone, back to the
         /// telemetry page the display was showing (helpful if the Fanatec software switches ITM
-        /// off when a game starts). Off by default so the wheel's button can still select Legacy.
+        /// off when a game starts). The legacy page picked at the wheel is left alone.
         /// </summary>
         public bool ItmKeepOnDuringGame { get; set; } = DefaultItmKeepOnDuringGame;
+
+        public const bool DefaultItmBlankWhenIdle = true;
+        /// <summary>
+        /// When true, ITM is switched off while no game is running, so the display is dark
+        /// rather than showing an ITM page with empty fields, and back on when a game starts.
+        /// </summary>
+        public bool ItmBlankWhenIdle { get; set; } = DefaultItmBlankWhenIdle;
     }
 }

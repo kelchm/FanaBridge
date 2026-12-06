@@ -12,7 +12,7 @@ namespace FanaBridge.Core.Display.Session
         Idle,
         /// <summary>User turned ITM off. Gate-off sent once; dormant until re-enabled.</summary>
         Disabled,
-        /// <summary>Cold entry: gate-on → enable → PageSet, each latched on transport accept.</summary>
+        /// <summary>Cold entry: gate-off → enable → PageSet → gate-on, each latched on transport accept.</summary>
         BringUp,
         /// <summary>Commands sent (bring-up or resume); waiting for the confirming subscription push.</summary>
         AwaitPush,
@@ -42,13 +42,17 @@ namespace FanaBridge.Core.Display.Session
     /// - A PageSet to the already-displayed page yields no push, so "no push" after one PageSet
     ///   is ambiguous; the ladder's flip-away-and-back forces a genuine change to convert
     ///   silence into signal.
-    /// - The <c>FF 05 02</c> gate is the real screen control, but it is <b>never used at idle</b>
-    ///   — a game exit clears the fields to placeholders (DisplayReset) and keeps the ITM page
-    ///   visible, so the display never drops to the legacy 7-segment view on its own. Cold
-    ///   entries also DisplayReset so the page comes up showing placeholders, never a previous
-    ///   session's cached values. Gate-off is reserved for the user's explicit ITM-off and for
-    ///   the recovery ladder's last-resort gate-cycle rung (its brief drop to legacy is the
-    ///   escape hatch that re-establishes a wedged display).
+    /// - The <c>FF 05 02</c> gate is the real screen control. Gate-off is sent in four places:
+    ///   the user's explicit ITM-off; while no game is running, when asked to blank then (see
+    ///   <see cref="SetUserEnabled"/>); at the head of every cold entry, whose PageSet is sent
+    ///   while gated off and applied by the gate-on that follows; and in the retry ladder's
+    ///   last-resort gate-cycle rung (its brief drop to legacy is the escape hatch that
+    ///   re-establishes a wedged display). Otherwise a game exit clears the fields to
+    ///   placeholders (DisplayReset) and keeps the ITM page visible. Cold entries also
+    ///   DisplayReset so the page comes up showing placeholders, never a previous session's
+    ///   cached values.
+    /// - The gate setting persists on the wheel, so every gate-off but the user's own is owed
+    ///   a gate-on before leaving (<see cref="ItmRestoreOwed"/>).
     /// - The runtime session does not survive a power cycle or wheel re-seat even though the
     ///   gate <i>setting</i> persists — every cold entry re-runs the full bring-up, and a
     ///   wheel-change event (from the identity layer) is treated as a cold start.
@@ -58,6 +62,8 @@ namespace FanaBridge.Core.Display.Session
     ///   legacy during live telemetry switches back to the previous telemetry page, up to
     ///   <see cref="KeepOnMaxRestores"/> times per <see cref="KeepOnWindowMs"/> window. A
     ///   restore that the recovery ladder cannot complete settles on legacy; it never retries.
+    ///   A restore answered before its gate cycle found ITM still on, so the legacy page was
+    ///   picked: the display goes back to it, and the restore is not counted.
     ///
     /// This class is a pure state machine: injected clock, no HID reads, no threads. It consumes
     /// parsed pushes (<see cref="OnPush"/>), telemetry-liveness edges (<see cref="Tick"/>), user
@@ -220,7 +226,7 @@ namespace FanaBridge.Core.Display.Session
         private readonly Queue<long> _keepOnRestoreTimes = new Queue<long>();
         private bool _keepOnLimitLogged;
         private long _liveSince;           // when the game now running started
-        // Why page recovery left the display on legacy, shown in the status line until
+        // Why ITM Recovery left the display on legacy, shown in the status line until
         // the page next changes (SyncGeneration moves on).
         private string _keepOnNote;
         private int _keepOnNoteGeneration;
@@ -233,6 +239,11 @@ namespace FanaBridge.Core.Display.Session
         // persisted, not necessarily the user's.
         private bool _userEnabled = true;
         private bool _enabledApplied;
+        // ITM is off only until a game starts, not because the user turned it off.
+        private bool _waitingForGame;
+        // The last gate command the transport accepted from here was a gate-off. Kept across
+        // Stop, so the way out can still put right an off that was never meant to last.
+        private bool _gatedOff;
 
         public ItmLifecycleController(ItmEncoder encoder, byte deviceId = ItmEncoder.DefaultDeviceId,
             Func<long> nowMs = null, Action<string> log = null)
@@ -259,7 +270,7 @@ namespace FanaBridge.Core.Display.Session
                         + ", " + _subs.Count + " params"
                         + (_keepOnNote != null && _keepOnNoteGeneration == SyncGeneration ? " — " + _keepOnNote : "");
                 case ItmLifecycleState.Recovery:
-                    return "Recovering (" + RungName(_rung) + ", target page " + _targetPage + ")";
+                    return "Retrying (" + RungName(_rung) + ", target page " + _targetPage + ")";
                 case ItmLifecycleState.Unavailable:
                     long wait = _retryAt - _now();
                     return "Unavailable — retry in " + Math.Max(0, (wait + 999) / 1000) + " s";
@@ -267,6 +278,8 @@ namespace FanaBridge.Core.Display.Session
                     return "Waiting for page " + _targetPage + " confirmation";
                 case ItmLifecycleState.Switching:
                     return "Switching to page " + _targetPage;
+                case ItmLifecycleState.Disabled:
+                    return _waitingForGame ? "Off until a game starts" : "Disabled";
                 default:
                     return State.ToString();
             }
@@ -340,9 +353,11 @@ namespace FanaBridge.Core.Display.Session
         /// internally, and the setting is re-enforced once after every <see cref="Stop"/>).
         /// Off sends a single gate-off — the same persistent state the vendor software's ITM
         /// switch sets — and goes dormant. On re-arms the cold bring-up.
+        /// <paramref name="waitingForGame"/> says an "off" lasts only until a game starts.
         /// </summary>
-        public void SetUserEnabled(bool enabled)
+        public void SetUserEnabled(bool enabled, bool waitingForGame = false)
         {
+            _waitingForGame = !enabled && waitingForGame;
             if (_enabledApplied && enabled == _userEnabled)
                 return;
             _userEnabled = enabled;
@@ -357,7 +372,9 @@ namespace FanaBridge.Core.Display.Session
                 _startPending = false;
                 State = ItmLifecycleState.Disabled;
                 QueueGateOff();
-                _log("ITM: disabled by user — gating off (setting persists until re-enabled here or in vendor software)");
+                _log(_waitingForGame
+                    ? "ITM: no game running — gating off until one starts"
+                    : "ITM: disabled by user — gating off (setting persists until re-enabled here or in vendor software)");
             }
             else if (State == ItmLifecycleState.Disabled)
             {
@@ -369,6 +386,30 @@ namespace FanaBridge.Core.Display.Session
                 _startPending = true;
             }
         }
+
+        /// <summary>
+        /// Gates ITM back on, at once, if a restore is owed (see <see cref="ItmRestoreOwed"/>).
+        /// For the way out: the gate setting persists on the wheel, and nothing would turn it
+        /// back on. Returns whether a gate-on was accepted; a declined one stays owed, across
+        /// <see cref="Stop"/> too, so a later call can try again.
+        /// </summary>
+        public bool RestoreItmIfOwed()
+        {
+            if (!ItmRestoreOwed || !_encoder.SetItmMode(true))
+                return false;
+            _gatedOff = false;
+            return true;
+        }
+
+        /// <summary>
+        /// True while ITM is gated off from here for any reason but the user's own ITM-off:
+        /// waiting for a game, or part-way through a bring-up or a gate cycle. Until a
+        /// gate-on is accepted, leaving would leave it off on the wheel.
+        /// </summary>
+        public bool ItmRestoreOwed => _gatedOff && (_userEnabled || _waitingForGame);
+
+        /// <summary>True while ITM is gated off only until a game starts.</summary>
+        public bool WaitingForGame => State == ItmLifecycleState.Disabled && _waitingForGame;
 
         /// <summary>
         /// Host page request (e.g. the default-page setting changed). In Synced this starts the
@@ -514,8 +555,8 @@ namespace FanaBridge.Core.Display.Session
             }
 
             // Telemetry live→dead edge (game exit): clear the fields to placeholders so no
-            // stale numbers linger. The ITM page stays visible — no gate-off; dropping to
-            // legacy is reserved for the recovery escape hatch, never idle. Only from Synced
+            // stale numbers linger. The ITM page stays visible: nothing here gates ITM off
+            // (the caller does, through SetUserEnabled, when asked to). Only from Synced
             // (there's a page to clear); a mid-transition exit just lets its procedure resolve.
             bool becameLive = telemetryLive && !_wasLive;
             if (becameLive)
@@ -567,12 +608,11 @@ namespace FanaBridge.Core.Display.Session
                             PruneKeepOnRestores(now);
                             if (_keepOnRestoreTimes.Count < KeepOnMaxRestores)
                             {
-                                _keepOnRestoreTimes.Enqueue(now);
                                 _keepOnLimitLogged = false;
                                 CurrentPage = legacy;
                                 _log("ITM: display dropped to legacy during a game, " + ((now - _liveSince) / 1000)
                                      + " s after it started — restoring page " + previousPage
-                                     + " (restore " + _keepOnRestoreTimes.Count + " of " + KeepOnMaxRestores
+                                     + " (restore " + (_keepOnRestoreTimes.Count + 1) + " of " + KeepOnMaxRestores
                                      + " allowed in " + (KeepOnWindowMs / 1000) + " s)");
                                 BeginSwitch(previousPage);
                                 _keepOnRestore = true;
@@ -581,7 +621,7 @@ namespace FanaBridge.Core.Display.Session
                             {
                                 CurrentPage = legacy;
                                 SyncGeneration++;
-                                NoteKeepOnStopped("page recovery paused after " + KeepOnMaxRestores
+                                NoteKeepOnStopped("ITM Recovery paused after " + KeepOnMaxRestores
                                     + " restores in " + (KeepOnWindowMs / 1000) + " s");
                                 if (!_keepOnLimitLogged)
                                 {
@@ -622,6 +662,10 @@ namespace FanaBridge.Core.Display.Session
                 && _accumCloseAt == 0)
             {
                 _quietUntil = 0;
+                // Counted against the limit only now: a restore that gave way before
+                // sending anything has done nothing.
+                if (_keepOnRestore)
+                    _keepOnRestoreTimes.Enqueue(now);
                 QueueStep(Cmd.PageSet, _targetPage);
                 ArmOnDrain(_targetPage);
             }
@@ -647,11 +691,13 @@ namespace FanaBridge.Core.Display.Session
 
         // ── Procedures ───────────────────────────────────────────────────
 
-        // Cold entry (start, restart, wheel change, power cycle): gate + enable + PageSet, each
-        // latched on transport accept; confirmation only ever comes from the push. The enable is
-        // kept for official-software parity — it has never been observed to do anything, and no
-        // state transition depends on it. The handle map is dropped: host state must never be
-        // used to infer firmware state.
+        // Cold entry (start, restart, wheel change, power cycle): gate-off, PageSet, gate-on, each
+        // latched on transport accept; confirmation only ever comes from the push. A PageSet
+        // sent while gated off is applied by the gate-on, and that is the one sequence a freshly
+        // seated or powered display answers every time: a PageSet alone it often ignores. The
+        // enable is kept for official-software parity — it has never been observed to do
+        // anything, and no state transition depends on it. The handle map is dropped: host
+        // state must never be used to infer firmware state.
         private void ColdEntry(string why)
         {
             AbandonInFlight();
@@ -668,11 +714,12 @@ namespace FanaBridge.Core.Display.Session
             QueueStep(Cmd.Reset);       // clear the firmware's stale field cache first, so the
                                         // page comes up showing placeholders, not a previous
                                         // session's values (gate-independent — safe before gate-on)
-            QueueStep(Cmd.GateOn);
+            QueueStep(Cmd.GateOff);
             QueueStep(Cmd.Enable);
             QueueStep(Cmd.PageSet, page);
+            QueueStep(Cmd.GateOn);
             ArmOnDrain(page);
-            _log("ITM: bring-up (" + why + ") — reset + gate + enable + PageSet(" + page + ")");
+            _log("ITM: bring-up (" + why + ") — reset + gate-off + enable + PageSet(" + page + ") + gate-on");
         }
 
         private void BeginSwitch(byte page)
@@ -705,13 +752,13 @@ namespace FanaBridge.Core.Display.Session
             {
                 case Rung.PageSet1:
                 case Rung.PageSet2:
-                    _log("ITM recovery: " + RungName(_rung) + " — PageSet(" + _targetPage + ")");
+                    _log("ITM retry: " + RungName(_rung) + " — PageSet(" + _targetPage + ")");
                     QueueStep(Cmd.PageSet, _targetPage);
                     ArmOnDrain(_targetPage);
                     break;
                 case Rung.FlipAway:
                     _flipPage = PickFlipPage(_targetPage);
-                    _log("ITM recovery: flip-away-and-back — PageSet(" + _flipPage + ") then back to " + _targetPage);
+                    _log("ITM retry: flip-away-and-back — PageSet(" + _flipPage + ") then back to " + _targetPage);
                     QueueStep(Cmd.PageSet, _flipPage);
                     ArmOnDrain(_flipPage);
                     break;
@@ -720,7 +767,7 @@ namespace FanaBridge.Core.Display.Session
                     ArmOnDrain(_targetPage);
                     break;
                 case Rung.GateCycle:
-                    _log("ITM recovery: gate cycle — gate-off, PageSet(" + _targetPage + ") while off, gate-on (display blanks briefly)");
+                    _log("ITM retry: gate cycle — gate-off, PageSet(" + _targetPage + ") while off, gate-on (display blanks briefly)");
                     QueueStep(Cmd.GateOff);
                     QueueStep(Cmd.PageSet, _targetPage);
                     QueueStep(Cmd.GateOn);
@@ -746,7 +793,7 @@ namespace FanaBridge.Core.Display.Session
                 case ItmLifecycleState.AwaitPush:
                 case ItmLifecycleState.Switching:
                     _log("ITM: no push within " + PushDeadlineMs + " ms for page " + _targetPage +
-                         " — entering recovery (a PageSet to the already-shown page correctly pushes nothing;" +
+                         " — retrying (a PageSet to the already-shown page correctly pushes nothing;" +
                          " the ladder disambiguates)");
                     EnterRecovery(_targetPage, Rung.PageSet1);
                     break;
@@ -788,7 +835,7 @@ namespace FanaBridge.Core.Display.Session
             State = ItmLifecycleState.Synced;
             CurrentPage = LegacyPageNumber();
             SyncGeneration++;
-            NoteKeepOnStopped("page recovery could not bring the page back");
+            NoteKeepOnStopped("ITM Recovery could not bring the page back");
             _log("ITM: could not bring page " + target + " back — leaving the display on legacy");
 
             byte pending = _pendingRequest;
@@ -814,7 +861,7 @@ namespace FanaBridge.Core.Display.Session
                     _backoffIdx++;
             }
             _retryAt = _now() + backoff;
-            _log("ITM: recovery ladder exhausted for page " + _targetPage + " — display unavailable, retrying in "
+            _log("ITM: retries exhausted for page " + _targetPage + " — display unavailable, retrying in "
                  + (backoff / 1000) + " s. If this persists, another program may be driving the display.");
         }
 
@@ -958,6 +1005,13 @@ namespace FanaBridge.Core.Display.Session
         private void ConfirmSync(byte page, string why)
         {
             bool recovered = State == ItmLifecycleState.Recovery || State == ItmLifecycleState.Unavailable;
+            // A restore whose page command was answered before the gate cycle found ITM still
+            // on. The display had only moved to the legacy page, which someone picked: go back
+            // there. A page that returns before the command is sent came back by itself.
+            bool restoreSent = _keepOnRestore
+                && !(State == ItmLifecycleState.Switching && _quietUntil != 0);
+            bool pickedLegacy = restoreSent && page == _targetPage && LegacyPageNumber() != 0
+                && !(State == ItmLifecycleState.Recovery && _rung == Rung.GateCycle);
             _keepOnRestore = false;
             State = ItmLifecycleState.Synced;
             CurrentPage = page;
@@ -965,7 +1019,7 @@ namespace FanaBridge.Core.Display.Session
             _backoffIdx = 0;
             SyncGeneration++;
             _log("ITM: " + why + " — page " + (page == 0 ? "?" : page.ToString())
-                 + (recovered ? " (recovered)" : "") + ": " + DescribeMap());
+                 + (recovered ? " (after retrying)" : "") + ": " + DescribeMap());
 
             // Reached a synced display with no game feeding it — a bring-up at connect or a
             // page change while idle. Clear the fields to placeholders so the page shows --- ,
@@ -974,13 +1028,28 @@ namespace FanaBridge.Core.Display.Session
             if (!_wasLive && !IsLegacyPage(page))
                 QueueStep(Cmd.Reset);
 
-            if (_pendingRequest != 0)
+            byte next = _pendingRequest;
+            _pendingRequest = 0;
+            if (pickedLegacy)
             {
-                byte p = _pendingRequest;
-                _pendingRequest = 0;
-                if (p != page)
-                    BeginSwitch(p);
+                ForgetLastKeepOnRestore();
+                _log("ITM: page " + page + " came back at once, so ITM was still on and the legacy page"
+                     + " was picked — returning to it");
+                if (next == 0)
+                    next = LegacyPageNumber();
             }
+            if (next != 0 && next != page)
+                BeginSwitch(next);
+        }
+
+        // A legacy page someone picked is not a drop, and must not use up the restore limit.
+        private void ForgetLastKeepOnRestore()
+        {
+            int keep = _keepOnRestoreTimes.Count - 1;
+            for (int i = 0; i < keep; i++)
+                _keepOnRestoreTimes.Enqueue(_keepOnRestoreTimes.Dequeue());
+            if (keep >= 0)
+                _keepOnRestoreTimes.Dequeue();
         }
 
         // ── Command pump ─────────────────────────────────────────────────
@@ -1012,9 +1081,11 @@ namespace FanaBridge.Core.Display.Session
                 {
                     case Cmd.GateOn:
                         ok = _encoder.SetItmMode(true);
+                        if (ok) _gatedOff = false;
                         break;
                     case Cmd.GateOff:
                         ok = _encoder.SetItmMode(false);
+                        if (ok) _gatedOff = true;
                         break;
                     case Cmd.Enable:
                         ok = _encoder.EnableItm();

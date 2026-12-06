@@ -22,6 +22,7 @@ namespace FanaBridge.Settings
         public bool ItmShowClassPosition { get; private set; }
         public byte ItmDefaultPage { get; private set; }
         public bool ItmKeepOnDuringGame { get; private set; }
+        public bool ItmBlankWhenIdle { get; private set; }
 
         /// <summary>
         /// The wheel's encoder mode, or null when the stored document never had
@@ -42,6 +43,7 @@ namespace FanaBridge.Settings
             ItmShowClassPosition = DisplaySettings.DefaultShowClassPosition,
             ItmDefaultPage = DisplaySettings.DefaultItmDefaultPage,
             ItmKeepOnDuringGame = DisplaySettings.DefaultItmKeepOnDuringGame,
+            ItmBlankWhenIdle = DisplaySettings.DefaultItmBlankWhenIdle,
             EncoderMode = null,
         };
 
@@ -71,6 +73,8 @@ namespace FanaBridge.Settings
                 ItmDefaultPage = (byte?)source["itmDefaultPage"] ?? DisplaySettings.DefaultItmDefaultPage,
                 ItmKeepOnDuringGame =
                     (bool?)source["itmKeepOnDuringGame"] ?? DisplaySettings.DefaultItmKeepOnDuringGame,
+                ItmBlankWhenIdle =
+                    (bool?)source["itmBlankWhenIdle"] ?? DisplaySettings.DefaultItmBlankWhenIdle,
                 EncoderMode = (string)source["encoderMode"],
             };
         }
@@ -87,6 +91,7 @@ namespace FanaBridge.Settings
             target["itmShowClassPosition"] = ItmShowClassPosition;
             target["itmDefaultPage"] = ItmDefaultPage;
             target["itmKeepOnDuringGame"] = ItmKeepOnDuringGame;
+            target["itmBlankWhenIdle"] = ItmBlankWhenIdle;
 
             // Absent stays absent: writing a null would turn "never set" into a
             // stored value and change what a later build reads.
@@ -113,6 +118,7 @@ namespace FanaBridge.Settings
                 ItmShowClassPosition = display.ItmShowClassPosition,
                 ItmDefaultPage = display.ItmDefaultPage,
                 ItmKeepOnDuringGame = display.ItmKeepOnDuringGame,
+                ItmBlankWhenIdle = display.ItmBlankWhenIdle,
                 EncoderMode = EncoderMode,
             };
 
@@ -128,6 +134,7 @@ namespace FanaBridge.Settings
                 ItmShowClassPosition = ItmShowClassPosition,
                 ItmDefaultPage = ItmDefaultPage,
                 ItmKeepOnDuringGame = ItmKeepOnDuringGame,
+                ItmBlankWhenIdle = ItmBlankWhenIdle,
                 EncoderMode = encoderMode,
             };
     }

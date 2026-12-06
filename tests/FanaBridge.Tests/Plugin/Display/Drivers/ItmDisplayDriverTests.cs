@@ -328,6 +328,7 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         {
             var driver = MakeDriver(out var t, out var clock);
             Sync(driver, clock);
+            t.Sent.Clear();               // bring-up gates off once itself
             driver.Enabled = false;
 
             driver.Update(EmptyData());
@@ -387,6 +388,130 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             t.Sent.Clear();
             clock.T += 500;
             driver.Update(EmptyData());        // dormant after success
+            Assert.Empty(t.Sent);
+        }
+
+        // ── Off while no game is running ─────────────────────────────────
+
+        [Fact]
+        public void BlankWhenIdle_DefaultsOff_AndTheItmPageStaysUpWithoutAGame()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            Assert.False(driver.BlankWhenIdle);
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            driver.Update(NotRunningData());
+
+            Assert.DoesNotContain(t.Sent, IsItmModeOff);
+            Assert.True(driver.IsRunning);
+        }
+
+        [Fact]
+        public void BlankWhenIdle_GameEnds_SwitchesItmOff_AndTheNextGameBringsItBack()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.BlankWhenIdle = true;
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            driver.Update(NotRunningData());
+
+            Assert.Single(t.Sent, IsItmModeOff);
+            Assert.False(driver.IsRunning);
+            Assert.Equal("Off until a game starts", driver.Lifecycle.Describe());
+
+            // Dormant for as long as no game runs.
+            t.Sent.Clear();
+            clock.T += 500;
+            driver.Start();               // as the device instance does every frame while enabled
+            driver.Update(NotRunningData());
+            Assert.Empty(t.Sent);
+
+            driver.Start();
+            driver.Update(EmptyData());   // a game starts
+
+            Assert.Contains(t.Sent, IsItmModeOn);
+            Assert.Contains(t.Sent, IsEnable);
+            Assert.Contains(t.Sent, IsPageSet);
+
+            driver.OnSubscriptionReport(LapInfoPush);
+            clock.T += 50;
+            driver.Update(EmptyData());
+            Assert.True(driver.IsRunning);
+        }
+
+        [Fact]
+        public void BlankWhenIdle_ConnectedWithoutAGame_SwitchesItmOffWithoutBringingItUp()
+        {
+            var driver = MakeDriver(out var t, out _);
+            driver.BlankWhenIdle = true;
+
+            driver.Start();
+            driver.Update(NotRunningData());
+
+            Assert.Contains(t.Sent, IsItmModeOff);
+            Assert.DoesNotContain(t.Sent, IsItmModeOn);
+            Assert.DoesNotContain(t.Sent, IsEnable);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void BlankWhenIdle_AGameThatStopsSendingSamples_KeepsItmOn()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.BlankWhenIdle = true;
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            var noSample = Data(NewStatus());
+            noSample.NewData = null;      // still running: paused, loading, in a menu
+            driver.Update(noSample);
+
+            Assert.DoesNotContain(t.Sent, IsItmModeOff);
+            Assert.True(driver.IsRunning);
+        }
+
+        [Fact]
+        public void BlankWhenIdle_TurnedOffWithoutAGame_BringsItmBackAtOnce()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.BlankWhenIdle = true;
+            Sync(driver, clock);
+            driver.Update(NotRunningData());
+            t.Sent.Clear();
+
+            driver.BlankWhenIdle = false;
+            clock.T += 200;               // past the PageSet spacing floor
+            driver.Start();
+            driver.Update(NotRunningData());
+
+            Assert.Contains(t.Sent, IsItmModeOn);
+            Assert.Contains(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void RestoreItmIfOwed_SwitchesItmBackOn_OnlyWhenItIsOffForWantOfAGame()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.BlankWhenIdle = true;
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            driver.RestoreItmIfOwed();          // showing a page: nothing to restore
+            Assert.Empty(t.Sent);
+
+            driver.Update(NotRunningData());
+            t.Sent.Clear();
+            driver.RestoreItmIfOwed();
+            Assert.Single(t.Sent, IsItmModeOn);
+
+            // Off because the user turned it off: that must stay off.
+            driver.Enabled = false;
+            driver.Update(NotRunningData());
+            Assert.Equal("Disabled", driver.Lifecycle.Describe());
+            t.Sent.Clear();
+            driver.RestoreItmIfOwed();
             Assert.Empty(t.Sent);
         }
 
@@ -1077,16 +1202,17 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             var driver = MakeDriver(out var t, out var clock);
             driver.Start();
 
-            // Gate + Enable accepted, PageSet declined: bring-up stalls before AwaitPush.
+            // Gate-off + Enable accepted, PageSet declined: bring-up stalls before AwaitPush.
             t.Decide = r => !IsPageSet(r);
             driver.Update(EmptyData());
             t.Sent.Clear();
 
             t.Decide = null;
-            driver.Update(EmptyData());        // only the missing step is retried
-            Assert.DoesNotContain(t.Sent, IsItmModeOn);   // already accepted last tick
+            driver.Update(EmptyData());        // only the missing steps are sent
+            Assert.DoesNotContain(t.Sent, IsItmModeOff);  // already accepted last tick
             Assert.DoesNotContain(t.Sent, IsEnable);      // already accepted last tick
             Assert.Contains(t.Sent, IsPageSet);
+            Assert.Single(t.Sent, IsItmModeOn);
         }
 
         // ── Wheel change (identity layer) ────────────────────────────────
@@ -1414,14 +1540,16 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             Assert.Contains(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x05);
             Assert.DoesNotContain(t.Sent, IsValueUpdate);
 
-            // Confirm page 5 -> values resume.
+            // Page 5 answers at once, so ITM was still on and the Legacy page was picked:
+            // the display goes back to it, and nothing is drawn on page 5 on the way.
             driver.OnSubscriptionReport(TyrePush);
             clock.T += driver.Lifecycle.AccumulateWindowMs;
             driver.Update(Data(s));
+            clock.T += driver.Lifecycle.SwitchQuietMs + driver.Lifecycle.PageSetSpacingMs;
+            driver.Update(Data(s));
 
-            Assert.True(driver.IsRunning);
-            Assert.Equal(5, driver.Lifecycle.CurrentPage);
-            Assert.Contains(t.Sent, IsValueUpdate);
+            Assert.Contains(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x06);
+            Assert.DoesNotContain(t.Sent, IsValueUpdate);
         }
     }
 }

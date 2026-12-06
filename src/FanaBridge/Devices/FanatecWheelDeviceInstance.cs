@@ -62,6 +62,9 @@ namespace FanaBridge.Devices
         // it hot-swaps the driver (deviceId is a ctor-fixed value).
         private byte _itmDeviceId;
         private bool _itmWasRunning;
+        // The basic display, brought into view by ITM going off for want of a game,
+        // has been marked for blanking.
+        private bool _itmIdleRevealNoted;
         private bool _itmErrorLogged;
         // Wheel-change edge detection (polled — no event subscription that could
         // outlive a plugin generation, see issue #37). A wheel/hub/module change
@@ -238,6 +241,7 @@ namespace FanaBridge.Devices
             _displaySettings.ItmShowClassPosition = current.ItmShowClassPosition;
             _displaySettings.ItmDefaultPage = current.ItmDefaultPage;
             _displaySettings.ItmKeepOnDuringGame = current.ItmKeepOnDuringGame;
+            _displaySettings.ItmBlankWhenIdle = current.ItmBlankWhenIdle;
         }
 
         // ── LED module setup ─────────────────────────────────────────────
@@ -494,7 +498,9 @@ namespace FanaBridge.Devices
 
                 try
                 {
-                    StopDrivingHardware();
+                    // A live transport that no longer has this wheel on it is the one
+                    // loss where ITM must not be switched back on.
+                    StopDrivingHardware(restoreItm: !transportConnected || IsAttached(snap, _config));
                 }
                 catch (Exception ex)
                 {
@@ -561,11 +567,15 @@ namespace FanaBridge.Devices
             // rather than issuing DisplayReset.
             if (displayType != DisplayType.Itm && _itmDisplay != null)
             {
+                // ITM off on the wheel because of us: nothing else would switch it back on,
+                // so the stopped driver is kept until the wheel has taken the gate-on.
+                bool settled = _itmDisplay.RestoreItmIfOwed() || !_itmDisplay.ItmRestoreOwed;
                 _itmDisplay.Stop();
-                _itmDisplay = null;
                 _itmWasRunning = false;
-                _itmStatusSnapshot = null;
+                _itmStatusSnapshot = null;   // stop routing page actions to it
                 _itmErrorLogged = false;
+                if (settled)
+                    _itmDisplay = null;
             }
 
             if (displayType == DisplayType.Itm)
@@ -612,6 +622,7 @@ namespace FanaBridge.Devices
                     _itmDisplay.ShowClassPosition = _displaySettings.ItmShowClassPosition;
                     _itmDisplay.DefaultPage = _displaySettings.ItmDefaultPage;
                     _itmDisplay.KeepOnDuringGame = _displaySettings.ItmKeepOnDuringGame;
+                    _itmDisplay.BlankWhenIdle = _displaySettings.ItmBlankWhenIdle;
 
                     // A wheel/hub/module change (identity layer, FF 08) resets the display to
                     // a cold state that is invisible on the ITM channel — restart the ITM
@@ -631,6 +642,8 @@ namespace FanaBridge.Devices
                     // driver so it follows the page the wheel button selects.
                     wheelbase.DrainItmReports(_itmDisplay.OnSubscriptionReport);
 
+                    if (!_itmDisplay.WaitingForGame)
+                        _itmIdleRevealNoted = false;
                     _itmDisplay.Update(data);
 
                     // Log the FIRST bring-up completing per connection, so hardware
@@ -661,6 +674,14 @@ namespace FanaBridge.Devices
                     // adds col01 traffic interleaved with col03 ITM, which can destabilise the
                     // firmware under load, so it is opt-in — the Screen page's legacy page
                     // checkbox, stored as mode "None" when it is off.
+                    //
+                    // ITM going off for want of a game brings the basic display into view
+                    // with whatever was last written to it, by anyone: have it blanked.
+                    if (_itmDisplay.WaitingForGame && !_itmIdleRevealNoted && _displayManager != null)
+                    {
+                        _itmIdleRevealNoted = true;
+                        _displayManager.OnUnknownContentRevealed();
+                    }
                     UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest);
                 }
                 catch (Exception ex)
@@ -716,7 +737,15 @@ namespace FanaBridge.Devices
             _displayManager != null
             && (_displayTestWasActive || (_displayManager.HasActiveContent && !_legacyBlanked));
 
-        private void StopDrivingHardware()
+        // A live transport that now carries another wheel is the one place ITM must
+        // not be switched back on: the switch there is that wheel's.
+        private bool ItmSwitchIsStillOurs()
+        {
+            var wheelbase = _boundPlugin?.Wheelbase;
+            return wheelbase == null || !wheelbase.IsConnected || IsAttached(wheelbase.Snapshot, _config);
+        }
+
+        private void StopDrivingHardware(bool restoreItm)
         {
             _ledHost.StopDriving();
 
@@ -726,6 +755,11 @@ namespace FanaBridge.Devices
             if (DisplayNeedsExitBlank)
                 _displayManager.Clear();
             _itmStatusSnapshot = null;   // stop routing actions / don't show a stale ITM row while disconnected
+            // ITM switched off by us (until the next game, or part-way through a bring-up)
+            // would otherwise stay off: the wheel keeps that switch, and nothing is left
+            // running to turn it back on.
+            if (restoreItm)
+                _itmDisplay?.RestoreItmIfOwed();
             _itmDisplay?.Stop();
             _itmWasRunning = false;
             // Reset the one-shot error latch so a reconnect can log again. Leave
@@ -755,7 +789,7 @@ namespace FanaBridge.Devices
 
                 try
                 {
-                    StopDrivingHardware();
+                    StopDrivingHardware(restoreItm: ItmSwitchIsStillOurs());
                 }
                 catch (Exception ex)
                 {
@@ -823,7 +857,13 @@ namespace FanaBridge.Devices
                 catch (Exception ex) { LogCleanupFailure("clearing the display", ex); }
             }
 
-            try { _itmDisplay?.Stop(); }
+            // Tried again here in case the wheel declined it when output stopped.
+            try
+            {
+                if (ItmSwitchIsStillOurs())
+                    _itmDisplay?.RestoreItmIfOwed();
+                _itmDisplay?.Stop();
+            }
             catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
 
             _settings.Changed -= OnSettingsChanged;

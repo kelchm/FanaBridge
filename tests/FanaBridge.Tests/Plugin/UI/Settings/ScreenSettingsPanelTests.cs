@@ -92,6 +92,16 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             public CheckBox Check(string name) => Find<CheckBox>(name);
             public string Text(string name) => Find<TextBlock>(name).Text;
             public ComboBox StartingPage => Find<ComboBox>("cmbDefaultPage");
+            public CheckBox ItmNoGame => Find<CheckBox>("chkItmIdlePage");
+            public string ItmNoGameHelp => Find<TextBlock>("txtItmIdleHelp").Text;
+            public CheckBox LegacyPage => Find<CheckBox>("chkLegacyPage");
+            public ComboBox Basic => Find<ComboBox>("cmbBasicMode");
+
+            public string Title(string section)
+            {
+                object found = Panel.FindName(section);
+                return (string)found.GetType().GetProperty("Title")!.GetValue(found)!;
+            }
 
             private T Find<T>(string name) => Assert.IsType<T>(Panel.FindName(name));
         }
@@ -306,16 +316,16 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             });
         }
 
-        [Theory]
         // LED display, hub, or a profile made with the wizard.
-        [InlineData(DisplayType.Basic, false, "Use the display while a game is running",
-            "FanaBridge writes nothing during a game, so other software can use the display.")]
-        // An ITM wheel's legacy page never gets built-in screens.
-        [InlineData(DisplayType.Itm, true, "Show gear and speed on the legacy page",
-            "FanaBridge writes nothing to the legacy page.")]
-        public void WheelWithoutBuiltInScreens_HasNoNoGamePart_AndKeepsAStoredScreen(
-            DisplayType displayType, bool hasLogoScreens, string label, string helpWhenOff)
+        [Fact]
+        public void WheelWithoutBuiltInScreens_HasNoNoGamePart_AndKeepsAStoredScreen()
         {
+            const DisplayType displayType = DisplayType.Basic;
+            const bool hasLogoScreens = false;
+            const string label = "Use the display while a game is running";
+            const string helpWhenOff =
+                "FanaBridge writes nothing during a game, so other software can use the display.";
+
             OnStaThread(() =>
             {
                 var page = new Page();
@@ -354,26 +364,37 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
         private const string TotalsHint = " Turn a total off for games that don't report it.";
 
+        private const string ItmModeHelp =
+            "Shows live telemetry on the ITM pages. Change page with the wheel's display button or a SimHub control.";
+        private const string RecoveryDoes =
+            "Switches ITM back on if other software switches it off while a game is running";
+
+        private static readonly (string, object)[] ItmModes = { ("ITM", "Itm"), ("Basic", "Basic") };
+
         [Fact]
-        public void ItmSections_AreShownOnlyOnItmWheels()
+        public void ItmParts_AreShownOnlyOnItmDevices()
         {
             OnStaThread(() =>
             {
                 var basic = new Page();
                 basic.Panel.Bind(new DisplaySettings(), DisplayType.Basic, hasLogoScreens: true);
                 Assert.False(basic.Shown("sectionItmOptions"));
-                Assert.False(basic.Shown("sectionExperimental"));
+                Assert.False(basic.Shown("sectionBasic"));
+                Assert.False(basic.Shown("panelItmIdle"));
 
+                // An ITM device never gets the built-in screens.
                 var itm = new Page();
-                itm.Panel.Bind(new DisplaySettings(), DisplayType.Itm);
-                Assert.True(itm.Shown("sectionItmOptions"));
+                itm.Panel.Bind(new DisplaySettings(), DisplayType.Itm, hasLogoScreens: true);
                 Assert.True(itm.Shown("sectionDisplayMode"));
-                Assert.True(itm.Shown("sectionExperimental"));
+                Assert.True(itm.Shown("sectionItmOptions"));
+                Assert.True(itm.Shown("sectionBasic"));
+                Assert.True(itm.Shown("panelItmIdle"));
+                Assert.False(itm.NoGamePartShown);
             });
         }
 
         [Fact]
-        public void ItmDefaults_EachLineSaysWhatItsSettingDoes()
+        public void ItmDefaults_AreTheItmMode_AndEachLineSaysWhatItsSettingDoes()
         {
             OnStaThread(() =>
             {
@@ -382,19 +403,36 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 page.Panel.Bind(settings, DisplayType.Itm);
 
-                Assert.True(page.Check("chkEnableItm").IsChecked);
+                Assert.Equal("Use the display while a game is running", page.InGame.Content);
+                Assert.True(page.InGame.IsChecked);
+                Assert.Equal(ItmModes, Items(page.Mode));
+                Assert.Equal("Itm", Page.Selected(page.Mode));
+                Assert.Equal(ItmModeHelp, page.InGameHelp);
+
+                Assert.False(page.ItmNoGame.IsChecked);
+                Assert.True(page.ItmNoGame.IsEnabled);
                 Assert.Equal(
-                    "Live telemetry on the wheel's pages. Switch between them with the wheel's "
-                    + "display button or a SimHub control.",
-                    page.Text("txtItmHelp"));
+                    "Switches ITM off and blanks the display when the game ends. "
+                    + "ITM comes back on the Starting Page when a game starts.",
+                    page.ItmNoGameHelp);
+
+                Assert.Equal("ITM", page.Title("sectionItmOptions"));
+                Assert.True(page.Enabled("panelItmOptions"));
                 string start = (string)((ComboBoxItem)page.StartingPage.SelectedItem).Content;
                 Assert.Equal("Each game starts on the " + start + " page.", page.Text("txtDefaultPageHelp"));
                 Assert.Equal("Reads Lap 5 / 34 and P3 / 20." + TotalsHint, page.Text("txtTotalsHelp"));
                 Assert.False(page.Check("chkKeepOnDuringGame").IsChecked);
-                Assert.Equal(
-                    "Most setups don't need this. Turn it on if the display drops to the basic gear "
-                    + "view during a game.",
-                    page.Text("txtKeepOnHelp"));
+                Assert.Equal(RecoveryDoes + ". Most setups don't need this.", page.Text("txtKeepOnHelp"));
+
+                // In use here because the Legacy page shows it.
+                Assert.Equal("Basic", page.Title("sectionBasic"));
+                Assert.True(page.Basic.IsEnabled);
+                Assert.Equal(TelemetryModes, Items(page.Basic));
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+                Assert.True(page.LegacyPage.IsChecked);
+                Assert.True(page.LegacyPage.IsEnabled);
+                Assert.Equal("The Legacy page, the last ITM page, shows this too.", page.Text("txtLegacyPageHelp"));
+
                 Assert.Equal(0, page.Changed);
             });
         }
@@ -430,43 +468,189 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 page.Check("chkKeepOnDuringGame").IsChecked = true;
                 Assert.True(settings.ItmKeepOnDuringGame);
-                Assert.Equal(
-                    "During a game, a drop to the basic gear view is undone, up to 3 times in 30 seconds. "
-                    + "That includes picking Legacy with the wheel's button; use a SimHub control to go "
-                    + "there instead.",
-                    page.Text("txtKeepOnHelp"));
+                Assert.Equal(RecoveryDoes + ", up to 3 times in 30 seconds.", page.Text("txtKeepOnHelp"));
 
                 Assert.Equal(5, page.Changed);
             });
         }
 
         [Fact]
-        public void ItmOff_GreysEverythingThatDependsOnIt_AndSaysSo()
+        public void LegacyPage_Unticked_StoresNoBasicDisplay_AndPutsBasicOutOfUse()
         {
             OnStaThread(() =>
             {
                 var page = new Page();
-                var settings = new DisplaySettings();
+                var settings = new DisplaySettings { DisplayMode = "Speed" };
                 page.Panel.Bind(settings, DisplayType.Itm);
-                Assert.True(page.Enabled("panelItmOptions"));
-                Assert.True(page.Enabled("chkKeepOnDuringGame"));
 
-                page.Check("chkEnableItm").IsChecked = false;
+                page.LegacyPage.IsChecked = false;
+
+                Assert.True(settings.ItmEnabled);
+                Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
+                Assert.Equal(
+                    "FanaBridge writes nothing to the Legacy page, the last ITM page.",
+                    page.Text("txtLegacyPageHelp"));
+                Assert.Equal("Basic (not in use)", page.Title("sectionBasic"));
+                Assert.False(page.Basic.IsEnabled);
+                Assert.True(page.LegacyPage.IsEnabled);
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+
+                page.LegacyPage.IsChecked = true;
+
+                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.Equal("Basic", page.Title("sectionBasic"));
+                Assert.True(page.Basic.IsEnabled);
+                Assert.Equal(2, page.Changed);
+            });
+        }
+
+        [Fact]
+        public void ItmModes_StoreWhatEachOneMeans_AndKeepTheOtherModesSettingsInPlace()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings { ItmBlankWhenIdle = false };
+                page.Panel.Bind(settings, DisplayType.Itm);
+
+                // Basic: ITM off, and the display shows what Basic is set to.
+                Page.Pick(page.Mode, "Basic");
 
                 Assert.False(settings.ItmEnabled);
-                Assert.Equal("FanaBridge switches the ITM display off.", page.Text("txtItmHelp"));
+                Assert.Equal("Gear", settings.DisplayMode);
+                Assert.Equal("Switches ITM off and shows the current gear.", page.InGameHelp);
+                Assert.Equal("ITM (not in use)", page.Title("sectionItmOptions"));
                 Assert.False(page.Enabled("panelItmOptions"));
                 Assert.False(page.Enabled("cmbDefaultPage"));
-                Assert.False(page.Enabled("chkShowLapTotal"));
                 Assert.False(page.Enabled("chkKeepOnDuringGame"));
-                // The legacy page does not depend on it.
-                Assert.True(page.InGame.IsEnabled);
+                Assert.Equal("Basic", page.Title("sectionBasic"));
+                Assert.True(page.Basic.IsEnabled);
+                // The Legacy page is an ITM page: its box keeps its tick, and waits.
+                Assert.False(page.LegacyPage.IsEnabled);
+                Assert.True(page.LegacyPage.IsChecked);
+                Assert.Equal("The Legacy page is the last ITM page.", page.Text("txtLegacyPageHelp"));
+                Assert.False(page.ItmNoGame.IsChecked);
+                Assert.False(page.ItmNoGame.IsEnabled);
+                Assert.Equal("Blanks the display when the game ends.", page.ItmNoGameHelp);
 
-                var reopened = new Page();
-                reopened.Panel.Bind(settings, DisplayType.Itm);
-                Assert.False(reopened.Enabled("panelItmOptions"));
-                Assert.False(reopened.Enabled("chkKeepOnDuringGame"));
-                Assert.Equal(0, reopened.Changed);
+                Page.Pick(page.Basic, "Speed");
+
+                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.Equal("Switches ITM off and shows the current speed.", page.InGameHelp);
+
+                // Unticked: ITM off and nothing drawn, with the list left as it was.
+                page.InGame.IsChecked = false;
+
+                Assert.False(settings.ItmEnabled);
+                Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
+                Assert.Equal(
+                    "FanaBridge switches ITM off and writes nothing else to the display.", page.InGameHelp);
+                Assert.Equal("FanaBridge writes nothing to the display.", page.ItmNoGameHelp);
+                Assert.False(page.Mode.IsEnabled);
+                Assert.Equal("Basic", Page.Selected(page.Mode));
+                Assert.Equal("ITM (not in use)", page.Title("sectionItmOptions"));
+                Assert.Equal("Basic (not in use)", page.Title("sectionBasic"));
+                Assert.False(page.Basic.IsEnabled);
+                Assert.False(page.LegacyPage.IsEnabled);
+
+                page.InGame.IsChecked = true;
+
+                Assert.False(settings.ItmEnabled);
+                Assert.Equal("Speed", settings.DisplayMode);
+
+                // Back to ITM: on again, with the Legacy page still showing Basic.
+                Page.Pick(page.Mode, "Itm");
+
+                Assert.True(settings.ItmEnabled);
+                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.Equal(ItmModeHelp, page.InGameHelp);
+                Assert.Equal("ITM", page.Title("sectionItmOptions"));
+                Assert.True(page.Enabled("panelItmOptions"));
+                Assert.True(page.LegacyPage.IsEnabled);
+                Assert.True(page.ItmNoGame.IsChecked);
+                Assert.True(page.ItmNoGame.IsEnabled);
+
+                // None of that touched the no-game choice.
+                Assert.False(settings.ItmBlankWhenIdle);
+                Assert.Equal(5, page.Changed);
+            });
+        }
+
+        [Fact]
+        public void ItmNoGame_Unticked_SwitchesItmOffWithoutAGame_AndIsRememberedAcrossModes()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings { ItmBlankWhenIdle = false };
+                page.Panel.Bind(settings, DisplayType.Itm);
+                Assert.True(page.ItmNoGame.IsChecked);
+                Assert.Equal("Leaves the ITM page up, with its fields empty.", page.ItmNoGameHelp);
+
+                page.ItmNoGame.IsChecked = false;
+
+                Assert.True(settings.ItmBlankWhenIdle);
+                Assert.Equal(
+                    "Switches ITM off and blanks the display when the game ends. "
+                    + "ITM comes back on the Starting Page when a game starts.",
+                    page.ItmNoGameHelp);
+                Assert.Equal(1, page.Changed);
+
+                Page.Pick(page.Mode, "Basic");
+                Page.Pick(page.Mode, "Itm");
+
+                Assert.False(page.ItmNoGame.IsChecked);
+                Assert.True(settings.ItmBlankWhenIdle);
+
+                page.ItmNoGame.IsChecked = true;
+                Assert.False(settings.ItmBlankWhenIdle);
+
+                // Ticked comes back ticked, and the stored choice never moves meanwhile.
+                Page.Pick(page.Mode, "Basic");
+                Assert.False(page.ItmNoGame.IsChecked);
+                Assert.False(settings.ItmBlankWhenIdle);
+                Page.Pick(page.Mode, "Itm");
+                Assert.True(page.ItmNoGame.IsChecked);
+                Assert.False(settings.ItmBlankWhenIdle);
+            });
+        }
+
+        [Theory]
+        // ITM on, nothing on the Legacy page.
+        [InlineData(true, "None", false, true, "Itm", false, true)]
+        // ITM off with a mode stored is the Basic mode.
+        [InlineData(false, "Speed", false, true, "Basic", true, false)]
+        // ITM off and nothing drawn: unticked, with the list showing the default.
+        [InlineData(false, "None", false, false, "Itm", true, false)]
+        // ITM switched off whenever no game is running.
+        [InlineData(true, "Gear", true, true, "Itm", true, false)]
+        public void ItmStoredSettings_OpenAsTheModeTheyMean_AndAreNotRewritten(
+            bool itmEnabled, string displayMode, bool blankWhenIdle,
+            bool inGame, string mode, bool legacyPage, bool noGamePage)
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings
+                {
+                    ItmEnabled = itmEnabled,
+                    DisplayMode = displayMode,
+                    ItmBlankWhenIdle = blankWhenIdle,
+                };
+
+                page.Panel.Bind(settings, DisplayType.Itm);
+
+                Assert.Equal(inGame, page.InGame.IsChecked);
+                Assert.Equal(inGame, page.Mode.IsEnabled);
+                Assert.Equal(mode, Page.Selected(page.Mode));
+                Assert.Equal(legacyPage, page.LegacyPage.IsChecked);
+                Assert.Equal(noGamePage, page.ItmNoGame.IsChecked);
+                Assert.Equal(inGame && mode == "Itm", page.ItmNoGame.IsEnabled);
+
+                Assert.Equal(itmEnabled, settings.ItmEnabled);
+                Assert.Equal(displayMode, settings.DisplayMode);
+                Assert.Equal(blankWhenIdle, settings.ItmBlankWhenIdle);
+                Assert.Equal(0, page.Changed);
             });
         }
     }
