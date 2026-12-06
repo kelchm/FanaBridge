@@ -4,7 +4,6 @@ using System.Windows.Controls;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Display.Catalog;
 using FanaBridge.Core.Display.Protocol;
-using FanaBridge.Core.Display.Session;
 using FanaBridge.Display;
 
 namespace FanaBridge.UI.Settings
@@ -284,8 +283,8 @@ namespace FanaBridge.UI.Settings
 
             if (itm)
                 txtLegacyPageHelp.Text = _legacyPage
-                    ? "The Legacy page, the last ITM page, shows this."
-                    : "FanaBridge writes nothing to the Legacy page, the last ITM page.";
+                    ? "Also used for the ITM Legacy page."
+                    : "Nothing is written to the ITM Legacy page.";
             else
                 txtLegacyPageHelp.Text = _itmMode == ModeBasic
                     ? "Shown with ITM off."
@@ -487,11 +486,7 @@ namespace FanaBridge.UI.Settings
                 + (chkShowClassPosition.IsChecked == true ? " (in class, in multi-class races)" : "")
                 + ". Turn a total off for games that don't report it.";
 
-            txtKeepOnHelp.Text = "Switches ITM back on if other software switches it off during a game, or in the first seconds after a wheel is attached or Fanatec's software starts"
-                + (chkKeepOnDuringGame.IsChecked == true
-                    ? ", up to " + ItmLifecycleController.DefaultKeepOnMaxRestores + " times in "
-                        + (ItmLifecycleController.DefaultKeepOnWindowMs / 1000) + " seconds."
-                    : ". Most setups don't need this.");
+            txtKeepOnHelp.Text = "Switches ITM back on when other software turns it off during a game.";
         }
 
         private static string SelectedTag(ComboBox combo) =>

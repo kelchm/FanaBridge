@@ -175,19 +175,19 @@ namespace FanaBridge.Tests.Plugin.Settings
         }
 
         [Fact]
-        public void IdleItmPage_RoundTrips_AndDefaultsBackToBlank()
+        public void IdleBlank_RoundTrips_AndDefaultsBackToTheItmPage()
         {
             var settings = SettingsWith(new FakeLedModuleHost());
-            Assert.Equal("Blank", settings.Current.IdleDisplayMode);
-
-            settings.UpdateDisplay(new DisplaySettings { IdleDisplayMode = DisplaySettings.IdleModeItmPage });
-
             Assert.Equal("ItmPage", settings.Current.IdleDisplayMode);
-            Assert.Equal("ItmPage", (string)settings.Capture(false, false)["idleDisplayMode"]);
+
+            settings.UpdateDisplay(new DisplaySettings { IdleDisplayMode = DisplaySettings.IdleModeBlank });
+
+            Assert.Equal("Blank", settings.Current.IdleDisplayMode);
+            Assert.Equal("Blank", (string)settings.Capture(false, false)["idleDisplayMode"]);
 
             settings.LoadDefaults();
 
-            Assert.Equal("Blank", settings.Current.IdleDisplayMode);
+            Assert.Equal("ItmPage", settings.Current.IdleDisplayMode);
         }
 
         [Fact]
@@ -500,12 +500,12 @@ namespace FanaBridge.Tests.Plugin.Settings
         {
             var settings = SettingsWith(new FakeLedModuleHost());
 
-            Assert.Equal(DisplaySettings.IdleModeBlank, settings.Current.IdleDisplayMode);
+            Assert.Equal(DisplaySettings.IdleModeItmPage, settings.Current.IdleDisplayMode);
             Assert.Equal(DisplaySettings.DefaultIdleMinutes, settings.Current.IdleDisplayMinutes);
 
             var saved = settings.Capture(false, false);
-            Assert.Equal("Blank", (string?)saved["idleDisplayMode"]);
-            Assert.Equal(15, (int?)saved["idleDisplayMinutes"]);
+            Assert.Equal("ItmPage", (string?)saved["idleDisplayMode"]);
+            Assert.Equal(0, (int?)saved["idleDisplayMinutes"]);
         }
 
         [Fact]
@@ -518,11 +518,11 @@ namespace FanaBridge.Tests.Plugin.Settings
 
             settings.Apply(stored, isDefault: false);
 
-            Assert.Equal(DisplaySettings.IdleModeBlank, settings.Current.IdleDisplayMode);
-            Assert.Equal(15, settings.Current.IdleDisplayMinutes);
+            Assert.Equal(DisplaySettings.IdleModeItmPage, settings.Current.IdleDisplayMode);
+            Assert.Equal(0, settings.Current.IdleDisplayMinutes);
             var saved = settings.Capture(false, false);
-            Assert.Equal("Blank", (string?)saved["idleDisplayMode"]);
-            Assert.Equal(15, (int?)saved["idleDisplayMinutes"]);
+            Assert.Equal("ItmPage", (string?)saved["idleDisplayMode"]);
+            Assert.Equal(0, (int?)saved["idleDisplayMinutes"]);
             Assert.Equal("keep-me", (string?)saved["futureExtension"]?["nested"]);
         }
 

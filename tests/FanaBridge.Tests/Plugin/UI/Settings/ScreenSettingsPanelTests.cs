@@ -140,15 +140,17 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Gear", Page.Selected(page.Mode));
                 Assert.Equal("Shows the current gear.", page.InGameHelp);
 
-                // The time limit waits, with its value, until a screen is picked.
+                // The time limit waits until a screen is picked.
                 Assert.True(page.NoGameListShown);
                 Assert.Equal(NoGameOnOled, Items(page.NoGameScreen));
                 Assert.Equal("Blank", Page.Selected(page.NoGameScreen));
                 Assert.True(page.NoGameScreen.IsEnabled);
                 Assert.False(page.LimitShown);
                 Assert.Equal(Limits, Items(page.Limit));
-                Assert.Equal(15, Page.Selected(page.Limit));
+                Assert.Equal(0, Page.Selected(page.Limit));
                 Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
+                // The default, the ITM page, is blank here, and is left as stored.
+                Assert.Equal("ItmPage", settings.IdleDisplayMode);
 
                 Assert.Equal(0, page.Changed);
             });
@@ -160,7 +162,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             OnStaThread(() =>
             {
                 var page = new Page();
-                var settings = new DisplaySettings { DisplayMode = "Speed" };
+                var settings = new DisplaySettings { DisplayMode = "Speed", IdleDisplayMinutes = 15 };
                 page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
 
                 Page.Pick(page.NoGameScreen, "Logo");
@@ -359,7 +361,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         private const string ItmModeHelp =
             "Shows live telemetry on the ITM pages. Change page with the wheel's display button or a SimHub control.";
         private const string RecoveryDoes =
-            "Switches ITM back on if other software switches it off during a game, or in the first seconds after a wheel is attached or Fanatec's software starts";
+            "Switches ITM back on when other software turns it off during a game.";
 
         private static readonly (string, object)[] ItmModes = { ("ITM", "Itm"), ("Basic (Legacy)", "Basic"), Nothing };
 
@@ -399,13 +401,12 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Itm", Page.Selected(page.Mode));
                 Assert.Equal(ItmModeHelp, page.InGameHelp);
 
-                Assert.Equal("Blank", Page.Selected(page.NoGameScreen));
+                // As before there was a choice: the page stays up until the next game.
+                Assert.Equal("ItmPage", Page.Selected(page.NoGameScreen));
                 Assert.True(page.NoGameScreen.IsEnabled);
-                Assert.False(page.LimitShown);
-                Assert.Equal(
-                    "Blanks the display when a game ends. "
-                    + "ITM comes back on the Starting Page when a game starts.",
-                    page.NoGameHelp);
+                Assert.True(page.LimitShown);
+                Assert.Equal(0, Page.Selected(page.Limit));
+                Assert.Equal("Shows the ITM page, with its fields empty, whenever no game is running.", page.NoGameHelp);
 
                 Assert.Equal("ITM", page.Title("sectionItmOptions"));
                 Assert.True(page.Enabled("panelItmOptions"));
@@ -413,7 +414,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Each game starts on the " + start + " page.", page.Text("txtDefaultPageHelp"));
                 Assert.Equal("Reads Lap 5 / 34 and P3 / 20." + TotalsHint, page.Text("txtTotalsHelp"));
                 Assert.False(page.Check("chkKeepOnDuringGame").IsChecked);
-                Assert.Equal(RecoveryDoes + ". Most setups don't need this.", page.Text("txtKeepOnHelp"));
+                Assert.Equal(RecoveryDoes, page.Text("txtKeepOnHelp"));
 
                 // In use here because the Legacy page shows it.
                 Assert.Equal("Basic (Legacy)", page.Title("sectionBasic"));
@@ -421,7 +422,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(TelemetryModes.Append(("Nothing", (object)"None")), Items(page.Basic));
                 Assert.Equal("Gear", Page.Selected(page.Basic));
                 Assert.True(page.Pickable(page.Basic, "None"));
-                Assert.Equal("The Legacy page, the last ITM page, shows this.", page.BasicHelp);
+                Assert.Equal("Also used for the ITM Legacy page.", page.BasicHelp);
 
                 Assert.Equal(0, page.Changed);
             });
@@ -458,7 +459,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 page.Check("chkKeepOnDuringGame").IsChecked = true;
                 Assert.True(settings.ItmKeepOnDuringGame);
-                Assert.Equal(RecoveryDoes + ", up to 3 times in 30 seconds.", page.Text("txtKeepOnHelp"));
+                Assert.Equal(RecoveryDoes, page.Text("txtKeepOnHelp"));
 
                 Assert.Equal(5, page.Changed);
             });
@@ -477,7 +478,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Assert.True(settings.ItmEnabled);
                 Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
-                Assert.Equal("FanaBridge writes nothing to the Legacy page, the last ITM page.", page.BasicHelp);
+                Assert.Equal("Nothing is written to the ITM Legacy page.", page.BasicHelp);
                 Assert.Equal("Basic (Legacy, not in use)", page.Title("sectionBasic"));
                 Assert.True(page.Basic.IsEnabled);
 
@@ -486,7 +487,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Assert.Equal("Speed", settings.DisplayMode);
                 Assert.Equal("Basic (Legacy)", page.Title("sectionBasic"));
-                Assert.Equal("The Legacy page, the last ITM page, shows this.", page.BasicHelp);
+                Assert.Equal("Also used for the ITM Legacy page.", page.BasicHelp);
                 Assert.Equal(2, page.Changed);
             });
         }
@@ -596,7 +597,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             OnStaThread(() =>
             {
                 var page = new Page();
-                var settings = new DisplaySettings { IdleDisplayMode = DisplaySettings.IdleModeItmPage };
+                var settings = new DisplaySettings { IdleDisplayMinutes = 15 };
                 page.Panel.Bind(settings, DisplayType.Itm);
                 Assert.Equal("ItmPage", Page.Selected(page.NoGameScreen));
                 Assert.True(page.LimitShown);

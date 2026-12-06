@@ -22,8 +22,10 @@ namespace FanaBridge.Display
         public const string IdleModeLogo = ModeLogo;
         public const string IdleModeLogoInverted = ModeLogoInverted;
         public const string IdleModeItmPage = "ItmPage";
-        public const string DefaultIdleMode = IdleModeBlank;
-        public const int DefaultIdleMinutes = 15;
+        // The ITM page stays up until the next game, as it always has; a display that can't
+        // show it is blanked.
+        public const string DefaultIdleMode = IdleModeItmPage;
+        public const int DefaultIdleMinutes = 0;
 
         /// <summary>
         /// What the display shows while a game is running: "None" (disabled), a
