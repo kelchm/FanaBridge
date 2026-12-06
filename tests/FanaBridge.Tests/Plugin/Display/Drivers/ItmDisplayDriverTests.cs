@@ -328,6 +328,7 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         {
             var driver = MakeDriver(out var t, out var clock);
             Sync(driver, clock);
+            t.Sent.Clear();               // bring-up gates off once itself
             driver.Enabled = false;
 
             driver.Update(EmptyData());
@@ -1201,16 +1202,17 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             var driver = MakeDriver(out var t, out var clock);
             driver.Start();
 
-            // Gate + Enable accepted, PageSet declined: bring-up stalls before AwaitPush.
+            // Gate-off + Enable accepted, PageSet declined: bring-up stalls before AwaitPush.
             t.Decide = r => !IsPageSet(r);
             driver.Update(EmptyData());
             t.Sent.Clear();
 
             t.Decide = null;
-            driver.Update(EmptyData());        // only the missing step is retried
-            Assert.DoesNotContain(t.Sent, IsItmModeOn);   // already accepted last tick
+            driver.Update(EmptyData());        // only the missing steps are sent
+            Assert.DoesNotContain(t.Sent, IsItmModeOff);  // already accepted last tick
             Assert.DoesNotContain(t.Sent, IsEnable);      // already accepted last tick
             Assert.Contains(t.Sent, IsPageSet);
+            Assert.Single(t.Sent, IsItmModeOn);
         }
 
         // ── Wheel change (identity layer) ────────────────────────────────

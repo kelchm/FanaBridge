@@ -131,17 +131,23 @@ namespace FanaBridge.Tests.Core.Display.Session
         // ── Bring-up ─────────────────────────────────────────────────────
 
         [Fact]
-        public void Start_SendsGateEnablePageSet_InOrder_ThenAwaitsPush()
+        public void Start_SendsGateOffEnablePageSetGateOn_InOrder_ThenAwaitsPush()
         {
             var c = Make(out var t, out _);
             c.Start();
             c.Tick(true);
 
-            int gate = t.Sent.FindIndex(IsGateOn);
+            // The page is set while gated off, so the gate-on lands on it: the one sequence a
+            // freshly seated display answers every time.
+            int off = t.Sent.FindIndex(IsGateOff);
             int enable = t.Sent.FindIndex(IsEnable);
             int page = t.Sent.FindIndex(IsPageSet);
-            Assert.True(gate >= 0 && enable >= 0 && page >= 0, "all three bring-up frames sent");
-            Assert.True(gate < enable && enable < page, "order: gate → enable → PageSet");
+            int on = t.Sent.FindIndex(IsGateOn);
+            Assert.True(off >= 0 && enable >= 0 && page >= 0 && on >= 0, "all four bring-up frames sent");
+            Assert.True(off < enable && enable < page && page < on,
+                "order: gate-off → enable → PageSet → gate-on");
+            Assert.Single(t.Sent, IsGateOff);
+            Assert.Single(t.Sent, IsGateOn);
             Assert.Equal(ItmLifecycleState.AwaitPush, c.State);
             Assert.False(c.ValuesAllowed);
         }
@@ -214,17 +220,19 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void BringUp_AcceptedSteps_NotResent_OnRetry()
         {
             var c = Make(out var t, out var clock);
-            t.Decide = r => !IsPageSet(r);   // gate + enable accepted, PageSet declined
+            t.Decide = r => !IsPageSet(r);   // gate-off + enable accepted, PageSet declined
             c.Start();
             c.Tick(true);
             Assert.Equal(ItmLifecycleState.BringUp, c.State);
+            Assert.DoesNotContain(t.Sent, IsGateOn);   // never on before the page is set
             t.Sent.Clear();
 
             t.Decide = null;
             Tick(c, clock, 10);
-            Assert.DoesNotContain(t.Sent, IsGateOn);
+            Assert.DoesNotContain(t.Sent, IsGateOff);
             Assert.DoesNotContain(t.Sent, IsEnable);
             Assert.Contains(t.Sent, IsPageSet);
+            Assert.Single(t.Sent, IsGateOn);
         }
 
         [Fact]

@@ -12,7 +12,7 @@ namespace FanaBridge.Core.Display.Session
         Idle,
         /// <summary>User turned ITM off. Gate-off sent once; dormant until re-enabled.</summary>
         Disabled,
-        /// <summary>Cold entry: gate-on → enable → PageSet, each latched on transport accept.</summary>
+        /// <summary>Cold entry: gate-off → enable → PageSet → gate-on, each latched on transport accept.</summary>
         BringUp,
         /// <summary>Commands sent (bring-up or resume); waiting for the confirming subscription push.</summary>
         AwaitPush,
@@ -673,11 +673,13 @@ namespace FanaBridge.Core.Display.Session
 
         // ── Procedures ───────────────────────────────────────────────────
 
-        // Cold entry (start, restart, wheel change, power cycle): gate + enable + PageSet, each
-        // latched on transport accept; confirmation only ever comes from the push. The enable is
-        // kept for official-software parity — it has never been observed to do anything, and no
-        // state transition depends on it. The handle map is dropped: host state must never be
-        // used to infer firmware state.
+        // Cold entry (start, restart, wheel change, power cycle): gate-off, PageSet, gate-on, each
+        // latched on transport accept; confirmation only ever comes from the push. A PageSet
+        // sent while gated off is applied by the gate-on, and that is the one sequence a freshly
+        // seated or powered display answers every time: a PageSet alone it often ignores. The
+        // enable is kept for official-software parity — it has never been observed to do
+        // anything, and no state transition depends on it. The handle map is dropped: host
+        // state must never be used to infer firmware state.
         private void ColdEntry(string why)
         {
             AbandonInFlight();
@@ -694,11 +696,12 @@ namespace FanaBridge.Core.Display.Session
             QueueStep(Cmd.Reset);       // clear the firmware's stale field cache first, so the
                                         // page comes up showing placeholders, not a previous
                                         // session's values (gate-independent — safe before gate-on)
-            QueueStep(Cmd.GateOn);
+            QueueStep(Cmd.GateOff);
             QueueStep(Cmd.Enable);
             QueueStep(Cmd.PageSet, page);
+            QueueStep(Cmd.GateOn);
             ArmOnDrain(page);
-            _log("ITM: bring-up (" + why + ") — reset + gate + enable + PageSet(" + page + ")");
+            _log("ITM: bring-up (" + why + ") — reset + gate-off + enable + PageSet(" + page + ") + gate-on");
         }
 
         private void BeginSwitch(byte page)
