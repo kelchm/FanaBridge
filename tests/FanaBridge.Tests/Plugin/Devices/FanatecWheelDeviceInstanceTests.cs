@@ -48,6 +48,7 @@ namespace FanaBridge.Tests.Plugin.Devices
         {
             public bool Connected;
             public FakeReportStream Identity { get; } = new FakeReportStream();
+            public FakeReportStream Itm { get; } = new FakeReportStream();
             // Recorded col01/col03 output (copied — the encoders reuse their buffers)
             // so display and ITM tests can assert exactly what reached the wire.
             public List<byte[]> Col01Sent { get; } = new List<byte[]>();
@@ -75,7 +76,7 @@ namespace FanaBridge.Tests.Plugin.Devices
                 return AcceptCol01;
             }
             public IReportStream IdentityReports => Identity;
-            public IReportStream ItmReports => FakeReportStream.Empty;
+            public IReportStream ItmReports => Itm;
             public IReportStream SrmReports => FakeReportStream.Empty;
             public IReportStream TuningReports => FakeReportStream.Empty;
             public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
@@ -2354,6 +2355,186 @@ namespace FanaBridge.Tests.Plugin.Devices
             inst.End();
             var exitBlank = Assert.Single(DisplayFrames(transport));
             Assert.Equal(SevenSegment.Blank, exitBlank[5]);
+        }
+
+        // ── ITM page action routing (FanatecPlugin → DeviceInstance → ITM driver) ──
+
+        private static byte[] HexBytes(string hex)
+        {
+            var b = new byte[hex.Length / 2];
+            for (int i = 0; i < b.Length; i++) b[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+            return b;
+        }
+
+        // Page 1 (Lap Info) subscription push for device 3 (PBME/GTSWX).
+        private static readonly byte[] ItmLapInfoPushDev3 = HexBytes(
+            "ff0501" + "0300010034" + "0301040012" + "0382f90132" + "0383f50132" + "0304fd012a" + "0305fe012a");
+
+        private static bool IsItmPageSetTo(byte[] r, byte deviceId, byte page) =>
+            r.Length > 4 && r[0] == 0xFF && r[1] == 0x05 && r[2] == 0x04 && r[3] == deviceId && r[4] == page;
+
+        [Fact]
+        public void PluginItmActions_RouteToConnectedItmDevice_AndLeaveSavedDefaultPageUntouched()
+        {
+            using var noSettings = NoPersistedSettings();
+            var profile = WheelProfileStore.FindByWheelType("GTSWX");
+            Assert.NotNull(profile);
+            var config = new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) };
+            var inst = new FanatecWheelDeviceInstance(config, null, new FakeLedModuleHost());
+            var clock = new Clock();
+            inst.ItmClockForTest = clock.Now;
+
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "GTSWX",
+                ["itmEnabled"] = true,
+                ["itmDefaultPage"] = 1,
+            }, isDefault: false);
+
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);   // registers instance, starts ITM bring-up
+
+            // Deliver page 1 confirmation push through the wheelbase's ITM stream and let
+            // its accumulation window close so the lifecycle reaches Synced.
+            transport.Itm.Enqueue(ItmLapInfoPushDev3);
+            wheelbase.UpdateIdentity();
+            inst.DataUpdate(null, ref data);   // drains ITM report, opens accumulation window
+            clock.T += 50;
+            inst.DataUpdate(null, ref data);   // closes accumulation window → Synced on page 1
+            Assert.Contains("Synced", inst.ItmStatusDescription);
+            transport.Col03Sent.Clear();
+
+            // Trigger Next via the plugin action entry point.
+            plugin.RequestItmNextPage();
+            clock.T += 200;
+            inst.DataUpdate(null, ref data);   // drains action → Switching
+            clock.T += 60;
+            inst.DataUpdate(null, ref data);   // sends PageSet(dev 3, page 2)
+
+            Assert.Contains(transport.Col03Sent, r => IsItmPageSetTo(r, 3, 2));
+            Assert.Equal(1, inst.DisplaySettingsForTest.ItmDefaultPage);
+            var saved = (JObject)inst.GetSettings(forTemplate: false, forDefaultSettings: false);
+            Assert.Equal(1, (int?)saved["itmDefaultPage"]);
+        }
+
+        [Fact]
+        public void PluginItmActions_IgnoredWhileDisconnectedOrWizardActive_AndNotReplayed()
+        {
+            using var noSettings = NoPersistedSettings();
+            var profile = WheelProfileStore.FindByWheelType("GTSWX");
+            Assert.NotNull(profile);
+            var config = new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) };
+            var inst = new FanatecWheelDeviceInstance(config, null, new FakeLedModuleHost());
+            var clock = new Clock();
+            inst.ItmClockForTest = clock.Now;
+
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            inst.PluginResolver = () => plugin;
+
+            // Connect and sync on page 1.
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            transport.Itm.Enqueue(ItmLapInfoPushDev3);
+            wheelbase.UpdateIdentity();
+            inst.DataUpdate(null, ref data);
+            clock.T += 50;
+            inst.DataUpdate(null, ref data);
+            Assert.Contains("Synced", inst.ItmStatusDescription);
+            transport.Col03Sent.Clear();
+
+            // Wizard active: action is dropped and does not fire once wizard ends.
+            plugin.WizardActive = true;
+            plugin.RequestItmPage(ItmPage.TyreTemps);
+            plugin.WizardActive = false;
+            clock.T += 200;
+            inst.DataUpdate(null, ref data);
+            clock.T += 60;
+            inst.DataUpdate(null, ref data);
+            Assert.DoesNotContain(transport.Col03Sent, r => IsItmPageSetTo(r, 3, 5));
+
+            // Disconnect: action is dropped and does not replay after reconnect.
+            transport.Disconnect();
+            inst.DataUpdate(null, ref data);   // loses connection → stops ITM
+            plugin.RequestItmNextPage();
+
+            transport.Connect(0x0020);
+            transport.Col03Sent.Clear();
+            clock.T += 200;
+            inst.DataUpdate(null, ref data);   // cold bring-up to DefaultPage (1)
+            transport.Itm.Enqueue(ItmLapInfoPushDev3);
+            wheelbase.UpdateIdentity();
+            inst.DataUpdate(null, ref data);
+            clock.T += 50;
+            inst.DataUpdate(null, ref data);
+            clock.T += 200;
+            inst.DataUpdate(null, ref data);
+
+            Assert.Contains("Synced", inst.ItmStatusDescription);
+            Assert.DoesNotContain(transport.Col03Sent, r => IsItmPageSetTo(r, 3, 2));
+        }
+
+        [Fact]
+        public void PluginItmActions_OnlyReachConnectedItmDevice_NotDisconnectedRegisteredDevices()
+        {
+            using var noSettings = NoPersistedSettings();
+            var gtswxProfile = WheelProfileStore.FindByWheelType("GTSWX");
+            var bentleyProfile = WheelProfileStore.FindByWheelType("PSWBENT");
+            Assert.NotNull(gtswxProfile);
+            Assert.NotNull(bentleyProfile);
+
+            var gtswx = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = gtswxProfile, Capabilities = new WheelCapabilities(gtswxProfile) },
+                null, new FakeLedModuleHost());
+            var bentley = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = bentleyProfile, Capabilities = new WheelCapabilities(bentleyProfile) },
+                null, new FakeLedModuleHost());
+            var clock = new Clock();
+            gtswx.ItmClockForTest = clock.Now;
+            bentley.ItmClockForTest = clock.Now;
+
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            gtswx.PluginResolver = () => plugin;
+            bentley.PluginResolver = () => plugin;
+
+            // Both devices register with the plugin; only GTSWX is attached.
+            var data = RunningData("2");
+            bentley.DataUpdate(null, ref data);
+            gtswx.DataUpdate(null, ref data);
+            transport.Itm.Enqueue(ItmLapInfoPushDev3);
+            wheelbase.UpdateIdentity();
+            gtswx.DataUpdate(null, ref data);
+            clock.T += 50;
+            gtswx.DataUpdate(null, ref data);
+            Assert.Contains("Synced", gtswx.ItmStatusDescription);
+            Assert.Null(bentley.ItmStatusDescription);
+            transport.Col03Sent.Clear();
+
+            plugin.RequestItmNextPage();
+            clock.T += 200;
+            gtswx.DataUpdate(null, ref data);
+            bentley.DataUpdate(null, ref data);
+            clock.T += 60;
+            gtswx.DataUpdate(null, ref data);
+            bentley.DataUpdate(null, ref data);
+
+            Assert.Contains(transport.Col03Sent, r => IsItmPageSetTo(r, 3, 2));
+            Assert.DoesNotContain(transport.Col03Sent, r => r.Length > 4 && r[1] == 0x05 && r[2] == 0x04 && r[3] == 4);
+        }
+
+        [Fact]
+        public void PluginItmJumpActions_CoverEveryItmPageWithUniqueNames()
+        {
+            var names = FanatecPlugin.ItmPageJumpActions.Select(kv => kv.Key).ToList();
+            var pages = FanatecPlugin.ItmPageJumpActions.Select(kv => kv.Value).ToHashSet();
+
+            Assert.Equal(names.Count, names.Distinct().Count());
+            foreach (ItmPage page in Enum.GetValues(typeof(ItmPage)))
+                Assert.Contains(page, pages);
         }
     }
 }

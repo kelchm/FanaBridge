@@ -56,7 +56,8 @@ namespace FanaBridge.Devices
         private readonly DisplaySettings _displaySettings = new DisplaySettings();
 
         // ITM display driver — null until a wheel with an ITM display is driven.
-        private ItmDisplayDriver _itmDisplay;
+        // Volatile so SimHub action callbacks on other threads read a safely published driver.
+        private volatile ItmDisplayDriver _itmDisplay;
         // The display id the ITM driver was built against; an override changing
         // it hot-swaps the driver (deviceId is a ctor-fixed value).
         private byte _itmDeviceId;
@@ -100,6 +101,9 @@ namespace FanaBridge.Devices
         // Production keeps the default; tests substitute plugin generations to
         // drive the null→A, A→A, A→B, and connected→scanning transitions.
         internal Func<FanatecPlugin> PluginResolver = () => FanatecPlugin.Instance;
+
+        // Test seam for deterministic ITM lifecycle timing in end-to-end device tests.
+        internal Func<long> ItmClockForTest;
 
         /// <summary>Test hook: the generation the cached drivers were built against.</summary>
         internal FanatecPlugin BoundPluginForTest => _boundPlugin;
@@ -145,6 +149,27 @@ namespace FanaBridge.Devices
         /// instance isn't driving an ITM display. Safe to read from any thread.
         /// </summary>
         internal string ItmStatusDescription => _itmDisplay == null ? null : _itmStatusSnapshot;
+
+        internal void RequestItmNextPage()
+        {
+            var driver = _itmDisplay;
+            if (driver != null && _itmStatusSnapshot != null)
+                driver.RequestNextPage();
+        }
+
+        internal void RequestItmPreviousPage()
+        {
+            var driver = _itmDisplay;
+            if (driver != null && _itmStatusSnapshot != null)
+                driver.RequestPreviousPage();
+        }
+
+        internal void RequestItmPage(Core.Display.Protocol.ItmPage page)
+        {
+            var driver = _itmDisplay;
+            if (driver != null && _itmStatusSnapshot != null)
+                driver.RequestPage(page);
+        }
 
         /// <summary>The registration config this device was built from.</summary>
         internal DeviceConfig Config => _config;
@@ -558,6 +583,7 @@ namespace FanaBridge.Devices
                 {
                     _itmDeviceId = frameCaps.ItmDeviceId;
                     _itmDisplay = new ItmDisplayDriver(plugin.Itm,
+                        nowMs: ItmClockForTest,
                         log: msg => SimHub.Logging.Current.Info("FanaBridge: " + msg),
                         deviceId: _itmDeviceId);
                     // Baseline the wheel-change counter at creation — the driver is starting
@@ -696,9 +722,9 @@ namespace FanaBridge.Devices
             // identity transition the transport may still be live.
             if (DisplayNeedsExitBlank)
                 _displayManager.Clear();
+            _itmStatusSnapshot = null;   // stop routing actions / don't show a stale ITM row while disconnected
             _itmDisplay?.Stop();
             _itmWasRunning = false;
-            _itmStatusSnapshot = null;   // don't show a stale ITM row while disconnected
             // Reset the one-shot error latch so a reconnect can log again. Leave
             // _legacyBlanked intact: a display already blanked and released must
             // stay released across disable/re-enable and End() (UpdateSegmentDisplay

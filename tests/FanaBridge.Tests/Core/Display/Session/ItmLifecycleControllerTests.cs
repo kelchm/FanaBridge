@@ -1382,6 +1382,328 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(6, c.Subscriptions.Count);    // page 5 (tyres) — 6 params
         }
 
+        // ── User page actions (SimHub controls) ──────────────────────────
+
+        [Fact]
+        public void StepPage_Next_AdvancesAndWrapsThroughLegacy()
+        {
+            var c = Make(out var t, out var clock);
+            Sync(c, t, clock);   // synced on page 1 (PBME, 6 pages)
+
+            // 1 → 2
+            c.StepPage(1);
+            Assert.Equal(ItmLifecycleState.Switching, c.State);
+            Assert.False(c.ValuesAllowed);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(2));
+
+            // Confirm page 2, then move to Legacy (page 6) via wheel button (unsubscribe-all + grace).
+            c.OnPush(UnsubAll(6).Concat(PushFor(2)).ToList());
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(2, c.CurrentPage);
+
+            c.OnPush(UnsubAll(8));
+            Tick(c, clock, c.AccumulateWindowMs);
+            Tick(c, clock, c.UnsubGraceMs + 1);
+            Assert.Equal(6, c.CurrentPage);
+            t.Sent.Clear();
+
+            // Next from Legacy (page 6) wraps around to page 1.
+            c.StepPage(1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(1));
+        }
+
+        [Fact]
+        public void StepPage_FromAPageNotInTheCatalog_GoesToTheFirstOrLastPage()
+        {
+            var c = Make(out var t, out var clock);
+            Sync(c, t, clock);   // synced on page 1 (PBME, 6 pages)
+
+            // The display settles on a set that matches no catalog page.
+            c.OnPush(UnsubAll(8).Concat(PushFor(5).Take(2)).ToList());
+            Tick(c, clock, c.AccumulateWindowMs);
+            Tick(c, clock, c.UnsubGraceMs + 1);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(0, c.CurrentPage);
+            t.Sent.Clear();
+
+            c.StepPage(-1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(6));
+
+            c.OnPush(UnsubAll(8));
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(6, c.CurrentPage);
+
+            // And forward, from the same unknown page.
+            c.OnPush(PushFor(5).Take(2).ToList());
+            Tick(c, clock, c.AccumulateWindowMs);
+            Tick(c, clock, c.UnsubGraceMs + 1);
+            Assert.Equal(0, c.CurrentPage);
+            t.Sent.Clear();
+
+            c.StepPage(1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(1));
+        }
+
+        [Fact]
+        public void StepPage_Previous_StepsBackAndWrapsToLegacy()
+        {
+            var c = Make(out var t, out var clock);
+            Sync(c, t, clock);   // synced on page 1 (PBME, 6 pages)
+
+            // Previous from page 1 wraps around to page 6 (Legacy).
+            c.StepPage(-1);
+            Assert.Equal(ItmLifecycleState.Switching, c.State);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(6));
+
+            // Firmware confirms Legacy with unsubscribe-all.
+            c.OnPush(UnsubAll(6));
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(6, c.CurrentPage);
+            t.Sent.Clear();
+
+            // Previous from page 6 steps back to page 5 (Tyre Temps).
+            c.StepPage(-1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(5));
+        }
+
+        [Fact]
+        public void StepPage_RelativeToWheelButtonPage()
+        {
+            var c = Make(out var t, out var clock);
+            Sync(c, t, clock);   // default page 1
+
+            // User changes to page 4 using the physical wheel button.
+            Push(c, clock, UnsubAll(6).Concat(PushFor(4)).ToList());
+            Assert.Equal(4, c.CurrentPage);
+            t.Sent.Clear();
+
+            // Next steps from 4 → 5, not from DefaultPage (1) → 2.
+            c.StepPage(1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(5));
+            Assert.DoesNotContain(t.Sent, IsPageSetTo(2));
+        }
+
+        [Fact]
+        public void StepPage_Bentley_WrapsAtFivePages()
+        {
+            // Bentley (device 4) has 5 pages (1–5; page 5 is Legacy, no Car Settings).
+            var c = Make(out var t, out var clock, out _, deviceId: 4);
+            c.Start();
+            c.Tick(true);
+            c.OnPush(PushFor(1, deviceId: 4));
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            t.Sent.Clear();
+
+            // Previous from page 1 wraps to page 5 (not 6).
+            c.StepPage(-1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(5));
+            Assert.DoesNotContain(t.Sent, IsPageSetTo(6));
+
+            // Confirm Legacy (page 5), then Next wraps 5 → 1 (not 6).
+            c.OnPush(UnsubAll(6));
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(5, c.CurrentPage);
+            t.Sent.Clear();
+
+            c.StepPage(1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(1));
+        }
+
+        [Fact]
+        public void JumpToPage_ResolvesPerDeviceCatalog_AndIgnoresMissingOrSamePage()
+        {
+            // Bentley (device 4): TyreTemps is wire page 4 (not 5); CarSettings does not exist.
+            var c = Make(out var t, out var clock, out _, deviceId: 4);
+            c.Start();
+            c.Tick(true);
+            c.OnPush(PushFor(1, deviceId: 4));
+            Tick(c, clock, c.AccumulateWindowMs);
+            t.Sent.Clear();
+
+            // Same page (LapInfo = page 1): ignored, no PageSet.
+            c.JumpToPage(ItmPage.LapInfo);
+            Tick(c, clock, 500);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Empty(t.Sent);
+
+            // Missing page on Bentley (CarSettings): ignored, no PageSet.
+            c.JumpToPage(ItmPage.CarSettings);
+            Tick(c, clock, 500);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Empty(t.Sent);
+
+            // TyreTemps maps to wire page 4 on Bentley.
+            c.JumpToPage(ItmPage.TyreTemps);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(4));
+            Assert.DoesNotContain(t.Sent, IsPageSetTo(5));
+        }
+
+        [Fact]
+        public void PageAction_WhenUnavailableOrMidRecovery_IgnoredAndNotReplayed()
+        {
+            var c = Make(out var t, out var clock);
+            Sync(c, t, clock);   // synced on page 1
+            EnterRecovery(c, t, clock, target: 3);
+
+            // Press while mid-recovery: must not queue a pending switch.
+            c.StepPage(1);
+            c.JumpToPage(ItmPage.TyreTemps);
+
+            // Exhaust ladder into Unavailable.
+            for (int i = 0; i < 4; i++)
+            {
+                Tick(c, clock, c.PageSetSpacingMs);
+                Tick(c, clock, c.PushDeadlineMs + 1);
+            }
+            Assert.Equal(ItmLifecycleState.Unavailable, c.State);
+
+            // Press while Unavailable: also ignored, not queued.
+            c.StepPage(1);
+            c.StepPage(-1);
+            c.JumpToPage(ItmPage.LapTimes);
+
+            // Display recovers via late push for page 3: stays on page 3, no queued action replays.
+            t.Sent.Clear();
+            c.OnPush(UnsubAll(8).Concat(PushFor(3)).ToList());
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(3, c.CurrentPage);
+
+            Tick(c, clock, 500);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void PageAction_WhenIdleDisabledOrBringUp_IgnoredAndNotReplayed()
+        {
+            var c = Make(out var t, out var clock);
+
+            // Idle: ignored.
+            c.StepPage(1);
+            c.JumpToPage(ItmPage.TyreTemps);
+
+            // Disabled: ignored.
+            c.SetUserEnabled(false);
+            c.Tick(true);
+            c.StepPage(1);
+            c.JumpToPage(ItmPage.LapTimes);
+
+            // Re-enable → BringUp / AwaitPush: ignored during bring-up too.
+            c.SetUserEnabled(true);
+            c.Tick(true);
+            Assert.Equal(ItmLifecycleState.AwaitPush, c.State);
+            c.StepPage(1);
+            c.JumpToPage(ItmPage.CarSettings);
+
+            // Bring-up confirms on DefaultPage (1): none of the earlier presses replay.
+            t.Sent.Clear();
+            c.OnPush(PushFor(1));
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(1, c.CurrentPage);
+
+            Tick(c, clock, 500);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void PageAction_RapidPressesWhileSwitching_CoalesceAndRespectPacing()
+        {
+            var c = Make(out var t, out var clock);
+            Sync(c, t, clock);   // synced on page 1
+
+            // First press starts switching 1 → 2.
+            c.StepPage(1);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);   // PageSet(2) sent at T_ps1
+            Assert.Single(t.Sent, IsPageSetTo(2));
+            long firstPageSetAt = clock.T;
+
+            // Two rapid presses while waiting for page 2 confirmation: 2 → 3 → 4.
+            // Intermediate page 3 is coalesced away; only page 4 follows page 2.
+            c.StepPage(1);
+            c.StepPage(1);
+
+            // Confirm page 2 → immediately begins switching to page 4 (values stay suspended).
+            c.OnPush(UnsubAll(6).Concat(PushFor(2)).ToList());
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(ItmLifecycleState.Switching, c.State);
+            Assert.False(c.ValuesAllowed);
+
+            // Respects both quiet window and PageSetSpacingMs before sending PageSet(4).
+            Tick(c, clock, c.SwitchQuietMs - 10);
+            Assert.DoesNotContain(t.Sent, IsPageSetTo(4));
+
+            Tick(c, clock, c.PageSetSpacingMs);
+            Assert.True(clock.T - firstPageSetAt >= c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(4));
+            Assert.DoesNotContain(t.Sent, IsPageSetTo(3));
+
+            // Confirm page 4 → synced on page 4.
+            c.OnPush(UnsubAll(8).Concat(PushFor(4)).ToList());
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(4, c.CurrentPage);
+        }
+
+        [Fact]
+        public void PageAction_RapidJumpsWhileSwitching_LastOneWins()
+        {
+            var c = Make(out var t, out var clock);
+            Sync(c, t, clock);   // synced on page 1
+
+            c.JumpToPage(ItmPage.FuelErsDrs);   // 2
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+            Assert.Contains(t.Sent, IsPageSetTo(2));
+
+            // Rapid jumps while in flight: 3 then 5 — last one (5) wins.
+            c.JumpToPage(ItmPage.CarSettings);  // 3
+            c.JumpToPage(ItmPage.TyreTemps);    // 5
+
+            c.OnPush(UnsubAll(6).Concat(PushFor(2)).ToList());
+            Tick(c, clock, c.AccumulateWindowMs);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs);
+
+            Assert.Contains(t.Sent, IsPageSetTo(5));
+            Assert.DoesNotContain(t.Sent, IsPageSetTo(3));
+        }
+
+        [Fact]
+        public void PageAction_DoesNotChangeDefaultPage_DefaultAppliesAtNextGameStart()
+        {
+            var c = Make(out var t, out var clock);
+            c.DefaultPage = 1;
+            Sync(c, t, clock, live: true);
+
+            // Switch to page 4 via action.
+            c.JumpToPage(ItmPage.LapTimes);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs, live: true);
+            c.OnPush(UnsubAll(6).Concat(PushFor(4)).ToList());
+            Tick(c, clock, c.AccumulateWindowMs, live: true);
+
+            Assert.Equal(4, c.CurrentPage);
+            Assert.Equal(1, c.DefaultPage);   // saved default untouched
+
+            // Game exits, then a new game starts: display returns to DefaultPage (1).
+            Tick(c, clock, 100, live: false);
+            t.Sent.Clear();
+            Tick(c, clock, 100, live: true);
+            Tick(c, clock, c.SwitchQuietMs + c.PageSetSpacingMs, live: true);
+            Assert.Contains(t.Sent, IsPageSetTo(1));
+        }
+
         // Delivers a push mid-session and runs the judgment tick.
         private static void Push(ItmLifecycleController c, Clock clock, List<ItmSubscription> entries)
         {
