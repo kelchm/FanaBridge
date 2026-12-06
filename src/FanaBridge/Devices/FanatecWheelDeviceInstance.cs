@@ -249,18 +249,12 @@ namespace FanaBridge.Devices
 
         WheelCapabilities IButtonLightingOwner.CurrentCapabilities => ResolveCurrentCapabilities();
 
-        bool IButtonLightingOwner.SaveButtonColorsToWheel(IReadOnlyList<System.Drawing.Color> colors) =>
-            WritePowerOnLighting("a preset", (leds, caps) => ButtonLighting.Save(leds, caps, colors));
-
-        bool IButtonLightingOwner.RestoreFactoryButtonColors() =>
-            WritePowerOnLighting("factory colors", ButtonLighting.RestoreFactory);
-
         /// <summary>
         /// The only path that writes the wheel's power-on lighting, and only from
         /// the user's button press. Refuses unless this device's own wheel is the
         /// one attached, so it can't write to a different wheel.
         /// </summary>
-        private bool WritePowerOnLighting(string what, Func<LedEncoder, WheelCapabilities, bool> write)
+        bool IButtonLightingOwner.SaveButtonColorsToWheel(IReadOnlyList<System.Drawing.Color> colors)
         {
             var plugin = PluginResolver();
             var leds = plugin?.Leds;
@@ -268,9 +262,9 @@ namespace FanaBridge.Devices
             if (leds == null || !IsAttached(plugin, _config) || !ButtonLighting.AppliesTo(caps))
                 return false;
 
-            bool ok = write(leds, caps);
+            bool ok = ButtonLighting.Save(leds, caps, colors);
             SimHub.Logging.Current.Info(
-                "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: saving " + what +
+                "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: saving a preset" +
                 " as the wheel's power-on lighting " + (ok ? "succeeded" : "was not delivered"));
             return ok;
         }

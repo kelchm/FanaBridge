@@ -75,20 +75,6 @@ namespace FanaBridge.Core.Leds
         }
 
         /// <summary>
-        /// Saves the wheel's factory colors as its power-on lighting, at full
-        /// brightness, and shows them. For an explicit user action only.
-        /// </summary>
-        public static bool RestoreFactory(LedEncoder leds, WheelCapabilities caps)
-        {
-            if (leds == null) throw new ArgumentNullException(nameof(leds));
-            if (!AppliesTo(caps)) return false;
-
-            // No color report: one saved after the reset would replace it.
-            bool savedBrightness = leds.SaveButtonLedState(null, Intensities(caps, FullBrightness));
-            return leds.ShowFactoryButtonColors(save: true) && savedBrightness;
-        }
-
-        /// <summary>
         /// Saves <paramref name="colors"/>, one per button LED in SimHub's
         /// order, as the wheel's power-on lighting, and shows them. For an
         /// explicit user action only. Missing entries are saved dark.

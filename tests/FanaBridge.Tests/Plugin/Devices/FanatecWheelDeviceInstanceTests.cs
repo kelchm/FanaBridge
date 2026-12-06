@@ -1242,13 +1242,12 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
-        public void PowerOnLightingWrites_AreRefused_WhenItsWheelIsNotAttached()
+        public void SavePresetToWheel_IsRefused_WhenItsWheelIsNotAttached()
         {
             var inst = InstanceWith(new FakeLedModuleHost());
             inst.PluginResolver = () => null;
             IButtonLightingOwner owner = inst;
 
-            Assert.False(owner.RestoreFactoryButtonColors());
             Assert.False(owner.SaveButtonColorsToWheel(new[] { System.Drawing.Color.White }));
         }
 

@@ -8,14 +8,15 @@ using FanaBridge.Leds;
 namespace FanaBridge.UI.Devices
 {
     /// <summary>
-    /// The LEDs tab's buttons for the wheel's power-on lighting: save the
-    /// active default lighting preset, or restore the factory colors.
+    /// The LEDs tab's button for the wheel's power-on lighting: save the
+    /// active default lighting preset to the wheel.
     /// </summary>
     public partial class ButtonLightingActions : UserControl
     {
         private const string Help =
-            "The wheel shows this lighting when it powers on and after SimHub closes. FanaBridge changes it " +
-            "only when you press one of these buttons, and can't read back what the wheel has saved.";
+            "Makes the active preset what the wheel shows when it powers on and after SimHub closes. " +
+            "FanaBridge changes this only when you press the button, and can't read back what the wheel has saved. " +
+            "To go back to factory colors, press Reset in the preset's editor, then save it here.";
 
         private const string EncoderNote = " The encoder rings always power on bright.";
 
@@ -54,22 +55,16 @@ namespace FanaBridge.UI.Devices
                 txtHelp.Text = caps.ButtonAuxIntensityCount > 0 ? Help + EncoderNote : Help;
         }
 
-        private void BtnSave_Click(object sender, RoutedEventArgs e) =>
-            Run("saving the preset", () => _owner.SaveButtonColorsToWheel(_activePreset() ?? new System.Drawing.Color[0]));
-
-        private void BtnFactory_Click(object sender, RoutedEventArgs e) =>
-            Run("restoring factory colors", _owner.RestoreFactoryButtonColors);
-
-        private void Run(string what, Func<bool> write)
+        private void BtnSave_Click(object sender, RoutedEventArgs e)
         {
             bool ok = false;
             try
             {
-                ok = write();
+                ok = _owner.SaveButtonColorsToWheel(_activePreset() ?? new System.Drawing.Color[0]);
             }
             catch (Exception ex)
             {
-                SimHub.Logging.Current.Warn("ButtonLightingActions: " + what + " failed: " + ex.Message);
+                SimHub.Logging.Current.Warn("ButtonLightingActions: saving the preset failed: " + ex.Message);
             }
 
             txtResult.Text = ok
