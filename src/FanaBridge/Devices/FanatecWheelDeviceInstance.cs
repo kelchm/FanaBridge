@@ -259,7 +259,6 @@ namespace FanaBridge.Devices
             _displaySettings.ItmShowClassPosition = current.ItmShowClassPosition;
             _displaySettings.ItmDefaultPage = current.ItmDefaultPage;
             _displaySettings.ItmKeepOnDuringGame = current.ItmKeepOnDuringGame;
-            _displaySettings.ItmBlankWhenIdle = current.ItmBlankWhenIdle;
         }
 
         // ── LED module setup ─────────────────────────────────────────────
@@ -648,7 +647,8 @@ namespace FanaBridge.Devices
                         _displaySettings.ItmKeepOnDuringGame && frameCaps.ItmDeviceId == 3,
                         device, snap.WheelCode + "/" + snap.ModuleCode);
                     _itmDisplay.Lifecycle.DisplayButtonTouched = followButton ? _displayButtonTouched : null;
-                    _itmDisplay.BlankWhenIdle = _displaySettings.ItmBlankWhenIdle;
+                    _itmDisplay.IdleDisplayMode = _displaySettings.IdleDisplayMode;
+                    _itmDisplay.IdleDisplayMinutes = _displaySettings.IdleDisplayMinutes;
 
                     // A wheel/hub/module change (identity layer, FF 08) resets the display to
                     // a cold state that is invisible on the ITM channel — restart the ITM

@@ -92,8 +92,6 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             public CheckBox Check(string name) => Find<CheckBox>(name);
             public string Text(string name) => Find<TextBlock>(name).Text;
             public ComboBox StartingPage => Find<ComboBox>("cmbDefaultPage");
-            public CheckBox ItmNoGame => Find<CheckBox>("chkItmIdlePage");
-            public string ItmNoGameHelp => Find<TextBlock>("txtItmIdleHelp").Text;
             public CheckBox LegacyPage => Find<CheckBox>("chkLegacyPage");
             public ComboBox Basic => Find<ComboBox>("cmbBasicMode");
 
@@ -135,7 +133,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(Limits, Items(page.Limit));
                 Assert.Equal(15, Page.Selected(page.Limit));
                 Assert.False(page.Limit.IsEnabled);
-                Assert.Equal("The display is blanked when a game ends.", page.NoGameHelp);
+                Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
 
                 Assert.Equal(0, page.Changed);
             });
@@ -168,7 +166,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 page.NoGame.IsChecked = false;
                 Assert.Equal("Blank", settings.IdleDisplayMode);
-                Assert.Equal("The display is blanked when a game ends.", page.NoGameHelp);
+                Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
                 Assert.False(page.NoGameScreen.IsEnabled);
                 Assert.False(page.Limit.IsEnabled);
                 Assert.Equal("LogoInverted", Page.Selected(page.NoGameScreen));
@@ -380,7 +378,6 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 basic.Panel.Bind(new DisplaySettings(), DisplayType.Basic, hasLogoScreens: true);
                 Assert.False(basic.Shown("sectionItmOptions"));
                 Assert.False(basic.Shown("sectionBasic"));
-                Assert.False(basic.Shown("panelItmIdle"));
 
                 // An ITM device never gets the built-in screens.
                 var itm = new Page();
@@ -388,8 +385,9 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.True(itm.Shown("sectionDisplayMode"));
                 Assert.True(itm.Shown("sectionItmOptions"));
                 Assert.True(itm.Shown("sectionBasic"));
-                Assert.True(itm.Shown("panelItmIdle"));
-                Assert.False(itm.NoGamePartShown);
+                // Its no-game row offers the ITM page instead.
+                Assert.True(itm.NoGamePartShown);
+                Assert.Equal(new[] { ("ITM page", (object)"ItmPage") }, Items(itm.NoGameScreen));
             });
         }
 
@@ -409,12 +407,15 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Itm", Page.Selected(page.Mode));
                 Assert.Equal(ItmModeHelp, page.InGameHelp);
 
-                Assert.False(page.ItmNoGame.IsChecked);
-                Assert.True(page.ItmNoGame.IsEnabled);
+                Assert.Equal("Show a screen when no game is running", page.NoGame.Content);
+                Assert.False(page.NoGame.IsChecked);
+                Assert.True(page.NoGame.IsEnabled);
+                Assert.False(page.NoGameScreen.IsEnabled);
+                Assert.False(page.Limit.IsEnabled);
                 Assert.Equal(
-                    "Switches ITM off and blanks the display when the game ends. "
+                    "Switches ITM off and blanks the display when a game ends. "
                     + "ITM comes back on the Starting Page when a game starts.",
-                    page.ItmNoGameHelp);
+                    page.NoGameHelp);
 
                 Assert.Equal("ITM", page.Title("sectionItmOptions"));
                 Assert.True(page.Enabled("panelItmOptions"));
@@ -510,7 +511,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             OnStaThread(() =>
             {
                 var page = new Page();
-                var settings = new DisplaySettings { ItmBlankWhenIdle = false };
+                var settings = new DisplaySettings { IdleDisplayMode = DisplaySettings.IdleModeItmPage };
                 page.Panel.Bind(settings, DisplayType.Itm);
 
                 // Basic: ITM off, and the display shows what Basic is set to.
@@ -529,9 +530,9 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.False(page.LegacyPage.IsEnabled);
                 Assert.True(page.LegacyPage.IsChecked);
                 Assert.Equal("The Legacy page is the last ITM page.", page.Text("txtLegacyPageHelp"));
-                Assert.False(page.ItmNoGame.IsChecked);
-                Assert.False(page.ItmNoGame.IsEnabled);
-                Assert.Equal("Blanks the display when the game ends.", page.ItmNoGameHelp);
+                Assert.False(page.NoGame.IsChecked);
+                Assert.False(page.NoGame.IsEnabled);
+                Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
 
                 Page.Pick(page.Basic, "Speed");
 
@@ -545,7 +546,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
                 Assert.Equal(
                     "FanaBridge switches ITM off and writes nothing else to the display.", page.InGameHelp);
-                Assert.Equal("FanaBridge writes nothing to the display.", page.ItmNoGameHelp);
+                Assert.Equal("FanaBridge writes nothing to the display.", page.NoGameHelp);
                 Assert.False(page.Mode.IsEnabled);
                 Assert.Equal("Basic", Page.Selected(page.Mode));
                 Assert.Equal("ITM (not in use)", page.Title("sectionItmOptions"));
@@ -567,11 +568,11 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("ITM", page.Title("sectionItmOptions"));
                 Assert.True(page.Enabled("panelItmOptions"));
                 Assert.True(page.LegacyPage.IsEnabled);
-                Assert.True(page.ItmNoGame.IsChecked);
-                Assert.True(page.ItmNoGame.IsEnabled);
+                Assert.True(page.NoGame.IsChecked);
+                Assert.True(page.NoGame.IsEnabled);
 
                 // None of that touched the no-game choice.
-                Assert.False(settings.ItmBlankWhenIdle);
+                Assert.Equal("ItmPage", settings.IdleDisplayMode);
                 Assert.Equal(5, page.Changed);
             });
         }
@@ -582,50 +583,63 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             OnStaThread(() =>
             {
                 var page = new Page();
-                var settings = new DisplaySettings { ItmBlankWhenIdle = false };
+                var settings = new DisplaySettings { IdleDisplayMode = DisplaySettings.IdleModeItmPage };
                 page.Panel.Bind(settings, DisplayType.Itm);
-                Assert.True(page.ItmNoGame.IsChecked);
-                Assert.Equal("Leaves the ITM page up, with its fields empty.", page.ItmNoGameHelp);
-
-                page.ItmNoGame.IsChecked = false;
-
-                Assert.True(settings.ItmBlankWhenIdle);
+                Assert.True(page.NoGame.IsChecked);
+                Assert.True(page.NoGameScreen.IsEnabled);
+                Assert.True(page.Limit.IsEnabled);
                 Assert.Equal(
-                    "Switches ITM off and blanks the display when the game ends. "
+                    "Shows the ITM page, with its fields empty, for the first 15 minutes without a game, "
+                    + "then switches ITM off and blanks the display. "
                     + "ITM comes back on the Starting Page when a game starts.",
-                    page.ItmNoGameHelp);
+                    page.NoGameHelp);
+
+                page.NoGame.IsChecked = false;
+
+                Assert.Equal("Blank", settings.IdleDisplayMode);
+                Assert.Equal(
+                    "Switches ITM off and blanks the display when a game ends. "
+                    + "ITM comes back on the Starting Page when a game starts.",
+                    page.NoGameHelp);
                 Assert.Equal(1, page.Changed);
 
                 Page.Pick(page.Mode, "Basic");
                 Page.Pick(page.Mode, "Itm");
 
-                Assert.False(page.ItmNoGame.IsChecked);
-                Assert.True(settings.ItmBlankWhenIdle);
+                Assert.False(page.NoGame.IsChecked);
+                Assert.Equal("Blank", settings.IdleDisplayMode);
 
-                page.ItmNoGame.IsChecked = true;
-                Assert.False(settings.ItmBlankWhenIdle);
+                page.NoGame.IsChecked = true;
+                Assert.Equal("ItmPage", settings.IdleDisplayMode);
+
+                // The time limit works as it does for a built-in screen.
+                Page.Pick(page.Limit, 0);
+                Assert.Equal(0, settings.IdleDisplayMinutes);
+                Assert.Equal("Shows the ITM page, with its fields empty, whenever no game is running.", page.NoGameHelp);
 
                 // Ticked comes back ticked, and the stored choice never moves meanwhile.
                 Page.Pick(page.Mode, "Basic");
-                Assert.False(page.ItmNoGame.IsChecked);
-                Assert.False(settings.ItmBlankWhenIdle);
+                Assert.False(page.NoGame.IsChecked);
+                Assert.Equal("ItmPage", settings.IdleDisplayMode);
                 Page.Pick(page.Mode, "Itm");
-                Assert.True(page.ItmNoGame.IsChecked);
-                Assert.False(settings.ItmBlankWhenIdle);
+                Assert.True(page.NoGame.IsChecked);
+                Assert.Equal("ItmPage", settings.IdleDisplayMode);
             });
         }
 
         [Theory]
         // ITM on, nothing on the Legacy page.
-        [InlineData(true, "None", false, true, "Itm", false, true)]
+        [InlineData(true, "None", "ItmPage", true, "Itm", false, true)]
         // ITM off with a mode stored is the Basic mode.
-        [InlineData(false, "Speed", false, true, "Basic", true, false)]
+        [InlineData(false, "Speed", "ItmPage", true, "Basic", true, false)]
         // ITM off and nothing drawn: unticked, with the list showing the default.
-        [InlineData(false, "None", false, false, "Itm", true, false)]
+        [InlineData(false, "None", "ItmPage", false, "Itm", true, false)]
         // ITM switched off whenever no game is running.
-        [InlineData(true, "Gear", true, true, "Itm", true, false)]
+        [InlineData(true, "Gear", "Blank", true, "Itm", true, false)]
+        // A built-in screen saved for a display without one.
+        [InlineData(true, "Gear", "Logo", true, "Itm", true, false)]
         public void ItmStoredSettings_OpenAsTheModeTheyMean_AndAreNotRewritten(
-            bool itmEnabled, string displayMode, bool blankWhenIdle,
+            bool itmEnabled, string displayMode, string idleMode,
             bool inGame, string mode, bool legacyPage, bool noGamePage)
         {
             OnStaThread(() =>
@@ -635,7 +649,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 {
                     ItmEnabled = itmEnabled,
                     DisplayMode = displayMode,
-                    ItmBlankWhenIdle = blankWhenIdle,
+                    IdleDisplayMode = idleMode,
                 };
 
                 page.Panel.Bind(settings, DisplayType.Itm);
@@ -644,12 +658,12 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(inGame, page.Mode.IsEnabled);
                 Assert.Equal(mode, Page.Selected(page.Mode));
                 Assert.Equal(legacyPage, page.LegacyPage.IsChecked);
-                Assert.Equal(noGamePage, page.ItmNoGame.IsChecked);
-                Assert.Equal(inGame && mode == "Itm", page.ItmNoGame.IsEnabled);
+                Assert.Equal(noGamePage, page.NoGame.IsChecked);
+                Assert.Equal(inGame && mode == "Itm", page.NoGame.IsEnabled);
 
                 Assert.Equal(itmEnabled, settings.ItmEnabled);
                 Assert.Equal(displayMode, settings.DisplayMode);
-                Assert.Equal(blankWhenIdle, settings.ItmBlankWhenIdle);
+                Assert.Equal(idleMode, settings.IdleDisplayMode);
                 Assert.Equal(0, page.Changed);
             });
         }

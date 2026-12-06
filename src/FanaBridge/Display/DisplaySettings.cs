@@ -21,6 +21,7 @@ namespace FanaBridge.Display
         public const string IdleModeBlank = "Blank";
         public const string IdleModeLogo = ModeLogo;
         public const string IdleModeLogoInverted = ModeLogoInverted;
+        public const string IdleModeItmPage = "ItmPage";
         public const string DefaultIdleMode = IdleModeBlank;
         public const int DefaultIdleMinutes = 15;
 
@@ -37,15 +38,16 @@ namespace FanaBridge.Display
 
         /// <summary>
         /// What the display shows when no game is running: "Blank" (clear what
-        /// FanaBridge drew once, then write nothing), "Logo", or "LogoInverted".
-        /// Anything else, and either logo on a wheel without built-in screens,
-        /// counts as "Blank".
+        /// FanaBridge drew once, then write nothing), "Logo" or "LogoInverted" on a
+        /// wheel with built-in screens, or "ItmPage" (the ITM page, its fields empty)
+        /// on an ITM display in the ITM mode. Anything the display can't show counts
+        /// as "Blank".
         /// </summary>
         public string IdleDisplayMode { get; set; } = DefaultIdleMode;
 
         /// <summary>
-        /// Minutes a built-in screen stays up with no game running before the
-        /// display is blanked. 0 means no limit.
+        /// Minutes the no-game screen stays up before the display is blanked
+        /// (on an ITM display, by switching ITM off). 0 means no limit.
         /// </summary>
         public int IdleDisplayMinutes { get; set; } = DefaultIdleMinutes;
 
@@ -94,11 +96,5 @@ namespace FanaBridge.Display
         /// </summary>
         public bool ItmKeepOnDuringGame { get; set; } = DefaultItmKeepOnDuringGame;
 
-        public const bool DefaultItmBlankWhenIdle = true;
-        /// <summary>
-        /// When true, ITM is switched off while no game is running, so the display is dark
-        /// rather than showing an ITM page with empty fields, and back on when a game starts.
-        /// </summary>
-        public bool ItmBlankWhenIdle { get; set; } = DefaultItmBlankWhenIdle;
     }
 }

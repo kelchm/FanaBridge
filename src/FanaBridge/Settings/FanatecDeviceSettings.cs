@@ -28,7 +28,7 @@ namespace FanaBridge.Settings
             "displayMode", "idleDisplayMode", "idleDisplayMinutes",
             "itmEnabled", "itmShowLapTotal",
             "itmShowPositionTotal", "itmShowClassPosition", "itmDefaultPage", "itmKeepOnDuringGame",
-            "itmBlankWhenIdle", "encoderMode",
+            "encoderMode",
         };
 
         /// <summary>Roots derived from the device's profile rather than stored input.</summary>

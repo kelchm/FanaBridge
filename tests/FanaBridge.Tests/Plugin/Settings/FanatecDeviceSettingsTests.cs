@@ -56,7 +56,6 @@ namespace FanaBridge.Tests.Plugin.Settings
             ["itmShowClassPosition"] = true,
             ["itmDefaultPage"] = 3,
             ["itmKeepOnDuringGame"] = true,
-            ["itmBlankWhenIdle"] = true,
             ["encoderMode"] = "mode-b",
             // Written by a build that knows something this one doesn't.
             ["futureExtension"] = new JObject { ["nested"] = "keep-me" },
@@ -176,27 +175,19 @@ namespace FanaBridge.Tests.Plugin.Settings
         }
 
         [Fact]
-        public void BlankWhenIdle_DefaultsOn_MissingKeyLoadsOn_AndRoundTrips()
+        public void IdleItmPage_RoundTrips_AndDefaultsBackToBlank()
         {
             var settings = SettingsWith(new FakeLedModuleHost());
-            Assert.True(settings.Current.ItmBlankWhenIdle);
+            Assert.Equal("Blank", settings.Current.IdleDisplayMode);
 
-            var stored = StoredDocument();
-            stored.Remove("itmBlankWhenIdle");
-            settings.Apply(stored, isDefault: false);
+            settings.UpdateDisplay(new DisplaySettings { IdleDisplayMode = DisplaySettings.IdleModeItmPage });
 
-            Assert.True(settings.Current.ItmBlankWhenIdle);
-            Assert.Equal(true, (bool?)settings.Capture(false, false)["itmBlankWhenIdle"]);
-
-            settings.UpdateDisplay(new DisplaySettings { ItmBlankWhenIdle = false });
-
-            Assert.False(settings.Current.ItmBlankWhenIdle);
-            Assert.Equal(false, (bool?)settings.Capture(false, false)["itmBlankWhenIdle"]);
+            Assert.Equal("ItmPage", settings.Current.IdleDisplayMode);
+            Assert.Equal("ItmPage", (string)settings.Capture(false, false)["idleDisplayMode"]);
 
             settings.LoadDefaults();
 
-            Assert.True(settings.Current.ItmBlankWhenIdle);
-            Assert.Equal(true, (bool?)settings.Capture(false, false)["itmBlankWhenIdle"]);
+            Assert.Equal("Blank", settings.Current.IdleDisplayMode);
         }
 
         [Fact]

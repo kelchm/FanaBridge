@@ -25,10 +25,11 @@
                                    Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
                     </StackPanel>
 
-                    <!-- Wheels with built-in screens only. -->
+                    <!-- Displays with a screen to show: built-in screens, or the ITM page.
+                         On an ITM device it is unticked and disabled outside the ITM mode. -->
                     <StackPanel x:Name="panelIdleDisplay" Margin="0,14,0,0" Visibility="Collapsed">
                         <CheckBox x:Name="chkIdleScreen" FontWeight="SemiBold" HorizontalAlignment="Left"
-                                  Content="Show a built-in screen when no game is running"
+                                  Content="Show a screen when no game is running"
                                   Checked="IdleScreen_Changed" Unchecked="IdleScreen_Changed"
                                   Margin="0,2,0,6" />
                         <StackPanel Margin="24,0,0,0">
@@ -45,16 +46,6 @@
                             <TextBlock x:Name="txtIdleHelp"
                                        Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
                         </StackPanel>
-                    </StackPanel>
-
-                    <!-- ITM devices only. Unticked and disabled outside the ITM mode. -->
-                    <StackPanel x:Name="panelItmIdle" Margin="0,14,0,0" Visibility="Collapsed">
-                        <CheckBox x:Name="chkItmIdlePage" FontWeight="SemiBold" HorizontalAlignment="Left"
-                                  Content="Show the ITM page when no game is running"
-                                  Checked="ItmIdlePage_Changed" Unchecked="ItmIdlePage_Changed"
-                                  Margin="0,2,0,6" />
-                        <TextBlock x:Name="txtItmIdleHelp" Margin="24,0,0,0"
-                                   Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
                     </StackPanel>
                 </StackPanel>
             </styles:SHSubSection>

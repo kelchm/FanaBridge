@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.Serialization;
 using FanaBridge.Core.Display.Protocol;
+using FanaBridge.Display;
 using FanaBridge.Display.Drivers;
 using FanaBridge.Tests.TestDoubles;
 using FanaBridge.Core.Transport;
@@ -398,10 +399,11 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         // ── Off while no game is running ─────────────────────────────────
 
         [Fact]
-        public void BlankWhenIdle_DefaultsOff_AndTheItmPageStaysUpWithoutAGame()
+        public void NoGame_DefaultsToTheItmPage_WithNoLimit_AndItStaysUp()
         {
             var driver = MakeDriver(out var t, out var clock);
-            Assert.False(driver.BlankWhenIdle);
+            Assert.Equal(DisplaySettings.IdleModeItmPage, driver.IdleDisplayMode);
+            Assert.Equal(0, driver.IdleDisplayMinutes);
             Sync(driver, clock);
             t.Sent.Clear();
 
@@ -412,10 +414,10 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         }
 
         [Fact]
-        public void BlankWhenIdle_GameEnds_SwitchesItmOff_AndTheNextGameBringsItBack()
+        public void NoGameBlank_GameEnds_SwitchesItmOff_AndTheNextGameBringsItBack()
         {
             var driver = MakeDriver(out var t, out var clock);
-            driver.BlankWhenIdle = true;
+            driver.IdleDisplayMode = DisplaySettings.IdleModeBlank;
             Sync(driver, clock);
             t.Sent.Clear();
 
@@ -446,10 +448,10 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         }
 
         [Fact]
-        public void BlankWhenIdle_ConnectedWithoutAGame_SwitchesItmOffWithoutBringingItUp()
+        public void NoGameBlank_ConnectedWithoutAGame_SwitchesItmOffWithoutBringingItUp()
         {
             var driver = MakeDriver(out var t, out _);
-            driver.BlankWhenIdle = true;
+            driver.IdleDisplayMode = DisplaySettings.IdleModeBlank;
 
             driver.Start();
             driver.Update(NotRunningData());
@@ -461,10 +463,10 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         }
 
         [Fact]
-        public void BlankWhenIdle_AGameThatStopsSendingSamples_KeepsItmOn()
+        public void NoGameBlank_AGameThatStopsSendingSamples_KeepsItmOn()
         {
             var driver = MakeDriver(out var t, out var clock);
-            driver.BlankWhenIdle = true;
+            driver.IdleDisplayMode = DisplaySettings.IdleModeBlank;
             Sync(driver, clock);
             t.Sent.Clear();
 
@@ -477,15 +479,15 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         }
 
         [Fact]
-        public void BlankWhenIdle_TurnedOffWithoutAGame_BringsItmBackAtOnce()
+        public void NoGameBlank_TurnedOffWithoutAGame_BringsItmBackAtOnce()
         {
             var driver = MakeDriver(out var t, out var clock);
-            driver.BlankWhenIdle = true;
+            driver.IdleDisplayMode = DisplaySettings.IdleModeBlank;
             Sync(driver, clock);
             driver.Update(NotRunningData());
             t.Sent.Clear();
 
-            driver.BlankWhenIdle = false;
+            driver.IdleDisplayMode = DisplaySettings.IdleModeItmPage;
             clock.T += 200;               // past the PageSet spacing floor
             driver.Start();
             driver.Update(NotRunningData());
@@ -495,10 +497,58 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         }
 
         [Fact]
+        public void NoGameItmPage_StaysUpForItsLimit_ThenItmGoesOffUntilAGameStarts()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.IdleDisplayMinutes = 15;
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            driver.Update(NotRunningData());          // the game ends: the limit starts
+            clock.T += 15 * 60_000 - 1;
+            driver.Update(NotRunningData());
+            Assert.DoesNotContain(t.Sent, IsItmModeOff);
+            Assert.True(driver.IsRunning);
+
+            clock.T += 1;
+            driver.Update(NotRunningData());
+            Assert.Single(t.Sent, IsItmModeOff);
+            Assert.Equal("Off until a game starts", driver.Lifecycle.Describe());
+
+            t.Sent.Clear();
+            driver.Start();
+            driver.Update(EmptyData());               // a game starts
+            Assert.Contains(t.Sent, IsItmModeOn);
+            Assert.Contains(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void NoGameItmPage_LimitChangedWithoutAGame_StartsItAgain()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.IdleDisplayMinutes = 15;
+            Sync(driver, clock);
+            t.Sent.Clear();
+            driver.Update(NotRunningData());
+            clock.T += 10 * 60_000;
+            driver.Update(NotRunningData());
+
+            driver.IdleDisplayMinutes = 5;            // now past 5, but counted from the change
+            driver.Update(NotRunningData());
+            clock.T += 5 * 60_000 - 1;
+            driver.Update(NotRunningData());
+            Assert.DoesNotContain(t.Sent, IsItmModeOff);
+
+            clock.T += 1;
+            driver.Update(NotRunningData());
+            Assert.Contains(t.Sent, IsItmModeOff);
+        }
+
+        [Fact]
         public void RestoreItmIfOwed_SwitchesItmBackOn_OnlyWhenItIsOffForWantOfAGame()
         {
             var driver = MakeDriver(out var t, out var clock);
-            driver.BlankWhenIdle = true;
+            driver.IdleDisplayMode = DisplaySettings.IdleModeBlank;
             Sync(driver, clock);
             t.Sent.Clear();
 

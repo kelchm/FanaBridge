@@ -30,7 +30,7 @@ namespace FanaBridge.UI.Settings
         private const string ModeBasic = "Basic";
         private string _itmMode = ModeItm;
         private bool _legacyPage = true;
-        private bool _idlePage = true;
+        private bool _idlePage;
 
         /// <summary>Fired when the user changes a setting. The parent should persist.</summary>
         public event Action SettingsChanged;
@@ -65,8 +65,12 @@ namespace FanaBridge.UI.Settings
                 ? storedMode
                 : DisplaySettings.DefaultMode;
 
-            bool idleScreen = _logoOptions && IsScreen(_settings.IdleDisplayMode);
-            _lastIdleScreen = idleScreen ? _settings.IdleDisplayMode : DisplaySettings.ModeLogo;
+            // The no-game screens: the built-in ones, or on an ITM device the ITM page.
+            bool idleScreen = _isItm
+                ? _settings.IdleDisplayMode == DisplaySettings.IdleModeItmPage
+                : _logoOptions && IsScreen(_settings.IdleDisplayMode);
+            _lastIdleScreen = _isItm ? DisplaySettings.IdleModeItmPage
+                : idleScreen ? _settings.IdleDisplayMode : DisplaySettings.ModeLogo;
 
             if (_isItm)
             {
@@ -77,7 +81,7 @@ namespace FanaBridge.UI.Settings
                 inGame = _settings.ItmEnabled || drawsBasic;
                 _itmMode = _settings.ItmEnabled || !drawsBasic ? ModeItm : ModeBasic;
                 _legacyPage = !_settings.ItmEnabled || drawsBasic;
-                _idlePage = !_settings.ItmBlankWhenIdle;
+                _idlePage = idleScreen;
             }
 
             chkDisplayInGame.IsChecked = inGame;
@@ -92,7 +96,10 @@ namespace FanaBridge.UI.Settings
 
             chkIdleScreen.IsChecked = idleScreen;
             cmbIdleDisplayMode.Items.Clear();
-            AddScreens(cmbIdleDisplayMode);
+            if (_isItm)
+                cmbIdleDisplayMode.Items.Add(new ComboBoxItem { Content = "ITM page", Tag = DisplaySettings.IdleModeItmPage });
+            else
+                AddScreens(cmbIdleDisplayMode);
             SelectByTag(cmbIdleDisplayMode, _lastIdleScreen);
             FillIdleTimeouts(_settings.IdleDisplayMinutes);
             cmbIdleDisplayMode.IsEnabled = idleScreen;
@@ -109,8 +116,7 @@ namespace FanaBridge.UI.Settings
 
             sectionItmOptions.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
             sectionBasic.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
-            panelItmIdle.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
-            panelIdleDisplay.Visibility = _logoOptions ? Visibility.Visible : Visibility.Collapsed;
+            panelIdleDisplay.Visibility = _logoOptions || _isItm ? Visibility.Visible : Visibility.Collapsed;
 
             UpdateItmModeState();
             UpdateItmHelp();
@@ -214,16 +220,21 @@ namespace FanaBridge.UI.Settings
             if (chkIdleScreen.IsChecked != true)
             {
                 txtIdleHelp.Text = inGame
-                    ? "The display is blanked when a game ends."
+                    ? "Blanks the display when a game ends."
                     : "With both off, FanaBridge never writes to this display.";
                 return;
             }
 
-            string screen = Says(SelectedTag(cmbIdleDisplayMode));
+            txtIdleHelp.Text = ShowsWithoutAGame(Says(SelectedTag(cmbIdleDisplayMode)), "blanks the display.");
+        }
+
+        // What the no-game screen does: shows a screen, for its time limit, then ends it.
+        private string ShowsWithoutAGame(string screen, string then)
+        {
             int minutes = (cmbIdleDisplayMinutes.SelectedItem as ComboBoxItem)?.Tag as int? ?? 0;
-            txtIdleHelp.Text = minutes <= 0
+            return minutes <= 0
                 ? "Shows " + screen + " whenever no game is running."
-                : "Shows " + screen + " for the first " + Span(minutes) + " without a game, then blanks the display.";
+                : "Shows " + screen + " for the first " + Span(minutes) + " without a game, then " + then;
         }
 
         private void UpdateItmModeHelp(bool inGame)
@@ -237,15 +248,16 @@ namespace FanaBridge.UI.Settings
             else
                 txtDisplayInGameHelp.Text = "Switches ITM off and shows " + Says(_lastMode) + ".";
 
+            const string comesBack = "ITM comes back on the Starting Page when a game starts.";
             if (!inGame)
-                txtItmIdleHelp.Text = "FanaBridge writes nothing to the display.";
+                txtIdleHelp.Text = "FanaBridge writes nothing to the display.";
             else if (!itm)
-                txtItmIdleHelp.Text = "Blanks the display when the game ends.";
-            else if (_idlePage)
-                txtItmIdleHelp.Text = "Leaves the ITM page up, with its fields empty.";
+                txtIdleHelp.Text = "Blanks the display when a game ends.";
+            else if (!_idlePage)
+                txtIdleHelp.Text = "Switches ITM off and blanks the display when a game ends. " + comesBack;
             else
-                txtItmIdleHelp.Text = "Switches ITM off and blanks the display when the game ends. "
-                    + "ITM comes back on the Starting Page when a game starts.";
+                txtIdleHelp.Text = ShowsWithoutAGame(Says(DisplaySettings.IdleModeItmPage),
+                    "switches ITM off and blanks the display. " + comesBack);
 
             if (!itm)
                 txtLegacyPageHelp.Text = "The Legacy page is the last ITM page.";
@@ -264,6 +276,7 @@ namespace FanaBridge.UI.Settings
                 case "GearUpshiftBrackets": return "the gear, with brackets when it is time to shift up";
                 case DisplaySettings.ModeLogo: return "the Fanatec logo";
                 case DisplaySettings.ModeLogoInverted: return "the inverted Fanatec logo";
+                case DisplaySettings.IdleModeItmPage: return "the ITM page, with its fields empty,";
                 default: return "the current gear";
             }
         }
@@ -342,19 +355,11 @@ namespace FanaBridge.UI.Settings
 
             bool suppressed = _suppressEvents;
             _suppressEvents = true;
-            chkItmIdlePage.IsEnabled = itm;
-            chkItmIdlePage.IsChecked = itm && _idlePage;
+            chkIdleScreen.IsEnabled = itm;
+            chkIdleScreen.IsChecked = itm && _idlePage;
+            cmbIdleDisplayMode.IsEnabled = itm && _idlePage;
+            cmbIdleDisplayMinutes.IsEnabled = itm && _idlePage;
             _suppressEvents = suppressed;
-        }
-
-        private void ItmIdlePage_Changed(object sender, RoutedEventArgs e)
-        {
-            if (_suppressEvents || _settings == null) return;
-
-            _idlePage = chkItmIdlePage.IsChecked == true;
-            _settings.ItmBlankWhenIdle = !_idlePage;
-            UpdateHelp();
-            SettingsChanged?.Invoke();
         }
 
         private void LegacyPage_Changed(object sender, RoutedEventArgs e)
@@ -385,6 +390,8 @@ namespace FanaBridge.UI.Settings
             if (_suppressEvents || _settings == null) return;
 
             bool on = chkIdleScreen.IsChecked == true;
+            if (_isItm)
+                _idlePage = on;
             _settings.IdleDisplayMode = on ? _lastIdleScreen : DisplaySettings.IdleModeBlank;
             cmbIdleDisplayMode.IsEnabled = on;
             cmbIdleDisplayMinutes.IsEnabled = on;
