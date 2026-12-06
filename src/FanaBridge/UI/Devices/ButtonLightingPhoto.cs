@@ -124,12 +124,18 @@ namespace FanaBridge.UI.Devices
         {
             private const double Pad = 6;
 
+            // Below this a marker can't fit its number, so the tooltip carries it.
+            private const double NumberedSize = 20;
+
             private static readonly Brush OffFill = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1A));
             private static readonly Brush EdgeBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
 
             private readonly LedDefinition _led;
             private readonly Shape _shape;
             private readonly Shape _selection;
+            private readonly TextBlock _number;
+            private readonly Effect _numberShadow =
+                new DropShadowEffect { Color = Colors.Black, ShadowDepth = 0, BlurRadius = 4, Opacity = 0.9 };
 
             public Marker(int index, LedDefinition led, double width, double? height, Action<int> clicked)
             {
@@ -167,6 +173,24 @@ namespace FanaBridge.UI.Devices
                 };
                 Root.Children.Add(_selection);
                 Root.Children.Add(_shape);
+
+                // Numbered like SimHub's effects, whose start positions count
+                // the button LEDs in this order.
+                double smaller = Math.Min(width, h);
+                if (smaller >= NumberedSize)
+                {
+                    _number = new TextBlock
+                    {
+                        Text = (index + 1).ToString(),
+                        FontSize = Math.Min(16, Math.Max(9, smaller * 0.45)),
+                        FontWeight = FontWeights.SemiBold,
+                        HorizontalAlignment = HorizontalAlignment.Center,
+                        VerticalAlignment = VerticalAlignment.Center,
+                        IsHitTestVisible = false,
+                    };
+                    Root.Children.Add(_number);
+                }
+
                 if (clicked != null)
                 {
                     Root.Cursor = Cursors.Hand;
@@ -195,6 +219,16 @@ namespace FanaBridge.UI.Devices
                 }
 
                 bool ring = _led.Channel == LedChannel.ButtonAuxIntensity;
+                if (_number != null)
+                {
+                    // Over a solid color, dark on light colors and light on dark
+                    // ones; over a ring, the knob shows through, so light.
+                    bool light = !ring && strength > 0
+                        && (0.299 * media.R + 0.587 * media.G + 0.114 * media.B) / 255 > 0.6;
+                    _number.Foreground = light ? Brushes.Black : Brushes.White;
+                    _number.Effect = light ? null : _numberShadow;
+                }
+
                 if (strength <= 0)
                 {
                     _shape.Stroke = new SolidColorBrush(Color.FromArgb(0xAA, 0x99, 0x99, 0x99));
