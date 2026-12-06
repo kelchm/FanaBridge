@@ -292,23 +292,6 @@
                 </StackPanel>
             </styles:SHSection>
 
-            <!-- Button Lights (wheels and modules with colour button LEDs only) -->
-            <styles:SHSection x:Name="sectionButtonLights" Title="BUTTON LIGHTS" ShowSeparator="True" Visibility="Collapsed">
-                <StackPanel>
-                    <TextBlock TextWrapping="Wrap" Margin="0,0,0,8"
-                               Text="If the button lights come on dark, or in colours you didn't choose, when the wheel powers on, an earlier version of FanaBridge saved those colours to the wheel. Restore the colours it came with." />
-                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                        <styles:SHButtonPrimary x:Name="btnRestoreButtonColors" Click="BtnRestoreButtonColors_Click"
-                                                HorizontalAlignment="Left"
-                                                ToolTip="Sends the wheel's own factory colour reset, the same one the Fanatec app's default colour button sends">
-                            Restore Factory Colours
-                        </styles:SHButtonPrimary>
-                        <TextBlock x:Name="txtRestoreButtonColors" VerticalAlignment="Center" Margin="12,0,0,0"
-                                   Foreground="#AAAAAA" FontSize="11" TextWrapping="Wrap" />
-                    </StackPanel>
-                </StackPanel>
-            </styles:SHSection>
-
             <!-- Quick Display Test -->
             <styles:SHSection Title="DISPLAY TEST" ShowSeparator="True">
                 <StackPanel>
