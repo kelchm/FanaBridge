@@ -93,20 +93,11 @@ namespace FanaBridge.Leds
         // Stopwatch timestamp of the last write scheduled, frame thread only.
         private long _lastWriteTimestamp;
 
-        // The device's button lighting choice (ButtonLighting), read when output
-        // stops so a change made while driving applies on the way out.
-        private readonly Func<string> _buttonLighting;
-
-        /// <param name="buttonLighting">What the button LEDs show once output
-        /// stops; null leaves them at <see cref="ButtonLighting.Default"/>.</param>
-        public FanatecLedDriver(
-            WheelCapabilities caps, LedEncoder leds, LegacyLedEncoder legacyLeds,
-            Func<string> buttonLighting = null)
+        public FanatecLedDriver(WheelCapabilities caps, LedEncoder leds, LegacyLedEncoder legacyLeds)
         {
             _caps = caps ?? throw new ArgumentNullException(nameof(caps));
             _leds = leds ?? throw new ArgumentNullException(nameof(leds));
             _legacyLeds = legacyLeds;
-            _buttonLighting = buttonLighting;
             _profile = caps.Profile;
 
             // Build dispatch tables from the profile
@@ -165,29 +156,15 @@ namespace FanaBridge.Leds
                     _leds.SetRevLedColors(new ushort[_caps.RevRgbCount]);
                 if (_caps.HasFlagRgb)
                     _leds.SetFlagLedColors(new ushort[_caps.FlagRgbCount]);
+                // Button LEDs go back to what the wheel powers on with.
                 if (_buttonRgbSlotCount > 0 || _caps.ButtonAuxIntensityCount > 0)
-                    ButtonLighting.Apply(_leds, _caps, ButtonLightingChoice(), save: false);
+                    ButtonLighting.HandBack(_leds, _caps);
                 if ((_caps.HasLegacyRevOnOff || _caps.HasLegacyRevStripe || _caps.HasLegacyRev3Bit || _caps.HasLegacyFlag3Bit) && _legacyLeds != null)
                     _legacyLeds.Clear();
             }
             catch (Exception ex)
             {
                 SimHub.Logging.Current.Warn("FanatecLedDriver: Clear failed: " + ex.Message);
-            }
-        }
-
-        // Button lighting never decides whether the other LEDs go dark, so a
-        // failing lookup falls back to the default rather than skip the blank.
-        private string ButtonLightingChoice()
-        {
-            try
-            {
-                return _buttonLighting?.Invoke() ?? ButtonLighting.Default;
-            }
-            catch (Exception ex)
-            {
-                SimHub.Logging.Current.Warn("FanatecLedDriver: reading the button lighting choice failed: " + ex.Message);
-                return ButtonLighting.Default;
             }
         }
 

@@ -245,23 +245,22 @@ namespace FanaBridge.Devices
             _displaySettings.ItmBlankWhenIdle = current.ItmBlankWhenIdle;
         }
 
-        // ── Button lighting ──────────────────────────────────────────────
+        // ── Wheel power-on lighting ──────────────────────────────────────
 
         WheelCapabilities IButtonLightingOwner.CurrentCapabilities => ResolveCurrentCapabilities();
 
-        string IButtonLightingOwner.ButtonLighting
-        {
-            get => _settings.Current.ButtonLighting;
-            set => _settings.UpdateButtonLighting(value);
-        }
+        bool IButtonLightingOwner.SaveButtonColorsToWheel(IReadOnlyList<System.Drawing.Color> colors) =>
+            WritePowerOnLighting("a preset", (leds, caps) => ButtonLighting.Save(leds, caps, colors));
+
+        bool IButtonLightingOwner.RestoreFactoryButtonColors() =>
+            WritePowerOnLighting("factory colors", ButtonLighting.RestoreFactory);
 
         /// <summary>
-        /// Saves the device's button lighting choice to its wheel. The only
-        /// path that writes the wheel's power-on lighting, and only ever from
-        /// the user's button press. Refuses unless this device's wheel is the
+        /// The only path that writes the wheel's power-on lighting, and only from
+        /// the user's button press. Refuses unless this device's own wheel is the
         /// one attached, so it can't write to a different wheel.
         /// </summary>
-        bool IButtonLightingOwner.SaveButtonLightingToWheel()
+        private bool WritePowerOnLighting(string what, Func<LedEncoder, WheelCapabilities, bool> write)
         {
             var plugin = PluginResolver();
             var leds = plugin?.Leds;
@@ -269,12 +268,10 @@ namespace FanaBridge.Devices
             if (leds == null || !IsAttached(plugin, _config) || !ButtonLighting.AppliesTo(caps))
                 return false;
 
-            string choice = ButtonLighting.Resolve(_settings.Current.ButtonLighting);
-            bool ok = ButtonLighting.Apply(leds, caps, choice, save: true);
-
+            bool ok = write(leds, caps);
             SimHub.Logging.Current.Info(
-                "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: saving button lighting '" +
-                choice + "' to the wheel " + (ok ? "succeeded" : "was not delivered"));
+                "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: saving " + what +
+                " as the wheel's power-on lighting " + (ok ? "succeeded" : "was not delivered"));
             return ok;
         }
 

@@ -201,6 +201,23 @@ namespace FanaBridge.Tests.Core.Leds
             Assert.Equal(0x02, Assert.Single(t.Col03Reports)[2]);
         }
 
+        [Fact]
+        public void ShowSavedButtonColors_ReloadsWithoutSaving_AndRepaintsColorsNextFrame()
+        {
+            var t = new StubTransport();
+            var encoder = new LedEncoder(t);
+            var colors = new ushort[] { 0x0000 };
+            var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            encoder.SetButtonLedState(colors, intensities);
+            t.Col03Reports.Clear();
+
+            Assert.True(encoder.ShowSavedButtonColors());
+            Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x02, 0x00, 0x00, 0x00 }, Assert.Single(t.Col01Reports));
+
+            Assert.True(encoder.SetButtonLedState(colors, intensities));
+            Assert.Equal(0x02, Assert.Single(t.Col03Reports)[2]);
+        }
+
         // ── Dirty tracking / ForceDirty ────────────────────────────────
 
         [Fact]

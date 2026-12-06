@@ -224,11 +224,21 @@ namespace FanaBridge.Core.Leds
         /// alone. The colors on the wheel are no longer the last ones sent,
         /// so the next frame repaints them.
         /// </summary>
-        public bool ShowFactoryButtonColors(bool save)
+        public bool ShowFactoryButtonColors(bool save) => SendButtonColorsDefault(0x01, save);
+
+        /// <summary>
+        /// Shows the button colors the wheel has saved as its power-on colors:
+        /// col01 <c>F8 09 0D</c>, mode 2, without saving anything. This is how
+        /// the Fanatec app hands the buttons back after its LED test. Brightness
+        /// is left alone, and the next frame repaints the colors.
+        /// </summary>
+        public bool ShowSavedButtonColors() => SendButtonColorsDefault(0x02, save: false);
+
+        private bool SendButtonColorsDefault(byte mode, bool save)
         {
             lock (_sync)
             {
-                bool ok = _transport.SendCol01(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, (byte)(save ? 1 : 0) });
+                bool ok = _transport.SendCol01(new byte[] { 0x01, 0xF8, 0x09, 0x0D, mode, 0x00, 0x00, (byte)(save ? 1 : 0) });
                 _lastColors.Remove(SUBCMD_BUTTON_COLORS);
                 return ok;
             }

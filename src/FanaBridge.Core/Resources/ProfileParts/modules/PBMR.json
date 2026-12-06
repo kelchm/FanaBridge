@@ -6,17 +6,17 @@
   "displayPanel": "oled",
   "colorFormat": "rgb555",
   "leds": [
-    { "channel": "buttonRgb", "hwIndex": 0,  "role": "button",  "label": "Top-left" },
-    { "channel": "buttonRgb", "hwIndex": 1,  "role": "encoder", "label": "Right encoder" },
-    { "channel": "buttonRgb", "hwIndex": 2,  "role": "button",  "label": "Mid-left upper" },
-    { "channel": "buttonRgb", "hwIndex": 3,  "role": "button",  "label": "Mid-left lower" },
-    { "channel": "buttonRgb", "hwIndex": 4,  "role": "button",  "label": "Bottom-left" },
-    { "channel": "buttonRgb", "hwIndex": 5,  "role": "button",  "label": "Bottom-right" },
-    { "channel": "buttonRgb", "hwIndex": 6,  "role": "button",  "label": "Mid-right lower" },
-    { "channel": "buttonRgb", "hwIndex": 7,  "role": "button",  "label": "Mid-right upper" },
-    { "channel": "buttonRgb", "hwIndex": 8,  "role": "encoder", "label": "Left encoder" },
-    { "channel": "buttonRgb", "hwIndex": 9,  "role": "button",  "label": "Top-right" },
-    { "channel": "buttonRgb", "hwIndex": 10, "role": "button",  "label": "Center" },
-    { "channel": "buttonRgb", "hwIndex": 11, "role": "encoder", "label": "Center encoder" }
+    { "channel": "buttonRgb", "hwIndex": 0,  "role": "button",  "label": "Top-left", "defaultColor": "#00FFFF" },
+    { "channel": "buttonRgb", "hwIndex": 1,  "role": "encoder", "label": "Right encoder", "defaultColor": "#00FFFF" },
+    { "channel": "buttonRgb", "hwIndex": 2,  "role": "button",  "label": "Mid-left upper", "defaultColor": "#FF0000" },
+    { "channel": "buttonRgb", "hwIndex": 3,  "role": "button",  "label": "Mid-left lower", "defaultColor": "#FFFF00" },
+    { "channel": "buttonRgb", "hwIndex": 4,  "role": "button",  "label": "Bottom-left", "defaultColor": "#00FF00" },
+    { "channel": "buttonRgb", "hwIndex": 5,  "role": "button",  "label": "Bottom-right", "defaultColor": "#FF0000" },
+    { "channel": "buttonRgb", "hwIndex": 6,  "role": "button",  "label": "Mid-right lower", "defaultColor": "#00FF00" },
+    { "channel": "buttonRgb", "hwIndex": 7,  "role": "button",  "label": "Mid-right upper", "defaultColor": "#FF00FF" },
+    { "channel": "buttonRgb", "hwIndex": 8,  "role": "encoder", "label": "Left encoder", "defaultColor": "#FF0000" },
+    { "channel": "buttonRgb", "hwIndex": 9,  "role": "button",  "label": "Top-right", "defaultColor": "#00FFFF" },
+    { "channel": "buttonRgb", "hwIndex": 10, "role": "button",  "label": "Center", "defaultColor": "#FFFFFF" },
+    { "channel": "buttonRgb", "hwIndex": 11, "role": "encoder", "label": "Center encoder", "defaultColor": "#FFFF00" }
   ]
 }

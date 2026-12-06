@@ -115,6 +115,21 @@
         },
         "inputMapping": {
           "$ref": "#/definitions/InputMapping"
+        },
+        "defaultColor": {
+          "description": "The color this LED shows by default, as \"#RRGGBB\": SimHub's starting button lighting preset, normally the wheel's factory color. For a buttonAuxIntensity LED only the brightness counts. Omitted means white.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "editorPosition": {
+          "description": "Where this LED's color swatch sits on the device photo in SimHub's button lighting editor, as fractions of the photo's width (x) and height (y) from its top-left corner. The photo layout is used only when every button LED has one.",
+          "type": "object",
+          "required": ["x", "y"],
+          "additionalProperties": false,
+          "properties": {
+            "x": { "type": "number", "minimum": 0, "maximum": 1 },
+            "y": { "type": "number", "minimum": 0, "maximum": 1 }
+          }
         }
       }
     },

@@ -45,5 +45,31 @@ namespace FanaBridge.Core.Devices.Profiles
         /// </summary>
         [JsonProperty("inputMapping", NullValueHandling = NullValueHandling.Ignore)]
         public InputMapping InputMapping { get; set; }
+
+        /// <summary>
+        /// The color this LED shows by default, as <c>#RRGGBB</c>: SimHub's
+        /// starting button lighting preset, normally the wheel's factory color.
+        /// Null means white.
+        /// </summary>
+        [JsonProperty("defaultColor", NullValueHandling = NullValueHandling.Ignore)]
+        public string DefaultColor { get; set; }
+
+        /// <summary>
+        /// Where this LED's swatch sits on the device photo in the button
+        /// lighting editor, as fractions of the photo's size. Null when the
+        /// profile has no photo layout.
+        /// </summary>
+        [JsonProperty("editorPosition", NullValueHandling = NullValueHandling.Ignore)]
+        public EditorPosition EditorPosition { get; set; }
+    }
+
+    /// <summary>A point on a device photo, as fractions of its width and height from the top-left.</summary>
+    public class EditorPosition
+    {
+        [JsonProperty("x")]
+        public double X { get; set; }
+
+        [JsonProperty("y")]
+        public double Y { get; set; }
     }
 }
