@@ -18,7 +18,7 @@ namespace FanaBridge.UI.Devices
     internal interface IDevicePanelFactory
     {
         /// <summary>A bound Screen settings panel; <paramref name="settingsChanged"/> fires on any user change.</summary>
-        Control CreateScreenPanel(DisplaySettings settings, DisplayType display, byte itmDeviceId, Action settingsChanged);
+        Control CreateScreenPanel(DisplaySettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens, Action settingsChanged);
 
         /// <summary>A bound Tuning settings panel.</summary>
         Control CreateTuningPanel(FanatecDeviceSettings settings);

@@ -1181,6 +1181,8 @@ namespace FanaBridge.Tests.Plugin.Devices
             ["wheelType"] = "PSWBMW",
             ["moduleType"] = "",
             ["displayMode"] = "Speed",
+            ["idleDisplayMode"] = "Blank",
+            ["idleDisplayMinutes"] = 15,
             ["itmEnabled"] = true,
             ["itmShowLapTotal"] = false,
             ["itmShowPositionTotal"] = true,
@@ -1253,7 +1255,7 @@ namespace FanaBridge.Tests.Plugin.Devices
         private sealed class StubPanelFactory : IDevicePanelFactory
         {
             public System.Windows.Controls.Control CreateScreenPanel(
-                DisplaySettings settings, DisplayType display, byte itmDeviceId, Action settingsChanged)
+                DisplaySettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens, Action settingsChanged)
                 => new System.Windows.Controls.ContentControl();
 
             public System.Windows.Controls.Control CreateTuningPanel(FanatecDeviceSettings settings)
@@ -1636,6 +1638,83 @@ namespace FanaBridge.Tests.Plugin.Devices
             inst.DataUpdate(null, ref data);           // accepted handoff blank
 
             Assert.False(plugin.Display.HasWritten);
+        }
+
+        [Fact]
+        public void BasicWheel_SwitchingToNoneAfterTheGameEnded_ReleasesDisplayOwnership()
+        {
+            // The exit blank has already gone out, so there is nothing left to
+            // blank, but the display still has to be given up or the plugin's
+            // shutdown cleanup blanks whatever another application draws next.
+            var plugin = PluginWithWheel("CSLSWGT3", out _, out var transport);
+            var inst = InstanceFor("CSLSWGT3");
+            inst.PluginResolver = () => plugin;
+
+            inst.SetSettings(Gt3Settings("Gear"), isDefault: false);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+            var idle = IdleData();
+            inst.DataUpdate(null, ref idle);           // exit blank
+            Assert.True(plugin.Display.HasWritten);
+            transport.Col01Sent.Clear();
+
+            inst.SetSettings(Gt3Settings("None"), isDefault: false);
+            inst.DataUpdate(null, ref idle);
+
+            Assert.Empty(DisplayFrames(transport));
+            Assert.False(plugin.Display.HasWritten);
+        }
+
+        [Fact]
+        public void BasicWheel_AlwaysNone_DisplayTestResidueIsBlankedAndTheDisplayGivenUp()
+        {
+            // FanaBridge has drawn nothing of its own here, so only the end of
+            // the display test says there is something to blank.
+            var plugin = PluginWithWheel("CSLSWGT3", out _, out var transport);
+            var inst = InstanceFor("CSLSWGT3");
+            inst.PluginResolver = () => plugin;
+
+            inst.SetSettings(Gt3Settings("None"), isDefault: false);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+            Assert.Empty(DisplayFrames(transport));
+
+            plugin.DisplayTestActive = true;
+            plugin.Display.DisplayText("123");
+            inst.DataUpdate(null, ref data);
+            transport.Col01Sent.Clear();
+
+            plugin.DisplayTestActive = false;
+            inst.DataUpdate(null, ref data);
+            inst.DataUpdate(null, ref data);
+
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
+            Assert.False(plugin.Display.HasWritten);
+        }
+
+        [Fact]
+        public void BasicWheel_EndDuringADisplayTest_BlanksTheTestText()
+        {
+            // Nothing of the driver's own is showing with no game, so only the
+            // running test says there is something to blank.
+            var plugin = PluginWithWheel("CSLSWGT3", out _, out var transport);
+            var inst = InstanceFor("CSLSWGT3");
+            inst.PluginResolver = () => plugin;
+
+            inst.SetSettings(Gt3Settings("Gear"), isDefault: false);
+            var idle = IdleData();
+            inst.DataUpdate(null, ref idle);
+
+            plugin.DisplayTestActive = true;
+            plugin.Display.DisplayText("123");
+            inst.DataUpdate(null, ref idle);
+            transport.Col01Sent.Clear();
+
+            inst.End();
+
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
         }
 
         [Fact]
@@ -2114,6 +2193,149 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(SevenSegment.Blank, blank[6]);
             Assert.Equal(SevenSegment.Blank, blank[7]);
             Assert.False(plugin.Display.HasWritten);
+        }
+
+        // ── Built-in screens (device instance integration) ─────────────────
+
+        private static GameData IdleData()
+        {
+            var d = RunningData("3");
+            typeof(GameData).GetProperty("GameRunning")!.GetSetMethod(true)!
+                .Invoke(d, new object[] { false });
+            return d;
+        }
+
+        private static List<byte[]> ScreenFrames(FakeTransport t) =>
+            t.Col01Sent.Where(r => r.Length == 8 && r[1] == 0xF8 && r[2] == 0x09
+                                   && r[3] == 0x01 && r[4] == 0x50).ToList();
+
+        [Fact]
+        public void BuiltInScreenSettings_ReachTheDriverLive()
+        {
+            var plugin = PluginWithWheel("PSWBMW", out _, out var transport);
+            var inst = InstanceWith(new FakeLedModuleHost(), "PSWBMW");
+            inst.PluginResolver = () => plugin;
+
+            var doc = FullDocument();
+            doc["displayMode"] = "LogoInverted";
+            doc["idleDisplayMode"] = "Logo";
+            doc["idleDisplayMinutes"] = 5;
+            inst.SetSettings(doc, isDefault: false);
+
+            Assert.Equal("LogoInverted", inst.DisplaySettingsForTest.DisplayMode);
+            Assert.Equal("Logo", inst.DisplaySettingsForTest.IdleDisplayMode);
+            Assert.Equal(5, inst.DisplaySettingsForTest.IdleDisplayMinutes);
+
+            var idle = IdleData();
+            inst.DataUpdate(null, ref idle);
+            var logoFrame = Assert.Single(ScreenFrames(transport));
+            Assert.Equal(DisplayEncoder.ScreenLogo, logoFrame[5]);
+
+            transport.Col01Sent.Clear();
+            var running = RunningData("3");
+            inst.DataUpdate(null, ref running);
+            var invertedFrame = Assert.Single(ScreenFrames(transport));
+            Assert.Equal(DisplayEncoder.ScreenLogoInverted, invertedFrame[5]);
+        }
+
+        [Fact]
+        public void BuiltInScreen_DisplayTestHandback_BringsLogoBackAtOnce()
+        {
+            var plugin = PluginWithWheel("PSWBMW", out _, out var transport);
+            var inst = InstanceWith(new FakeLedModuleHost(), "PSWBMW");
+            inst.PluginResolver = () => plugin;
+
+            var doc = FullDocument();
+            doc["displayMode"] = "Gear";
+            doc["idleDisplayMode"] = "Logo";
+            doc["idleDisplayMinutes"] = 15;
+            inst.SetSettings(doc, isDefault: false);
+
+            var idle = IdleData();
+            inst.DataUpdate(null, ref idle);
+            Assert.Single(ScreenFrames(transport));
+
+            // Display test takes over: driver must not write while test is active.
+            transport.Col01Sent.Clear();
+            plugin.DisplayTestActive = true;
+            plugin.Display.DisplayText("123");
+            inst.DataUpdate(null, ref idle);
+            Assert.Empty(ScreenFrames(transport));
+
+            // Handback: logo returns on the very first frame, not waiting 15 s.
+            transport.Col01Sent.Clear();
+            plugin.DisplayTestActive = false;
+            inst.DataUpdate(null, ref idle);
+            var restored = Assert.Single(ScreenFrames(transport));
+            Assert.Equal(DisplayEncoder.ScreenLogo, restored[5]);
+        }
+
+        [Fact]
+        public void WheelWithoutBuiltInScreen_NeverSendsScreenCommand_EvenWithLogoSaved()
+        {
+            // CSSWBMWV2 has a physical 7-segment LED display ("displayPanel": "segment"),
+            // so saved Logo/LogoInverted values must fall back and never emit op 0x50.
+            var plugin = PluginWithWheel("CSSWBMWV2", out _, out var transport);
+            var inst = InstanceWith(new FakeLedModuleHost(), "CSSWBMWV2");
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "CSSWBMWV2",
+                ["displayMode"] = "Logo",
+                ["idleDisplayMode"] = "LogoInverted",
+                ["idleDisplayMinutes"] = 15,
+            }, isDefault: false);
+
+            var idle = IdleData();
+            inst.DataUpdate(null, ref idle);
+            Assert.Empty(ScreenFrames(transport));
+            Assert.Empty(DisplayFrames(transport));
+
+            var running = RunningData("4");
+            inst.DataUpdate(null, ref running);
+            Assert.Empty(ScreenFrames(transport));
+            var gear = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Digit4, gear[6]);
+        }
+
+        [Fact]
+        public void BuiltInScreen_InGameNonePlusIdleLogo_BlanksOnEndWhileIdle_AndReleasesInGame()
+        {
+            var plugin = PluginWithWheel("PSWBMW", out _, out var transport);
+            var inst = InstanceWith(new FakeLedModuleHost(), "PSWBMW");
+            inst.PluginResolver = () => plugin;
+
+            var doc = FullDocument();
+            doc["displayMode"] = "None";
+            doc["idleDisplayMode"] = "Logo";
+            doc["idleDisplayMinutes"] = 15;
+            inst.SetSettings(doc, isDefault: false);
+
+            // Idle: shows logo.
+            var idle = IdleData();
+            inst.DataUpdate(null, ref idle);
+            Assert.Single(ScreenFrames(transport));
+            Assert.True(plugin.Display.HasWritten);
+
+            // Game starts: blanks once and releases display.
+            transport.Col01Sent.Clear();
+            var running = RunningData("2");
+            inst.DataUpdate(null, ref running);
+            var handoffBlank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, handoffBlank[5]);
+            Assert.False(plugin.Display.HasWritten);
+
+            // Game stops: logo returns.
+            transport.Col01Sent.Clear();
+            inst.DataUpdate(null, ref idle);
+            Assert.Single(ScreenFrames(transport));
+            Assert.True(plugin.Display.HasWritten);
+
+            // End while idle logo is showing: must blank the logo.
+            transport.Col01Sent.Clear();
+            inst.End();
+            var exitBlank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, exitBlank[5]);
         }
     }
 }

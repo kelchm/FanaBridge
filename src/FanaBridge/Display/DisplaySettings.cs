@@ -9,20 +9,45 @@ namespace FanaBridge.Display
         public const string DefaultMode = "Gear";
 
         /// <summary>
-        /// Sentinel <see cref="DisplayMode"/> meaning "display off": FanaBridge never
-        /// writes to the 7-segment display (beyond a one-shot blank on the transition),
-        /// leaving it free for the firmware or another application to drive. On ITM
-        /// wheels this turns off the optional legacy gear/speed page.
+        /// Sentinel <see cref="DisplayMode"/> meaning "disabled": FanaBridge writes
+        /// nothing to the display while a game is running (beyond one blank of
+        /// anything it had drawn), leaving it free for another application to drive.
+        /// On ITM wheels this turns off the optional legacy gear/speed page.
         /// </summary>
         public const string ModeNone = "None";
+        public const string ModeLogo = "Logo";
+        public const string ModeLogoInverted = "LogoInverted";
+
+        public const string IdleModeBlank = "Blank";
+        public const string IdleModeLogo = ModeLogo;
+        public const string IdleModeLogoInverted = ModeLogoInverted;
+        public const string DefaultIdleMode = IdleModeBlank;
+        public const int DefaultIdleMinutes = 15;
 
         /// <summary>
-        /// Display mode: "None", "Gear", "Speed", "GearAndSpeed", or "GearUpshiftBrackets".
-        /// On basic 7-segment wheels this drives the wheel's only display; on ITM wheels it
-        /// selects the optional legacy gear/speed page's mode. ITM telemetry pages
-        /// themselves are firmware-driven (chosen with the wheel button).
+        /// What the display shows while a game is running: "None" (disabled), a
+        /// telemetry mode ("Gear", "Speed", "GearAndSpeed", "GearUpshiftBrackets"),
+        /// or a built-in screen ("Logo", "LogoInverted"), which counts as "Gear" on
+        /// a wheel without built-in screens. On basic wheels this drives the wheel's
+        /// only display; on ITM wheels it selects the optional legacy gear/speed
+        /// page's mode.
+        /// ITM telemetry pages themselves are firmware-driven (chosen with the wheel button).
         /// </summary>
         public string DisplayMode { get; set; } = DefaultMode;
+
+        /// <summary>
+        /// What the display shows when no game is running: "Blank" (clear what
+        /// FanaBridge drew once, then write nothing), "Logo", or "LogoInverted".
+        /// Anything else, and either logo on a wheel without built-in screens,
+        /// counts as "Blank".
+        /// </summary>
+        public string IdleDisplayMode { get; set; } = DefaultIdleMode;
+
+        /// <summary>
+        /// Minutes a built-in screen stays up with no game running before the
+        /// display is blanked. 0 means no limit.
+        /// </summary>
+        public int IdleDisplayMinutes { get; set; } = DefaultIdleMinutes;
 
         // ── ITM options ───────────────────────────────────────────────────
 

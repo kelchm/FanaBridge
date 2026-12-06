@@ -204,6 +204,8 @@ namespace FanaBridge.Devices
         {
             var current = _settings.Current;
             _displaySettings.DisplayMode = current.DisplayMode;
+            _displaySettings.IdleDisplayMode = current.IdleDisplayMode;
+            _displaySettings.IdleDisplayMinutes = current.IdleDisplayMinutes;
             _displaySettings.ItmEnabled = current.ItmEnabled;
             _displaySettings.ItmShowLapTotal = current.ItmShowLapTotal;
             _displaySettings.ItmShowPositionTotal = current.ItmShowPositionTotal;
@@ -512,25 +514,14 @@ namespace FanaBridge.Devices
             // While the settings page's display test owns the 7-segment display,
             // skip the legacy col01 drive so the test text isn't overwritten each
             // frame (LEDs and the col03 ITM display are unaffected). On handback,
-            // Clear() blanks the test residue AND resets the driver's value
-            // latches, so the live gear/speed repaints immediately instead of
-            // waiting for the next value change.
+            // the driver is told here, ahead of anything below that can fail, so
+            // it repaints (or blanks & releases in mode "None" / no-display) the
+            // next time it runs.
             bool displayTest = plugin.DisplayTestActive;
             if (!displayTest && _displayTestWasActive)
             {
-                if (displayType != DisplayType.None
-                    && _displaySettings.DisplayMode != DisplaySettings.ModeNone)
-                {
-                    _displayManager?.Clear();
-                }
-                else
-                {
-                    // In mode "None" (or when capabilities dropped the display)
-                    // re-arm the blank-once path so it clears the test residue
-                    // and releases ownership, with retry — even if the display
-                    // was already blanked and released before the test ran.
-                    _legacyBlanked = false;
-                }
+                _displayManager?.OnDisplayTestEnded();
+                _legacyBlanked = false;
             }
             _displayTestWasActive = displayTest;
 
@@ -639,7 +630,7 @@ namespace FanaBridge.Devices
                     // adds col01 traffic interleaved with col03 ITM, which can destabilise the
                     // firmware under load, so it is opt-in — the "Legacy Display Mode" dropdown,
                     // where "None" leaves it off.
-                    UpdateSegmentDisplay(plugin, data, displayTest);
+                    UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest);
                 }
                 catch (Exception ex)
                 {
@@ -657,7 +648,7 @@ namespace FanaBridge.Devices
                 // Same drive (and mode-"None" gate) as the ITM legacy page: "None"
                 // stops all display writes so another application can own the screen
                 // while FanaBridge keeps driving the LEDs.
-                UpdateSegmentDisplay(plugin, data, displayTest);
+                UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest);
             }
             else
             {
@@ -688,15 +679,21 @@ namespace FanaBridge.Devices
         /// is what keeps teardown correct from either racer (see the lifecycle
         /// doc, "Teardown ordering").
         /// </summary>
+        // A display test seen running leaves its text up until the driver is
+        // told it ended, which a device that stops being driven never is.
+        private bool DisplayNeedsExitBlank =>
+            _displayManager != null
+            && (_displayTestWasActive || (_displayManager.HasActiveContent && !_legacyBlanked));
+
         private void StopDrivingHardware()
         {
             _ledHost.StopDriving();
 
-            // Skip the display blank in mode "None" or once already blanked and
-            // released — the display isn't ours, and on an identity transition
-            // the transport may still be live.
-            if (_displaySettings.DisplayMode != DisplaySettings.ModeNone && !_legacyBlanked)
-                _displayManager?.Clear();
+            // Skip the display blank when nothing is ours on the display (mode
+            // "None" while in-game, already blanked/released, or idle-off) — on an
+            // identity transition the transport may still be live.
+            if (DisplayNeedsExitBlank)
+                _displayManager.Clear();
             _itmDisplay?.Stop();
             _itmWasRunning = false;
             _itmStatusSnapshot = null;   // don't show a stale ITM row while disconnected
@@ -737,32 +734,29 @@ namespace FanaBridge.Devices
         }
 
         /// <summary>
-        /// Drives the 7-segment gear/speed display (the legacy page on ITM wheels),
-        /// honouring mode "None": any other mode runs the display driver each frame;
-        /// "None" blanks the display once on the transition — retried until the write
-        /// is accepted — and then never writes again, leaving the display free for
-        /// the firmware or another application.
+        /// Drives the 7-segment / basic OLED display (the legacy page on ITM wheels).
+        /// Mode "None" and idle screens are decided inside <see cref="FanatecDisplayDriver"/>
+        /// so in-game "None" combined with an idle built-in screen works seamlessly.
         /// </summary>
-        private void UpdateSegmentDisplay(FanatecPlugin plugin, GameData data, bool displayTest)
+        private void UpdateSegmentDisplay(
+            FanatecPlugin plugin, GameData data, bool hasLogoScreens, bool displayTest)
         {
-            if (_displaySettings.DisplayMode != DisplaySettings.ModeNone)
+            // No encoder means this generation cannot reach a display at all;
+            // a driver built around one could only throw.
+            if (_displayManager == null && plugin.Display != null)
             {
-                // No encoder means this generation cannot reach a display at all;
-                // a driver built around one could only throw.
-                if (_displayManager == null && plugin.Display != null)
-                {
-                    _displayManager = new FanatecDisplayDriver(plugin.Display, _displaySettings);
-                    SimHub.Logging.Current.Info(
-                        "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: Created display manager");
-                }
-                if (!displayTest)
-                    _displayManager?.Update(data);
-                _legacyBlanked = false;
+                _displayManager = new FanatecDisplayDriver(plugin.Display, _displaySettings, hasLogoScreens);
+                SimHub.Logging.Current.Info(
+                    "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: Created display manager");
             }
-            else
-            {
-                BlankAndReleaseSegmentDisplay(plugin, displayTest);
-            }
+
+            if (_displayManager == null)
+                return;
+
+            _displayManager.HasLogoScreens = hasLogoScreens;
+            if (!displayTest)
+                _displayManager.Update(data);
+            _legacyBlanked = false;
         }
 
         /// <summary>
@@ -774,14 +768,9 @@ namespace FanaBridge.Devices
             if (_displayManager == null || _legacyBlanked || displayTest)
                 return;
 
-            // Only latch when the blanking write was accepted, so a transient
-            // transport failure gets retried instead of leaving the display frozen
-            // on its last value.
-            _legacyBlanked = _displayManager.Clear();
-            // The accepted blank hands the display off: release ownership so
-            // shutdown cleanup won't blank another application's content later.
-            if (_legacyBlanked)
-                plugin.Display?.Release();
+            // Only latch once the display is handed back, so a declined blank
+            // gets retried instead of leaving the display frozen on its last value.
+            _legacyBlanked = _displayManager.HandBack();
         }
 
         public override void End()
@@ -795,11 +784,11 @@ namespace FanaBridge.Devices
             try { PluginResolver()?.UnregisterDeviceInstance(this); }
             catch (Exception ex) { LogCleanupFailure("unregistering the device", ex); }
 
-            // Mode "None" (or already blanked & released) means the display isn't
-            // ours — the exit blank would stomp whatever another app has on it.
-            if (_displaySettings.DisplayMode != DisplaySettings.ModeNone && !_legacyBlanked)
+            // When nothing is ours on the display (mode "None" in game, or already
+            // blanked & released), the exit blank would stomp whatever another app has.
+            if (DisplayNeedsExitBlank)
             {
-                try { _displayManager?.Clear(); }
+                try { _displayManager.Clear(); }
                 catch (Exception ex) { LogCleanupFailure("clearing the display", ex); }
             }
 
@@ -853,8 +842,12 @@ namespace FanaBridge.Devices
             // Screen settings tab (only for wheels with a display)
             if (_config.Capabilities.Display != DisplayType.None)
             {
+                // The logo choices follow the profile in use now, which a profile
+                // override can change without the restart a display change needs.
+                var capsNow = PluginResolver()?.ResolveCapsFor(_config) ?? _config.Capabilities;
                 var screenPanel = _panels.CreateScreenPanel(
                     _displaySettings, _config.Capabilities.Display, _config.Capabilities.ItmDeviceId,
+                    capsNow.HasLogoScreens,
                     settingsChanged: () => _settings.UpdateDisplay(_displaySettings));
 
                 yield return new DeviceSettingControl(

@@ -24,6 +24,7 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
       - [0x06 — Report Trigger / ACK](#0x06--report-trigger--ack)
       - [0x17 — Set Clutch Bite Point](#0x17--set-clutch-bite-point)
       - [0x18 — Display Ownership](#0x18--display-ownership)
+      - [0x50 — Built-In OLED Screen](#0x50--built-in-oled-screen)
   - [0x13 / 0x14 — Base Rev LEDs](#0x13--0x14--base-rev-leds)
     - [0x13 — Base Rev LED Data](#0x13--base-rev-led-data)
     - [0x14 — Base Rev LED Enable](#0x14--base-rev-led-enable)
@@ -451,7 +452,25 @@ Release to firmware:  [RID, F8, 09, 01, 18, 01, 00, 00]
 
 This is important during operations where the firmware needs to show its own content (e.g., [CBP adjustment](#0x17--set-clutch-bite-point), tuning menu navigation). The host should release control, wait for the operation to complete, then reclaim control.
 
-For non-OLED devices (including LED 7-segment displays and the PBMR's small OLED), this command is a no-op. Display conflict management on these devices must be handled by the host software.
+On every other device (LED 7-segment displays and basic OLED displays such as the PBMR's), this command is a no-op. Display conflict management on these devices must be handled by the host software.
+
+##### 0x50 — Built-In OLED Screen
+
+Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`); FanaBridge offers the normal (`0x01`) and inverted (`0x02`) Fanatec logo screens on every wheel profile classified with `"display": "basic"` and `"displayPanel": "oled"`. Behaviour on other basic OLED devices has not yet been confirmed on hardware.
+
+```
+[ReportID, 0xF8, 0x09, 0x01, 0x50, <screen>, 0x00, 0x00]
+```
+
+| Byte | Field | Values |
+|------|-------|--------|
+| 5 | screen | `0x00` = blank, `0x01` = Fanatec logo, `0x02` = Fanatec logo (inverted), `0x03` = full white |
+
+**Observed behaviour:**
+
+- The firmware reverts to its normal display content roughly 60 seconds after the last `0x50` command. To hold a built-in screen continuously, the host must resend the command periodically (FanaBridge resends every 15 seconds).
+- Any normal [7-segment display](#0x02--7-segment-display-data) write (`0x02`), including an all-blank write (`00 00 00`), immediately replaces the built-in screen.
+- In wheel profiles, `"displayPanel": "oled"` (alongside `"display": "basic"`) classifies a basic OLED display and enables both logo options (`"displayPanel": "segment"` classifies a physical LED 7-segment display). Profiles created by the Wheel Profile Wizard omit `displayPanel`; it can be added to a profile JSON file by hand.
 
 ### 0x13 / 0x14 — Base Rev LEDs
 

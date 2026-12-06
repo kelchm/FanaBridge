@@ -8,6 +8,7 @@
     "wheelType": "PSWBMW"
   },
   "display": "basic",
+  "displayPanel": "oled",
   "leds": [
     { "channel": "buttonRgb", "hwIndex": 0,  "role": "button", "label": "Button 1" },
     { "channel": "buttonRgb", "hwIndex": 1,  "role": "button", "label": "Button 2" },

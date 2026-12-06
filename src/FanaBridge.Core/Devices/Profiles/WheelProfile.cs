@@ -55,6 +55,37 @@ namespace FanaBridge.Core.Devices.Profiles
         public byte? ItmDeviceIdRaw { get; set; }
 
         /// <summary>
+        /// Physical panel technology for a basic display: "oled" or "segment".
+        /// Absent or unrecognized means not classified (<see cref="Profiles.DisplayPanel.Unknown"/>).
+        /// </summary>
+        [JsonProperty("displayPanel", DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public string DisplayPanelRaw { get; set; }
+
+        /// <summary>Parsed display panel enum (defaults to Unknown when omitted or unrecognized).</summary>
+        [JsonIgnore]
+        public DisplayPanel DisplayPanel
+        {
+            get
+            {
+                if (string.Equals(DisplayPanelRaw, "oled", StringComparison.OrdinalIgnoreCase))
+                    return FanaBridge.Core.Devices.Profiles.DisplayPanel.Oled;
+                if (string.Equals(DisplayPanelRaw, "segment", StringComparison.OrdinalIgnoreCase))
+                    return FanaBridge.Core.Devices.Profiles.DisplayPanel.Segment;
+                return FanaBridge.Core.Devices.Profiles.DisplayPanel.Unknown;
+            }
+        }
+
+        /// <summary>
+        /// True when this profile has a basic OLED display, enabling the built-in
+        /// logo screens (normal and inverted). Unclassified, segment, none, and ITM
+        /// displays never get them.
+        /// </summary>
+        [JsonIgnore]
+        public bool HasLogoScreens =>
+            DisplayType == FanaBridge.Core.Devices.Profiles.DisplayType.Basic
+            && DisplayPanel == FanaBridge.Core.Devices.Profiles.DisplayPanel.Oled;
+
+        /// <summary>
         /// Pixel encoding for the Color LED channel.
         /// Defaults to "Rgb565" when omitted.  Set to "Rgb555" for hardware
         /// whose LED controller only reads 5 green bits (e.g. Button Module Rally).

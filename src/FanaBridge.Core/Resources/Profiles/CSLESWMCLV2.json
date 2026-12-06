@@ -8,6 +8,7 @@
     "wheelType": "CSLESWMCLV2"
   },
   "display": "basic",
+  "displayPanel": "oled",
   "verified": false,
   "leds": []
 }

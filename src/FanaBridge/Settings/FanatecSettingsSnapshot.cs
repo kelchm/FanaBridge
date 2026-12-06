@@ -14,6 +14,8 @@ namespace FanaBridge.Settings
     internal sealed class FanatecSettingsSnapshot
     {
         public string DisplayMode { get; private set; }
+        public string IdleDisplayMode { get; private set; }
+        public int IdleDisplayMinutes { get; private set; }
         public bool ItmEnabled { get; private set; }
         public bool ItmShowLapTotal { get; private set; }
         public bool ItmShowPositionTotal { get; private set; }
@@ -30,6 +32,8 @@ namespace FanaBridge.Settings
         public static FanatecSettingsSnapshot Defaults() => new FanatecSettingsSnapshot
         {
             DisplayMode = DisplaySettings.DefaultMode,
+            IdleDisplayMode = DisplaySettings.DefaultIdleMode,
+            IdleDisplayMinutes = DisplaySettings.DefaultIdleMinutes,
             ItmEnabled = DisplaySettings.DefaultItmEnabled,
             ItmShowLapTotal = DisplaySettings.DefaultShowLapTotal,
             ItmShowPositionTotal = DisplaySettings.DefaultShowPositionTotal,
@@ -42,21 +46,33 @@ namespace FanaBridge.Settings
         /// values fall back to defaults, so a partial document still yields a
         /// usable device.
         /// </summary>
-        public static FanatecSettingsSnapshot FromJson(JObject source) => new FanatecSettingsSnapshot
+        public static FanatecSettingsSnapshot FromJson(JObject source)
         {
-            DisplayMode = (string)source["displayMode"] ?? DisplaySettings.DefaultMode,
-            ItmEnabled = (bool?)source["itmEnabled"] ?? DisplaySettings.DefaultItmEnabled,
-            ItmShowLapTotal = (bool?)source["itmShowLapTotal"] ?? DisplaySettings.DefaultShowLapTotal,
-            ItmShowPositionTotal =
-                (bool?)source["itmShowPositionTotal"] ?? DisplaySettings.DefaultShowPositionTotal,
-            ItmDefaultPage = (byte?)source["itmDefaultPage"] ?? DisplaySettings.DefaultItmDefaultPage,
-            EncoderMode = (string)source["encoderMode"],
-        };
+            int? rawIdleMinutes = (int?)source["idleDisplayMinutes"];
+            int idleMinutes = rawIdleMinutes.HasValue && rawIdleMinutes.Value >= 0
+                ? rawIdleMinutes.Value
+                : DisplaySettings.DefaultIdleMinutes;
+
+            return new FanatecSettingsSnapshot
+            {
+                DisplayMode = (string)source["displayMode"] ?? DisplaySettings.DefaultMode,
+                IdleDisplayMode = (string)source["idleDisplayMode"] ?? DisplaySettings.DefaultIdleMode,
+                IdleDisplayMinutes = idleMinutes,
+                ItmEnabled = (bool?)source["itmEnabled"] ?? DisplaySettings.DefaultItmEnabled,
+                ItmShowLapTotal = (bool?)source["itmShowLapTotal"] ?? DisplaySettings.DefaultShowLapTotal,
+                ItmShowPositionTotal =
+                    (bool?)source["itmShowPositionTotal"] ?? DisplaySettings.DefaultShowPositionTotal,
+                ItmDefaultPage = (byte?)source["itmDefaultPage"] ?? DisplaySettings.DefaultItmDefaultPage,
+                EncoderMode = (string)source["encoderMode"],
+            };
+        }
 
         /// <summary>Writes these values into a document being persisted.</summary>
         public void WriteTo(JObject target)
         {
             target["displayMode"] = DisplayMode;
+            target["idleDisplayMode"] = IdleDisplayMode;
+            target["idleDisplayMinutes"] = IdleDisplayMinutes;
             target["itmEnabled"] = ItmEnabled;
             target["itmShowLapTotal"] = ItmShowLapTotal;
             target["itmShowPositionTotal"] = ItmShowPositionTotal;
@@ -77,6 +93,10 @@ namespace FanaBridge.Settings
             new FanatecSettingsSnapshot
             {
                 DisplayMode = display.DisplayMode ?? DisplaySettings.DefaultMode,
+                IdleDisplayMode = display.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode,
+                IdleDisplayMinutes = display.IdleDisplayMinutes >= 0
+                    ? display.IdleDisplayMinutes
+                    : DisplaySettings.DefaultIdleMinutes,
                 ItmEnabled = display.ItmEnabled,
                 ItmShowLapTotal = display.ItmShowLapTotal,
                 ItmShowPositionTotal = display.ItmShowPositionTotal,
@@ -88,6 +108,8 @@ namespace FanaBridge.Settings
             new FanatecSettingsSnapshot
             {
                 DisplayMode = DisplayMode,
+                IdleDisplayMode = IdleDisplayMode,
+                IdleDisplayMinutes = IdleDisplayMinutes,
                 ItmEnabled = ItmEnabled,
                 ItmShowLapTotal = ItmShowLapTotal,
                 ItmShowPositionTotal = ItmShowPositionTotal,

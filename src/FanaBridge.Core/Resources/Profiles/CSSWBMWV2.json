@@ -8,6 +8,7 @@
     "wheelType": "CSSWBMWV2"
   },
   "display": "basic",
+  "displayPanel": "segment",
   "verified": false,
   "leds": [
     { "channel": "legacyRevOnOff", "hwIndex": 0, "role": "rev", "label": "Rev LED 1" },

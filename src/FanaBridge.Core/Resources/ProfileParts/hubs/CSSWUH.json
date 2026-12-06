@@ -3,6 +3,7 @@
   "name": "Fanatec ClubSport Universal Hub",
   "shortName": "Fanatec Universal Hub",
   "display": "basic",
+  "displayPanel": "segment",
   "verified": false,
   "modules": []
 }

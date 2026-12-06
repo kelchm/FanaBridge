@@ -10,8 +10,17 @@ namespace FanaBridge.UI.Settings
 {
     public partial class ScreenSettingsPanel : UserControl
     {
+        // Minutes offered for the no-game time limit; 0 is no limit.
+        private static readonly int[] IdleTimeoutChoices = { 1, 5, 15, 60, 0 };
+
         private DisplaySettings _settings;
         private bool _suppressEvents;
+        private bool _logoOptions;
+        private bool _isItm;
+
+        // What each list goes back to when its checkbox is ticked again.
+        private string _lastMode = DisplaySettings.DefaultMode;
+        private string _lastIdleScreen = DisplaySettings.ModeLogo;
 
         /// <summary>Fired when the user changes a setting. The parent should persist.</summary>
         public event Action SettingsChanged;
@@ -26,17 +35,46 @@ namespace FanaBridge.UI.Settings
         /// Call once after construction, before the panel is displayed.
         /// </summary>
         public void Bind(DisplaySettings settings, DisplayType displayType = DisplayType.Basic,
-            byte itmDeviceId = ItmEncoder.DefaultDeviceId)
+            byte itmDeviceId = ItmEncoder.DefaultDeviceId,
+            bool hasLogoScreens = false)
         {
             _settings = settings ?? new DisplaySettings();
             _suppressEvents = true;
 
             // ITM displays are firmware-driven (pages chosen on the wheel), so they get
-            // the info banner plus the ITM Options section. Basic 7-segment displays get
-            // only the mode selector.
-            bool isItm = displayType == DisplayType.Itm;
+            // the info banner plus the ITM Options section. Built-in screens are
+            // offered only on basic OLED displays.
+            _isItm = displayType == DisplayType.Itm;
+            _logoOptions = displayType == DisplayType.Basic && hasLogoScreens;
 
-            SelectByTag(cmbDisplayMode, _settings.DisplayMode ?? DisplaySettings.DefaultMode);
+            // A stored value this wheel cannot show is left as stored: the lists
+            // show what the display does instead, and only a choice made here
+            // replaces it.
+            string storedMode = _settings.DisplayMode ?? DisplaySettings.DefaultMode;
+            bool inGame = storedMode != DisplaySettings.ModeNone;
+            _lastMode = IsTelemetryMode(storedMode) || (_logoOptions && IsScreen(storedMode))
+                ? storedMode
+                : DisplaySettings.DefaultMode;
+
+            bool idleScreen = _logoOptions && IsScreen(_settings.IdleDisplayMode);
+            _lastIdleScreen = idleScreen ? _settings.IdleDisplayMode : DisplaySettings.ModeLogo;
+
+            chkDisplayInGame.Content = _isItm
+                ? "Show gear and speed on the legacy page"
+                : "Use the display while a game is running";
+            chkDisplayInGame.IsChecked = inGame;
+            FillModes();
+            SelectByTag(cmbDisplayMode, _lastMode);
+            cmbDisplayMode.IsEnabled = inGame;
+
+            chkIdleScreen.IsChecked = idleScreen;
+            cmbIdleDisplayMode.Items.Clear();
+            AddScreens(cmbIdleDisplayMode);
+            SelectByTag(cmbIdleDisplayMode, _lastIdleScreen);
+            FillIdleTimeouts(_settings.IdleDisplayMinutes);
+            cmbIdleDisplayMode.IsEnabled = idleScreen;
+            cmbIdleDisplayMinutes.IsEnabled = idleScreen;
+
             chkEnableItm.IsChecked = _settings.ItmEnabled;
             chkShowLapTotal.IsChecked = _settings.ItmShowLapTotal;
             chkShowPositionTotal.IsChecked = _settings.ItmShowPositionTotal;
@@ -45,18 +83,122 @@ namespace FanaBridge.UI.Settings
             PopulateDefaultPages(itmDeviceId);
             SelectByPageNumber(cmbDefaultPage, _settings.ItmDefaultPage);
 
-
-            borderItmInfo.Visibility = isItm ? Visibility.Visible : Visibility.Collapsed;
-            sectionItmOptions.Visibility = isItm ? Visibility.Visible : Visibility.Collapsed;
+            borderItmInfo.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
+            sectionItmOptions.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
             // The mode selector drives the simple 7-seg gear/speed — the only display on
             // basic wheels, and the optional legacy page on an ITM OLED. Shown in both
             // cases, but titled "Legacy Display Mode" on ITM wheels.
-            sectionDisplayMode.Title = isItm ? "Legacy Display Mode" : "Display Mode";
+            sectionDisplayMode.Title = _isItm ? "Legacy Display Mode" : "Display Mode";
             sectionDisplayMode.Visibility = Visibility.Visible;
+            panelIdleDisplay.Visibility = _logoOptions ? Visibility.Visible : Visibility.Collapsed;
 
             UpdateItmEnabledState();   // grey out the ITM sub-options when the display is off
+            UpdateHelp();
 
             _suppressEvents = false;
+        }
+
+        private static bool IsScreen(string mode) =>
+            mode == DisplaySettings.ModeLogo || mode == DisplaySettings.ModeLogoInverted;
+
+        private static bool IsTelemetryMode(string mode) =>
+            mode == "Gear" || mode == "Speed" || mode == "GearAndSpeed" || mode == "GearUpshiftBrackets";
+
+        // The in-game list: the telemetry modes, then the built-in screens on a
+        // wheel that has them, each group under its own heading.
+        private void FillModes()
+        {
+            cmbDisplayMode.Items.Clear();
+            if (_logoOptions)
+                cmbDisplayMode.Items.Add(GroupHeading("Telemetry"));
+            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Gear", Tag = "Gear" });
+            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Speed", Tag = "Speed" });
+            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Gear + Speed", Tag = "GearAndSpeed" });
+            cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Gear + Upshift Brackets", Tag = "GearUpshiftBrackets" });
+            if (_logoOptions)
+            {
+                cmbDisplayMode.Items.Add(GroupHeading("Built-in screen"));
+                AddScreens(cmbDisplayMode);
+            }
+        }
+
+        // A heading inside a list: shown, but it cannot be picked.
+        private static ComboBoxItem GroupHeading(string text) =>
+            new ComboBoxItem { Content = text, IsEnabled = false, FontSize = 11, FontWeight = FontWeights.SemiBold };
+
+        private static void AddScreens(ComboBox combo)
+        {
+            combo.Items.Add(new ComboBoxItem { Content = "Fanatec logo", Tag = DisplaySettings.ModeLogo });
+            combo.Items.Add(new ComboBoxItem { Content = "Fanatec logo (inverted)", Tag = DisplaySettings.ModeLogoInverted });
+        }
+
+        private void FillIdleTimeouts(int stored)
+        {
+            // Anything at or below zero is no limit, and is shown as that.
+            if (stored < 0) stored = 0;
+
+            cmbIdleDisplayMinutes.Items.Clear();
+            bool listed = false;
+            foreach (int minutes in IdleTimeoutChoices)
+            {
+                cmbIdleDisplayMinutes.Items.Add(new ComboBoxItem { Content = LimitLabel(minutes), Tag = minutes });
+                listed |= minutes == stored;
+            }
+
+            // A limit set by hand in the settings file stays selectable.
+            if (!listed)
+                cmbIdleDisplayMinutes.Items.Add(new ComboBoxItem { Content = LimitLabel(stored), Tag = stored });
+
+            foreach (ComboBoxItem item in cmbIdleDisplayMinutes.Items)
+            {
+                if (item.Tag is int n && n == stored)
+                    cmbIdleDisplayMinutes.SelectedItem = item;
+            }
+        }
+
+        private static string LimitLabel(int minutes) =>
+            minutes == 0 ? "until the next game" : "for " + Span(minutes);
+
+        private static string Span(int minutes) =>
+            minutes == 1 ? "1 minute" : minutes == 60 ? "1 hour" : minutes + " minutes";
+
+        // The line under each part says what its current setting does.
+        private void UpdateHelp()
+        {
+            bool inGame = chkDisplayInGame.IsChecked == true;
+            if (inGame)
+                txtDisplayInGameHelp.Text = "Shows " + Says(SelectedTag(cmbDisplayMode)) + ".";
+            else if (_isItm)
+                txtDisplayInGameHelp.Text = "FanaBridge writes nothing to the legacy page.";
+            else
+                txtDisplayInGameHelp.Text = "FanaBridge writes nothing during a game, so other software can use the display.";
+
+            if (chkIdleScreen.IsChecked != true)
+            {
+                txtIdleHelp.Text = inGame
+                    ? "The display is blanked when a game ends."
+                    : "With both off, FanaBridge never writes to this display.";
+                return;
+            }
+
+            string screen = Says(SelectedTag(cmbIdleDisplayMode));
+            int minutes = (cmbIdleDisplayMinutes.SelectedItem as ComboBoxItem)?.Tag as int? ?? 0;
+            txtIdleHelp.Text = minutes <= 0
+                ? "Shows " + screen + " whenever no game is running."
+                : "Shows " + screen + " for the first " + Span(minutes) + " without a game, then blanks the display.";
+        }
+
+        private static string Says(string mode)
+        {
+            switch (mode)
+            {
+                case "Speed": return "the current speed";
+                case "GearAndSpeed": return "the speed, and the gear for a moment after each shift";
+                case "GearUpshiftBrackets": return "the gear, with brackets when it is time to shift up";
+                case DisplaySettings.ModeLogo: return "the Fanatec logo";
+                case DisplaySettings.ModeLogoInverted: return "the inverted Fanatec logo";
+                default: return "the current gear";
+            }
         }
 
         private static void SelectByTag(ComboBox combo, string tag)
@@ -64,20 +206,67 @@ namespace FanaBridge.UI.Settings
             foreach (ComboBoxItem item in combo.Items)
             {
                 if ((string)item.Tag == tag)
-                {
                     combo.SelectedItem = item;
-                    return;
-                }
             }
+        }
+
+        private void DisplayInGame_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_suppressEvents || _settings == null) return;
+
+            bool on = chkDisplayInGame.IsChecked == true;
+            _settings.DisplayMode = on ? _lastMode : DisplaySettings.ModeNone;
+            cmbDisplayMode.IsEnabled = on;
+            UpdateHelp();
+            SettingsChanged?.Invoke();
         }
 
         private void CmbDisplayMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
             if (_suppressEvents || _settings == null) return;
 
-            if (cmbDisplayMode.SelectedItem is ComboBoxItem selected)
+            string mode = SelectedTag(cmbDisplayMode);
+            if (mode == null) return;
+
+            _lastMode = mode;
+            _settings.DisplayMode = mode;
+            UpdateHelp();
+            SettingsChanged?.Invoke();
+        }
+
+        private void IdleScreen_Changed(object sender, RoutedEventArgs e)
+        {
+            if (_suppressEvents || _settings == null) return;
+
+            bool on = chkIdleScreen.IsChecked == true;
+            _settings.IdleDisplayMode = on ? _lastIdleScreen : DisplaySettings.IdleModeBlank;
+            cmbIdleDisplayMode.IsEnabled = on;
+            cmbIdleDisplayMinutes.IsEnabled = on;
+            UpdateHelp();
+            SettingsChanged?.Invoke();
+        }
+
+        private void CmbIdleDisplayMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressEvents || _settings == null) return;
+
+            string screen = SelectedTag(cmbIdleDisplayMode);
+            if (screen == null) return;
+
+            _lastIdleScreen = screen;
+            _settings.IdleDisplayMode = screen;
+            UpdateHelp();
+            SettingsChanged?.Invoke();
+        }
+
+        private void CmbIdleDisplayMinutes_SelectionChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (_suppressEvents || _settings == null) return;
+
+            if (cmbIdleDisplayMinutes.SelectedItem is ComboBoxItem selected && selected.Tag is int minutes)
             {
-                _settings.DisplayMode = (string)selected.Tag;
+                _settings.IdleDisplayMinutes = minutes;
+                UpdateHelp();
                 SettingsChanged?.Invoke();
             }
         }
@@ -142,5 +331,8 @@ namespace FanaBridge.UI.Settings
             panelDefaultPage.IsEnabled = on;
             panelTotals.IsEnabled = on;
         }
+
+        private static string SelectedTag(ComboBox combo) =>
+            (combo.SelectedItem as ComboBoxItem)?.Tag as string;
     }
 }

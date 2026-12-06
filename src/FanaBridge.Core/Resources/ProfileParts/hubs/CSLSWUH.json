@@ -3,6 +3,7 @@
   "name": "Fanatec CSL Universal Hub",
   "shortName": "Fanatec CSL Universal Hub",
   "display": "basic",
+  "displayPanel": "segment",
   "verified": false,
   "modules": []
 }

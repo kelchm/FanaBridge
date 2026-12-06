@@ -53,6 +53,11 @@
       "type": "string",
       "enum": ["none", "basic", "itm"]
     },
+    "displayPanel": {
+      "description": "Physical panel technology behind a \"basic\" display: \"oled\" = small dot-matrix OLED, \"segment\" = physical LED 7-segment display. Absent means not classified.",
+      "type": "string",
+      "enum": ["oled", "segment"]
+    },
     "itmDeviceId": {
       "description": "ITM display wire id: 1 = base display, 3 = wheel OLED (PBME/GTSWX), 4 = Bentley. Omit to default to 3 (correct for PBME/GTSWX).",
       "type": "integer",

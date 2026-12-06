@@ -45,6 +45,7 @@ $Utf8 = New-Object System.Text.UTF8Encoding $false
 # The values wheel-profile.schema.json allows.
 $Displays = 'none', 'basic', 'itm'
 $HubDisplays = 'none', 'basic'
+$DisplayPanels = 'oled', 'segment'
 $ColorFormats = 'rgb565', 'rgb555'
 $ItmDeviceIds = 1, 3, 4
 $Channels = 'revRgb', 'flagRgb', 'buttonRgb', 'buttonAuxIntensity',
@@ -166,6 +167,7 @@ function Format-Profile($Hub, $Module, [bool]$Unverified) {
     # With a module fitted, the display and LEDs are the module's.
     $source = if ($Module) { $Module } else { $Hub }
     $lines += '  "display": ' + (Format-String $source.display) + ','
+    if (Test-Field $source 'displayPanel') { $lines += '  "displayPanel": ' + (Format-String $source.displayPanel) + ',' }
     if (Test-Field $source 'itmDeviceId') { $lines += '  "itmDeviceId": ' + $source.itmDeviceId + ',' }
     if (Test-Field $source 'colorFormat') { $lines += '  "colorFormat": ' + (Format-String $source.colorFormat) + ',' }
     if ($Unverified) { $lines += '  "verified": false,' }
@@ -204,8 +206,11 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
     Assert-Code $module $file.FullName
     Assert-Fields $module $file.FullName @{
         code = 'string'; name = 'string'; shortName = 'string'
-        display = $Displays; itmDeviceId = $ItmDeviceIds; colorFormat = $ColorFormats; leds = 'array'
-    } 'itmDeviceId', 'colorFormat'
+        display = $Displays; displayPanel = $DisplayPanels; itmDeviceId = $ItmDeviceIds; colorFormat = $ColorFormats; leds = 'array'
+    } 'displayPanel', 'itmDeviceId', 'colorFormat'
+    if ((Test-Field $module 'displayPanel') -and $module.display -cne 'basic') {
+        throw "$($file.FullName): `"displayPanel`" is only valid when `"display`" is `"basic`"."
+    }
     if (-not @($module.leds).Count) { throw "$($file.FullName) has no LEDs." }
     foreach ($led in $module.leds) {
         Assert-Fields $led "$($file.FullName): an LED" @{
@@ -220,8 +225,11 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'hubs') -Filter '*.json' | 
     Assert-Code $hub $file.FullName
     Assert-Fields $hub $file.FullName @{
         code = 'string'; name = 'string'; shortName = 'string'
-        display = $HubDisplays; verified = 'bool'; modules = 'array'
-    } 'verified'
+        display = $HubDisplays; displayPanel = $DisplayPanels; verified = 'bool'; modules = 'array'
+    } 'displayPanel', 'verified'
+    if ((Test-Field $hub 'displayPanel') -and $hub.display -cne 'basic') {
+        throw "$($file.FullName): `"displayPanel`" is only valid when `"display`" is `"basic`"."
+    }
     Update-Profile "$($hub.code).json" (Format-Profile $hub $null (Test-Unverified $hub))
 
     $listed = @{}

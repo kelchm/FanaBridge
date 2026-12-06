@@ -83,6 +83,40 @@ namespace FanaBridge.Core.Display.Protocol
             }
         }
 
+        /// <summary>Built-in OLED screen values for col01 group-0x01 operation 0x50.</summary>
+        public const byte ScreenBlank = 0x00;
+        public const byte ScreenLogo = 0x01;
+        public const byte ScreenLogoInverted = 0x02;
+        public const byte ScreenWhite = 0x03;
+
+        /// <summary>
+        /// Selects a built-in firmware screen on basic OLED displays that support
+        /// col01 group-0x01 operation 0x50. Counts as a display write for ownership
+        /// and cross-device invalidation.
+        /// </summary>
+        public bool ShowBuiltInScreen(byte screen)
+        {
+            lock (_sync)
+            {
+                _reportBuf[0] = 0x01;  // Report ID
+                _reportBuf[1] = 0xF8;
+                _reportBuf[2] = 0x09;
+                _reportBuf[3] = 0x01;
+                _reportBuf[4] = 0x50;
+                _reportBuf[5] = screen;
+                _reportBuf[6] = 0x00;
+                _reportBuf[7] = 0x00;
+
+                bool sent = _transport.SendCol01(_reportBuf);
+                if (sent)
+                {
+                    HasWritten = true;
+                    _writeCount++;
+                }
+                return sent;
+            }
+        }
+
         /// <summary>
         /// Blank the display.
         /// </summary>

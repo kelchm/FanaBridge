@@ -3,6 +3,7 @@
   "name": "Button Module Rally",
   "shortName": "BM Rally",
   "display": "basic",
+  "displayPanel": "oled",
   "colorFormat": "rgb555",
   "leds": [
     { "channel": "buttonRgb", "hwIndex": 0,  "role": "button",  "label": "Top-left" },
