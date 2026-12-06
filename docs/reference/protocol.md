@@ -1056,9 +1056,9 @@ With the service stopped, nothing else was seen writing to the display, apart fr
 
 #### The Display Button
 
-On a PBME, a tap on the button by the display enters or leaves the wheel's settings menu, and holding it while turning the funky switch changes the ITM page. In the settings menu the base ignores PageSet and gate commands and sends no push. On leaving, it brings back the page that was showing by itself.
+On a PBME, a tap on the tuning-menu button by the display enters or leaves the wheel's settings menu, and holding it while turning the funky switch changes the ITM page. In the settings menu the base ignores PageSet and gate commands and sends no push. On leaving, it brings back the page that was showing by itself.
 
-The button shows in the base's col01 input report, report ID 1 (34 bytes): byte 4, bit `0x80`, set while held. Read through Windows, the report came when something in it changed: none for seconds with the wheel still, tens to hundreds a second while it turned. Reading it on a second handle alongside the game controller and Fanatec's service worked. Observed on a PBME on a Podium Hub only; other wheels and modules may place it elsewhere or not report it. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software.
+The base reports it in its col01 input report as HID Button 28 (usage page 9), the tuning-menu button, set while held. On a Podium DD+ the report descriptor places it in report ID 1 (34 bytes) at byte 4, bit `0x80`; FanaBridge reads its place from the descriptor rather than assuming it. Read through Windows, the report came when something in it changed: none for seconds with the wheel still, tens to hundreds a second while it turned. Reading it on a second handle alongside the game controller and Fanatec's service worked. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software. Checked on a PBME on a Podium Hub; other wheels with a tuning-menu button are expected to report it the same way.
 
 ### 0x08 — System Report (Identity)
 
