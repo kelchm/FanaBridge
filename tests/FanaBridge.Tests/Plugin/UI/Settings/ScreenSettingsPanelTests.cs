@@ -109,7 +109,9 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             public CheckBox Check(string name) => Find<CheckBox>(name);
             public string Text(string name) => Find<TextBlock>(name).Text;
             public ComboBox StartingPage => Find<ComboBox>("cmbDefaultPage");
-            public CheckBox LegacyPage => Find<CheckBox>("chkLegacyPage");
+            public string BasicHelp => Find<TextBlock>("txtLegacyPageHelp").Text;
+            public bool Pickable(ComboBox combo, string tag) =>
+                combo.Items.OfType<ComboBoxItem>().Single(i => Equals(i.Tag, tag)).IsEnabled;
             public ComboBox Basic => Find<ComboBox>("cmbBasicMode");
 
             public string Title(string section)
@@ -359,7 +361,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         private const string RecoveryDoes =
             "Switches ITM back on if other software switches it off during a game, or in the first seconds after a wheel is attached or Fanatec's software starts";
 
-        private static readonly (string, object)[] ItmModes = { ("ITM", "Itm"), ("Basic", "Basic"), Nothing };
+        private static readonly (string, object)[] ItmModes = { ("ITM", "Itm"), ("Basic (Legacy)", "Basic"), Nothing };
 
         [Fact]
         public void ItmParts_AreShownOnlyOnItmDevices()
@@ -414,13 +416,12 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(RecoveryDoes + ". Most setups don't need this.", page.Text("txtKeepOnHelp"));
 
                 // In use here because the Legacy page shows it.
-                Assert.Equal("Basic", page.Title("sectionBasic"));
+                Assert.Equal("Basic (Legacy)", page.Title("sectionBasic"));
                 Assert.True(page.Basic.IsEnabled);
-                Assert.Equal(TelemetryModes, Items(page.Basic));
+                Assert.Equal(TelemetryModes.Append(("Nothing", (object)"None")), Items(page.Basic));
                 Assert.Equal("Gear", Page.Selected(page.Basic));
-                Assert.True(page.LegacyPage.IsChecked);
-                Assert.True(page.LegacyPage.IsEnabled);
-                Assert.Equal("The Legacy page, the last ITM page, shows this too.", page.Text("txtLegacyPageHelp"));
+                Assert.True(page.Pickable(page.Basic, "None"));
+                Assert.Equal("The Legacy page, the last ITM page, shows this.", page.BasicHelp);
 
                 Assert.Equal(0, page.Changed);
             });
@@ -464,7 +465,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         }
 
         [Fact]
-        public void LegacyPage_Unticked_StoresNoBasicDisplay_AndPutsBasicOutOfUse()
+        public void LegacyPage_Nothing_StoresNoBasicDisplay_AndPutsBasicOutOfUse()
         {
             OnStaThread(() =>
             {
@@ -472,24 +473,46 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 var settings = new DisplaySettings { DisplayMode = "Speed" };
                 page.Panel.Bind(settings, DisplayType.Itm);
 
-                page.LegacyPage.IsChecked = false;
+                Page.Pick(page.Basic, "None");
 
                 Assert.True(settings.ItmEnabled);
                 Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
-                Assert.Equal(
-                    "FanaBridge writes nothing to the Legacy page, the last ITM page.",
-                    page.Text("txtLegacyPageHelp"));
-                Assert.Equal("Basic (not in use)", page.Title("sectionBasic"));
-                Assert.False(page.Basic.IsEnabled);
-                Assert.True(page.LegacyPage.IsEnabled);
-                Assert.Equal("Speed", Page.Selected(page.Basic));
+                Assert.Equal("FanaBridge writes nothing to the Legacy page, the last ITM page.", page.BasicHelp);
+                Assert.Equal("Basic (Legacy, not in use)", page.Title("sectionBasic"));
+                Assert.True(page.Basic.IsEnabled);
 
-                page.LegacyPage.IsChecked = true;
+                // Back on, with what it showed before.
+                Page.Pick(page.Basic, "Speed");
 
                 Assert.Equal("Speed", settings.DisplayMode);
-                Assert.Equal("Basic", page.Title("sectionBasic"));
-                Assert.True(page.Basic.IsEnabled);
+                Assert.Equal("Basic (Legacy)", page.Title("sectionBasic"));
+                Assert.Equal("The Legacy page, the last ITM page, shows this.", page.BasicHelp);
                 Assert.Equal(2, page.Changed);
+            });
+        }
+
+        [Fact]
+        public void LegacyPage_Nothing_IsRememberedAcrossModes_AndCantBePickedInTheBasicMode()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var settings = new DisplaySettings { DisplayMode = "Speed" };
+                page.Panel.Bind(settings, DisplayType.Itm);
+                Page.Pick(page.Basic, "None");
+
+                // In the Basic mode the list says what the display shows; nothing is the
+                // in-game "Nothing".
+                Page.Pick(page.Mode, "Basic");
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+                Assert.False(page.Pickable(page.Basic, "None"));
+                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.Equal("Shown with ITM off.", page.BasicHelp);
+
+                Page.Pick(page.Mode, "Itm");
+                Assert.Equal("None", Page.Selected(page.Basic));
+                Assert.True(page.Pickable(page.Basic, "None"));
+                Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
             });
         }
 
@@ -512,12 +535,11 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.False(page.Enabled("panelItmOptions"));
                 Assert.False(page.Enabled("cmbDefaultPage"));
                 Assert.False(page.Enabled("chkKeepOnDuringGame"));
-                Assert.Equal("Basic", page.Title("sectionBasic"));
+                Assert.Equal("Basic (Legacy)", page.Title("sectionBasic"));
                 Assert.True(page.Basic.IsEnabled);
-                // The Legacy page is an ITM page: its box keeps its tick, and waits.
-                Assert.False(page.LegacyPage.IsEnabled);
-                Assert.True(page.LegacyPage.IsChecked);
-                Assert.Equal("The Legacy page is the last ITM page.", page.Text("txtLegacyPageHelp"));
+                // Nothing would be the in-game "Nothing" here.
+                Assert.False(page.Pickable(page.Basic, "None"));
+                Assert.Equal("Shown with ITM off.", page.BasicHelp);
                 // Without ITM there is no page to keep up: the list says so, and waits.
                 Assert.Equal("Blank", Page.Selected(page.NoGameScreen));
                 Assert.False(page.NoGameScreen.IsEnabled);
@@ -539,9 +561,9 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     page.InGameHelp);
                 Assert.Equal("FanaBridge writes nothing to the display.", page.NoGameHelp);
                 Assert.Equal("ITM (not in use)", page.Title("sectionItmOptions"));
-                Assert.Equal("Basic (not in use)", page.Title("sectionBasic"));
+                Assert.Equal("Basic (Legacy, not in use)", page.Title("sectionBasic"));
                 Assert.False(page.Basic.IsEnabled);
-                Assert.False(page.LegacyPage.IsEnabled);
+                Assert.Equal("Not used while FanaBridge leaves the display alone.", page.BasicHelp);
                 Assert.False(page.NoGameScreen.IsEnabled);
 
                 Page.Pick(page.Mode, "Basic");
@@ -557,7 +579,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(ItmModeHelp, page.InGameHelp);
                 Assert.Equal("ITM", page.Title("sectionItmOptions"));
                 Assert.True(page.Enabled("panelItmOptions"));
-                Assert.True(page.LegacyPage.IsEnabled);
+                Assert.True(page.Pickable(page.Basic, "None"));
                 Assert.Equal("ItmPage", Page.Selected(page.NoGameScreen));
                 Assert.True(page.NoGameScreen.IsEnabled);
                 Assert.True(page.LimitShown);
@@ -612,18 +634,18 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
         [Theory]
         // ITM on, nothing on the Legacy page.
-        [InlineData(true, "None", "ItmPage", "Itm", false, "ItmPage")]
+        [InlineData(true, "None", "ItmPage", "Itm", "None", "ItmPage")]
         // ITM off with a mode stored is the Basic mode.
-        [InlineData(false, "Speed", "ItmPage", "Basic", true, "Blank")]
+        [InlineData(false, "Speed", "ItmPage", "Basic", "Speed", "Blank")]
         // ITM off and nothing drawn.
-        [InlineData(false, "None", "ItmPage", "None", true, "Blank")]
+        [InlineData(false, "None", "ItmPage", "None", "Gear", "Blank")]
         // ITM switched off whenever no game is running.
-        [InlineData(true, "Gear", "Blank", "Itm", true, "Blank")]
+        [InlineData(true, "Gear", "Blank", "Itm", "Gear", "Blank")]
         // A built-in screen saved for a display without one.
-        [InlineData(true, "Gear", "Logo", "Itm", true, "Blank")]
+        [InlineData(true, "Gear", "Logo", "Itm", "Gear", "Blank")]
         public void ItmStoredSettings_OpenAsTheModeTheyMean_AndAreNotRewritten(
             bool itmEnabled, string displayMode, string idleMode,
-            string mode, bool legacyPage, string noGameShown)
+            string mode, string legacyShown, string noGameShown)
         {
             OnStaThread(() =>
             {
@@ -638,7 +660,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 page.Panel.Bind(settings, DisplayType.Itm);
 
                 Assert.Equal(mode, Page.Selected(page.Mode));
-                Assert.Equal(legacyPage, page.LegacyPage.IsChecked);
+                Assert.Equal(legacyShown, Page.Selected(page.Basic));
                 Assert.Equal(noGameShown, Page.Selected(page.NoGameScreen));
                 Assert.Equal(mode == "Itm", page.NoGameScreen.IsEnabled);
 

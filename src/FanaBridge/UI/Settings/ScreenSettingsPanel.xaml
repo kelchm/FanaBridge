@@ -87,20 +87,17 @@
                 </StackPanel>
             </styles:SHSubSection>
 
-            <!-- ITM devices only: what the Basic mode shows, and whether the ITM mode's
-                 Legacy page shows it too. The list is disabled while neither uses it,
-                 and the checkbox outside the ITM mode. -->
-            <styles:SHSubSection x:Name="sectionBasic" Title="Basic" Visibility="Collapsed">
+            <!-- ITM devices only: what the Basic mode shows, and in the ITM mode what the
+                 Legacy page shows, where "Nothing" leaves it alone. Disabled while neither
+                 is in use; "Nothing" only counts in the ITM mode. -->
+            <styles:SHSubSection x:Name="sectionBasic" Title="Basic (Legacy)" Visibility="Collapsed">
                 <StackPanel>
                     <TextBlock Text="Shows" FontWeight="SemiBold" Margin="0,0,0,4" />
                     <ComboBox x:Name="cmbBasicMode"
                               AutomationProperties.Name="What the Basic display shows"
                               SelectionChanged="CmbBasicMode_SelectionChanged"
                               Width="220" HorizontalAlignment="Left" />
-                    <CheckBox x:Name="chkLegacyPage" Content="Also show on the ITM Legacy page"
-                              HorizontalAlignment="Left"
-                              Checked="LegacyPage_Changed" Unchecked="LegacyPage_Changed" Margin="0,12,0,4" />
-                    <TextBlock x:Name="txtLegacyPageHelp" Margin="24,0,0,0"
+                    <TextBlock x:Name="txtLegacyPageHelp" Margin="0,4,0,0"
                                Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
                 </StackPanel>
             </styles:SHSubSection>

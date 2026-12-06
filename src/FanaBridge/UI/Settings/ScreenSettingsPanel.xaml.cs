@@ -24,8 +24,8 @@ namespace FanaBridge.UI.Settings
         private string _lastMode = DisplaySettings.DefaultMode;
         private string _idleChoice = DisplaySettings.IdleModeBlank;
 
-        // ITM devices: the in-game list picks one of these modes. The Legacy page checkbox
-        // only counts in the ITM mode, and is remembered while another mode is picked.
+        // ITM devices: the in-game list picks one of these modes. Whether the Legacy page is
+        // drawn on only counts in the ITM mode, and is remembered while another is picked.
         private const string ModeItm = "Itm";
         private const string ModeBasic = "Basic";
         private string _itmMode = ModeItm;
@@ -87,8 +87,8 @@ namespace FanaBridge.UI.Settings
 
             cmbBasicMode.Items.Clear();
             AddTelemetry(cmbBasicMode);
-            SelectByTag(cmbBasicMode, _lastMode);
-            chkLegacyPage.IsChecked = _legacyPage;
+            cmbBasicMode.Items.Add(new Separator());
+            cmbBasicMode.Items.Add(new ComboBoxItem { Content = "Nothing", Tag = DisplaySettings.ModeNone });
 
             FillIdleChoices();
             FillIdleTimeouts(_settings.IdleDisplayMinutes);
@@ -128,7 +128,7 @@ namespace FanaBridge.UI.Settings
             if (_isItm)
             {
                 cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "ITM", Tag = ModeItm });
-                cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Basic", Tag = ModeBasic });
+                cmbDisplayMode.Items.Add(new ComboBoxItem { Content = "Basic (Legacy)", Tag = ModeBasic });
             }
             else
             {
@@ -282,12 +282,14 @@ namespace FanaBridge.UI.Settings
                 txtIdleHelp.Text = ShowsWithoutAGame(Says(DisplaySettings.IdleModeItmPage),
                     "turns the display off. " + comesBack);
 
-            if (!itm)
-                txtLegacyPageHelp.Text = "The Legacy page is the last ITM page.";
-            else if (_legacyPage)
-                txtLegacyPageHelp.Text = "The Legacy page, the last ITM page, shows this too.";
+            if (itm)
+                txtLegacyPageHelp.Text = _legacyPage
+                    ? "The Legacy page, the last ITM page, shows this."
+                    : "FanaBridge writes nothing to the Legacy page, the last ITM page.";
             else
-                txtLegacyPageHelp.Text = "FanaBridge writes nothing to the Legacy page, the last ITM page.";
+                txtLegacyPageHelp.Text = _itmMode == ModeBasic
+                    ? "Shown with ITM off."
+                    : "Not used while FanaBridge leaves the display alone.";
         }
 
         private static string Says(string mode)
@@ -347,7 +349,9 @@ namespace FanaBridge.UI.Settings
             UpdateItmModeState();
         }
 
-        // Each mode's settings stay in place, disabled while the mode is not in use.
+        // Each mode's settings stay in place, disabled while the mode is not in use. The Basic
+        // list says what the Legacy page shows in the ITM mode, and what the display shows in
+        // the Basic mode, where "Nothing" would be the in-game "Nothing".
         private void UpdateItmModeState()
         {
             if (!_isItm) return;
@@ -357,19 +361,18 @@ namespace FanaBridge.UI.Settings
 
             panelItmOptions.IsEnabled = itm;
             sectionItmOptions.Title = itm ? "ITM" : "ITM (not in use)";
-            cmbBasicMode.IsEnabled = basicInUse;
-            chkLegacyPage.IsEnabled = itm;
-            sectionBasic.Title = basicInUse ? "Basic" : "Basic (not in use)";
-        }
+            cmbBasicMode.IsEnabled = _itmMode != DisplaySettings.ModeNone;
+            sectionBasic.Title = basicInUse ? "Basic (Legacy)" : "Basic (Legacy, not in use)";
 
-        private void LegacyPage_Changed(object sender, RoutedEventArgs e)
-        {
-            if (_suppressEvents || _settings == null) return;
-
-            _legacyPage = chkLegacyPage.IsChecked == true;
-            StoreItmMode();
-            UpdateHelp();
-            SettingsChanged?.Invoke();
+            bool suppressed = _suppressEvents;
+            _suppressEvents = true;
+            foreach (var entry in cmbBasicMode.Items)
+            {
+                if (entry is ComboBoxItem item && (string)item.Tag == DisplaySettings.ModeNone)
+                    item.IsEnabled = itm;
+            }
+            SelectByTag(cmbBasicMode, itm && !_legacyPage ? DisplaySettings.ModeNone : _lastMode);
+            _suppressEvents = suppressed;
         }
 
         private void CmbBasicMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -379,7 +382,14 @@ namespace FanaBridge.UI.Settings
             string mode = SelectedTag(cmbBasicMode);
             if (mode == null) return;
 
-            _lastMode = mode;
+            if (mode == DisplaySettings.ModeNone)
+                _legacyPage = false;
+            else
+            {
+                _lastMode = mode;
+                if (_itmMode == ModeItm)
+                    _legacyPage = true;
+            }
             StoreItmMode();
             UpdateHelp();
             SettingsChanged?.Invoke();
