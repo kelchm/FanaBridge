@@ -20,6 +20,7 @@ Documentation specific to the FanaBridge plugin:
 |----------|-------------|
 | [Architecture](architecture.md) | Layers, namespace rule, test-tree convention, and frozen names |
 | [Threading Model](threading.md) | Which threads own what, how wheelbase snapshots cross threads, and the lock hierarchy |
+| [Running alongside Fanatec's software](fanatec-software.md) | Keeping FanatecService closed while you drive, what it does to the display, and what to set if you keep it running |
 | [Supported Devices](supported-devices.md) | Wheels and hub + module combos with built-in FanaBridge profiles — tested vs. unverified, and their LED/display capabilities |
 | [Device Settings Lifecycle](device-settings-lifecycle.md) | How a device decides what to store, why the LED editor is built up front, and the rules that keep a save from erasing settings |
 | [Hardware Testing](hardware-testing.md) | The HID trace, and the hardware lab: guided rig scenarios, standalone hardware measurements and the trace diff that compares two builds |

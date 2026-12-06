@@ -30,12 +30,14 @@ body:
   - type: dropdown
     id: fanatec-app
     attributes:
-      label: Fanatec App and background service
-      description: While the Fanatec App (or FanaLab) or its background service (FanatecService) runs, it writes to the wheel's LEDs and display too.
+      label: Fanatec software
+      description: Closing the Fanatec App leaves FanatecService running; check Task Manager. See docs/fanatec-software.md.
       options:
-        - Not running
-        - Not installed
-        - Running
+        - FanatecService not running
+        - FanatecService running, ITM off in the Fanatec App
+        - FanatecService running, ITM on in the Fanatec App
+        - FanaLab running
+        - Fanatec software not installed
         - Not sure
     validations:
       required: true
