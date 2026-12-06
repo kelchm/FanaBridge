@@ -1229,6 +1229,68 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(ItmLifecycleState.Disabled, c.State);
         }
 
+        // Fanatec's software may switch ITM on as it greets the wheel, with no push to show it.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void WheelChanged_WhileOff_GatesOffAgainOnceTheWindowHasPassed(bool waitingForGame)
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.SettleWindowMs = 12_000;
+            c.SetUserEnabled(false, waitingForGame);
+            Tick(c, clock, 20_000);
+            t.Sent.Clear();
+
+            c.OnWheelChanged();
+            long attachedAt = clock.T;
+            while (clock.T < attachedAt + c.SettleWindowMs - 10)
+                Tick(c, clock, 10);
+            Assert.Single(t.Sent, IsGateOff);
+
+            while (clock.T < attachedAt + 60_000)
+                Tick(c, clock, 10);
+            Assert.Equal(2, t.Sent.Count(IsGateOff));
+            Assert.DoesNotContain(t.Sent, IsGateOn);
+            Assert.Contains(logs, l => l.StartsWith("ITM: gating off again") && l.EndsWith("after a wheel was attached"));
+        }
+
+        [Fact]
+        public void Reconnected_WhileOff_GatesOffAgainOnceTheWindowHasPassed()
+        {
+            var c = Make(out var t, out var clock);
+            c.SettleWindowMs = 12_000;
+            c.SetUserEnabled(false, waitingForGame: true);
+            Tick(c, clock, 20_000);
+            c.Stop();
+            t.Sent.Clear();
+
+            c.Start();                      // as the device instance does on reconnecting
+            c.SetUserEnabled(false, waitingForGame: true);
+            for (int i = 0; i < 1_300; i++)
+                Tick(c, clock, 10);
+
+            Assert.Equal(2, t.Sent.Count(IsGateOff));
+        }
+
+        [Fact]
+        public void WheelChanged_WhileOff_OnAgainBeforeTheWindowHasPassed_IsNotGatedOff()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.SettleWindowMs = 12_000;
+            c.SetUserEnabled(false, waitingForGame: true);
+            Tick(c, clock, 20_000);
+            c.OnWheelChanged();
+            Tick(c, clock, 10);
+            logs.Clear();
+
+            c.SetUserEnabled(true);         // a game starts
+            for (int i = 0; i < 1_300; i++)
+                Tick(c, clock, 10);
+
+            // Its own bring-up gates off and on; nothing after that is said again.
+            Assert.DoesNotContain(logs, l => l.StartsWith("ITM: gating off again"));
+        }
+
         [Fact]
         public void Stop_DropsEverything_StartRunsColdAgain()
         {
