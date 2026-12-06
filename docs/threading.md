@@ -4,7 +4,7 @@ Which threads run FanaBridge code, how wheelbase state crosses threads, and what
 
 ## What SimHub does
 
-Observed with SimHub 9.13.7 (the version pinned in `.simhub-version`):
+Observed with SimHub 9.13.7 (the build's pinned version is in `.simhub-version`):
 
 - **Plugins share one update thread.** SimHub calls every plugin's `DataUpdate` on the same thread, including when no game is running, and pauses it while restarting its plugin manager between games. Time spent there delays every other plugin.
 - **Each added device has its own update thread.** SimHub calls each `FanatecWheelDeviceInstance.DataUpdate` one frame at a time and coalesces skipped frames. `End` runs on the teardown thread after the device's update thread stops.

@@ -2,6 +2,8 @@
 
 ## v0.8.0 - 2026-12-06
 
+**Requires SimHub 9.13.4 or later.** Update SimHub before updating FanaBridge: on older versions, ITM displays stop working.
+
 ### Added
 - **More hubs and button modules work out of the box.** The ClubSport Universal Hub V2 with the Button Module Endurance (ITM) or Rally, and the ClubSport Universal Hub for Xbox One with the Button Module Endurance, now have built-in profiles. Four hubs get a device of their own for their 3-digit display when no module is fitted: the ClubSport Universal Hub, ClubSport Universal Hub V2, ClubSport Universal Hub for Xbox One and CSL Universal Hub. All of these are marked unverified until someone confirms them on hardware. The same button module can now be added for more than one hub, and SimHub's Add-device list shows each hub + module device under its module. A hub carrying a module FanaBridge doesn't recognize is shown as an unknown module and left alone unless there is a profile for it. ([#161](https://github.com/kelchm/FanaBridge/pull/161), [#162](https://github.com/kelchm/FanaBridge/pull/162), [#163](https://github.com/kelchm/FanaBridge/pull/163), [#165](https://github.com/kelchm/FanaBridge/pull/165), [#166](https://github.com/kelchm/FanaBridge/pull/166); closes [#133](https://github.com/kelchm/FanaBridge/issues/133))
 - **The Fanatec logo on basic OLED wheels.** Wheels with a basic OLED display can show the firmware's Fanatec logo, normal or inverted, while a game is running, when none is, or both. ([#172](https://github.com/kelchm/FanaBridge/pull/172), closes [#126](https://github.com/kelchm/FanaBridge/issues/126))

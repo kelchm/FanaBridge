@@ -41,7 +41,7 @@ If your wheel or hub isn't listed, use the **New Profile Wizard** (see [Usage](#
 
 ## Requirements
 
-- [SimHub](https://www.simhubdash.com/) (latest version recommended)
+- [SimHub](https://www.simhubdash.com/) 9.13.4 or later (latest version recommended)
 - A Fanatec wheelbase connected via USB
 - A supported Fanatec steering wheel
 
