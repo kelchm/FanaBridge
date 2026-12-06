@@ -58,6 +58,7 @@ namespace FanaBridge.Tests.Plugin.Settings
             ["itmKeepOnDuringGame"] = true,
             ["itmBlankWhenIdle"] = true,
             ["encoderMode"] = "mode-b",
+            ["buttonLighting"] = "off",
             // Written by a build that knows something this one doesn't.
             ["futureExtension"] = new JObject { ["nested"] = "keep-me" },
         };
@@ -173,6 +174,42 @@ namespace FanaBridge.Tests.Plugin.Settings
 
             Assert.False(settings.Current.ItmKeepOnDuringGame);
             Assert.Equal(false, (bool?)settings.Capture(false, false)["itmKeepOnDuringGame"]);
+        }
+
+        [Fact]
+        public void ButtonLighting_DefaultsToFactory_MissingKeyLoadsFactory_AndRoundTrips()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            Assert.Equal("factory", settings.Current.ButtonLighting);
+
+            var stored = StoredDocument();
+            stored.Remove("buttonLighting");
+            settings.Apply(stored, isDefault: false);
+
+            Assert.Equal("factory", (string?)settings.Capture(false, false)["buttonLighting"]);
+
+            settings.UpdateButtonLighting("off");
+            Assert.Equal("off", (string?)settings.Capture(false, false)["buttonLighting"]);
+
+            // Other edits copy the whole snapshot; they must not lose this.
+            settings.UpdateDisplay(new DisplaySettings());
+            settings.UpdateEncoderMode("mode-c");
+            Assert.Equal("off", settings.Current.ButtonLighting);
+
+            settings.LoadDefaults();
+            Assert.Equal("factory", (string?)settings.Capture(false, false)["buttonLighting"]);
+        }
+
+        [Fact]
+        public void ButtonLighting_FromANewerBuild_RoundTripsUntouched()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var stored = StoredDocument();
+            stored["buttonLighting"] = "preset:sunset";
+
+            settings.Apply(stored, isDefault: false);
+
+            Assert.Equal("preset:sunset", (string?)settings.Capture(false, false)["buttonLighting"]);
         }
 
         [Fact]

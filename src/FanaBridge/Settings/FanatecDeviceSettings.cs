@@ -28,7 +28,7 @@ namespace FanaBridge.Settings
             "displayMode", "idleDisplayMode", "idleDisplayMinutes",
             "itmEnabled", "itmShowLapTotal",
             "itmShowPositionTotal", "itmShowClassPosition", "itmDefaultPage", "itmKeepOnDuringGame",
-            "itmBlankWhenIdle", "encoderMode",
+            "itmBlankWhenIdle", "encoderMode", "buttonLighting",
         };
 
         /// <summary>Roots derived from the device's profile rather than stored input.</summary>
@@ -227,6 +227,20 @@ namespace FanaBridge.Settings
                     return;
 
                 _current = _current.WithEncoderMode(encoderMode);
+            }
+
+            RaiseChanged();
+        }
+
+        /// <summary>Replaces the button lighting choice and notifies panels.</summary>
+        public void UpdateButtonLighting(string buttonLighting)
+        {
+            lock (_gate)
+            {
+                if (string.Equals(_current.ButtonLighting, buttonLighting, StringComparison.Ordinal))
+                    return;
+
+                _current = _current.WithButtonLighting(buttonLighting);
             }
 
             RaiseChanged();

@@ -25,10 +25,13 @@ namespace FanaBridge.Leds
         public FanatecLedModuleHost(
             DeviceConfig config,
             Func<FanatecPlugin> pluginResolver,
-            Func<WheelCapabilities> currentCapabilities)
+            Func<WheelCapabilities> currentCapabilities,
+            IButtonLightingOwner buttonLighting = null)
         {
             var caps = config.Capabilities;
-            _manager = new FanatecLedManager(config, pluginResolver);
+            _manager = new FanatecLedManager(
+                config, pluginResolver,
+                buttonLighting == null ? (Func<string>)null : () => buttonLighting.ButtonLighting);
 
             try
             {
@@ -50,8 +53,10 @@ namespace FanaBridge.Leds
                     // anything, since those never pass through it. The notice
                     // resolves capabilities when the tab is opened, so it reflects
                     // the wheel that is actually connected.
-                    ExtraSettingsControlFactory =
-                        _ => new UI.Devices.LedColorLimitationNotice(currentCapabilities, pluginResolver),
+                    //
+                    // Below it, for wheels with colour button LEDs, the choice of
+                    // what those show once FanaBridge stops driving them.
+                    ExtraSettingsControlFactory = _ => ExtraSettings(currentCapabilities, pluginResolver, buttonLighting),
                 };
 
                 _module = new LedModuleSettings<FanatecLedManager>(options)
@@ -74,6 +79,21 @@ namespace FanaBridge.Leds
                 ", buttonRgb=" + caps.ButtonRgbCount +
                 ", buttonAuxIntensity=" + caps.ButtonAuxIntensityCount +
                 ", total=" + caps.AllLedCount + ")");
+        }
+
+        private static Control ExtraSettings(
+            Func<WheelCapabilities> currentCapabilities,
+            Func<FanatecPlugin> pluginResolver,
+            IButtonLightingOwner buttonLighting)
+        {
+            var notice = new UI.Devices.LedColorLimitationNotice(currentCapabilities, pluginResolver);
+            if (buttonLighting == null)
+                return notice;
+
+            var panel = new StackPanel();
+            panel.Children.Add(notice);
+            panel.Children.Add(new UI.Devices.ButtonLightingPanel(buttonLighting));
+            return new ContentControl { Content = panel };
         }
 
         public Control EditControl => _module.EditControl;

@@ -26,7 +26,8 @@ namespace FanaBridge.Core.Leds
         // byte after each payload is a save flag: 1 asks the wheel to keep the
         // report as its power-on state (Fanatec's SDK sets it only from
         // FSLedColorsSave / FSLedBrightnessSave). Each report applies live on
-        // its own with the flag at 0, so FanaBridge always leaves it at 0.
+        // its own with the flag at 0. Only SaveButtonLedState sets it, for a
+        // save the user asked for.
         // The flag's position limits button LEDs to MAX_BUTTON_LEDS.
         private const int BUTTON_COLOR_SAVE_OFFSET = 27;
         private const int BUTTON_INTENSITY_SAVE_OFFSET = 18;
@@ -170,6 +171,70 @@ namespace FanaBridge.Core.Leds
         }
 
         /// <summary>
+        /// Shows the button LEDs as given and saves them as the wheel's
+        /// power-on state: both reports go out with their save flag set,
+        /// whether or not they changed. For an explicit user action only; the
+        /// running frames go through <see cref="SetButtonLedState"/>.
+        /// </summary>
+        /// <param name="colors">Per-button RGB565 values, or null to leave the
+        /// saved colours alone and save brightness only.</param>
+        /// <param name="intensityPayload">Exactly <see cref="INTENSITY_PAYLOAD_SIZE"/> bytes.</param>
+        public bool SaveButtonLedState(ushort[] colors, byte[] intensityPayload)
+        {
+            if (colors != null && colors.Length > MAX_BUTTON_LEDS) return false;
+            if (intensityPayload == null || intensityPayload.Length != INTENSITY_PAYLOAD_SIZE) return false;
+
+            lock (_sync)
+            {
+                ConsumePendingForceDirty();
+
+                bool ok = true;
+                using (_transport.BeginBatch())
+                {
+                    if (colors != null && colors.Length > 0)
+                    {
+                        if (SendButtonColorReport(colors, save: true))
+                            _lastColors[SUBCMD_BUTTON_COLORS] = (ushort[])colors.Clone();
+                        else
+                        {
+                            _lastColors.Remove(SUBCMD_BUTTON_COLORS);
+                            ok = false;
+                        }
+                    }
+
+                    if (SendButtonIntensityReport(intensityPayload, save: true))
+                        _lastIntensities = (byte[])intensityPayload.Clone();
+                    else
+                    {
+                        _lastIntensities = null;
+                        ok = false;
+                    }
+                }
+
+                return ok;
+            }
+        }
+
+        /// <summary>
+        /// Shows the colours the button LEDs came with: col01 <c>F8 09 0D</c>,
+        /// mode 1. With <paramref name="save"/> it also keeps them as the
+        /// power-on colours, which is what the Fanatec app's default-colour
+        /// button sends. The palette comes from the wheel's firmware, so the
+        /// same report suits every wheel with button LEDs. Brightness is left
+        /// alone. The colours on the wheel are no longer the last ones sent,
+        /// so the next frame repaints them.
+        /// </summary>
+        public bool ShowFactoryButtonColors(bool save)
+        {
+            lock (_sync)
+            {
+                bool ok = _transport.SendCol01(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, (byte)(save ? 1 : 0) });
+                _lastColors.Remove(SUBCMD_BUTTON_COLORS);
+                return ok;
+            }
+        }
+
+        /// <summary>
         /// Sets Rev LED colors via col03 (subcmd 0x00, per-LED RGB565).
         /// Color 0x0000 = off; non-zero = on with that color.
         /// Array length defines the LED count; dirty tracking is automatic.
@@ -266,8 +331,7 @@ namespace FanaBridge.Core.Leds
             }
         }
 
-        // Leaves the save flag (offset 27) at 0.
-        private bool SendButtonColorReport(ushort[] colors)
+        private bool SendButtonColorReport(ushort[] colors, bool save = false)
         {
             Array.Clear(_reportBuf, 0, REPORT_LENGTH);
             _reportBuf[0] = 0xFF;
@@ -281,11 +345,11 @@ namespace FanaBridge.Core.Leds
                 _reportBuf[offset + 1] = (byte)(colors[i] & 0xFF);
             }
 
+            _reportBuf[BUTTON_COLOR_SAVE_OFFSET] = (byte)(save ? 1 : 0);
             return _transport.SendCol03(_reportBuf);
         }
 
-        // Leaves the save flag (offset 18) at 0.
-        private bool SendButtonIntensityReport(byte[] intensities)
+        private bool SendButtonIntensityReport(byte[] intensities, bool save = false)
         {
             Array.Clear(_reportBuf, 0, REPORT_LENGTH);
             _reportBuf[0] = 0xFF;
@@ -293,6 +357,7 @@ namespace FanaBridge.Core.Leds
             _reportBuf[2] = SUBCMD_BUTTON_INTENSITIES;
 
             Array.Copy(intensities, 0, _reportBuf, HEADER_SIZE, intensities.Length);
+            _reportBuf[BUTTON_INTENSITY_SAVE_OFFSET] = (byte)(save ? 1 : 0);
             return _transport.SendCol03(_reportBuf);
         }
     }

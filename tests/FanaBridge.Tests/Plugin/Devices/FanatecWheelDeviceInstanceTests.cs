@@ -1191,6 +1191,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             ["itmDefaultPage"] = 3,
             ["itmKeepOnDuringGame"] = true,
             ["itmBlankWhenIdle"] = true,
+            ["buttonLighting"] = "off",
             ["futureExtension"] = new JObject { ["nested"] = "keep-me" },
         };
 
@@ -1239,6 +1240,28 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             Assert.NotNull(saved["ledModuleSettings"]);
             Assert.Equal("keep-me", (string?)saved["futureExtension"]?["nested"]);
+        }
+
+        [Fact]
+        public void ButtonLighting_IsTheDevicesStoredChoice()
+        {
+            var inst = InstanceWith(new FakeLedModuleHost());
+            IButtonLightingOwner owner = inst;
+
+            Assert.Equal("factory", owner.ButtonLighting);
+
+            owner.ButtonLighting = "off";
+
+            Assert.Equal("off", (string?)((JObject)inst.GetSettings(false, false)!)["buttonLighting"]);
+        }
+
+        [Fact]
+        public void SavingButtonLightingToTheWheel_IsRefused_WhenItsWheelIsNotAttached()
+        {
+            var inst = InstanceWith(new FakeLedModuleHost());
+            inst.PluginResolver = () => null;
+
+            Assert.False(((IButtonLightingOwner)inst).SaveButtonLightingToWheel());
         }
 
         [Fact]
