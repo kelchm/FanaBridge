@@ -1,25 +1,19 @@
 using System;
-using System.Collections.Generic;
 using FanaBridge.Core.Transport;
 
 namespace FanaBridge.Core.Display.Session
 {
     /// <summary>
-    /// Keeps a <see cref="DisplayButtonTracker"/> fed while it is wanted, and notes when each
-    /// ITM push was read, so the button can be judged as it was when the push arrived rather
-    /// than when it is handled.
+    /// Keeps a <see cref="DisplayButtonTracker"/> fed while it is wanted, and judges the button
+    /// as it was when each ITM push was read rather than when it is handled.
     /// </summary>
     public sealed class DisplayButtonFollower : IDisposable
     {
         /// <summary>How long after a watch fails to start or stops before another is tried.</summary>
         public const int RetryMs = 5_000;
 
-        // Pushes read but not yet handled that are remembered; more than a frame's worth.
-        private const int MaxUnhandled = 64;
-
         private readonly Func<object, ButtonPlace?> _locate;
         private readonly Func<object, Action<byte[], int>, IInputWatch> _startInputWatch;
-        private readonly Func<object, Action<byte[]>, IDisposable> _tapPushes;
         private readonly Func<long> _now;
         private readonly Action<string> _log;
 
@@ -27,35 +21,29 @@ namespace FanaBridge.Core.Display.Session
         private object _transport;
         private string _attached;
         private bool _located;
+        private ButtonPlace? _place;
         private bool _watchFailLogged;
         private volatile DisplayButtonTracker _tracker;
         private volatile IInputWatch _watch;
-        private IDisposable _tap;
         private long _nextTryAt = long.MinValue / 2;
 
-        // Pushes read and when, oldest first. Under itself: added on the reader thread.
-        private readonly List<KeyValuePair<byte[], long>> _read = new List<KeyValuePair<byte[], long>>();
-
-        // The button as it was when the push being handled arrived.
+        // The button as it was when the push being handled was read.
         private bool? _touched;
 
         /// <param name="locate">Where the tuning-menu button sits in the given transport's input
         /// report; null when it has none.</param>
         /// <param name="startInputWatch">Starts reading the base's input reports on the given
         /// transport into the callback; null when it can't.</param>
-        /// <param name="tapPushes">Has the given transport hand each ITM push to the callback as
-        /// it is read; null when it can't.</param>
+        /// <param name="nowMs">The clock pushes are stamped with when read.</param>
         /// <param name="log">Told once per attachment whether the button can be followed.</param>
         public DisplayButtonFollower(
             Func<object, ButtonPlace?> locate,
             Func<object, Action<byte[], int>, IInputWatch> startInputWatch,
-            Func<object, Action<byte[]>, IDisposable> tapPushes,
             Func<long> nowMs,
             Action<string> log = null)
         {
             _locate = locate ?? throw new ArgumentNullException(nameof(locate));
             _startInputWatch = startInputWatch ?? throw new ArgumentNullException(nameof(startInputWatch));
-            _tapPushes = tapPushes ?? throw new ArgumentNullException(nameof(tapPushes));
             _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
             _log = log ?? (_ => { });
         }
@@ -80,34 +68,32 @@ namespace FanaBridge.Core.Display.Session
                 if (!_located)
                 {
                     _located = true;
-                    ButtonPlace? place = null;
-                    try { place = _locate(transport); }
+                    try { _place = _locate(transport); }
                     catch { }
-                    if (place.HasValue)
-                    {
-                        _tracker = new DisplayButtonTracker(place.Value, _now);
+                    if (_place.HasValue)
                         _log("ITM Recovery: following the tuning-menu button (HID Button "
-                             + DisplayButtonTracker.TuningMenuButton + ": report " + place.Value.ReportId
-                             + ", byte " + place.Value.ByteIndex + ", mask 0x" + place.Value.Mask.ToString("X2") + ")");
-                    }
+                             + DisplayButtonTracker.TuningMenuButton + ": report " + _place.Value.ReportId
+                             + ", byte " + _place.Value.ByteIndex + ", mask 0x" + _place.Value.Mask.ToString("X2") + ")");
                     else
                         _log("ITM Recovery: the wheelbase reports no tuning-menu button (HID Button "
                              + DisplayButtonTracker.TuningMenuButton + ") — judging drops without it");
                 }
-                if (_tracker == null)
+                if (!_place.HasValue)
                     return false;
 
                 long now = _now();
                 var watch = _watch;
                 if ((watch == null || !watch.IsAlive) && now >= _nextTryAt)
                 {
-                    StopReadsLocked();
+                    StopWatchLocked();
                     _nextTryAt = now + RetryMs;
-                    try { _tap = _tapPushes(transport, OnPushRead); }
+                    // A fresh tracker: what an earlier watch last saw may have changed unseen.
+                    var tracker = new DisplayButtonTracker(_place.Value, _now);
+                    try { _watch = _startInputWatch(transport, tracker.OnReport); }
                     catch { }
-                    try { _watch = _startInputWatch(transport, _tracker.OnReport); }
-                    catch { }
-                    if (_watch == null && !_watchFailLogged)
+                    if (_watch != null)
+                        _tracker = tracker;
+                    else if (!_watchFailLogged)
                     {
                         _watchFailLogged = true;
                         _log("ITM Recovery: can't read the wheelbase's input reports — judging drops"
@@ -118,45 +104,20 @@ namespace FanaBridge.Core.Display.Session
             }
         }
 
-        // Reader thread: note when the push was read.
-        private void OnPushRead(byte[] report)
-        {
-            long now = _now();
-            lock (_read)
-            {
-                if (_read.Count >= MaxUnhandled)
-                    _read.RemoveAt(0);
-                _read.Add(new KeyValuePair<byte[], long>(report, now));
-            }
-        }
-
         /// <summary>
-        /// Called with each ITM push just before it is handled, from the thread that then asks
-        /// <see cref="Touched"/>.
+        /// Called with when each ITM push was read, on the <c>nowMs</c> clock, just before it is
+        /// handled, from the thread that then asks <see cref="Touched"/>.
         /// </summary>
-        public void OnPushHandling(byte[] report)
+        public void OnPushHandling(long readAtMs)
         {
-            long? readAt = null;
-            lock (_read)
-            {
-                for (int i = 0; i < _read.Count; i++)
-                {
-                    if (SameReport(_read[i].Key, report))
-                    {
-                        readAt = _read[i].Value;
-                        _read.RemoveRange(0, i + 1);
-                        break;
-                    }
-                }
-            }
             var tracker = _tracker;
             var watch = _watch;
-            _touched = readAt.HasValue && tracker != null && watch != null && watch.IsAlive
-                ? tracker.TouchedAt(readAt.Value)
+            _touched = tracker != null && watch != null && watch.IsAlive
+                ? tracker.TouchedAt(readAtMs)
                 : null;
         }
 
-        /// <summary>Whether the button was touched when the push being handled arrived: null
+        /// <summary>Whether the button was touched when the push being handled was read: null
         /// when that can't be told.</summary>
         public bool? Touched() => _touched;
 
@@ -171,8 +132,8 @@ namespace FanaBridge.Core.Display.Session
 
         private void StopLocked()
         {
-            StopReadsLocked();
-            _tracker = null;
+            StopWatchLocked();
+            _place = null;
             _located = false;
             _watchFailLogged = false;
             _transport = null;
@@ -180,24 +141,12 @@ namespace FanaBridge.Core.Display.Session
             _nextTryAt = long.MinValue / 2;
         }
 
-        private void StopReadsLocked()
+        private void StopWatchLocked()
         {
             try { _watch?.Dispose(); } catch { }
-            try { _tap?.Dispose(); } catch { }
             _watch = null;
-            _tap = null;
-            lock (_read)
-                _read.Clear();
+            _tracker = null;
             _touched = null;
-        }
-
-        private static bool SameReport(byte[] a, byte[] b)
-        {
-            if (a == null || b == null || a.Length != b.Length)
-                return false;
-            for (int i = 0; i < a.Length; i++)
-                if (a[i] != b[i]) return false;
-            return true;
         }
     }
 }

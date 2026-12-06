@@ -46,8 +46,8 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.False(b.TouchedAt(10_900));
             Assert.True(b.TouchedAt(10_960));    // pressed just after the push was read
             Assert.True(b.TouchedAt(11_100));
-            Assert.True(b.TouchedAt(11_290 + b.TouchWindowMs));
-            Assert.False(b.TouchedAt(11_300 + b.TouchWindowMs));
+            Assert.True(b.TouchedAt(11_300 + b.TouchWindowMs));   // let go when reported so
+            Assert.False(b.TouchedAt(11_310 + b.TouchWindowMs));
             Assert.False(b.TouchedAt(12_900));
         }
 
@@ -90,6 +90,23 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
+        public void TouchedAt_LongHoldOnAStillWheel()
+        {
+            var clock = new Clock();
+            var b = Make(clock);
+            Feed(b, clock, 10_100);
+            // Pressed, then nothing else changes for 5 s: no reports until it is let go.
+            clock.T = 11_000;
+            b.OnReport(Report(true), 34);
+            Assert.True(b.TouchedAt(15_500));
+            clock.T = 16_000;
+            b.OnReport(Report(false), 34);
+            Assert.True(b.TouchedAt(15_500));
+            Assert.True(b.TouchedAt(16_000 + b.TouchWindowMs));
+            Assert.False(b.TouchedAt(16_010 + b.TouchWindowMs));
+        }
+
+        [Fact]
         public void OtherReports_Ignored()
         {
             var clock = new Clock();
@@ -114,23 +131,16 @@ namespace FanaBridge.Tests.Core.Display.Session
             public void Dispose() { Disposed = true; IsAlive = false; }
         }
 
-        private sealed class FakeTap : IDisposable
-        {
-            public bool Disposed;
-            public void Dispose() => Disposed = true;
-        }
-
         private sealed class Rig
         {
             public readonly Clock Clock = new Clock();
             public readonly List<FakeWatch> Watches = new List<FakeWatch>();
-            public readonly List<FakeTap> Taps = new List<FakeTap>();
             public readonly List<object> StartedOn = new List<object>();
             public Action<byte[], int> Input;
-            public Action<byte[]> PushRead;
             public bool Fail;
             public bool NoButton;
             public int Located;
+            public int Starts;
             public readonly List<string> Logs = new List<string>();
             public readonly DisplayButtonFollower F;
 
@@ -144,19 +154,13 @@ namespace FanaBridge.Tests.Core.Display.Session
                     },
                     (transport, cb) =>
                     {
+                        Starts++;
                         if (Fail) return null;
                         StartedOn.Add(transport);
                         Input = cb;
                         var w = new FakeWatch();
                         Watches.Add(w);
                         return w;
-                    },
-                    (transport, cb) =>
-                    {
-                        PushRead = cb;
-                        var tap = new FakeTap();
-                        Taps.Add(tap);
-                        return tap;
                     },
                     Clock.Now,
                     Logs.Add);
@@ -176,8 +180,6 @@ namespace FanaBridge.Tests.Core.Display.Session
         private static readonly object TransportA = new object();
         private static readonly object TransportB = new object();
 
-        private static byte[] Push(byte tag) => new byte[] { 0xFF, 0x05, 0x01, 0x03, tag };
-
         [Fact]
         public void NotWanted_OrNoButton_StartsNothing()
         {
@@ -193,13 +195,12 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
-        public void Wanted_StartsOneWatchAndTap()
+        public void Wanted_StartsOneWatch()
         {
             var r = new Rig();
             for (int i = 0; i < 10; i++)
                 Assert.True(r.F.Follow(true, TransportA, "PHUB/PBME"));
             Assert.Single(r.Watches);
-            Assert.Single(r.Taps);
         }
 
         [Fact]
@@ -209,16 +210,14 @@ namespace FanaBridge.Tests.Core.Display.Session
             r.F.Follow(true, TransportA, "PHUB/PBME");
             r.InputFor(200, held: true);
             r.InputFor(100, held: false);
-            r.PushRead(Push(1));                  // read just after letting go
+            long firstRead = r.Clock.T;           // read just after letting go
             r.InputFor(2_000, held: false);       // handled much later
-            r.PushRead(Push(2));
+            long secondRead = r.Clock.T;
 
-            r.F.OnPushHandling(Push(1));
+            r.F.OnPushHandling(firstRead);
             Assert.True(r.F.Touched());
-            r.F.OnPushHandling(Push(2));
+            r.F.OnPushHandling(secondRead);
             Assert.False(r.F.Touched());
-            r.F.OnPushHandling(Push(3));          // never seen read
-            Assert.Null(r.F.Touched());
         }
 
         [Fact]
@@ -227,9 +226,8 @@ namespace FanaBridge.Tests.Core.Display.Session
             var r = new Rig();
             r.F.Follow(true, TransportA, "PHUB/PBME");
             r.InputFor(200, held: false);
-            r.PushRead(Push(1));
             r.Watches[0].IsAlive = false;
-            r.F.OnPushHandling(Push(1));
+            r.F.OnPushHandling(r.Clock.T);
             Assert.Null(r.F.Touched());
         }
 
@@ -247,7 +245,21 @@ namespace FanaBridge.Tests.Core.Display.Session
             r.F.Follow(true, TransportA, "PHUB/PBME");
             Assert.Equal(2, r.Watches.Count);
             Assert.True(r.Watches[0].Disposed);
-            Assert.True(r.Taps[0].Disposed);
+        }
+
+        [Fact]
+        public void RestartedWatch_ForgetsWhatTheLastOneSaw()
+        {
+            var r = new Rig();
+            r.F.Follow(true, TransportA, "PHUB/PBME");
+            r.InputFor(100, held: true);
+            r.Watches[0].IsAlive = false;   // stops with the button held; it is let go unseen
+            r.Clock.T += DisplayButtonFollower.RetryMs;
+            r.F.Follow(true, TransportA, "PHUB/PBME");
+
+            // The base reports nothing more: the new watch can't tell.
+            r.F.OnPushHandling(r.Clock.T + 10_000);
+            Assert.Null(r.F.Touched());
         }
 
         [Fact]
@@ -277,11 +289,12 @@ namespace FanaBridge.Tests.Core.Display.Session
             var r = new Rig { Fail = true };
             Assert.True(r.F.Follow(true, TransportA, "PHUB/PBME"));
             r.F.Follow(true, TransportA, "PHUB/PBME");
-            Assert.Equal(1, r.Taps.Count);
+            Assert.Equal(1, r.Starts);
             r.Clock.T += DisplayButtonFollower.RetryMs;
             r.F.Follow(true, TransportA, "PHUB/PBME");
-            Assert.Equal(2, r.Taps.Count);
-            Assert.True(r.Taps[0].Disposed);
+            Assert.Equal(2, r.Starts);
+            r.F.OnPushHandling(r.Clock.T);
+            Assert.Null(r.F.Touched());
         }
 
         [Fact]
@@ -296,8 +309,7 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             // What the old transport saw is gone.
             r.InputFor(100, held: false);
-            r.PushRead(Push(1));
-            r.F.OnPushHandling(Push(1));
+            r.F.OnPushHandling(r.Clock.T);
             Assert.False(r.F.Touched());
         }
 
@@ -308,7 +320,6 @@ namespace FanaBridge.Tests.Core.Display.Session
             r.F.Follow(true, TransportA, "PHUB/PBME");
             Assert.False(r.F.Follow(false, TransportA, "PHUB/PBME"));
             Assert.True(r.Watches[0].Disposed);
-            Assert.True(r.Taps[0].Disposed);
 
             r.F.Follow(true, TransportA, "PHUB/PBME");
             Assert.True(r.F.Follow(true, TransportA, "GTSWX/"));

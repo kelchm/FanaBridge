@@ -30,7 +30,8 @@ namespace FanaBridge.Core.Display.Session
         private readonly Func<long> _now;
         private readonly object _lock = new object();
 
-        // Under _lock: when each remembered press started and when it was last seen held.
+        // Under _lock: when each remembered press started and ended. The base reports only
+        // changes, so a press ends when its release is reported, and one still held hasn't.
         private readonly long[] _pressStart = new long[Remembered];
         private readonly long[] _pressEnd = new long[Remembered];
         private int _presses;
@@ -57,12 +58,10 @@ namespace FanaBridge.Core.Display.Session
             bool held = (report[_index] & _mask) != 0;
             lock (_lock)
             {
-                if (held)
-                {
-                    int slot = (_held ? _presses - 1 : _presses++) % Remembered;
-                    if (!_held) _pressStart[slot] = now;
-                    _pressEnd[slot] = now;
-                }
+                if (held && !_held)
+                    _pressStart[_presses++ % Remembered] = now;
+                else if (!held && _held)
+                    _pressEnd[(_presses - 1) % Remembered] = now;
                 _held = held;
                 _seen = true;
             }
@@ -83,7 +82,8 @@ namespace FanaBridge.Core.Display.Session
                 for (int i = 0; i < count; i++)
                 {
                     int slot = (_presses - 1 - i) % Remembered;
-                    if (_pressStart[slot] <= at + ReadSkewMs && _pressEnd[slot] >= at - TouchWindowMs)
+                    long end = i == 0 && _held ? long.MaxValue : _pressEnd[slot];
+                    if (_pressStart[slot] <= at + ReadSkewMs && end >= at - TouchWindowMs)
                         return true;
                 }
                 return false;

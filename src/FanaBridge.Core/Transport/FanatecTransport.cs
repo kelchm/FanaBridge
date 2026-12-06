@@ -517,7 +517,7 @@ namespace FanaBridge.Core.Transport
         // or behaves as an empty closed stream while disconnected. Reads are
         // lock-free — single ownership per family is the concurrency model
         // (see IDeviceTransport docs).
-        private sealed class FamilyStream : IReportStream
+        private sealed class FamilyStream : IStampedReportStream
         {
             private readonly FanatecTransport _owner;
             private readonly Col03Family _family;
@@ -528,10 +528,13 @@ namespace FanaBridge.Core.Transport
                 _family = family;
             }
 
-            public int TryRead(byte[] destination, int timeoutMs)
+            public int TryRead(byte[] destination, int timeoutMs) => TryRead(destination, timeoutMs, out _);
+
+            public int TryRead(byte[] destination, int timeoutMs, out long readAtMs)
             {
+                readAtMs = 0;
                 var queues = _owner._col03Queues;
-                return queues == null ? -1 : queues.Get(_family).TryRead(destination, timeoutMs);
+                return queues == null ? -1 : queues.Get(_family).TryRead(destination, timeoutMs, out readAtMs);
             }
 
             public void Flush()

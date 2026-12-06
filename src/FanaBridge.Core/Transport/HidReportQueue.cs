@@ -14,10 +14,11 @@ namespace FanaBridge.Core.Transport
     /// a TimeoutException per call, and SimHub's first-chance handler logs every
     /// throw as a full ERROR stack trace (one per frame, ~8 MB of log per minute).
     /// </summary>
-    internal sealed class HidReportQueue : IReportStream
+    internal sealed class HidReportQueue : IStampedReportStream
     {
         private readonly object _sync = new object();
-        private readonly Queue<byte[]> _reports = new Queue<byte[]>();
+        // Each report with when it was read, on ReportClock.
+        private readonly Queue<KeyValuePair<byte[], long>> _reports = new Queue<KeyValuePair<byte[], long>>();
         private readonly int _capacity;
         private bool _closed;
 
@@ -41,13 +42,14 @@ namespace FanaBridge.Core.Transport
         {
             if (report == null || length <= 0) return;
             if (length > report.Length) length = report.Length;
+            long readAt = ReportClock.NowMs;
             var copy = new byte[length];
             Array.Copy(report, copy, length);
             lock (_sync)
             {
                 if (_closed) return;
                 if (_reports.Count >= _capacity) _reports.Dequeue();
-                _reports.Enqueue(copy);
+                _reports.Enqueue(new KeyValuePair<byte[], long>(copy, readAt));
                 Monitor.PulseAll(_sync);
             }
 
@@ -67,8 +69,12 @@ namespace FanaBridge.Core.Transport
         /// up to <paramref name="timeoutMs"/> for one to arrive. Returns the
         /// number of bytes copied, or -1 on empty timeout / after <see cref="Close"/>.
         /// </summary>
-        public int TryRead(byte[] destination, int timeoutMs)
+        public int TryRead(byte[] destination, int timeoutMs) => TryRead(destination, timeoutMs, out _);
+
+        /// <summary>As <see cref="TryRead(byte[], int)"/>, also giving when the report was read.</summary>
+        public int TryRead(byte[] destination, int timeoutMs, out long readAtMs)
         {
+            readAtMs = 0;
             if (destination == null) return -1;
             lock (_sync)
             {
@@ -86,7 +92,9 @@ namespace FanaBridge.Core.Transport
                     }
                 }
 
-                var report = _reports.Dequeue();
+                var entry = _reports.Dequeue();
+                var report = entry.Key;
+                readAtMs = entry.Value;
                 int n = Math.Min(report.Length, destination.Length);
                 Array.Copy(report, destination, n);
                 return n;

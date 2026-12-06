@@ -39,6 +39,18 @@ namespace FanaBridge.Tests.Core.Transport
         // ── Basic dequeue semantics ───────────────────────────────────────
 
         [Fact]
+        public void TryRead_GivesWhenEachReportWasRead()
+        {
+            var queue = new HidReportQueue(16);
+            long before = ReportClock.NowMs;
+            queue.Enqueue(Report(1, 2), 2);
+            long after = ReportClock.NowMs;
+
+            Assert.Equal(2, queue.TryRead(new byte[64], 0, out long readAt));
+            Assert.InRange(readAt, before, after);
+        }
+
+        [Fact]
         public void EnqueueThenTryRead_ReturnsLengthAndBytes()
         {
             var queue = new HidReportQueue(16);

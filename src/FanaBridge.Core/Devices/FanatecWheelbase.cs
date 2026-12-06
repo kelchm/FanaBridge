@@ -60,7 +60,6 @@ namespace FanaBridge.Core.Devices
             _nowMs = nowMs ?? DefaultClock();
             _ingest = OnDrainReading;
             _ingestSrm = OnDrainSrm;
-            _bufferItm = BufferItmReport;
         }
 
         private static Func<long> DefaultClock()
@@ -98,10 +97,9 @@ namespace FanaBridge.Core.Devices
         // The firmware pushes these on ITM page changes; they tell the host which
         // params to display at which handles. Buffered here during the identity
         // drain and consumed by the ITM display driver each frame.
-        private readonly Action<byte[]> _bufferItm;
         private readonly object _itmLock = new object();
-        private readonly System.Collections.Generic.List<byte[]> _itmReports =
-            new System.Collections.Generic.List<byte[]>();
+        // Each report with when it was read off the device, on ReportClock.
+        private readonly List<KeyValuePair<byte[], long>> _itmReports = new List<KeyValuePair<byte[], long>>();
         private const int ItmReportBufferCap = 32;
         private bool _itmDropWarned;
 
@@ -511,7 +509,7 @@ namespace FanaBridge.Core.Devices
             // owner of all three, and reads never touch the write lock.
             _drainNow = now;
             _reportReader.DrainIdentity(_transport, _ingest);
-            DrainFamily(Transport.ItmReports, _bufferItm);
+            DrainItmFamily(Transport.ItmReports);
             DrainFamily(Transport.SrmReports, _ingestSrm);
 
             // Commit a converter identity the drain routed to us — outside the drain,
@@ -602,8 +600,33 @@ namespace FanaBridge.Core.Devices
                 _pendingSrm = srm;
         }
 
-        // Drain callback for ITM subscription reports: buffer them for the ITM driver.
-        private void BufferItmReport(byte[] report)
+        // Like DrainFamily, keeping when each report was read. A stream that can't tell is
+        // taken to have read it now.
+        private void DrainItmFamily(IReportStream stream)
+        {
+            int bufLen = Transport.Col03MaxInputReportLength;
+            if (bufLen < 64) bufLen = 64;
+            if (_familyDrainBuf == null || _familyDrainBuf.Length < bufLen)
+                _familyDrainBuf = new byte[bufLen];
+            var stamped = stream as IStampedReportStream;
+
+            for (int i = 0; i < FamilyDrainMaxReports; i++)
+            {
+                long readAt = 0;
+                int n = stamped != null
+                    ? stamped.TryRead(_familyDrainBuf, 0, out readAt)
+                    : stream.TryRead(_familyDrainBuf, 0);
+                if (n <= 0) break;
+                if (stamped == null) readAt = ReportClock.NowMs;
+
+                var copy = new byte[n];
+                Array.Copy(_familyDrainBuf, copy, n);
+                BufferItmReport(copy, readAt);
+            }
+        }
+
+        // Buffers an ITM subscription report for the ITM driver.
+        private void BufferItmReport(byte[] report, long readAtMs)
         {
             bool warnDrop = false;
             lock (_itmLock)
@@ -621,7 +644,7 @@ namespace FanaBridge.Core.Devices
                         warnDrop = true;
                     }
                 }
-                _itmReports.Add(report);
+                _itmReports.Add(new KeyValuePair<byte[], long>(report, readAtMs));
             }
 
             if (warnDrop)
@@ -639,8 +662,18 @@ namespace FanaBridge.Core.Devices
         /// </summary>
         public void DrainItmReports(Action<byte[]> handler)
         {
+            if (handler != null)
+                DrainItmReports((report, readAtMs) => handler(report));
+        }
+
+        /// <summary>
+        /// As <see cref="DrainItmReports(Action{byte[]})"/>, also giving when each report was
+        /// read off the device, on <see cref="ReportClock"/>.
+        /// </summary>
+        public void DrainItmReports(Action<byte[], long> handler)
+        {
             if (handler == null) return;
-            byte[][] batch;
+            KeyValuePair<byte[], long>[] batch;
             lock (_itmLock)
             {
                 if (_itmReports.Count == 0) return;
@@ -648,7 +681,7 @@ namespace FanaBridge.Core.Devices
                 _itmReports.Clear();
             }
             foreach (var r in batch)
-                handler(r);
+                handler(r.Key, r.Value);
         }
 
         private void IngestReading(SystemReportReader.Reading r, long now)

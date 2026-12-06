@@ -62,9 +62,7 @@ namespace FanaBridge.Devices
         // Follows the tuning-menu button for ITM Recovery, on an input reader thread of its own.
         private readonly DisplayButtonFollower _displayButton;
         private readonly Func<bool?> _displayButtonTouched;
-        private readonly Action<byte[]> _handleItmPushWithButton;
-        private static readonly System.Diagnostics.Stopwatch s_displayButtonClock =
-            System.Diagnostics.Stopwatch.StartNew();
+        private readonly Action<byte[], long> _handleItmPushWithButton;
         // The display id the ITM driver was built against; an override changing
         // it hot-swaps the driver (deviceId is a ctor-fixed value).
         private byte _itmDeviceId;
@@ -211,13 +209,12 @@ namespace FanaBridge.Devices
                 transport => (transport as Core.Transport.FanatecTransport)
                     ?.LocateCol01Button(DisplayButtonTracker.TuningMenuButton),
                 (transport, onReport) => (transport as Core.Transport.FanatecTransport)?.WatchCol01Input(onReport),
-                (transport, onPush) => (transport as Core.Transport.IDeviceTransport)?.ItmReports.Tap(onPush),
-                () => s_displayButtonClock.ElapsedMilliseconds,
+                () => Core.Transport.ReportClock.NowMs,
                 message => SimHub.Logging.Current.Info("FanaBridge: " + message));
             _displayButtonTouched = _displayButton.Touched;
-            _handleItmPushWithButton = report =>
+            _handleItmPushWithButton = (report, readAtMs) =>
             {
-                _displayButton.OnPushHandling(report);
+                _displayButton.OnPushHandling(readAtMs);
                 _itmDisplay?.OnSubscriptionReport(report);
             };
 
@@ -669,7 +666,10 @@ namespace FanaBridge.Devices
 
                     // Feed the firmware's pushed ITM subscription reports (col03-IN) to the
                     // driver so it follows the page the wheel button selects.
-                    wheelbase.DrainItmReports(followButton ? _handleItmPushWithButton : _itmDisplay.OnSubscriptionReport);
+                    if (followButton)
+                        wheelbase.DrainItmReports(_handleItmPushWithButton);
+                    else
+                        wheelbase.DrainItmReports(_itmDisplay.OnSubscriptionReport);
 
                     if (!_itmDisplay.WaitingForGame)
                         _itmIdleRevealNoted = false;
