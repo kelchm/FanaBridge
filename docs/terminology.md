@@ -60,7 +60,7 @@ Status / warning indicator LEDs. Found on select wheels and modules. See [device
 Per-button backlight LEDs. Found on some wheels and modules. Driven on col03 by two reports, one for colors and one for intensities, each applying on its own. Each report ends in a save flag that would also make it the wheel's power-on state; FanaBridge never sets it. See [Power-on state](reference/protocol.md#power-on-state-save-flags).
 
 ### Button Lighting
-A device's choice of what its button and encoder LEDs show when FanaBridge stops driving them: the wheel's factory colours (the default) or off. Applied live when output stops, and saved as the wheel's power-on lighting only when the user presses **Save to Wheel** in the LEDs tab. Stored as the `buttonLighting` device setting. See [0x0D](reference/protocol.md#0x0d--button-led-colors-reload-or-factory-reset).
+A device's choice of what its button and encoder LEDs show when FanaBridge stops driving them: the wheel's factory colors (the default) or off. Applied live when output stops, and saved as the wheel's power-on lighting only when the user presses **Save to Wheel** in the LEDs tab. Stored as the `buttonLighting` device setting. See [0x0D](reference/protocol.md#0x0d--button-led-colors-reload-or-factory-reset).
 
 ### RevStripe
 A single-color LED strip (not individually-addressable) found on a small number of wheels. Controlled as a single unit with RGB333 color encoding. Uses inverted enable semantics (`0x00` = on, `0x01` = off). See [devices](reference/devices.md#revstripe) for the specific wheels.

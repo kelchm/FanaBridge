@@ -300,7 +300,7 @@ Exit code 0 means the sessions are the same, 1 different, 2 an error, and 3 inva
 | `probe-pswbmw-led-flags-tail` | Standalone | What the wheel has saved (a reload of saved colors), and whether saved encoder brightness is used at power-on. Saves brightness, ending on 7 | DD+ base, PSWBMW |
 | `probe-pswbmw-led-flags-3` | Standalone | Saved colors are the power-on colors (saves cyan), and the factory color reset works. Leaves factory colors | DD+ base, PSWBMW |
 | `probe-pswbmw-led-animation` | Standalone | A live button and encoder animation with no save, a live blank, and a reload and a power cycle to show nothing was saved | DD+ base, PSWBMW |
-| `probe-pswbmw-button-lighting` | Standalone | The button lighting choice: the "Factory colours" stop sequence shows factory colours without saving (saves cyan first so a save would show), and "Save to Wheel" for factory colours survives a power cycle. Leaves factory colors | DD+ base, PSWBMW |
+| `probe-pswbmw-button-lighting` | Standalone | The button lighting choice: the "Factory colors" stop sequence shows factory colors without saving (saves cyan first so a save would show), and "Save to Wheel" for factory colors survives a power cycle. Leaves factory colors | DD+ base, PSWBMW |
 | `parity-simhub` | SimHub | Cold connect, rim reseat and module hot-plug during output, a swap, a 7-segment value left showing while the wheel is pulled and another attached, Reconnect, USB restart, plugin disable and enable, an optional game exit, the wizard and the display test, SimHub exit | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
 
 The facts and parity scenarios each take about 20–25 minutes of the person's time; the probes take 5–15.

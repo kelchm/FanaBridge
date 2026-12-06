@@ -11,14 +11,14 @@ namespace FanaBridge.Tests.Core.Leds
     /// <summary>
     /// What the button LEDs are sent for each lighting choice, live and saved.
     /// The rule these pin: only a save sets a save flag, and a factory save
-    /// never follows the reset with a colour report that would replace it.
+    /// never follows the reset with a color report that would replace it.
     /// </summary>
     public class ButtonLightingTests
     {
         private static readonly byte[] FactoryLive = { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, 0x00 };
         private static readonly byte[] FactorySaved = { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, 0x01 };
 
-        // 12 colour buttons (hw 0-11) and 3 brightness-only encoders (hw 12-14), like a PSWBMW.
+        // 12 color buttons (hw 0-11) and 3 brightness-only encoders (hw 12-14), like a PSWBMW.
         private static WheelCapabilities Caps(int buttons = 12, int encoders = 3)
         {
             var leds = new List<object>();
@@ -37,7 +37,7 @@ namespace FanaBridge.Tests.Core.Leds
             return transport.Writes;
         }
 
-        private static bool IsColours(byte[] r) => r.Length == 64 && r[2] == 0x02;
+        private static bool IsColors(byte[] r) => r.Length == 64 && r[2] == 0x02;
         private static bool IsBrightness(byte[] r) => r.Length == 64 && r[2] == 0x03;
         private static byte[] Brightness(byte[] r) => r.Skip(3).Take(15).ToArray();
 
@@ -46,13 +46,13 @@ namespace FanaBridge.Tests.Core.Leds
             Enumerable.Repeat((byte)7, 12).Concat(new byte[] { 0, 0, 0 }).ToArray();
 
         [Fact]
-        public void FactoryLive_BlanksThenShowsFactoryColours_EncodersOn_NothingSaved()
+        public void FactoryLive_BlanksThenShowsFactoryColors_EncodersOn_NothingSaved()
         {
             var writes = Run(Caps(), ButtonLighting.Factory, save: false, out bool ok);
 
             Assert.True(ok);
             Assert.Equal(3, writes.Length);
-            Assert.True(IsColours(writes[0]));
+            Assert.True(IsColors(writes[0]));
             Assert.All(writes[0].Skip(3).Take(24), b => Assert.Equal(0, b));
             Assert.Equal(0, writes[0][27]);
             Assert.True(IsBrightness(writes[1]));
@@ -68,7 +68,7 @@ namespace FanaBridge.Tests.Core.Leds
 
             Assert.True(ok);
             Assert.Equal(2, writes.Length);
-            Assert.True(IsColours(writes[0]));
+            Assert.True(IsColors(writes[0]));
             Assert.All(writes[0].Skip(3).Take(24), b => Assert.Equal(0, b));
             Assert.Equal(0, writes[0][27]);
             Assert.Equal(ButtonsOnEncodersOff, Brightness(writes[1]));
@@ -76,7 +76,7 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
-        public void FactorySave_SavesBrightnessThenTheFactoryReset_WithNoColourReport()
+        public void FactorySave_SavesBrightnessThenTheFactoryReset_WithNoColorReport()
         {
             var writes = Run(Caps(), ButtonLighting.Factory, save: true, out bool ok);
 
@@ -89,13 +89,13 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
-        public void OffSave_SavesBlackColoursAndTheDarkBrightness()
+        public void OffSave_SavesBlackColorsAndTheDarkBrightness()
         {
             var writes = Run(Caps(), ButtonLighting.Off, save: true, out bool ok);
 
             Assert.True(ok);
             Assert.Equal(2, writes.Length);
-            Assert.True(IsColours(writes[0]));
+            Assert.True(IsColors(writes[0]));
             Assert.All(writes[0].Skip(3).Take(24), b => Assert.Equal(0, b));
             Assert.Equal(1, writes[0][27]);
             Assert.Equal(ButtonsOnEncodersOff, Brightness(writes[1]));
@@ -116,7 +116,7 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
-        public void ProfileWithoutColourButtons_GetsTheDarkFrame_AndNoFactoryReset()
+        public void ProfileWithoutColorButtons_GetsTheDarkFrame_AndNoFactoryReset()
         {
             var caps = Caps(buttons: 0, encoders: 3);
             Assert.False(ButtonLighting.AppliesTo(caps));

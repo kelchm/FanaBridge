@@ -9,14 +9,14 @@ namespace FanaBridge.Core.Leds
     /// saves it, from power-on.
     /// </summary>
     /// <remarks>
-    /// Stored as a string so later choices, such as sample colour setups or
-    /// colours from a lighting editor, can be added without a migration. A
+    /// Stored as a string so later choices, such as sample color setups or
+    /// colors from a lighting editor, can be added without a migration. A
     /// value this build doesn't know round-trips untouched and behaves as
     /// <see cref="Default"/>.
     /// </remarks>
     public static class ButtonLighting
     {
-        /// <summary>The colours the wheel came with, at full brightness.</summary>
+        /// <summary>The colors the wheel came with, at full brightness.</summary>
         public const string Factory = "factory";
 
         /// <summary>Every button and encoder LED dark.</summary>
@@ -24,8 +24,8 @@ namespace FanaBridge.Core.Leds
 
         public const string Default = Factory;
 
-        // Brightness the colour buttons are left at. Black colour is what darkens
-        // them, so a host that later restores colours without touching brightness,
+        // Brightness the color buttons are left at. Black color is what darkens
+        // them, so a host that later restores colors without touching brightness,
         // as the Fanatec app does, shows them.
         private const byte FullBrightness = 7;
 
@@ -40,7 +40,7 @@ namespace FanaBridge.Core.Leds
         /// Without <paramref name="save"/> it is live only, and the wheel keeps
         /// it until FanaBridge sends something else or the wheel powers off.
         /// With it, the wheel also keeps it as its power-on state. Profiles with
-        /// no colour button LEDs get a dark frame either way.
+        /// no color button LEDs get a dark frame either way.
         /// </summary>
         public static bool Apply(LedEncoder leds, WheelCapabilities caps, string choice, bool save)
         {
@@ -56,7 +56,7 @@ namespace FanaBridge.Core.Leds
 
             if (save)
             {
-                // No colour report: one saved after the reset would replace it.
+                // No color report: one saved after the reset would replace it.
                 bool savedBrightness = leds.SaveButtonLedState(null, intensities);
                 return leds.ShowFactoryButtonColors(save: true) && savedBrightness;
             }
@@ -68,7 +68,7 @@ namespace FanaBridge.Core.Leds
         }
 
         /// <summary>
-        /// Colour slots the profile addresses: one past the highest button
+        /// Color slots the profile addresses: one past the highest button
         /// hardware index, matching what the running frames send.
         /// </summary>
         public static int ButtonColorSlotCount(WheelCapabilities caps)
@@ -87,7 +87,7 @@ namespace FanaBridge.Core.Leds
         }
 
         /// <summary>
-        /// The brightness payload: colour buttons at full brightness, and
+        /// The brightness payload: color buttons at full brightness, and
         /// brightness-only slots such as the PSWBMW encoders at
         /// <paramref name="auxLevel"/>, since brightness is the only way to
         /// turn those off.

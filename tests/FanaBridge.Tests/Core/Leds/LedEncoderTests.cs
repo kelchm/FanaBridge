@@ -171,7 +171,7 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
-        public void SaveButtonLedState_WithoutColours_SavesBrightnessOnly()
+        public void SaveButtonLedState_WithoutColors_SavesBrightnessOnly()
         {
             var t = new StubTransport();
             var encoder = new LedEncoder(t);
@@ -184,7 +184,7 @@ namespace FanaBridge.Tests.Core.Leds
         [Theory]
         [InlineData(false, 0x00)]
         [InlineData(true, 0x01)]
-        public void ShowFactoryButtonColors_SendsTheFactoryReport_AndRepaintsColoursNextFrame(bool save, byte saveByte)
+        public void ShowFactoryButtonColors_SendsTheFactoryReport_AndRepaintsColorsNextFrame(bool save, byte saveByte)
         {
             var t = new StubTransport();
             var encoder = new LedEncoder(t);
@@ -196,7 +196,7 @@ namespace FanaBridge.Tests.Core.Leds
             Assert.True(encoder.ShowFactoryButtonColors(save));
             Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, saveByte }, Assert.Single(t.Col01Reports));
 
-            // The wheel's colours changed under us; brightness didn't.
+            // The wheel's colors changed under us; brightness didn't.
             Assert.True(encoder.SetButtonLedState(colors, intensities));
             Assert.Equal(0x02, Assert.Single(t.Col03Reports)[2]);
         }
