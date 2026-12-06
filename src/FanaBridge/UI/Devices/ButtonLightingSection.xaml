@@ -16,13 +16,37 @@
                     <ColumnDefinition Width="*" />
                 </Grid.ColumnDefinitions>
 
-                <!-- Preview of the base colors; clicking it opens the editor. -->
-                <StackPanel Grid.Column="0" Margin="0,0,24,0" HorizontalAlignment="Left">
-                    <Border x:Name="previewHost" Cursor="Hand" Background="Transparent"
-                            ToolTip="Click to edit the base colors" MouseLeftButtonUp="Preview_Click" />
-                    <styles:SHButtonSecondary Content="Edit colors…" HorizontalAlignment="Left"
-                                              Margin="0,8,0,0" Click="Edit_Click" />
-                </StackPanel>
+                <!-- The base colors on the device; the whole preview is the
+                     button that opens the editor. -->
+                <Button x:Name="previewButton" Grid.Column="0" Margin="0,0,24,0" Cursor="Hand"
+                        HorizontalAlignment="Left" VerticalAlignment="Top"
+                        ToolTip="Edit the base colors" Click="Edit_Click">
+                    <Button.Template>
+                        <ControlTemplate TargetType="Button">
+                            <Grid>
+                                <Border x:Name="frame" CornerRadius="6" Padding="4" BorderThickness="1"
+                                        BorderBrush="#33FFFFFF" Background="Transparent">
+                                    <ContentPresenter />
+                                </Border>
+                                <Border x:Name="tag" CornerRadius="10" Padding="9,3" Margin="0,0,8,8"
+                                        Background="#CC000000" Opacity="0.8"
+                                        HorizontalAlignment="Right" VerticalAlignment="Bottom">
+                                    <TextBlock Text="Edit colors" Foreground="White" FontSize="11" />
+                                </Border>
+                            </Grid>
+                            <ControlTemplate.Triggers>
+                                <Trigger Property="IsMouseOver" Value="True">
+                                    <Setter TargetName="frame" Property="BorderBrush" Value="#4DA3FF" />
+                                    <Setter TargetName="tag" Property="Opacity" Value="1" />
+                                </Trigger>
+                                <Trigger Property="IsKeyboardFocused" Value="True">
+                                    <Setter TargetName="frame" Property="BorderBrush" Value="#4DA3FF" />
+                                    <Setter TargetName="tag" Property="Opacity" Value="1" />
+                                </Trigger>
+                            </ControlTemplate.Triggers>
+                        </ControlTemplate>
+                    </Button.Template>
+                </Button>
 
                 <StackPanel Grid.Column="1" MinWidth="240">
                     <TextBlock Text="While SimHub is running" FontWeight="SemiBold" Margin="0,0,0,4" />

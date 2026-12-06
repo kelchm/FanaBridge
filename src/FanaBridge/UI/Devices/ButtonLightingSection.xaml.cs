@@ -68,7 +68,7 @@ namespace FanaBridge.UI.Devices
             _hasEncoderRings = config.Capabilities.ButtonAuxIntensityCount > 0;
             _photo = ButtonLightingPhoto.LoadPhoto(config);
             _preview = new ButtonLightingPhoto(_photo, ButtonLighting.ButtonLeds(_profile), PreviewWidth);
-            previewHost.Child = _preview;
+            previewButton.Content = _preview;
             Refresh();
         }
 
@@ -173,8 +173,6 @@ namespace FanaBridge.UI.Devices
             if (lighting.OnExit != choice)
                 _settings.UpdateButtonLighting(lighting.WithOnExit(choice));
         }
-
-        private void Preview_Click(object sender, System.Windows.Input.MouseButtonEventArgs e) => EditColors();
 
         private void Edit_Click(object sender, RoutedEventArgs e) => EditColors();
 

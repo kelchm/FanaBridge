@@ -122,7 +122,7 @@ namespace FanaBridge.UI.Devices
         /// </summary>
         private sealed class Marker
         {
-            private const double Pad = 5;
+            private const double Pad = 6;
 
             private static readonly Brush OffFill = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1A));
             private static readonly Brush EdgeBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
@@ -148,8 +148,14 @@ namespace FanaBridge.UI.Devices
                 _selection.Width = width + Pad * 2;
                 _selection.Height = h + Pad * 2;
                 _selection.Stroke = SelectionBrush;
-                _selection.StrokeThickness = 2;
-                _selection.StrokeDashArray = new DoubleCollection { 3, 2 };
+                _selection.StrokeThickness = 3;
+                _selection.Effect = new DropShadowEffect
+                {
+                    Color = ((SolidColorBrush)SelectionBrush).Color,
+                    ShadowDepth = 0,
+                    BlurRadius = 12,
+                    Opacity = 1,
+                };
                 _selection.Visibility = Visibility.Hidden;
 
                 Root = new Grid
