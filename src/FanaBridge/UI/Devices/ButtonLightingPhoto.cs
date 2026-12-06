@@ -191,9 +191,20 @@ namespace FanaBridge.UI.Devices
                 }
 
                 byte alpha = (byte)(80 + 175 * strength);
-                _shape.Stroke = new SolidColorBrush(Color.FromArgb(alpha, media.R, media.G, media.B));
                 _shape.StrokeDashArray = null;
-                _shape.Fill = new SolidColorBrush(Color.FromArgb((byte)(40 * strength), media.R, media.G, media.B));
+                if (_shape is Rectangle)
+                {
+                    // A window-shaped light is too small for a ring to read,
+                    // so it is filled solid, with a light edge for dark colors.
+                    _shape.Fill = new SolidColorBrush(Color.FromArgb(alpha, media.R, media.G, media.B));
+                    _shape.Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
+                    _shape.StrokeThickness = 1;
+                }
+                else
+                {
+                    _shape.Stroke = new SolidColorBrush(Color.FromArgb(alpha, media.R, media.G, media.B));
+                    _shape.Fill = new SolidColorBrush(Color.FromArgb((byte)(40 * strength), media.R, media.G, media.B));
+                }
                 _shape.Effect = new DropShadowEffect
                 {
                     Color = media,
