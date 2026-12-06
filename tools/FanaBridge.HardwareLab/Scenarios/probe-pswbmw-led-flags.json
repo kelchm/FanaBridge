@@ -1,0 +1,99 @@
+{
+  "id": "probe-pswbmw-led-flags",
+  "title": "Probe: PSWBMW button and encoder LEDs, the save flags, and the exit blank",
+  "description": "Checks what the button LED reports really do on the PSWBMW: whether a colour or brightness report applies on its own with byte 27 / byte 18 at 0 (FanaBridge calls these commit bytes; Fanatec's SDK only sets them to save), whether an all-zero brightness payload darkens the colourless encoder LEDs, whether the encoders come back when the host lets go, and what the wheel shows at power-on afterwards. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed. Some steps write the wheel's saved LED state; the last step saves brightness 7 again.",
+  "mode": "standalone",
+  "estimatedMinutes": 15,
+
+  "templates": {
+    "look": [
+      {
+        "type": "observe", "id": "look", "text": "Look at the PSWBMW {{when}}.",
+        "questions": [
+          { "id": "buttons", "prompt": "Button lights (12)", "answers": ["Cyan", "Magenta", "Dark", "Lit, another colour"] },
+          { "id": "encoders", "prompt": "Encoder lights (3)", "answers": ["Bright", "Dim", "Dark"] }
+        ]
+      }
+    ]
+  },
+
+  "steps": [
+    { "type": "instruct", "id": "start", "text": "Put the PSWBMW on the base and switch the base on.", "detail": "SimHub and the Fanatec app must be closed." },
+    { "type": "readIdentity", "id": "id-start", "expect": { "wheel": "PSWBMW" } },
+    { "type": "use", "template": "look", "prefix": "untouched", "with": { "when": "before the lab sends anything (the wheel's own power-on state)" } },
+
+    { "type": "set", "id": "a.bright", "output": "raw", "ch": "col03", "title": "Brightness 7 on all 15 slots, save flag 0",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
+    { "type": "set", "id": "a.cyan", "output": "raw", "ch": "col03", "title": "Buttons cyan, save flag 0",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00" },
+    { "type": "use", "template": "look", "prefix": "a", "with": { "when": "after brightness 7 and cyan, both sent with the save flag at 0 (expected: cyan, encoders bright)" } },
+
+    { "type": "set", "id": "b.magenta", "output": "raw", "ch": "col03", "title": "Colour report only: magenta, save flag 0",
+      "hex": "FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00" },
+    { "type": "use", "template": "look", "prefix": "b", "with": { "when": "after a colour report on its own, save flag 0 (if this applies, nothing needs a commit byte)" } },
+
+    { "type": "set", "id": "c.enc-off", "output": "raw", "ch": "col03", "title": "Running-style dark encoders: buttons 7, encoders 0, save flag 0",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00" },
+    { "type": "use", "template": "look", "prefix": "c", "with": { "when": "after buttons 7 / encoders 0, save flag 0 (expected: magenta, encoders dark)" } },
+
+    { "type": "set", "id": "d.bright", "output": "raw", "ch": "col03", "title": "All 15 back to 7, save flag 0",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
+    { "type": "set", "id": "e.all-zero", "output": "raw", "ch": "col03", "title": "All 15 brightness slots 0, save flag 0",
+      "hex": "FF 01 03  00 00 00 00 00 00 00 00 00 00 00 00  00 00 00  00" },
+    { "type": "use", "template": "look", "prefix": "e", "with": { "when": "after an all-zero brightness payload, save flag 0" } },
+
+    { "type": "set", "id": "f.bright", "output": "raw", "ch": "col03", "title": "All 15 back to 7, save flag 0",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
+    { "type": "set", "id": "g.all-zero-save", "output": "raw", "ch": "col03", "allowPersistent": true,
+      "title": "All 15 brightness slots 0, save flag 1 (the brightness half of FanaBridge's exit blank)",
+      "hex": "FF 01 03  00 00 00 00 00 00 00 00 00 00 00 00  00 00 00  01" },
+    { "type": "use", "template": "look", "prefix": "g", "with": { "when": "after an all-zero brightness payload with the save flag at 1" } },
+    { "type": "wait", "id": "g.settle", "ms": 3000 },
+    { "type": "use", "template": "look", "prefix": "g-later", "with": { "when": "three seconds later" } },
+
+    { "type": "set", "id": "h.bright", "output": "raw", "ch": "col03", "title": "All 15 back to 7, save flag 0",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
+    { "type": "set", "id": "h.cyan", "output": "raw", "ch": "col03", "title": "Buttons cyan, save flag 0",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00" },
+    { "type": "set", "id": "h.enc-off", "output": "raw", "ch": "col03", "title": "Buttons 7, encoders 0, save flag 0",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00" },
+    { "type": "use", "template": "look", "prefix": "h", "with": { "when": "with cyan buttons and dark encoders, all sent with the save flag at 0" } },
+    { "type": "software", "id": "h.close", "action": "labDisconnect", "title": "Host closes its handles" },
+    { "type": "wait", "id": "h.closed", "ms": 3000, "detail": "The lab has let go of the base, as SimHub does when it exits." },
+    { "type": "use", "template": "look", "prefix": "h-closed", "with": { "when": "three seconds after the lab let go (do the encoders come back?)" } },
+    { "type": "wait", "id": "h.closed-long", "ms": 60000 },
+    { "type": "use", "template": "look", "prefix": "h-closed-60s", "with": { "when": "a minute after the lab let go" } },
+    { "type": "software", "id": "h.open", "action": "labReconnect" },
+    { "type": "readIdentity", "id": "id-h-open", "expect": { "wheel": "PSWBMW" } },
+
+    { "type": "set", "id": "j.bright", "output": "raw", "ch": "col03", "title": "All 15 back to 7, save flag 0",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
+    { "type": "set", "id": "j.cyan", "output": "raw", "ch": "col03", "title": "Buttons cyan, save flag 0",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00" },
+    { "type": "set", "id": "j.exit-colours", "output": "raw", "ch": "col03", "title": "FanaBridge's exit blank, part 1: black colours, byte 27 = 0",
+      "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00" },
+    { "type": "set", "id": "j.exit-brightness", "output": "raw", "ch": "col03", "allowPersistent": true,
+      "title": "FanaBridge's exit blank, part 2: all brightness 0, byte 18 = 1",
+      "hex": "FF 01 03  00 00 00 00 00 00 00 00 00 00 00 00  00 00 00  01" },
+    { "type": "use", "template": "look", "prefix": "j", "with": { "when": "right after the exact bytes FanaBridge sends at exit" } },
+    { "type": "software", "id": "j.close", "action": "labDisconnect", "title": "Host closes its handles" },
+    { "type": "wait", "id": "j.closed", "ms": 3000 },
+    { "type": "use", "template": "look", "prefix": "j-closed", "with": { "when": "three seconds after the lab let go" } },
+    { "type": "software", "id": "j.open", "action": "labReconnect", "title": "Reconnect before the power cycle", "detail": "The lab sends nothing to the LEDs until step l." },
+
+    { "type": "instruct", "id": "k.power", "title": "Power-cycle the base", "text": "Switch the base off, count to five, and switch it back on.", "detail": "Press Done once it is back on. The lab reconnects by itself and sends nothing until the next step." },
+    { "type": "readIdentity", "id": "id-k", "timeoutMs": 60000, "expect": { "wheel": "PSWBMW" } },
+    { "type": "wait", "id": "k.settle", "ms": 3000 },
+    { "type": "use", "template": "look", "prefix": "k", "with": { "when": "at power-on, after the exit blank was saved (compare with the very first look)" } },
+
+    { "type": "set", "id": "l.user-default", "output": "raw", "ch": "col01", "title": "Reload the wheel's saved colours (01 F8 09 0D 02, no save)",
+      "hex": "01 F8 09 0D 02 00 00 00" },
+    { "type": "use", "template": "look", "prefix": "l", "with": { "when": "after asking the wheel to reload its saved colours (how Fanatec's app hands the LEDs back)" } },
+
+    { "type": "set", "id": "z.bright-save", "output": "raw", "ch": "col03", "allowPersistent": true,
+      "title": "Put saved brightness back to 7 on all 15 slots (byte 18 = 1)",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01" },
+    { "type": "use", "template": "look", "prefix": "z", "with": { "when": "after saving brightness 7 again" } },
+    { "type": "instruct", "id": "end", "text": "That's the session. If the buttons should get Fanatec's factory colours back, the Fanatec app's \"default RGB LED colour\" button does it (01 F8 09 0D 01 00 00 01). Press Done to save the session." }
+  ]
+}
