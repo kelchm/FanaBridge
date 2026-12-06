@@ -79,6 +79,9 @@ function Assert-Fields($Object, [string]$Where, [hashtable]$Fields, [string[]]$O
                 'int'    { ($value -is [int] -or $value -is [long]) -and $value -ge 0 }
                 'bool'   { $value -is [bool] }
                 'array'  { $value -is [array] }
+                'object' { $value -is [pscustomobject] }
+                # A position on the device photo, as a fraction of its width or height.
+                'fraction' { ($value -is [double] -or $value -is [decimal] -or $value -is [int] -or $value -is [long]) -and $value -ge 0 -and $value -le 1 }
             }
         }
         if (-not $ok) {
@@ -117,7 +120,8 @@ function Format-Leds($Leds) {
             hwIndex = '"hwIndex": ' + $led.hwIndex + ','
             role    = '"role": ' + (Format-String $led.role) + ','
             label   = '"label": ' + (Format-String $led.label) +
-                      $(if (Test-Field $led 'defaultColor') { ', "defaultColor": ' + (Format-String $led.defaultColor) } else { '' })
+                      $(if (Test-Field $led 'defaultColor') { ', "defaultColor": ' + (Format-String $led.defaultColor) } else { '' }) +
+                      $(if (Test-Field $led 'editorPosition') { ', "editorPosition": { "x": ' + (Format-Fraction $led.editorPosition.x) + ', "y": ' + (Format-Fraction $led.editorPosition.y) + ' }' } else { '' })
         }
     })
     $lines = foreach ($row in $rows) {
@@ -128,6 +132,10 @@ function Format-Leds($Leds) {
         '    { ' + ($cells -join ' ') + ' ' + $row.label + ' }'
     }
     return $lines -join ",`n"
+}
+
+function Format-Fraction($Value) {
+    return ([double]$Value).ToString('0.000', [Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Test-Field($Object, [string]$Name) {
@@ -215,8 +223,11 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
     if (-not @($module.leds).Count) { throw "$($file.FullName) has no LEDs." }
     foreach ($led in $module.leds) {
         Assert-Fields $led "$($file.FullName): an LED" @{
-            channel = $Channels; hwIndex = 'int'; role = $Roles; label = 'string'; defaultColor = 'string'
-        } 'defaultColor'
+            channel = $Channels; hwIndex = 'int'; role = $Roles; label = 'string'; defaultColor = 'string'; editorPosition = 'object'
+        } 'defaultColor', 'editorPosition'
+        if (Test-Field $led 'editorPosition') {
+            Assert-Fields $led.editorPosition "$($file.FullName): an LED's `"editorPosition`"" @{ x = 'fraction'; y = 'fraction' }
+        }
         if ((Test-Field $led 'defaultColor') -and $led.defaultColor -cnotmatch '^#[0-9A-Fa-f]{6}$') {
             throw "$($file.FullName): an LED's `"defaultColor`" must be `"#RRGGBB`"."
         }

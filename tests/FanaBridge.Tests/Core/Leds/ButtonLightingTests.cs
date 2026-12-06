@@ -152,15 +152,18 @@ namespace FanaBridge.Tests.Core.Leds
         [Fact]
         public void PhotoLayout_OnlyWhenEveryButtonLedIsPlaced()
         {
-            Assert.True(ButtonLighting.HasPhotoLayout(Shipped("PSWBMW").Profile));
-            Assert.False(ButtonLighting.HasPhotoLayout(Shipped("PHUB", "PBMR").Profile));
-            Assert.False(ButtonLighting.HasPhotoLayout(Caps().Profile));
-
-            Assert.All(ButtonLighting.ButtonLeds(Shipped("PSWBMW").Profile), l =>
+            var placed = new[] { Shipped("PSWBMW"), Shipped("PHUB", "PBMR"), Shipped("CSUHV2", "PBMR") };
+            foreach (var caps in placed)
             {
-                Assert.InRange(l.EditorPosition!.X, 0, 1);
-                Assert.InRange(l.EditorPosition!.Y, 0, 1);
-            });
+                Assert.True(ButtonLighting.HasPhotoLayout(caps.Profile));
+                Assert.All(ButtonLighting.ButtonLeds(caps.Profile), l =>
+                {
+                    Assert.InRange(l.EditorPosition!.X, 0, 1);
+                    Assert.InRange(l.EditorPosition!.Y, 0, 1);
+                });
+            }
+            Assert.False(ButtonLighting.HasPhotoLayout(Shipped("GTSWX").Profile));
+            Assert.False(ButtonLighting.HasPhotoLayout(Caps().Profile));
         }
 
         [Theory]
