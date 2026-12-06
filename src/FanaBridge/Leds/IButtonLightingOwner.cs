@@ -5,8 +5,8 @@ using FanaBridge.Core.Devices.Profiles;
 namespace FanaBridge.Leds
 {
     /// <summary>
-    /// The device whose wheel the LEDs tab's power-on lighting buttons write
-    /// to. Both writes refuse unless that device's own wheel is attached.
+    /// The device whose wheel the LEDs tab's Save Preset to Wheel button
+    /// writes to. The save refuses unless that device's own wheel is attached.
     /// </summary>
     internal interface IButtonLightingOwner
     {
@@ -15,8 +15,5 @@ namespace FanaBridge.Leds
 
         /// <summary>Saves one color per button LED, in SimHub's order, as the wheel's power-on lighting.</summary>
         bool SaveButtonColorsToWheel(IReadOnlyList<Color> colors);
-
-        /// <summary>Saves the wheel's factory colors as its power-on lighting.</summary>
-        bool RestoreFactoryButtonColors();
     }
 }

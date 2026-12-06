@@ -93,7 +93,7 @@ Both mechanisms are undocumented host behaviour, pinned by probe tests (`Enabled
 
 `FinalizePlugin` unpublishes the singleton first, then asks each device it was driving to blank itself while the transport is still alive. Frames are not joined, so each device carries an output gate serializing its drawing tail against `BlankOutput`; inside the gate a frame revalidates that its captured generation is still the published one. Whichever side runs first darkens the wheel, and the other finds nothing to do.
 
-"Darkens" has one exception: on a wheel with color button LEDs, stopping hands the buttons back to the colors the wheel powers on with, encoder lights included, and saves nothing. Only the LEDs tab's **Save Preset to Wheel** and **Restore Factory Colors** buttons change what the wheel powers on with, and only for the wheel this device is attached to.
+"Darkens" has one exception: on a wheel with color button LEDs, stopping hands the buttons back to the colors the wheel powers on with, encoder lights included, and saves nothing. Only the LEDs tab's **Save Preset to Wheel** button changes what the wheel powers on with, and only for the wheel this device is attached to.
 
 ## Known gaps
 

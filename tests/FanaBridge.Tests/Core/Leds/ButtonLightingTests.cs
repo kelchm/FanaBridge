@@ -17,7 +17,6 @@ namespace FanaBridge.Tests.Core.Leds
     public class ButtonLightingTests
     {
         private static readonly byte[] ReloadSaved = { 0x01, 0xF8, 0x09, 0x0D, 0x02, 0x00, 0x00, 0x00 };
-        private static readonly byte[] FactorySaved = { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, 0x01 };
 
         // 12 color buttons (hw 0-11) and 3 brightness-only encoders (hw 12-14), like a PSWBMW.
         private static WheelCapabilities Caps(int buttons = 12, int encoders = 3)
@@ -69,20 +68,6 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
-        public void RestoreFactory_SavesBrightnessThenTheFactoryReset_WithNoColorReport()
-        {
-            var transport = new GatedTransport();
-
-            Assert.True(ButtonLighting.RestoreFactory(new LedEncoder(transport), Caps()));
-
-            var writes = transport.Writes;
-            Assert.Equal(2, writes.Length);
-            Assert.Equal(AllOn, Brightness(writes[0]));
-            Assert.Equal(1, writes[0][18]);
-            Assert.Equal(FactorySaved, writes[1]);
-        }
-
-        [Fact]
         public void Save_WritesEachButtonsColorAndTheEncoderBrightness_WithBothSaveFlags()
         {
             var transport = new GatedTransport();
@@ -111,13 +96,12 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
-        public void Writes_RefuseAProfileWithoutColorButtons()
+        public void Save_RefusesAProfileWithoutColorButtons()
         {
             var transport = new GatedTransport();
             var leds = new LedEncoder(transport);
             var caps = Caps(buttons: 0, encoders: 3);
 
-            Assert.False(ButtonLighting.RestoreFactory(leds, caps));
             Assert.False(ButtonLighting.Save(leds, caps, new[] { Color.White }));
             Assert.Empty(transport.Writes);
         }
