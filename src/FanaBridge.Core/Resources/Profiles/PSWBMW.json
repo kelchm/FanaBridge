@@ -22,8 +22,8 @@
     { "channel": "buttonRgb", "hwIndex": 9,  "role": "button", "label": "Right 3rd from bottom", "defaultColor": "#444444", "editorPosition": { "x": 0.712, "y": 0.279, "size": 0.042 } },
     { "channel": "buttonRgb", "hwIndex": 10, "role": "button", "label": "Right 2nd from bottom", "defaultColor": "#FF00FF", "editorPosition": { "x": 0.730, "y": 0.369, "size": 0.042 } },
     { "channel": "buttonRgb", "hwIndex": 11, "role": "button", "label": "Right bottom", "defaultColor": "#FFFFFF", "editorPosition": { "x": 0.744, "y": 0.458, "size": 0.042 } },
-    { "channel": "buttonAuxIntensity",  "hwIndex": 12, "role": "encoder", "label": "Center encoder", "defaultColor": "#FFFFFF", "editorPosition": { "x": 0.497, "y": 0.671, "size": 0.132 } },
-    { "channel": "buttonAuxIntensity",  "hwIndex": 13, "role": "encoder", "label": "Left encoder", "defaultColor": "#FFFFFF", "editorPosition": { "x": 0.398, "y": 0.318, "size": 0.132 } },
-    { "channel": "buttonAuxIntensity",  "hwIndex": 14, "role": "encoder", "label": "Right encoder", "defaultColor": "#FFFFFF", "editorPosition": { "x": 0.596, "y": 0.318, "size": 0.132 } }
+    { "channel": "buttonAuxIntensity",  "hwIndex": 12, "role": "encoder", "label": "Center encoder", "defaultColor": "#FFFFFF", "editorPosition": { "x": 0.501, "y": 0.672, "size": 0.133 } },
+    { "channel": "buttonAuxIntensity",  "hwIndex": 13, "role": "encoder", "label": "Left encoder", "defaultColor": "#FFFFFF", "editorPosition": { "x": 0.400, "y": 0.322, "size": 0.133 } },
+    { "channel": "buttonAuxIntensity",  "hwIndex": 14, "role": "encoder", "label": "Right encoder", "defaultColor": "#FFFFFF", "editorPosition": { "x": 0.596, "y": 0.318, "size": 0.133 } }
   ]
 }
