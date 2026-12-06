@@ -565,16 +565,17 @@ namespace FanaBridge.Devices
             // choice we leave the OLED on its last frame (matching existing
             // switch-away-from-ITM behavior and avoiding persistent SetItmMode(false))
             // rather than issuing DisplayReset.
-            if (displayType != DisplayType.Itm && _itmDisplay != null
-                // ITM off on the wheel because of us: nothing else would switch it back on,
-                // so the driver is kept until the wheel has taken that.
-                && (_itmDisplay.RestoreItmIfOwed() || !_itmDisplay.ItmRestoreOwed))
+            if (displayType != DisplayType.Itm && _itmDisplay != null)
             {
+                // ITM off on the wheel because of us: nothing else would switch it back on,
+                // so the stopped driver is kept until the wheel has taken the gate-on.
+                bool settled = _itmDisplay.RestoreItmIfOwed() || !_itmDisplay.ItmRestoreOwed;
                 _itmDisplay.Stop();
-                _itmDisplay = null;
                 _itmWasRunning = false;
-                _itmStatusSnapshot = null;
+                _itmStatusSnapshot = null;   // stop routing page actions to it
                 _itmErrorLogged = false;
+                if (settled)
+                    _itmDisplay = null;
             }
 
             if (displayType == DisplayType.Itm)
