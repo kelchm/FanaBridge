@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Leds;
+using FanaBridge.Devices;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SimHub.Plugins;
@@ -27,7 +28,8 @@ namespace FanaBridge.Leds
         public FanatecLedModuleHost(
             DeviceConfig config,
             Func<FanatecPlugin> pluginResolver,
-            Func<WheelCapabilities> currentCapabilities)
+            Func<WheelCapabilities> currentCapabilities,
+            Func<PowerOnLightingStatus> powerOnStatus = null)
         {
             var caps = config.Capabilities;
             _caps = caps;
@@ -57,17 +59,15 @@ namespace FanaBridge.Leds
                         _ => new UI.Devices.LedColorLimitationNotice(currentCapabilities, pluginResolver),
                 };
 
-                // The button LEDs' idle colors. No color editor, so SimHub shows
-                // none of its own default lighting controls: the Button Lighting
-                // tab sets these through ApplyButtonLighting.
                 if (ButtonLighting.AppliesTo(caps))
-                    options.DefaultButtonsColor = ButtonLighting.DefaultColors(caps.Profile);
+                    AddButtonLighting(options, config, powerOnStatus);
 
                 _module = new LedModuleSettings<FanatecLedManager>(options)
                 {
                     IsEmbedded = true,
                     IsEnabled = true,
                 };
+                _manager.ButtonPowerOnColors = ButtonPowerOnColors;
             }
             catch
             {
@@ -83,6 +83,44 @@ namespace FanaBridge.Leds
                 ", buttonRgb=" + caps.ButtonRgbCount +
                 ", buttonAuxIntensity=" + caps.ButtonAuxIntensityCount +
                 ", total=" + caps.AllLedCount + ")");
+        }
+
+        /// <summary>
+        /// Turns on SimHub's own default lighting section for wheels with color
+        /// button LEDs: the profile's factory colors as the starting preset, an
+        /// editor laid out on the device photo when the profile places every
+        /// LED (SimHub's numbered one otherwise), and below SimHub's sections a
+        /// note on what the buttons do once SimHub closes.
+        /// </summary>
+        private static void AddButtonLighting(
+            LedModuleOptions options, DeviceConfig config, Func<PowerOnLightingStatus> powerOnStatus)
+        {
+            var profile = config.Capabilities.Profile;
+            options.DefaultButtonsColor = ButtonLighting.DefaultColors(profile);
+
+            var photo = ButtonLighting.HasPhotoLayout(profile)
+                ? config.LogoFileNames
+                    .Select(name => FanatecDeviceDescriptor.LoadLogo(FanatecDevicesRegistry.LogosDirectory, name))
+                    .FirstOrDefault(image => image != null)
+                : null;
+
+            if (photo != null)
+            {
+                var leds = ButtonLighting.ButtonLeds(profile);
+                options.DefaultButtonsColorEditorFactory = () => new UI.Devices.ButtonColorsPhotoEditor(photo, leds);
+            }
+            else
+            {
+                options.DefaultButtonsColorEditorType =
+                    typeof(SimHub.Plugins.OutputPlugins.GraphicalDash.UI.DefaultColorsEditorStandard);
+            }
+
+            if (powerOnStatus != null)
+            {
+                bool hasEncoderRings = config.Capabilities.ButtonAuxIntensityCount > 0;
+                options.ExtraSettingsControlBottomFactory = module => new UI.Devices.ButtonLightingNote(
+                    () => module.UseButtonsDefaultColors, hasEncoderRings, powerOnStatus);
+            }
         }
 
         public Control EditControl => _module.EditControl;
@@ -231,29 +269,15 @@ namespace FanaBridge.Leds
             }
         }
 
-        public void ApplyButtonLighting(ButtonLightingSettings lighting)
+        public System.Drawing.Color[] ButtonPowerOnColors()
         {
-            if (lighting == null)
-                return;
-
-            _manager.ButtonLighting = lighting;
             if (!ButtonLighting.AppliesTo(_caps))
-                return;
+                return null;
 
-            // The colors SimHub draws under its effects while no effect lights a
-            // button. Set on the active preset too: SimHub reads that once it
-            // exists, and creates it from the defaults only the first time.
-            var colors = lighting.ResolveColors(_caps.Profile);
-            var colorManager = _module.ButtonsColorManager;
-            colorManager.DefaultColors = colors;
-            var preset = colorManager.ActivePreset;
-            if (preset != null)
-                preset.CurrentColor = colors.ToArray();
-
-            _module.UseButtonsDefaultColors = lighting.ShowWhileRunning;
-            _module.LedModuleSettingsButtonsMode = lighting.OnlyInGame
-                ? LedModuleSettingsButtonsMode.OnWhenInGame
-                : LedModuleSettingsButtonsMode.AlwaysOn;
+            // What SimHub shows on idle buttons: the active preset, or nothing
+            // when default lighting is off.
+            var colors = _module.UseButtonsDefaultColors ? _module.ButtonsColorManager?.GetActiveColors() : null;
+            return colors?.ToArray() ?? new System.Drawing.Color[ButtonLighting.ButtonLeds(_caps.Profile).Count];
         }
 
         public void HotSwapIfNeeded(WheelCapabilities currentCaps) =>

@@ -87,9 +87,9 @@ namespace FanaBridge.Tests.Plugin.Leds
         }
 
         private static FanatecLedDriver BuildDriver(
-            WheelCapabilities caps, IDeviceTransport transport, ButtonLightingSettings? lighting = null)
+            WheelCapabilities caps, IDeviceTransport transport, Color[]? powerOnColors = null)
             => new FanatecLedDriver(caps, new LedEncoder(transport), new LegacyLedEncoder(transport),
-                lighting == null ? null : (Func<ButtonLightingSettings>)(() => lighting));
+                powerOnColors == null ? null : (Func<Color[]>)(() => powerOnColors));
 
         // Lights every LED white via raw/individual state, runs one frame, and
         // returns the recorded reports. Dispose() blocks until the async write
@@ -260,14 +260,15 @@ namespace FanaBridge.Tests.Plugin.Leds
         [InlineData(false)]
         public void Clear_ShowsTheButtonLightingTheWheelPowersOnWith_WithoutSaving(bool keep)
         {
-            // Keep: the user's colors, encoders lit to match. Off: dark, encoders
-            // off too. Either way nothing asks the wheel to save.
+            // Keep: the preset's colors, encoders lit to match. Off (default
+            // lighting off): dark, encoders off too. Either way nothing asks the
+            // wheel to save.
             var caps = Caps(("buttonRgb", 12), ("buttonAuxIntensity", 3));
-            var lighting = ButtonLightingSettings.Default
-                .WithColors(Enumerable.Repeat(Color.Red, 12).Concat(Enumerable.Repeat(Color.White, 3)))
-                .WithOnExit(keep ? ButtonLightingSettings.Keep : ButtonLightingSettings.Off);
+            var powerOn = keep
+                ? Enumerable.Repeat(Color.Red, 12).Concat(Enumerable.Repeat(Color.White, 3)).ToArray()
+                : new Color[15];
             var transport = new RecordingTransport();
-            var driver = BuildDriver(caps, transport, lighting);
+            var driver = BuildDriver(caps, transport, powerOn);
             var raw = new Color[caps.AllLedCount];
             for (int i = 0; i < raw.Length; i++) raw[i] = Color.FromArgb(255, 0, 0, 255);
             Assert.True(driver.SendLeds(new LedDeviceState(new Color[0], new Color[0], new Color[0], new Color[0], raw), forceRefresh: true));

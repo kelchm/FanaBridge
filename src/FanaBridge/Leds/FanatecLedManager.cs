@@ -1,6 +1,5 @@
 using System;
 using FanaBridge.Core.Devices.Profiles;
-using FanaBridge.Core.Leds;
 using SimHub.Plugins.OutputPlugins.GraphicalDash.PSE;
 
 namespace FanaBridge.Leds
@@ -60,17 +59,10 @@ namespace FanaBridge.Leds
         public override int? ReConnectAttempts => null;
 
         /// <summary>
-        /// The device's button lighting, which decides what the buttons show
-        /// once output stops. Read by the driver when it stops, so a change
-        /// applies without rebuilding it.
+        /// What the button LEDs show once output stops. Read by the driver when
+        /// it stops, so a change applies without rebuilding it.
         /// </summary>
-        internal ButtonLightingSettings ButtonLighting
-        {
-            get => _buttonLighting;
-            set => _buttonLighting = value ?? ButtonLightingSettings.Default;
-        }
-
-        private volatile ButtonLightingSettings _buttonLighting = ButtonLightingSettings.Default;
+        internal Func<System.Drawing.Color[]> ButtonPowerOnColors { get; set; }
 
         /// <summary>
         /// Parameterless constructor required by the <c>new()</c> constraint on
@@ -130,7 +122,7 @@ namespace FanaBridge.Leds
                     return null;
                 }
 
-                var driver = new FanatecLedDriver(caps, leds, legacyLeds, () => ButtonLighting);
+                var driver = new FanatecLedDriver(caps, leds, legacyLeds, () => ButtonPowerOnColors?.Invoke());
 
                 _lastDriverProfile = caps.Profile;
 

@@ -1,6 +1,4 @@
-﻿using System.Linq;
-using FanaBridge.Core.Leds;
-using FanaBridge.Display;
+﻿using FanaBridge.Display;
 using Newtonsoft.Json.Linq;
 
 namespace FanaBridge.Settings
@@ -33,8 +31,13 @@ namespace FanaBridge.Settings
         /// </summary>
         public string EncoderMode { get; private set; }
 
-        /// <summary>The Button Lighting tab's settings. Never null.</summary>
-        public ButtonLightingSettings ButtonLighting { get; private set; } = ButtonLightingSettings.Default;
+        /// <summary>
+        /// What FanaBridge last saved to the wheel as its power-on button
+        /// lighting (see <see cref="Core.Leds.ButtonLighting.PowerOnSignature"/>),
+        /// or null if it never has. The wheel can't be read back, so this is
+        /// the only record.
+        /// </summary>
+        public string ButtonLightingSavedToWheel { get; private set; }
 
         public static FanatecSettingsSnapshot Defaults() => new FanatecSettingsSnapshot
         {
@@ -77,36 +80,16 @@ namespace FanaBridge.Settings
                 ItmKeepOnDuringGame =
                     (bool?)source["itmKeepOnDuringGame"] ?? DisplaySettings.DefaultItmKeepOnDuringGame,
                 EncoderMode = (string)source["encoderMode"],
-                ButtonLighting = ReadButtonLighting(source["buttonLighting"] as JObject),
+                ButtonLightingSavedToWheel = ReadSavedToWheel(source["buttonLighting"] as JObject),
             };
         }
 
-        private static ButtonLightingSettings ReadButtonLighting(JObject source)
+        private static string ReadSavedToWheel(JObject buttonLighting)
         {
-            if (source == null)
-                return ButtonLightingSettings.Default;
-
-            var colors = (source["colors"] as JArray)?.Select(c => c.Type == JTokenType.String ? (string)c : null).ToList();
-            return new ButtonLightingSettings(
-                colors,
-                source["whileRunning"]?.Type == JTokenType.String ? (string)source["whileRunning"] : null,
-                source["onExit"]?.Type == JTokenType.String ? (string)source["onExit"] : null,
-                source["savedToWheel"]?.Type == JTokenType.String ? (string)source["savedToWheel"] : null);
+            var token = buttonLighting?["savedToWheel"];
+            return token?.Type == JTokenType.String ? (string)token : null;
         }
 
-        private static JObject WriteButtonLighting(ButtonLightingSettings lighting)
-        {
-            var result = new JObject
-            {
-                ["whileRunning"] = lighting.WhileRunning,
-                ["onExit"] = lighting.OnExit,
-            };
-            if (lighting.Colors != null)
-                result["colors"] = new JArray(lighting.Colors.Cast<object>().ToArray());
-            if (lighting.SavedToWheel != null)
-                result["savedToWheel"] = lighting.SavedToWheel;
-            return result;
-        }
 
         /// <summary>Writes these values into a document being persisted.</summary>
         public void WriteTo(JObject target)
@@ -120,9 +103,9 @@ namespace FanaBridge.Settings
             target["itmShowClassPosition"] = ItmShowClassPosition;
             target["itmDefaultPage"] = ItmDefaultPage;
             target["itmKeepOnDuringGame"] = ItmKeepOnDuringGame;
-            // Never set stays absent, like the encoder mode below.
-            if (!ReferenceEquals(ButtonLighting, ButtonLightingSettings.Default))
-                target["buttonLighting"] = WriteButtonLighting(ButtonLighting);
+            // Never saved stays absent, like the encoder mode below.
+            if (ButtonLightingSavedToWheel != null)
+                target["buttonLighting"] = new JObject { ["savedToWheel"] = ButtonLightingSavedToWheel };
 
             // Absent stays absent: writing a null would turn "never set" into a
             // stored value and change what a later build reads.
@@ -150,7 +133,7 @@ namespace FanaBridge.Settings
                 ItmDefaultPage = display.ItmDefaultPage,
                 ItmKeepOnDuringGame = display.ItmKeepOnDuringGame,
                 EncoderMode = EncoderMode,
-                ButtonLighting = ButtonLighting,
+                ButtonLightingSavedToWheel = ButtonLightingSavedToWheel,
             };
 
         public FanatecSettingsSnapshot WithEncoderMode(string encoderMode) =>
@@ -166,10 +149,10 @@ namespace FanaBridge.Settings
                 ItmDefaultPage = ItmDefaultPage,
                 ItmKeepOnDuringGame = ItmKeepOnDuringGame,
                 EncoderMode = encoderMode,
-                ButtonLighting = ButtonLighting,
+                ButtonLightingSavedToWheel = ButtonLightingSavedToWheel,
             };
 
-        public FanatecSettingsSnapshot WithButtonLighting(ButtonLightingSettings buttonLighting) =>
+        public FanatecSettingsSnapshot WithButtonLightingSavedToWheel(string savedToWheel) =>
             new FanatecSettingsSnapshot
             {
                 DisplayMode = DisplayMode,
@@ -182,7 +165,7 @@ namespace FanaBridge.Settings
                 ItmDefaultPage = ItmDefaultPage,
                 ItmKeepOnDuringGame = ItmKeepOnDuringGame,
                 EncoderMode = EncoderMode,
-                ButtonLighting = buttonLighting ?? ButtonLightingSettings.Default,
+                ButtonLightingSavedToWheel = savedToWheel,
             };
     }
 }
