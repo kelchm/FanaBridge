@@ -43,7 +43,7 @@ namespace FanaBridge.Devices
         }
 
         /// <summary>
-        /// <paramref name="devices"/> with a catalog entry after each hub +
+        /// <paramref name="devices"/> followed by a catalog entry for each hub +
         /// module device, and those devices hidden from the manual list. On any
         /// <paramref name="problem"/> the devices come back unchanged.
         /// </summary>
@@ -82,17 +82,17 @@ namespace FanaBridge.Devices
             if (problem != null)
                 return null;
 
-            var withCatalog = new List<DeviceDescriptor>();
+            var withCatalog = new List<DeviceDescriptor>(plain);
             var entries = new List<ModuleCatalogDescriptor>();
             // Ordinal, the way SimHub compares groups: it accepts one primary per group.
             var groups = new HashSet<string>(StringComparer.Ordinal);
 
-            foreach (var device in devices)
+            // SimHub offers a group's hubs in the order they are listed, and the
+            // first is its card. Hubs verified on hardware go first.
+            foreach (var device in devices
+                .Where(d => d.Key.ModuleCode != null)
+                .OrderByDescending(d => d.Key.Profile?.Verified ?? true))
             {
-                withCatalog.Add(device.Value);
-                if (device.Key.ModuleCode == null)
-                    continue;
-
                 var entry = new ModuleCatalogDescriptor(
                     logosDirectory, device.Key, device.Value,
                     primary: groups.Add(ModuleCatalogDescriptor.GroupFor(device.Key.ModuleCode)));

@@ -63,12 +63,21 @@ Domain-local fakes live next to their domain; multi-domain doubles live under `T
 Every hub + button module is its own SimHub device (`Fanatec_<hub>_<module>`) with its own settings. Listing each of them in SimHub's manual Add-device list would grow it by hubs × modules, so the list shows one card per module and SimHub then asks which hub.
 
 - **The device** is registered as before, but flagged as a non-primary variant, which keeps it out of the manual list. It belongs to no variant group, so when it is attached, SimHub's "devices found on your system" list and FanaBridge's own "Add to SimHub" prompt add exactly that device. (A grouped device that is detected gets its group's primary added in its place, which would be another hub's device.)
-- **The catalog entry** (`ModuleCatalogDescriptor`, id `FanatecCatalog_<hub>_<module>`) exists only for the manual list. A module's entries form one variant group: the first is the module's card, and each is a tile in SimHub's variant chooser. An entry is never detected.
+- **The catalog entry** (`ModuleCatalogDescriptor`, id `FanatecCatalog_<hub>_<module>`) exists only for the manual list. A module's entries form one variant group: the first is the module's card, and each is a tile in SimHub's variant chooser. Hubs whose profile is verified on hardware come first. An entry is never detected.
 - **The swap.** SimHub hands a new device the descriptor it was added from. `HubModuleDeviceInstance` replaces a catalog entry with the device's own descriptor, so the device is saved, restored and limited under the device id, however it was added.
 - **Parent ids.** SimHub counts descriptors that share a parent id toward one instance limit. A hub + module device is its own parent and its catalog entry names it as parent, so a second add of the same hub + module is refused whichever way it is attempted. No two devices share a parent id; when they did, two hubs with the same module could not both be added.
 - **Pictures.** The card shows the module (`Fanatec_Module_<module>.png`) and each tile shows its hub (`Fanatec_<hub>.png`). A hub without a logo shows the module.
 
 This relies on SimHub behaviour that is public but not a documented contract. At registration `ModuleCatalog` checks that a device can still replace its descriptor and that the finished list is one SimHub accepts. If either check fails it logs why and lists every hub + module device on its own, as the list worked before.
+
+## Hub + module profiles
+
+A button module brings the same LEDs and display to every hub it fits, so a hub + module profile is not written by hand. `scripts/build-hub-profiles.ps1` writes `Resources/Profiles/<hub>_<module>.json` from two parts in `src/FanaBridge.Core/Resources/ProfileParts`:
+
+- `modules/<module>.json`: what the module brings (names, display, color format, LEDs).
+- `hubs/<hub>.json`: the hub's names and the modules it takes. Not every hub takes every module. Each entry is marked `"verified": false` until someone has run that hub + module on hardware.
+
+The written profiles are ordinary profiles and are checked in, so everything that reads profiles sees plain files. CI runs the script with `-Check` and fails if a profile differs from what its parts describe. To add a module to a hub, add it to the hub's list and run the script. To give one hub + module a profile of its own, mark its entry in the hub's list `"handWritten": true` and write the file by hand; the script then leaves that file alone.
 
 ## Frozen names
 

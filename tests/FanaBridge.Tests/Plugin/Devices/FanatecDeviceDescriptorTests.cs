@@ -100,7 +100,7 @@ namespace FanaBridge.Tests.Plugin.Devices
         {
             using (var profiles = new TempUserProfiles())
             {
-                profiles.Write("test-catalog-user-pair.json", "CSUHV2_PBME_USER", "CSUHV2", "PBME");
+                profiles.Write("test-catalog-user-pair.json", "MYHUB_PBME", "MYHUB", "PBME");
                 profiles.Reload();
 
                 var entries = new FanatecDevicesRegistry().GetDevices(() => null)
@@ -108,11 +108,24 @@ namespace FanaBridge.Tests.Plugin.Devices
                     .Where(e => e.VariantGroup == "FanatecCatalog_PBME")
                     .ToList();
 
-                Assert.Equal(
-                    new[] { "FanatecCatalog_CSUHV2_PBME", "FanatecCatalog_PHUB_PBME" },
-                    entries.Select(e => e.DeviceTypeID).OrderBy(id => id, StringComparer.Ordinal));
-                Assert.Single(entries, e => e.PrimaryVariant);
+                Assert.Contains(entries, e => e.DeviceTypeID == "FanatecCatalog_MYHUB_PBME");
+                Assert.Equal("FanatecCatalog_PHUB_PBME", Assert.Single(entries, e => e.PrimaryVariant).DeviceTypeID);
             }
+        }
+
+        // The hub nobody has verified sorts first by code; the card and the
+        // first choice should still be the one that has been run on hardware.
+        [Fact]
+        public void Registration_OffersTheVerifiedHubFirst()
+        {
+            var endurance = new FanatecDevicesRegistry().GetDevices(() => null)
+                .OfType<ModuleCatalogDescriptor>()
+                .Where(e => e.VariantGroup == "FanatecCatalog_PBME")
+                .Select(e => e.DeviceTypeID);
+
+            Assert.Equal(
+                new[] { "FanatecCatalog_PHUB_PBME", "FanatecCatalog_CSSWUHX_PBME", "FanatecCatalog_CSUHV2_PBME" },
+                endurance);
         }
 
         // SimHub loads no devices at all, of any brand, if one has no name, and
@@ -270,7 +283,11 @@ namespace FanaBridge.Tests.Plugin.Devices
                 .ToList();
 
             Assert.NotEmpty(needed);
-            var missing = needed.Where(file => !File.Exists(Path.Combine(logos, file))).ToList();
+            var missing = needed
+                // Discontinued, and Fanatec no longer publishes its picture.
+                .Where(file => file != "Fanatec_CSSWUHX.png")
+                .Where(file => !File.Exists(Path.Combine(logos, file)))
+                .ToList();
             Assert.Empty(missing);
         }
 
