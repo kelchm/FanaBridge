@@ -1190,7 +1190,6 @@ namespace FanaBridge.Tests.Plugin.Devices
             ["itmShowClassPosition"] = false,
             ["itmDefaultPage"] = 3,
             ["itmKeepOnDuringGame"] = true,
-            ["itmBlankWhenIdle"] = true,
             ["futureExtension"] = new JObject { ["nested"] = "keep-me" },
         };
 
@@ -1424,14 +1423,14 @@ namespace FanaBridge.Tests.Plugin.Devices
             doc["itmDefaultPage"] = 5;
             doc["itmShowClassPosition"] = true;
             doc["itmKeepOnDuringGame"] = true;
-            doc["itmBlankWhenIdle"] = true;
+            doc["idleDisplayMode"] = "ItmPage";
             inst.SetSettings(doc, isDefault: false);
 
             Assert.Equal("Gear", inst.DisplaySettingsForTest.DisplayMode);
             Assert.Equal(5, inst.DisplaySettingsForTest.ItmDefaultPage);
             Assert.True(inst.DisplaySettingsForTest.ItmShowClassPosition);
             Assert.True(inst.DisplaySettingsForTest.ItmKeepOnDuringGame);
-            Assert.True(inst.DisplaySettingsForTest.ItmBlankWhenIdle);
+            Assert.Equal("ItmPage", inst.DisplaySettingsForTest.IdleDisplayMode);
         }
 
         [Fact]
@@ -1500,6 +1499,17 @@ namespace FanaBridge.Tests.Plugin.Devices
             TempUserProfiles profiles, out FanatecWheelbase wheelbase, out FakeTransport transport,
             out string profilePath, string displayMode = "Gear")
         {
+            var inst = ItmInstanceWithoutAGame(profiles, out wheelbase, out transport, out profilePath,
+                displayMode, "Blank");
+            Assert.Contains(transport.Col03Sent, r => ItmSwitch(r, 0));
+            Assert.DoesNotContain(transport.Col03Sent, r => ItmSwitch(r, 1));
+            return inst;
+        }
+
+        private static FanatecWheelDeviceInstance ItmInstanceWithoutAGame(
+            TempUserProfiles profiles, out FanatecWheelbase wheelbase, out FakeTransport transport,
+            out string profilePath, string displayMode, string idleMode)
+        {
             profilePath = WriteHubProfile(profiles, "wh-itm-idle.json", "WH_ITM_IDLE", display: "itm", revLeds: 0);
             profiles.Reload();
 
@@ -1515,15 +1525,23 @@ namespace FanaBridge.Tests.Plugin.Devices
                 ["wheelType"] = "WHEELHUB",
                 ["displayMode"] = displayMode,
                 ["itmEnabled"] = true,
-                ["itmBlankWhenIdle"] = true,
+                ["idleDisplayMode"] = idleMode,
             }, isDefault: false);
 
             var data = new GameData();                // no game running
             inst.DataUpdate(null, ref data);
-
-            Assert.Contains(transport.Col03Sent, r => ItmSwitch(r, 0));
-            Assert.DoesNotContain(transport.Col03Sent, r => ItmSwitch(r, 1));
             return inst;
+        }
+
+        [Fact]
+        public void NoGameItmPage_KeepsItmOnWithoutAGame()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            ItmInstanceWithoutAGame(profiles, out _, out var transport, out _, "Gear", "ItmPage");
+
+            // Brought up as usual: its gate-off is followed by the gate-on.
+            Assert.True(ItmSwitch(transport.Col03Sent.Last(r => ItmSwitch(r, 0) || ItmSwitch(r, 1)), 1));
         }
 
         [Fact]

@@ -79,7 +79,7 @@ namespace FanaBridge.Display
                 if (idleScreen.HasValue)
                 {
                     int limitMinutes = settings?.IdleDisplayMinutes ?? DisplaySettings.DefaultIdleMinutes;
-                    if (limitMinutes <= 0 || idleElapsed < TimeSpan.FromMinutes(limitMinutes))
+                    if (NoGameTimer.StillUp(limitMinutes, idleElapsed))
                         return idleScreen.Value;
                 }
             }
