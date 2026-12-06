@@ -66,6 +66,18 @@ namespace FanaBridge.UI.Devices
             var canvas = new Canvas { Width = LayoutWidth, Height = height };
             canvas.Children.Add(new Image { Source = photo, Width = LayoutWidth, Height = height });
 
+            // Under each LED the photo is shown in gray, so a button's printed
+            // color doesn't tint the color drawn over it.
+            var ledAreas = new GeometryGroup();
+            var grayUnderLeds = new Image
+            {
+                Source = new FormatConvertedBitmap(photo, PixelFormats.Gray8, null, 0),
+                Width = LayoutWidth,
+                Height = height,
+                Clip = ledAreas,
+            };
+            canvas.Children.Add(grayUnderLeds);
+
             for (int i = 0; i < leds.Count; i++)
             {
                 var position = leds[i].EditorPosition ?? new EditorPosition();
@@ -76,6 +88,13 @@ namespace FanaBridge.UI.Devices
                 Canvas.SetTop(marker.Root, position.Y * height - marker.Root.Height / 2);
                 canvas.Children.Add(marker.Root);
                 _markers.Add(marker);
+
+                var area = new Rect(
+                    position.X * LayoutWidth - width / 2, position.Y * height - (rectHeight ?? width) / 2,
+                    width, rectHeight ?? width);
+                ledAreas.Children.Add(rectHeight.HasValue
+                    ? (Geometry)new RectangleGeometry(area, 3, 3)
+                    : new EllipseGeometry(area));
             }
 
             // Shrinks with a narrow window, never grows past maxWidth.
@@ -115,7 +134,7 @@ namespace FanaBridge.UI.Devices
         internal static Color ToMedia(DColor color) => Color.FromRgb(color.R, color.G, color.B);
 
         /// <summary>
-        /// One LED: a ring in its color (a rounded rectangle for a window-shaped
+        /// One LED: a tinted disc ringed in its color (a solid rounded rectangle for a window-shaped
         /// light), dashed when off, white when brightness-only.
         /// </summary>
         private sealed class Marker
@@ -203,7 +222,9 @@ namespace FanaBridge.UI.Devices
                 else
                 {
                     _shape.Stroke = new SolidColorBrush(Color.FromArgb(alpha, media.R, media.G, media.B));
-                    _shape.Fill = new SolidColorBrush(Color.FromArgb((byte)(40 * strength), media.R, media.G, media.B));
+                    // Strong enough to read as the color, light enough to
+                    // leave the button's printed label visible.
+                    _shape.Fill = new SolidColorBrush(Color.FromArgb((byte)(150 * strength), media.R, media.G, media.B));
                 }
                 _shape.Effect = new DropShadowEffect
                 {
