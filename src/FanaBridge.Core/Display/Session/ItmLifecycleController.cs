@@ -59,11 +59,17 @@ namespace FanaBridge.Core.Display.Session
     /// - Unexpected pushes are adopted in every state (wheel-button page changes, late pushes
     ///   from a boot-cold base): the firmware is the source of truth and is never fought, with
     ///   one opt-in exception — when <see cref="KeepOnDuringGame"/> is on, an unexpected drop to
-    ///   legacy during live telemetry switches back to the previous telemetry page, up to
+    ///   legacy switches back to the previous telemetry page, up to
     ///   <see cref="KeepOnMaxRestores"/> times per <see cref="KeepOnWindowMs"/> window. A
     ///   restore that the recovery ladder cannot complete settles on legacy; it never retries.
-    ///   A restore answered before its gate cycle found ITM still on, so the legacy page was
-    ///   picked: the display goes back to it, and the restore is not counted.
+    /// - Fanatec's background service resets the display and moves it to legacy, several
+    ///   times over a few seconds, when it starts and when a wheel is attached. A drop within
+    ///   <see cref="SettleWindowMs"/> of either is restored once, after the window and
+    ///   <see cref="SettleQuietMs"/> without a push, whether or not a game is running; restoring
+    ///   any sooner loses to the rest of the burst. Outside those windows a drop is restored
+    ///   only during a game, and a restore answered before its gate cycle found ITM still on,
+    ///   so the legacy page was picked at the wheel: the display goes back to it, and the
+    ///   restore is not counted.
     ///
     /// This class is a pure state machine: injected clock, no HID reads, no threads. It consumes
     /// parsed pushes (<see cref="OnPush"/>), telemetry-liveness edges (<see cref="Tick"/>), user
@@ -115,6 +121,21 @@ namespace FanaBridge.Core.Display.Session
         /// <summary>Sliding window (ms) for <see cref="KeepOnMaxRestores"/>.</summary>
         public int KeepOnWindowMs { get; set; } = DefaultKeepOnWindowMs;
         public const int DefaultKeepOnWindowMs = 30_000;
+
+        /// <summary>How long after the wheelbase connects, a wheel is attached, or Fanatec's
+        /// background service starts, the service may still be resetting the display. Its
+        /// bursts have been seen to end within 4 s of a wheel attach and 9 s of its start.</summary>
+        public int SettleWindowMs { get; set; } = 12_000;
+
+        /// <summary>How long without a push a restore waits for, once the settle window has
+        /// passed. Moving to a page the display is already on pushes nothing, so quiet alone
+        /// cannot show a burst has ended; the window covers that.</summary>
+        public int SettleQuietMs { get; set; } = 2_000;
+
+        /// <summary>How long ago Fanatec's background service started, in ms, or null when it
+        /// is not running or that cannot be told. Asked only when the display drops to legacy,
+        /// since asking means listing processes.</summary>
+        public Func<long?> VendorServiceAgeMs { get; set; }
 
         /// <summary>The page the display starts on: targeted by cold entries (connect / wheel
         /// change / power cycle) and re-established at each game start. The wheel button
@@ -232,6 +253,17 @@ namespace FanaBridge.Core.Display.Session
         private int _keepOnNoteGeneration;
         // The switch in flight is a KeepOnDuringGame restore, not a host request.
         private bool _keepOnRestore;
+        // ...of a drop made by the vendor service, so its page coming straight back is not
+        // a legacy page picked at the wheel.
+        private bool _restoringOutsideDrop;
+
+        // Until when the vendor service may still be resetting the display, and why.
+        private long _settleUntil;
+        private string _settleWhy;
+        // A restore waiting for the vendor service to finish: the page, and the earliest
+        // time it may be sent (0 = none waiting).
+        private byte _settlePage;
+        private long _settleRestoreAt;
 
         // The user's on/off setting, and whether it has been enforced since the last
         // Stop(). Un-applied after every Stop so a reconnect re-asserts "off" — the
@@ -268,7 +300,8 @@ namespace FanaBridge.Core.Display.Session
                 case ItmLifecycleState.Synced:
                     return "Synced — page " + (CurrentPage == 0 ? "?" : CurrentPage.ToString())
                         + ", " + _subs.Count + " params"
-                        + (_keepOnNote != null && _keepOnNoteGeneration == SyncGeneration ? " — " + _keepOnNote : "");
+                        + (_settlePage != 0 ? " — bringing page " + _settlePage + " back shortly"
+                           : _keepOnNote != null && _keepOnNoteGeneration == SyncGeneration ? " — " + _keepOnNote : "");
                 case ItmLifecycleState.Recovery:
                     return "Retrying (" + RungName(_rung) + ", target page " + _targetPage + ")";
                 case ItmLifecycleState.Unavailable:
@@ -325,6 +358,8 @@ namespace FanaBridge.Core.Display.Session
             if (State != ItmLifecycleState.Idle || _startPending || !_userEnabled)
                 return;
             _startPending = true;
+            // The vendor service greets a newly connected wheelbase the way it greets a wheel.
+            OpenSettleWindow(_now(), "the wheelbase connected");
         }
 
         /// <summary>
@@ -346,6 +381,8 @@ namespace FanaBridge.Core.Display.Session
             _keepOnLimitLogged = false;
             _startPending = false;
             _enabledApplied = false;
+            _settleUntil = 0;
+            _settlePage = 0;
         }
 
         /// <summary>
@@ -370,6 +407,7 @@ namespace FanaBridge.Core.Display.Session
                 // setting persisted on — the display must be gated off either way).
                 AbandonInFlight();
                 _startPending = false;
+                _settlePage = 0;
                 State = ItmLifecycleState.Disabled;
                 QueueGateOff();
                 _log(_waitingForGame
@@ -508,6 +546,7 @@ namespace FanaBridge.Core.Display.Session
                     return;
                 default:
                     ColdEntry("wheel changed");
+                    OpenSettleWindow(_now(), "a wheel was attached");
                     return;
             }
         }
@@ -533,8 +572,12 @@ namespace FanaBridge.Core.Display.Session
             }
             _subsSnapshot = null;
 
+            long now = _now();
             if (_accumCloseAt == 0)
-                _accumCloseAt = _now() + AccumulateWindowMs;
+                _accumCloseAt = now + AccumulateWindowMs;
+            // The display is still being moved about: wait for it to go quiet.
+            if (_settlePage != 0)
+                _settleRestoreAt = Math.Max(_settleRestoreAt, now + SettleQuietMs);
         }
 
         /// <summary>
@@ -603,7 +646,27 @@ namespace FanaBridge.Core.Display.Session
                     {
                         byte previousPage = CurrentPage;
                         byte legacy = LegacyPageNumber();
-                        if (KeepOnDuringGame && _wasLive && previousPage != 0 && !IsLegacyPage(previousPage))
+                        bool restorable = KeepOnDuringGame && previousPage != 0 && !IsLegacyPage(previousPage);
+                        string outside = restorable ? OutsideCause(now) : null;
+                        if (outside != null)
+                        {
+                            // The vendor service is part-way through resetting the display:
+                            // restoring now would lose to the rest of it. Wait it out.
+                            CurrentPage = legacy;
+                            SyncGeneration++;
+                            _settlePage = previousPage;
+                            _settleRestoreAt = now + SettleQuietMs;
+                            _log("ITM: display dropped to legacy " + ((now - (_settleUntil - SettleWindowMs)) / 1000)
+                                 + " s after " + outside + " — bringing page " + previousPage
+                                 + " back once Fanatec's software has finished with it");
+                        }
+                        else if (_settlePage != 0)
+                        {
+                            // Dropped again while a restore waits — it already has its page.
+                            CurrentPage = legacy;
+                            SyncGeneration++;
+                        }
+                        else if (restorable && _wasLive)
                         {
                             PruneKeepOnRestores(now);
                             if (_keepOnRestoreTimes.Count < KeepOnMaxRestores)
@@ -647,7 +710,40 @@ namespace FanaBridge.Core.Display.Session
                         // pages we don't. Adopt it; values flow for the encodable params.
                         CurrentPage = PageForParamSet(set);
                         SyncGeneration++;
+                        _settlePage = 0;
                         _log("ITM: adopted uncataloged page set: " + DescribeMap());
+                    }
+                }
+            }
+
+            // A restore that waited for the vendor service: once its window has passed and
+            // the display has been quiet, bring the page back — if the display is still on
+            // legacy and nothing else is in flight.
+            if (_settlePage != 0 && now >= _settleRestoreAt && now >= _settleUntil
+                && State == ItmLifecycleState.Synced && _accumCloseAt == 0 && _graceUntil == 0)
+            {
+                byte page = _settlePage;
+                _settlePage = 0;
+                if (KeepOnDuringGame && IsLegacyPage(CurrentPage))
+                {
+                    PruneKeepOnRestores(now);
+                    if (_keepOnRestoreTimes.Count < KeepOnMaxRestores)
+                    {
+                        _keepOnLimitLogged = false;
+                        _log("ITM: Fanatec's software has finished with the display — restoring page " + page);
+                        BeginSwitch(page);
+                        _keepOnRestore = true;
+                        _restoringOutsideDrop = true;
+                    }
+                    else
+                    {
+                        NoteKeepOnStopped("ITM Recovery paused after " + KeepOnMaxRestores
+                            + " restores in " + (KeepOnWindowMs / 1000) + " s");
+                        if (!_keepOnLimitLogged)
+                        {
+                            _keepOnLimitLogged = true;
+                            _log("ITM: display keeps dropping to legacy — leaving it there");
+                        }
                     }
                 }
             }
@@ -707,6 +803,7 @@ namespace FanaBridge.Core.Display.Session
             _pendingRequest = 0;
             _keepOnRestoreTimes.Clear();
             _keepOnLimitLogged = false;
+            _settlePage = 0;
 
             byte page = EffectiveDefaultPage();
             _targetPage = page;
@@ -936,6 +1033,7 @@ namespace FanaBridge.Core.Display.Session
             if (_keepOnRestore && State == ItmLifecycleState.Switching && _quietUntil != 0 && matchedPage == 0)
             {
                 _keepOnRestore = false;
+                _restoringOutsideDrop = false;
                 _pendingRequest = 0;
                 _quietUntil = 0;
                 State = ItmLifecycleState.Synced;
@@ -957,6 +1055,7 @@ namespace FanaBridge.Core.Display.Session
                         return;
                     }
                     _graceUntil = 0;
+                    _settlePage = 0;
                     CurrentPage = matchedPage;
                     SyncGeneration++;
                     _log("ITM: page changed at the wheel — now page " + matchedPage + ": " + DescribeMap());
@@ -1010,9 +1109,13 @@ namespace FanaBridge.Core.Display.Session
             // there. A page that returns before the command is sent came back by itself.
             bool restoreSent = _keepOnRestore
                 && !(State == ItmLifecycleState.Switching && _quietUntil != 0);
-            bool pickedLegacy = restoreSent && page == _targetPage && LegacyPageNumber() != 0
+            bool pickedLegacy = restoreSent && !_restoringOutsideDrop && page == _targetPage
+                && LegacyPageNumber() != 0
                 && !(State == ItmLifecycleState.Recovery && _rung == Rung.GateCycle);
             _keepOnRestore = false;
+            _restoringOutsideDrop = false;
+            if (!IsLegacyPage(page))
+                _settlePage = 0;
             State = ItmLifecycleState.Synced;
             CurrentPage = page;
             _rung = Rung.None;
@@ -1174,6 +1277,37 @@ namespace FanaBridge.Core.Display.Session
             _graceUntil = 0;
             _rung = Rung.None;
             _keepOnRestore = false;
+            _restoringOutsideDrop = false;
+        }
+
+        // Records that the vendor service may be resetting the display until
+        // SettleWindowMs after `start`. A later window extends an earlier one.
+        private void OpenSettleWindow(long start, string why)
+        {
+            long until = start + SettleWindowMs;
+            if (until > _settleUntil)
+            {
+                _settleUntil = until;
+                _settleWhy = why;
+            }
+        }
+
+        // What the vendor service may be doing to the display right now, or null when it is
+        // not known to be doing anything. Asks for the service's age only when no window is
+        // already open.
+        private string OutsideCause(long now)
+        {
+            if (now < _settleUntil)
+                return _settleWhy;
+            long? age = null;
+            try { age = VendorServiceAgeMs?.Invoke(); }
+            catch { }   // a failed process check is no evidence either way
+            if (age.HasValue && age.Value >= 0 && age.Value < SettleWindowMs)
+            {
+                OpenSettleWindow(now - age.Value, "Fanatec's background service started");
+                return _settleWhy;
+            }
+            return null;
         }
 
         // ── Page catalog helpers ─────────────────────────────────────────

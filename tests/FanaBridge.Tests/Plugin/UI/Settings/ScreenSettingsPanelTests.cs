@@ -367,7 +367,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         private const string ItmModeHelp =
             "Shows live telemetry on the ITM pages. Change page with the wheel's display button or a SimHub control.";
         private const string RecoveryDoes =
-            "Switches ITM back on if other software switches it off while a game is running";
+            "Switches ITM back on if other software switches it off during a game, or just after a wheel is attached";
 
         private static readonly (string, object)[] ItmModes = { ("ITM", "Itm"), ("Basic", "Basic") };
 

@@ -65,7 +65,11 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         {
             t = new RecordingTransport();
             clock = new Clock();
-            return new ItmDisplayDriver(new ItmEncoder(t), clock.Now);
+            var driver = new ItmDisplayDriver(new ItmEncoder(t), clock.Now);
+            // No window after connecting in which the vendor service may be resetting the
+            // display (see the lifecycle tests for those).
+            driver.Lifecycle.SettleWindowMs = 0;
+            return driver;
         }
 
         // ── GameData (see ItmTelemetryTests) ─────────────────────────────

@@ -28,6 +28,7 @@ namespace FanaBridge.Core.Diagnostics
         // null. The default takes ONE process-table snapshot and matches all names against
         // it — per-name Process.GetProcessesByName calls each snapshot the whole table.
         private readonly Func<string[], string> _probe;
+        private readonly Func<string, TimeSpan?> _ageProbe;
         private readonly Func<long> _now;
         private readonly Action<string> _log;
 
@@ -37,9 +38,10 @@ namespace FanaBridge.Core.Diagnostics
         private string _running;   // null = none detected
 
         public FanatecSoftwareMonitor(Func<string[], string> probe = null,
-            Func<long> nowMs = null, Action<string> log = null)
+            Func<long> nowMs = null, Action<string> log = null, Func<string, TimeSpan?> ageProbe = null)
         {
             _probe = probe ?? DefaultProbe;
+            _ageProbe = ageProbe ?? DefaultAgeProbe;
             _now = nowMs ?? DefaultClock();
             _log = log ?? (_ => { });
         }
@@ -77,6 +79,28 @@ namespace FanaBridge.Core.Diagnostics
             return found;
         }
 
+        // How long ago the youngest process with this name started, or null when none is
+        // running or its start time can't be read.
+        private static TimeSpan? DefaultAgeProbe(string name)
+        {
+            System.Diagnostics.Process[] procs;
+            try { procs = System.Diagnostics.Process.GetProcessesByName(name); }
+            catch { return null; }
+
+            TimeSpan? youngest = null;
+            foreach (var p in procs)
+            {
+                try
+                {
+                    var age = DateTime.Now - p.StartTime;
+                    if (youngest == null || age < youngest) youngest = age;
+                }
+                catch { }
+                p.Dispose();
+            }
+            return youngest;
+        }
+
         private static Func<long> DefaultClock()
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
@@ -105,6 +129,20 @@ namespace FanaBridge.Core.Diagnostics
                 }
                 return _running;
             }
+        }
+
+        /// <summary>
+        /// Milliseconds since Fanatec's background service started, or null when it isn't
+        /// running or that can't be read. Not cached: callers ask only when the display has
+        /// just been moved away from them. The service re-pages the display for several
+        /// seconds after it starts.
+        /// </summary>
+        public long? ServiceAgeMs()
+        {
+            TimeSpan? age;
+            try { age = _ageProbe("FanatecService"); }
+            catch { return null; }
+            return age.HasValue ? (long)age.Value.TotalMilliseconds : (long?)null;
         }
 
         /// <summary>A user-facing warning line, or null when no co-driver is detected.</summary>
