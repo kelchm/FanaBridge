@@ -56,7 +56,7 @@ If your wheel or hub isn't listed, use the **New Profile Wizard** (see [Usage](#
 
 ## Usage
 
-1. In the Fanatec software, set **Fanatec App LED/Display output** to **Disabled** (otherwise the Fanatec driver and FanaBridge will fight over control of the LEDs and display)
+1. Close the Fanatec App (or FanaLab) and stop its background service (`FanatecService` in Windows Services) while you use FanaBridge. While they run, Fanatec's software also writes to the wheel's LEDs and display, and FanaBridge can't reliably win. If you need them running, turn on **ITM Recovery** on the Screen tab to bring the ITM page back when they switch it off during a game
 2. Connect your Fanatec wheelbase and attach a supported wheel
 3. Add the wheel as a SimHub device — either:
    - Open the **FanaBridge** settings tab and click **Add to SimHub** on the prompt that appears when a detected wheel or hub hasn't been added yet, or

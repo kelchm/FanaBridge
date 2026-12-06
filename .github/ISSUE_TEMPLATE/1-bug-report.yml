@@ -30,12 +30,12 @@ body:
   - type: dropdown
     id: fanatec-app
     attributes:
-      label: Fanatec App LED/Display output
-      description: Fanatec App and FanaLab fight FanaBridge over LEDs and displays if left on.
+      label: Fanatec App and background service
+      description: While the Fanatec App (or FanaLab) or its background service (FanatecService) runs, it writes to the wheel's LEDs and display too.
       options:
-        - Disabled
+        - Not running
         - Not installed
-        - Enabled
+        - Running
         - Not sure
     validations:
       required: true
