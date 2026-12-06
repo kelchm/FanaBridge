@@ -81,15 +81,18 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
-        public void TouchedAt_UnknownWhenReportsStop()
+        public void TouchedAt_NoReportsSince_MeansUnchanged()
         {
             var clock = new Clock();
             var b = DisplayButtonTracker.For("PHUB", "PBME", clock.Now);
             Feed(b, clock, 10_100);
+            clock.T += 60_000;
             Assert.False(b.TouchedAt(clock.T));
-            clock.T += 1_001;
-            Assert.Null(b.TouchedAt(clock.T));
-            Assert.Null(b.TouchedAt(10_050));
+
+            // Pressed and let go, then nothing more is sent.
+            Feed(b, clock, clock.T + 100, from: clock.T, to: clock.T + 50);
+            Assert.True(b.TouchedAt(clock.T + 400));
+            Assert.False(b.TouchedAt(clock.T + 5_000));
         }
 
         [Fact]

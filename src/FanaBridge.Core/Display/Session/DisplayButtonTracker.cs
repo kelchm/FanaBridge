@@ -17,9 +17,6 @@ namespace FanaBridge.Core.Display.Session
         // after the push still counts.
         private const int ReadSkewMs = 50;
 
-        // With no input report for this long around a push, nothing is known about the button.
-        private const int StaleAfterMs = 1_000;
-
         // Presses remembered: more than can happen in the touch window.
         private const int Remembered = 8;
 
@@ -33,7 +30,7 @@ namespace FanaBridge.Core.Display.Session
         private readonly long[] _pressEnd = new long[Remembered];
         private int _presses;
         private bool _held;
-        private long _lastReportAt = long.MinValue / 2;
+        private bool _seen;
 
         public int TouchWindowMs { get; set; } = DefaultTouchWindowMs;
 
@@ -72,20 +69,20 @@ namespace FanaBridge.Core.Display.Session
                     _pressEnd[slot] = now;
                 }
                 _held = held;
-                _lastReportAt = now;
+                _seen = true;
             }
         }
 
         /// <summary>
         /// Whether the button was held at <paramref name="at"/> or let go within
-        /// <see cref="TouchWindowMs"/> before it; null when input reports weren't arriving
-        /// around then.
+        /// <see cref="TouchWindowMs"/> before it; null before the first input report. The base
+        /// sends a report when something in it changes, so none since means none changed.
         /// </summary>
         public bool? TouchedAt(long at)
         {
             lock (_lock)
             {
-                if (_lastReportAt < at - StaleAfterMs || _now() - _lastReportAt > StaleAfterMs)
+                if (!_seen)
                     return null;
                 int count = Math.Min(_presses, Remembered);
                 for (int i = 0; i < count; i++)
