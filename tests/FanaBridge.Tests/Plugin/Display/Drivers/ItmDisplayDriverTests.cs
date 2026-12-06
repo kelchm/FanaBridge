@@ -390,6 +390,130 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             Assert.Empty(t.Sent);
         }
 
+        // ── Off while no game is running ─────────────────────────────────
+
+        [Fact]
+        public void BlankWhenIdle_DefaultsOff_AndTheItmPageStaysUpWithoutAGame()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            Assert.False(driver.BlankWhenIdle);
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            driver.Update(NotRunningData());
+
+            Assert.DoesNotContain(t.Sent, IsItmModeOff);
+            Assert.True(driver.IsRunning);
+        }
+
+        [Fact]
+        public void BlankWhenIdle_GameEnds_SwitchesItmOff_AndTheNextGameBringsItBack()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.BlankWhenIdle = true;
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            driver.Update(NotRunningData());
+
+            Assert.Single(t.Sent, IsItmModeOff);
+            Assert.False(driver.IsRunning);
+            Assert.Equal("Off until a game starts", driver.Lifecycle.Describe());
+
+            // Dormant for as long as no game runs.
+            t.Sent.Clear();
+            clock.T += 500;
+            driver.Start();               // as the device instance does every frame while enabled
+            driver.Update(NotRunningData());
+            Assert.Empty(t.Sent);
+
+            driver.Start();
+            driver.Update(EmptyData());   // a game starts
+
+            Assert.Contains(t.Sent, IsItmModeOn);
+            Assert.Contains(t.Sent, IsEnable);
+            Assert.Contains(t.Sent, IsPageSet);
+
+            driver.OnSubscriptionReport(LapInfoPush);
+            clock.T += 50;
+            driver.Update(EmptyData());
+            Assert.True(driver.IsRunning);
+        }
+
+        [Fact]
+        public void BlankWhenIdle_ConnectedWithoutAGame_SwitchesItmOffWithoutBringingItUp()
+        {
+            var driver = MakeDriver(out var t, out _);
+            driver.BlankWhenIdle = true;
+
+            driver.Start();
+            driver.Update(NotRunningData());
+
+            Assert.Contains(t.Sent, IsItmModeOff);
+            Assert.DoesNotContain(t.Sent, IsItmModeOn);
+            Assert.DoesNotContain(t.Sent, IsEnable);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void BlankWhenIdle_AGameThatStopsSendingSamples_KeepsItmOn()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.BlankWhenIdle = true;
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            var noSample = Data(NewStatus());
+            noSample.NewData = null;      // still running: paused, loading, in a menu
+            driver.Update(noSample);
+
+            Assert.DoesNotContain(t.Sent, IsItmModeOff);
+            Assert.True(driver.IsRunning);
+        }
+
+        [Fact]
+        public void BlankWhenIdle_TurnedOffWithoutAGame_BringsItmBackAtOnce()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.BlankWhenIdle = true;
+            Sync(driver, clock);
+            driver.Update(NotRunningData());
+            t.Sent.Clear();
+
+            driver.BlankWhenIdle = false;
+            clock.T += 200;               // past the PageSet spacing floor
+            driver.Start();
+            driver.Update(NotRunningData());
+
+            Assert.Contains(t.Sent, IsItmModeOn);
+            Assert.Contains(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void RestoreIfWaitingForGame_SwitchesItmBackOn_OnlyWhenItIsOffForWantOfAGame()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.BlankWhenIdle = true;
+            Sync(driver, clock);
+            t.Sent.Clear();
+
+            driver.RestoreIfWaitingForGame();          // showing a page: nothing to restore
+            Assert.Empty(t.Sent);
+
+            driver.Update(NotRunningData());
+            t.Sent.Clear();
+            driver.RestoreIfWaitingForGame();
+            Assert.Single(t.Sent, IsItmModeOn);
+
+            // Off because the user turned it off: that must stay off.
+            driver.Enabled = false;
+            driver.Update(NotRunningData());
+            Assert.Equal("Disabled", driver.Lifecycle.Describe());
+            t.Sent.Clear();
+            driver.RestoreIfWaitingForGame();
+            Assert.Empty(t.Sent);
+        }
+
         // ── Subscription handling ────────────────────────────────────────
 
         [Fact]

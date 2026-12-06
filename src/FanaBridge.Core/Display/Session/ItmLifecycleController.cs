@@ -233,6 +233,8 @@ namespace FanaBridge.Core.Display.Session
         // persisted, not necessarily the user's.
         private bool _userEnabled = true;
         private bool _enabledApplied;
+        // ITM is off only until a game starts, not because the user turned it off.
+        private bool _waitingForGame;
 
         public ItmLifecycleController(ItmEncoder encoder, byte deviceId = ItmEncoder.DefaultDeviceId,
             Func<long> nowMs = null, Action<string> log = null)
@@ -267,6 +269,8 @@ namespace FanaBridge.Core.Display.Session
                     return "Waiting for page " + _targetPage + " confirmation";
                 case ItmLifecycleState.Switching:
                     return "Switching to page " + _targetPage;
+                case ItmLifecycleState.Disabled:
+                    return _waitingForGame ? "Off until a game starts" : "Disabled";
                 default:
                     return State.ToString();
             }
@@ -340,9 +344,11 @@ namespace FanaBridge.Core.Display.Session
         /// internally, and the setting is re-enforced once after every <see cref="Stop"/>).
         /// Off sends a single gate-off — the same persistent state the vendor software's ITM
         /// switch sets — and goes dormant. On re-arms the cold bring-up.
+        /// <paramref name="waitingForGame"/> says an "off" lasts only until a game starts.
         /// </summary>
-        public void SetUserEnabled(bool enabled)
+        public void SetUserEnabled(bool enabled, bool waitingForGame = false)
         {
+            _waitingForGame = !enabled && waitingForGame;
             if (_enabledApplied && enabled == _userEnabled)
                 return;
             _userEnabled = enabled;
@@ -357,7 +363,9 @@ namespace FanaBridge.Core.Display.Session
                 _startPending = false;
                 State = ItmLifecycleState.Disabled;
                 QueueGateOff();
-                _log("ITM: disabled by user — gating off (setting persists until re-enabled here or in vendor software)");
+                _log(_waitingForGame
+                    ? "ITM: no game running — gating off until one starts"
+                    : "ITM: disabled by user — gating off (setting persists until re-enabled here or in vendor software)");
             }
             else if (State == ItmLifecycleState.Disabled)
             {
@@ -369,6 +377,19 @@ namespace FanaBridge.Core.Display.Session
                 _startPending = true;
             }
         }
+
+        /// <summary>
+        /// Gates ITM back on, at once, if it is off only until a game starts. For the way
+        /// out: the gate setting persists on the wheel, and nothing would turn it back on.
+        /// Returns whether a gate-on was accepted.
+        /// </summary>
+        public bool RestoreIfWaitingForGame()
+        {
+            return WaitingForGame && _encoder.SetItmMode(true);
+        }
+
+        /// <summary>True while ITM is gated off only until a game starts.</summary>
+        public bool WaitingForGame => State == ItmLifecycleState.Disabled && _waitingForGame;
 
         /// <summary>
         /// Host page request (e.g. the default-page setting changed). In Synced this starts the
@@ -514,8 +535,8 @@ namespace FanaBridge.Core.Display.Session
             }
 
             // Telemetry live→dead edge (game exit): clear the fields to placeholders so no
-            // stale numbers linger. The ITM page stays visible — no gate-off; dropping to
-            // legacy is reserved for the recovery escape hatch, never idle. Only from Synced
+            // stale numbers linger. The ITM page stays visible: nothing here gates ITM off
+            // (the caller does, through SetUserEnabled, when asked to). Only from Synced
             // (there's a page to clear); a mid-transition exit just lets its procedure resolve.
             bool becameLive = telemetryLive && !_wasLive;
             if (becameLive)

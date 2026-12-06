@@ -1190,6 +1190,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             ["itmShowClassPosition"] = false,
             ["itmDefaultPage"] = 3,
             ["itmKeepOnDuringGame"] = true,
+            ["itmBlankWhenIdle"] = true,
             ["futureExtension"] = new JObject { ["nested"] = "keep-me" },
         };
 
@@ -1423,12 +1424,14 @@ namespace FanaBridge.Tests.Plugin.Devices
             doc["itmDefaultPage"] = 5;
             doc["itmShowClassPosition"] = true;
             doc["itmKeepOnDuringGame"] = true;
+            doc["itmBlankWhenIdle"] = true;
             inst.SetSettings(doc, isDefault: false);
 
             Assert.Equal("Gear", inst.DisplaySettingsForTest.DisplayMode);
             Assert.Equal(5, inst.DisplaySettingsForTest.ItmDefaultPage);
             Assert.True(inst.DisplaySettingsForTest.ItmShowClassPosition);
             Assert.True(inst.DisplaySettingsForTest.ItmKeepOnDuringGame);
+            Assert.True(inst.DisplaySettingsForTest.ItmBlankWhenIdle);
         }
 
         [Fact]
@@ -1487,6 +1490,107 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.True(driver.KeepOnDuringGame);
             Assert.True(driver.Lifecycle.KeepOnDuringGame);
             Assert.Equal(true, (bool?)((JObject)inst.GetSettings(false, false)!)["itmKeepOnDuringGame"]);
+        }
+
+        private static bool ItmSwitch(byte[] r, byte on) =>
+            r.Length > 3 && r[1] == 0x05 && r[2] == 0x02 && r[3] == on;
+
+        // An ITM hub with no game running and ITM switched off until one starts.
+        private static FanatecWheelDeviceInstance IdleBlankedItmInstance(
+            TempUserProfiles profiles, out FanatecWheelbase wheelbase, out FakeTransport transport,
+            out string profilePath, string displayMode = "Gear")
+        {
+            profilePath = WriteHubProfile(profiles, "wh-itm-idle.json", "WH_ITM_IDLE", display: "itm", revLeds: 0);
+            profiles.Reload();
+
+            var profile = WheelProfileStore.GetById("WH_ITM_IDLE");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) });
+            var plugin = PluginWithHub("WHEELHUB", out wheelbase, out transport,
+                withDisplayEncoder: true, withAllEncoders: true);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "WHEELHUB",
+                ["displayMode"] = displayMode,
+                ["itmEnabled"] = true,
+                ["itmBlankWhenIdle"] = true,
+            }, isDefault: false);
+
+            var data = new GameData();                // no game running
+            inst.DataUpdate(null, ref data);
+
+            Assert.Contains(transport.Col03Sent, r => ItmSwitch(r, 0));
+            Assert.DoesNotContain(transport.Col03Sent, r => ItmSwitch(r, 1));
+            return inst;
+        }
+
+        [Fact]
+        public void BlankWhenIdle_SwitchesItmOffWithoutAGame_AndBackOnWhenThePluginGoesAway()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            var inst = IdleBlankedItmInstance(profiles, out _, out var transport, out _);
+
+            // The wheel keeps the switch, so it must not be left off behind us.
+            inst.BlankOutput();
+
+            Assert.Single(transport.Col03Sent, r => ItmSwitch(r, 1));
+        }
+
+        [Theory]
+        [InlineData("Gear")]
+        [InlineData("None")]
+        public void BlankWhenIdle_BlanksWhatSwitchingItmOffBringsIntoView_Once(string displayMode)
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            var inst = IdleBlankedItmInstance(profiles, out _, out var transport, out _, displayMode);
+
+            // Nothing of ours is on the basic display, but something else's may be.
+            var data = new GameData();
+            for (int i = 0; i < 5; i++)
+                inst.DataUpdate(null, ref data);
+
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
+            Assert.Equal(SevenSegment.Blank, blank[6]);
+            Assert.Equal(SevenSegment.Blank, blank[7]);
+        }
+
+        [Fact]
+        public void BlankWhenIdle_ProfileNoLongerItm_SwitchesItmBackOn()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            var inst = IdleBlankedItmInstance(profiles, out var wheelbase, out var transport, out string path);
+
+            File.Delete(path);
+            profiles.Reload();
+            wheelbase.RefreshCapabilities();
+            var data = new GameData();
+            inst.DataUpdate(null, ref data);
+
+            Assert.Single(transport.Col03Sent, r => ItmSwitch(r, 1));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void BlankWhenIdle_AnotherWheelOnTheBase_IsNotSwitchedOnAtTheWayOut(bool end)
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            var inst = IdleBlankedItmInstance(profiles, out var wheelbase, out var transport, out _);
+
+            // The wheel is swapped, and the plugin goes away before another frame runs.
+            transport.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            wheelbase.UpdateIdentity();
+
+            if (end) inst.End(); else inst.BlankOutput();
+
+            Assert.DoesNotContain(transport.Col03Sent, r => ItmSwitch(r, 1));
         }
 
         [Fact]
