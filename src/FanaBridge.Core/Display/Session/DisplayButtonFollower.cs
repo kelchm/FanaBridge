@@ -5,9 +5,9 @@ using FanaBridge.Core.Transport;
 namespace FanaBridge.Core.Display.Session
 {
     /// <summary>
-    /// Keeps a <see cref="DisplayButtonTracker"/> fed for the attached wheel while it is
-    /// wanted, and notes when each ITM push was read, so the button can be judged as it was
-    /// when the push arrived rather than when it is handled.
+    /// Keeps a <see cref="DisplayButtonTracker"/> fed while it is wanted, and notes when each
+    /// ITM push was read, so the button can be judged as it was when the push arrived rather
+    /// than when it is handled.
     /// </summary>
     public sealed class DisplayButtonFollower : IDisposable
     {
@@ -17,14 +17,15 @@ namespace FanaBridge.Core.Display.Session
         // Pushes read but not yet handled that are remembered; more than a frame's worth.
         private const int MaxUnhandled = 64;
 
+        private readonly Func<object, ButtonPlace?> _locate;
         private readonly Func<object, Action<byte[], int>, IInputWatch> _startInputWatch;
         private readonly Func<object, Action<byte[]>, IDisposable> _tapPushes;
         private readonly Func<long> _now;
 
         private readonly object _lock = new object();
         private object _transport;
-        private string _wheel;
-        private string _module;
+        private string _attached;
+        private bool _located;
         private volatile DisplayButtonTracker _tracker;
         private volatile IInputWatch _watch;
         private IDisposable _tap;
@@ -36,44 +37,52 @@ namespace FanaBridge.Core.Display.Session
         // The button as it was when the push being handled arrived.
         private bool? _touched;
 
+        /// <param name="locate">Where the tuning-menu button sits in the given transport's input
+        /// report; null when it has none.</param>
         /// <param name="startInputWatch">Starts reading the base's input reports on the given
         /// transport into the callback; null when it can't.</param>
         /// <param name="tapPushes">Has the given transport hand each ITM push to the callback as
         /// it is read; null when it can't.</param>
         public DisplayButtonFollower(
+            Func<object, ButtonPlace?> locate,
             Func<object, Action<byte[], int>, IInputWatch> startInputWatch,
             Func<object, Action<byte[]>, IDisposable> tapPushes,
             Func<long> nowMs)
         {
+            _locate = locate ?? throw new ArgumentNullException(nameof(locate));
             _startInputWatch = startInputWatch ?? throw new ArgumentNullException(nameof(startInputWatch));
             _tapPushes = tapPushes ?? throw new ArgumentNullException(nameof(tapPushes));
             _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
         }
 
         /// <summary>
-        /// Follows the button for this wheel and module on <paramref name="transport"/> while
-        /// <paramref name="wanted"/>. False where it can't be followed.
+        /// Follows the button on <paramref name="transport"/> while <paramref name="wanted"/>;
+        /// <paramref name="attached"/> names what is attached, so a change starts afresh.
+        /// False where it can't be followed.
         /// </summary>
-        public bool Follow(bool wanted, object transport, string wheelCode, string moduleCode)
+        public bool Follow(bool wanted, object transport, string attached)
         {
             lock (_lock)
             {
-                if (!wanted || !ReferenceEquals(transport, _transport)
-                    || wheelCode != _wheel || moduleCode != _module)
+                if (!wanted || !ReferenceEquals(transport, _transport) || attached != _attached)
                 {
                     StopLocked();
                     _transport = transport;
-                    _wheel = wheelCode;
-                    _module = moduleCode;
+                    _attached = attached;
                 }
                 if (!wanted || transport == null)
                     return false;
-                if (_tracker == null)
+                if (!_located)
                 {
-                    _tracker = DisplayButtonTracker.For(wheelCode, moduleCode, _now);
-                    if (_tracker == null)
-                        return false;
+                    _located = true;
+                    ButtonPlace? place = null;
+                    try { place = _locate(transport); }
+                    catch { }
+                    if (place.HasValue)
+                        _tracker = new DisplayButtonTracker(place.Value, _now);
                 }
+                if (_tracker == null)
+                    return false;
 
                 long now = _now();
                 var watch = _watch;
@@ -145,9 +154,9 @@ namespace FanaBridge.Core.Display.Session
         {
             StopReadsLocked();
             _tracker = null;
+            _located = false;
             _transport = null;
-            _wheel = null;
-            _module = null;
+            _attached = null;
             _nextTryAt = long.MinValue / 2;
         }
 

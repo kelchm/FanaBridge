@@ -1,17 +1,21 @@
 using System;
+using FanaBridge.Core.Transport;
 
 namespace FanaBridge.Core.Display.Session
 {
     /// <summary>
-    /// Follows the button used to change ITM pages, on the setups where the wheelbase's input
-    /// report shows it, so a drop to the Legacy page can be told apart from one made by other
-    /// software. Fed from an input reader thread; asked from any thread.
+    /// Follows the wheel's tuning-menu button, which also changes ITM pages, so a drop to the
+    /// Legacy page can be told apart from one made by other software. Fed from an input reader
+    /// thread; asked from any thread.
     /// </summary>
     public sealed class DisplayButtonTracker
     {
+        /// <summary>The HID button the wheelbase reports the wheel's tuning-menu button as.</summary>
+        public const int TuningMenuButton = 28;
+
         /// <summary>How long before a page push the button may have been let go for the push to
         /// be put down to it. Pushes have been seen within about 0.1 s of letting go.</summary>
-        public const int DefaultTouchWindowMs = 500;
+        public const int DefaultTouchWindowMs = 1_500;
 
         // The input and the push are read on different threads, so a press seen a little
         // after the push still counts.
@@ -20,6 +24,7 @@ namespace FanaBridge.Core.Display.Session
         // Presses remembered: more than can happen in the touch window.
         private const int Remembered = 8;
 
+        private readonly byte _reportId;
         private readonly int _index;
         private readonly byte _mask;
         private readonly Func<long> _now;
@@ -34,29 +39,19 @@ namespace FanaBridge.Core.Display.Session
 
         public int TouchWindowMs { get; set; } = DefaultTouchWindowMs;
 
-        private DisplayButtonTracker(int index, byte mask, Func<long> nowMs)
+        /// <param name="place">Where the button sits in the input report.</param>
+        public DisplayButtonTracker(ButtonPlace place, Func<long> nowMs)
         {
-            _index = index;
-            _mask = mask;
-            _now = nowMs;
-        }
-
-        /// <summary>
-        /// A tracker for the attached wheel, or null where the button's place in the input
-        /// report isn't known. Known only for a Podium Button Module Endurance on a Podium Hub:
-        /// input report 1, byte 4, bit 7, set while the button by the display is held.
-        /// </summary>
-        public static DisplayButtonTracker For(string wheelCode, string moduleCode, Func<long> nowMs)
-        {
-            if (wheelCode == "PHUB" && moduleCode == "PBME")
-                return new DisplayButtonTracker(4, 0x80, nowMs ?? throw new ArgumentNullException(nameof(nowMs)));
-            return null;
+            _reportId = place.ReportId;
+            _index = place.ByteIndex;
+            _mask = place.Mask;
+            _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
         }
 
         /// <summary>Takes one input report, report id first.</summary>
         public void OnReport(byte[] report, int length)
         {
-            if (report == null || length <= _index || report[0] != 1)
+            if (report == null || length <= _index || (_reportId != 0 && report[0] != _reportId))
                 return;
             long now = _now();
             bool held = (report[_index] & _mask) != 0;

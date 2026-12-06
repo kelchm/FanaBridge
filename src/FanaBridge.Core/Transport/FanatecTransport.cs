@@ -587,6 +587,23 @@ namespace FanaBridge.Core.Transport
             }
         }
 
+        /// <summary>
+        /// Where HID Button <paramref name="buttonNumber"/> sits in the col01 input report, from
+        /// its report descriptor; null when col01 isn't open or has no such button.
+        /// </summary>
+        public ButtonPlace? LocateCol01Button(int buttonNumber)
+        {
+            HidDevice device;
+            lock (_writeLock)
+                device = _displayDevice;
+            if (device == null)
+                return null;
+            byte[] raw;
+            try { raw = device.GetRawReportDescriptor(); }
+            catch { return null; }
+            return HidButtonLocator.Locate(raw, buttonNumber);
+        }
+
         /// <summary>A running col01 input watch; see <see cref="WatchCol01Input"/>.</summary>
         public sealed class Col01Watch : IInputWatch
         {

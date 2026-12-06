@@ -29,21 +29,15 @@ namespace FanaBridge.Tests.Core.Display.Session
             }
         }
 
-        [Theory]
-        [InlineData("PHUB", "PBMR")]
-        [InlineData("PSWBMW", null)]
-        [InlineData(null, "PBME")]
-        public void For_OnlyWhereTheButtonIsKnown(string wheel, string module)
-        {
-            Assert.Null(DisplayButtonTracker.For(wheel, module, () => 0));
-            Assert.NotNull(DisplayButtonTracker.For("PHUB", "PBME", () => 0));
-        }
+        internal static readonly ButtonPlace Place = new ButtonPlace { ReportId = 1, ByteIndex = 4, Mask = 0x80 };
+
+        private static DisplayButtonTracker Make(Clock clock) => new DisplayButtonTracker(Place, clock.Now);
 
         [Fact]
         public void TouchedAt_HeldOrJustLetGo()
         {
             var clock = new Clock();
-            var b = DisplayButtonTracker.For("PHUB", "PBME", clock.Now);
+            var b = Make(clock);
             Assert.Null(b.TouchedAt(clock.T));   // no report yet
 
             // Held from 11 000 to 11 300, reports until 13 000.
@@ -61,7 +55,7 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void TouchedAt_JudgedByWhenThePushWasRead_NotWhenAsked()
         {
             var clock = new Clock();
-            var b = DisplayButtonTracker.For("PHUB", "PBME", clock.Now);
+            var b = Make(clock);
             Feed(b, clock, 11_000, from: 10_500, to: 10_800);
             long readAt = 10_900;
             // Asked well after the touch window, as after a stalled frame.
@@ -73,7 +67,7 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void TouchedAt_RemembersEarlierPresses()
         {
             var clock = new Clock();
-            var b = DisplayButtonTracker.For("PHUB", "PBME", clock.Now);
+            var b = Make(clock);
             Feed(b, clock, 11_000, from: 10_100, to: 10_200);
             for (int i = 0; i < 3; i++)
                 Feed(b, clock, clock.T + 200, from: clock.T + 50, to: clock.T + 100);
@@ -84,7 +78,7 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void TouchedAt_NoReportsSince_MeansUnchanged()
         {
             var clock = new Clock();
-            var b = DisplayButtonTracker.For("PHUB", "PBME", clock.Now);
+            var b = Make(clock);
             Feed(b, clock, 10_100);
             clock.T += 60_000;
             Assert.False(b.TouchedAt(clock.T));
@@ -99,7 +93,7 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void OtherReports_Ignored()
         {
             var clock = new Clock();
-            var b = DisplayButtonTracker.For("PHUB", "PBME", clock.Now);
+            var b = Make(clock);
             var other = Report(true);
             other[0] = 2;
             b.OnReport(other, 34);
@@ -135,11 +129,18 @@ namespace FanaBridge.Tests.Core.Display.Session
             public Action<byte[], int> Input;
             public Action<byte[]> PushRead;
             public bool Fail;
+            public bool NoButton;
+            public int Located;
             public readonly DisplayButtonFollower F;
 
             public Rig()
             {
                 F = new DisplayButtonFollower(
+                    transport =>
+                    {
+                        Located++;
+                        return NoButton ? (ButtonPlace?)null : DisplayButtonTrackerTests.Place;
+                    },
                     (transport, cb) =>
                     {
                         if (Fail) return null;
@@ -176,12 +177,15 @@ namespace FanaBridge.Tests.Core.Display.Session
         private static byte[] Push(byte tag) => new byte[] { 0xFF, 0x05, 0x01, 0x03, tag };
 
         [Fact]
-        public void NotWanted_OrUnknownWheel_StartsNothing()
+        public void NotWanted_OrNoButton_StartsNothing()
         {
             var r = new Rig();
-            Assert.False(r.F.Follow(false, TransportA, "PHUB", "PBME"));
-            Assert.False(r.F.Follow(true, TransportA, "PHUB", "PBMR"));
-            Assert.False(r.F.Follow(true, null, "PHUB", "PBME"));
+            Assert.False(r.F.Follow(false, TransportA, "PHUB/PBME"));
+            Assert.False(r.F.Follow(true, null, "PHUB/PBME"));
+            r.NoButton = true;
+            Assert.False(r.F.Follow(true, TransportA, "PHUB/PBME"));
+            Assert.False(r.F.Follow(true, TransportA, "PHUB/PBME"));
+            Assert.Equal(1, r.Located);   // looked up once per attachment
             Assert.Empty(r.Watches);
             Assert.Null(r.F.Touched());
         }
@@ -191,7 +195,7 @@ namespace FanaBridge.Tests.Core.Display.Session
         {
             var r = new Rig();
             for (int i = 0; i < 10; i++)
-                Assert.True(r.F.Follow(true, TransportA, "PHUB", "PBME"));
+                Assert.True(r.F.Follow(true, TransportA, "PHUB/PBME"));
             Assert.Single(r.Watches);
             Assert.Single(r.Taps);
         }
@@ -200,7 +204,7 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void Touched_AsItWasWhenThePushWasRead()
         {
             var r = new Rig();
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
+            r.F.Follow(true, TransportA, "PHUB/PBME");
             r.InputFor(200, held: true);
             r.InputFor(100, held: false);
             r.PushRead(Push(1));                  // read just after letting go
@@ -219,7 +223,7 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void Touched_UnknownOnceTheWatchHasStopped()
         {
             var r = new Rig();
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
+            r.F.Follow(true, TransportA, "PHUB/PBME");
             r.InputFor(200, held: false);
             r.PushRead(Push(1));
             r.Watches[0].IsAlive = false;
@@ -231,14 +235,14 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void StoppedWatch_RestartedAfterAWhile()
         {
             var r = new Rig();
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
+            r.F.Follow(true, TransportA, "PHUB/PBME");
             r.Watches[0].IsAlive = false;
 
             r.Clock.T += DisplayButtonFollower.RetryMs - 1;
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
+            r.F.Follow(true, TransportA, "PHUB/PBME");
             Assert.Single(r.Watches);
             r.Clock.T += 1;
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
+            r.F.Follow(true, TransportA, "PHUB/PBME");
             Assert.Equal(2, r.Watches.Count);
             Assert.True(r.Watches[0].Disposed);
             Assert.True(r.Taps[0].Disposed);
@@ -248,11 +252,11 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void WatchCantStart_RetriedAfterAWhile()
         {
             var r = new Rig { Fail = true };
-            Assert.True(r.F.Follow(true, TransportA, "PHUB", "PBME"));
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
+            Assert.True(r.F.Follow(true, TransportA, "PHUB/PBME"));
+            r.F.Follow(true, TransportA, "PHUB/PBME");
             Assert.Equal(1, r.Taps.Count);
             r.Clock.T += DisplayButtonFollower.RetryMs;
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
+            r.F.Follow(true, TransportA, "PHUB/PBME");
             Assert.Equal(2, r.Taps.Count);
             Assert.True(r.Taps[0].Disposed);
         }
@@ -261,9 +265,9 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void NewTransport_StartsAgainOnIt()
         {
             var r = new Rig();
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
+            r.F.Follow(true, TransportA, "PHUB/PBME");
             r.InputFor(200, held: true);
-            r.F.Follow(true, TransportB, "PHUB", "PBME");
+            r.F.Follow(true, TransportB, "PHUB/PBME");
             Assert.True(r.Watches[0].Disposed);
             Assert.Equal(new[] { TransportA, TransportB }, r.StartedOn);
 
@@ -278,18 +282,68 @@ namespace FanaBridge.Tests.Core.Display.Session
         public void NoLongerWanted_OrWheelChanged_StopsTheWatch()
         {
             var r = new Rig();
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
-            Assert.False(r.F.Follow(false, TransportA, "PHUB", "PBME"));
+            r.F.Follow(true, TransportA, "PHUB/PBME");
+            Assert.False(r.F.Follow(false, TransportA, "PHUB/PBME"));
             Assert.True(r.Watches[0].Disposed);
             Assert.True(r.Taps[0].Disposed);
 
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
-            Assert.False(r.F.Follow(true, TransportA, "PHUB", "PBMR"));
+            r.F.Follow(true, TransportA, "PHUB/PBME");
+            Assert.True(r.F.Follow(true, TransportA, "GTSWX/"));
             Assert.True(r.Watches[1].Disposed);
+            Assert.Equal(3, r.Located);   // looked up again for the new attachment
 
-            r.F.Follow(true, TransportA, "PHUB", "PBME");
             r.F.Stop();
             Assert.True(r.Watches[2].Disposed);
+        }
+    }
+
+    public class HidButtonLocatorTests
+    {
+        // The col01 report descriptor of a Podium DD+ (0EB7:0020): report 1 is a hat switch,
+        // 108 buttons from byte 1 bit 4, then axes and a vendor-defined tail.
+        private static readonly byte[] PodiumDdPlusCol01 = Hex(
+            "05 01 09 04 A1 01 85 01 09 39 15 00 25 07 35 00 46 3B 01 65 14 55 00 75 04 95 01 81 02 " +
+            "05 09 19 01 29 6C 25 01 45 01 65 00 75 01 95 6C 81 02 95 10 81 03 05 01 09 30 26 FF FF " +
+            "46 FF FF 75 10 95 01 81 02 09 32 81 02 09 35 81 02 09 31 81 02 09 33 17 80 FF FF FF 25 " +
+            "7F 37 80 FF FF FF 45 7F 75 08 81 02 09 34 81 02 09 36 15 00 25 FF 35 00 45 FF 81 02 09 " +
+            "37 17 80 FF FF FF 25 7F 37 80 FF FF FF 45 7F 81 02 06 00 FF 09 01 95 05 81 02 09 02 95 " +
+            "07 91 02 C1 00");
+
+        private static byte[] Hex(string s)
+        {
+            var parts = s.Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            var bytes = new byte[parts.Length];
+            for (int i = 0; i < parts.Length; i++)
+                bytes[i] = Convert.ToByte(parts[i], 16);
+            return bytes;
+        }
+
+        [Fact]
+        public void TuningMenuButton_OnAPodiumDdPlus_IsByte4Bit7()
+        {
+            var place = HidButtonLocator.Locate(PodiumDdPlusCol01, DisplayButtonTracker.TuningMenuButton);
+            Assert.NotNull(place);
+            Assert.Equal(1, place.Value.ReportId);
+            Assert.Equal(4, place.Value.ByteIndex);
+            Assert.Equal(0x80, place.Value.Mask);
+        }
+
+        [Theory]
+        [InlineData(1, 1, 0x10)]
+        [InlineData(108, 14, 0x80)]
+        public void Buttons_FollowTheHatSwitch(int button, int byteIndex, int mask)
+        {
+            var place = HidButtonLocator.Locate(PodiumDdPlusCol01, button);
+            Assert.Equal(byteIndex, place.Value.ByteIndex);
+            Assert.Equal((byte)mask, place.Value.Mask);
+        }
+
+        [Fact]
+        public void NoSuchButton_OrNoDescriptor_IsNull()
+        {
+            Assert.Null(HidButtonLocator.Locate(PodiumDdPlusCol01, 109));
+            Assert.Null(HidButtonLocator.Locate(null, 28));
+            Assert.Null(HidButtonLocator.Locate(new byte[] { 0x05 }, 28));
         }
     }
 }

@@ -208,6 +208,8 @@ namespace FanaBridge.Devices
             _settings.Changed += OnSettingsChanged;
 
             _displayButton = new DisplayButtonFollower(
+                transport => (transport as Core.Transport.FanatecTransport)
+                    ?.LocateCol01Button(DisplayButtonTracker.TuningMenuButton),
                 (transport, onReport) => (transport as Core.Transport.FanatecTransport)?.WatchCol01Input(onReport),
                 (transport, onPush) => (transport as Core.Transport.IDeviceTransport)?.ItmReports.Tap(onPush),
                 () => s_displayButtonClock.ElapsedMilliseconds);
@@ -642,9 +644,11 @@ namespace FanaBridge.Devices
                     _itmDisplay.ShowClassPosition = _displaySettings.ItmShowClassPosition;
                     _itmDisplay.DefaultPage = _displaySettings.ItmDefaultPage;
                     _itmDisplay.KeepOnDuringGame = _displaySettings.ItmKeepOnDuringGame;
-                    // Only ITM Recovery asks whose drop it was.
+                    // Only ITM Recovery asks whose drop it was. The tuning-menu button changes
+                    // pages on the wheel and module displays (id 3), not the base's or Bentley's.
                     bool followButton = _displayButton.Follow(
-                        _displaySettings.ItmKeepOnDuringGame, device, snap.WheelCode, snap.ModuleCode);
+                        _displaySettings.ItmKeepOnDuringGame && frameCaps.ItmDeviceId == 3,
+                        device, snap.WheelCode + "/" + snap.ModuleCode);
                     _itmDisplay.Lifecycle.DisplayButtonTouched = followButton ? _displayButtonTouched : null;
                     _itmDisplay.BlankWhenIdle = _displaySettings.ItmBlankWhenIdle;
 
