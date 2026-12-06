@@ -54,7 +54,7 @@ namespace FanaBridge.Leds
                     // resolves capabilities when the tab is opened, so it reflects
                     // the wheel that is actually connected.
                     //
-                    // Below it, for wheels with colour button LEDs, the choice of
+                    // Below it, for wheels with color button LEDs, the choice of
                     // what those show once FanaBridge stops driving them.
                     ExtraSettingsControlFactory = _ => ExtraSettings(currentCapabilities, pluginResolver, buttonLighting),
                 };

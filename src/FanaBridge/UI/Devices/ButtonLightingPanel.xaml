@@ -4,7 +4,7 @@
              xmlns:styles="clr-namespace:SimHub.Plugins.Styles;assembly=SimHub.Plugins">
     <!-- Sits in the LEDs tab's extra-settings slot, above SimHub's own sections,
          so it uses the same section style to line up with them. Shown only for
-         profiles with colour button LEDs. -->
+         profiles with color button LEDs. -->
     <styles:SHSection x:Name="root" Title="BUTTON LIGHTS OUTSIDE SIMHUB" ShowSeparator="True" Visibility="Collapsed">
         <StackPanel>
             <StackPanel Orientation="Horizontal">
@@ -12,7 +12,7 @@
                 <ComboBox x:Name="cmbChoice" Width="180"
                           AutomationProperties.Name="What the button lights show when FanaBridge stops"
                           SelectionChanged="CmbChoice_SelectionChanged">
-                    <ComboBoxItem Content="Factory colours" Tag="factory" />
+                    <ComboBoxItem Content="Factory colors" Tag="factory" />
                     <ComboBoxItem Content="Nothing (lights off)" Tag="off" />
                 </ComboBox>
             </StackPanel>

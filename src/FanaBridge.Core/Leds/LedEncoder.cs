@@ -177,7 +177,7 @@ namespace FanaBridge.Core.Leds
         /// running frames go through <see cref="SetButtonLedState"/>.
         /// </summary>
         /// <param name="colors">Per-button RGB565 values, or null to leave the
-        /// saved colours alone and save brightness only.</param>
+        /// saved colors alone and save brightness only.</param>
         /// <param name="intensityPayload">Exactly <see cref="INTENSITY_PAYLOAD_SIZE"/> bytes.</param>
         public bool SaveButtonLedState(ushort[] colors, byte[] intensityPayload)
         {
@@ -216,12 +216,12 @@ namespace FanaBridge.Core.Leds
         }
 
         /// <summary>
-        /// Shows the colours the button LEDs came with: col01 <c>F8 09 0D</c>,
+        /// Shows the colors the button LEDs came with: col01 <c>F8 09 0D</c>,
         /// mode 1. With <paramref name="save"/> it also keeps them as the
-        /// power-on colours, which is what the Fanatec app's default-colour
+        /// power-on colors, which is what the Fanatec app's default-color
         /// button sends. The palette comes from the wheel's firmware, so the
         /// same report suits every wheel with button LEDs. Brightness is left
-        /// alone. The colours on the wheel are no longer the last ones sent,
+        /// alone. The colors on the wheel are no longer the last ones sent,
         /// so the next frame repaints them.
         /// </summary>
         public bool ShowFactoryButtonColors(bool save)

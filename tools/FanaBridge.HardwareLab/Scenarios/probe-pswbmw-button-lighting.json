@@ -1,7 +1,7 @@
 {
   "id": "probe-pswbmw-button-lighting",
-  "title": "Probe 5: does the live factory colour report leave the PSWBMW's saved colours alone",
-  "description": "Checks the two things the button lighting choice relies on. First, FanaBridge's 'Factory colours' stop sequence (buttons black, brightness 7 on all 15 slots, then 01 F8 09 0D 01 00 00 00, all with save 0) shows factory colours with the encoders lit, and saves nothing. Cyan is saved first so a save would show. Second, 'Save to Wheel' for factory colours (brightness 7 with byte 18 = 1, then 01 F8 09 0D 01 00 00 01) makes the wheel power on with factory colours. Leaves the wheel on factory colours. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed.",
+  "title": "Probe 5: does the live factory color report leave the PSWBMW's saved colors alone",
+  "description": "Checks the two things the button lighting choice relies on. First, FanaBridge's 'Factory colors' stop sequence (buttons black, brightness 7 on all 15 slots, then 01 F8 09 0D 01 00 00 00, all with save 0) shows factory colors with the encoders lit, and saves nothing. Cyan is saved first so a save would show. Second, 'Save to Wheel' for factory colors (brightness 7 with byte 18 = 1, then 01 F8 09 0D 01 00 00 01) makes the wheel power on with factory colors. Leaves the wheel on factory colors. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed.",
   "mode": "standalone",
   "estimatedMinutes": 6,
 
@@ -10,7 +10,7 @@
       {
         "type": "observe", "id": "look", "text": "Look at the PSWBMW {{when}}.",
         "questions": [
-          { "id": "buttons", "prompt": "Button lights (12)", "answers": ["Dark", "Mixed factory colours", "Cyan", "Magenta", "Another colour"] },
+          { "id": "buttons", "prompt": "Button lights (12)", "answers": ["Dark", "Mixed factory colors", "Cyan", "Magenta", "Another color"] },
           { "id": "encoders", "prompt": "Encoder lights (3)", "answers": ["Bright", "Dim", "Dark"] }
         ]
       }
@@ -29,7 +29,7 @@
     { "type": "set", "id": "c.bright", "output": "raw", "ch": "col03", "title": "Brightness 7 on all 15 slots, save byte 0",
       "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
     { "type": "set", "id": "c.save-cyan", "output": "raw", "ch": "col03", "allowPersistent": true,
-      "title": "Buttons cyan, byte 27 = 1 (save colours), so a later save would show",
+      "title": "Buttons cyan, byte 27 = 1 (save colors), so a later save would show",
       "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  01" },
     { "type": "use", "template": "look", "prefix": "c", "with": { "when": "with cyan saved (expected: cyan, encoders bright)" } },
 
@@ -43,13 +43,13 @@
       "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00" },
     { "type": "set", "id": "f.levels", "output": "raw", "ch": "col03", "title": "Stop sequence 2/3: brightness 7 on all 15 slots, save byte 0",
       "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
-    { "type": "set", "id": "f.factory", "output": "raw", "ch": "col01", "title": "Stop sequence 3/3: factory colours, save byte 0 (01 F8 09 0D 01 00 00 00)",
+    { "type": "set", "id": "f.factory", "output": "raw", "ch": "col01", "title": "Stop sequence 3/3: factory colors, save byte 0 (01 F8 09 0D 01 00 00 00)",
       "hex": "01 F8 09 0D 01 00 00 00" },
-    { "type": "use", "template": "look", "prefix": "f", "with": { "when": "after the 'Factory colours' stop sequence (expected: factory colours, encoders bright)" } },
+    { "type": "use", "template": "look", "prefix": "f", "with": { "when": "after the 'Factory colors' stop sequence (expected: factory colors, encoders bright)" } },
 
-    { "type": "set", "id": "r.reload", "output": "raw", "ch": "col01", "title": "Reload the wheel's saved colours (01 F8 09 0D 02, no save)",
+    { "type": "set", "id": "r.reload", "output": "raw", "ch": "col01", "title": "Reload the wheel's saved colors (01 F8 09 0D 02, no save)",
       "hex": "01 F8 09 0D 02 00 00 00" },
-    { "type": "use", "template": "look", "prefix": "r", "with": { "when": "after reloading its saved colours (expected: cyan; factory colours mean the stop sequence saved them)" } },
+    { "type": "use", "template": "look", "prefix": "r", "with": { "when": "after reloading its saved colors (expected: cyan; factory colors mean the stop sequence saved them)" } },
 
     { "type": "use", "template": "power", "prefix": "p1" },
     { "type": "use", "template": "look", "prefix": "p1", "with": { "when": "at power-on (expected: cyan, encoders bright)" } },
@@ -58,9 +58,9 @@
       "title": "Save to Wheel 1/2: brightness 7 on all 15 slots, byte 18 = 1",
       "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01" },
     { "type": "set", "id": "s.factory", "output": "raw", "ch": "col01", "allowPersistent": true,
-      "title": "Save to Wheel 2/2: factory colours, saved (01 F8 09 0D 01 00 00 01)",
+      "title": "Save to Wheel 2/2: factory colors, saved (01 F8 09 0D 01 00 00 01)",
       "hex": "01 F8 09 0D 01 00 00 01" },
-    { "type": "use", "template": "look", "prefix": "s", "with": { "when": "after 'Save to Wheel' (expected: factory colours)" } },
+    { "type": "use", "template": "look", "prefix": "s", "with": { "when": "after 'Save to Wheel' (expected: factory colors)" } },
 
     { "type": "set", "id": "d.colors", "output": "raw", "ch": "col03", "title": "Buttons black, save byte 0 (the 'Off' stop sequence)",
       "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00" },
@@ -69,7 +69,7 @@
     { "type": "use", "template": "look", "prefix": "d", "with": { "when": "after the 'Off' stop sequence (expected: all dark)" } },
 
     { "type": "use", "template": "power", "prefix": "p2" },
-    { "type": "use", "template": "look", "prefix": "p2", "with": { "when": "at power-on (expected: factory colours, encoders bright)" } },
+    { "type": "use", "template": "look", "prefix": "p2", "with": { "when": "at power-on (expected: factory colors, encoders bright)" } },
 
     { "type": "instruct", "id": "end", "text": "That's the session. Press Done to save it." }
   ]
