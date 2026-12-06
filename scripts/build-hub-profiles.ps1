@@ -121,7 +121,7 @@ function Format-Leds($Leds) {
             role    = '"role": ' + (Format-String $led.role) + ','
             label   = '"label": ' + (Format-String $led.label) +
                       $(if (Test-Field $led 'defaultColor') { ', "defaultColor": ' + (Format-String $led.defaultColor) } else { '' }) +
-                      $(if (Test-Field $led 'editorPosition') { ', "editorPosition": { "x": ' + (Format-Fraction $led.editorPosition.x) + ', "y": ' + (Format-Fraction $led.editorPosition.y) + ' }' } else { '' })
+                      $(if (Test-Field $led 'editorPosition') { ', "editorPosition": ' + (Format-Position $led.editorPosition) } else { '' })
         }
     })
     $lines = foreach ($row in $rows) {
@@ -132,6 +132,13 @@ function Format-Leds($Leds) {
         '    { ' + ($cells -join ' ') + ' ' + $row.label + ' }'
     }
     return $lines -join ",`n"
+}
+
+function Format-Position($Position) {
+    $parts = foreach ($name in 'x', 'y', 'size', 'height') {
+        if (Test-Field $Position $name) { '"' + $name + '": ' + (Format-Fraction $Position.$name) }
+    }
+    return '{ ' + ($parts -join ', ') + ' }'
 }
 
 function Format-Fraction($Value) {
@@ -226,7 +233,9 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
             channel = $Channels; hwIndex = 'int'; role = $Roles; label = 'string'; defaultColor = 'string'; editorPosition = 'object'
         } 'defaultColor', 'editorPosition'
         if (Test-Field $led 'editorPosition') {
-            Assert-Fields $led.editorPosition "$($file.FullName): an LED's `"editorPosition`"" @{ x = 'fraction'; y = 'fraction' }
+            Assert-Fields $led.editorPosition "$($file.FullName): an LED's `"editorPosition`"" @{
+                x = 'fraction'; y = 'fraction'; size = 'fraction'; height = 'fraction'
+            } 'size', 'height'
         }
         if ((Test-Field $led 'defaultColor') -and $led.defaultColor -cnotmatch '^#[0-9A-Fa-f]{6}$') {
             throw "$($file.FullName): an LED's `"defaultColor`" must be `"#RRGGBB`"."

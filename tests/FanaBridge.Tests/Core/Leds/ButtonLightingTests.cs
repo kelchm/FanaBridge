@@ -10,14 +10,11 @@ using Xunit;
 namespace FanaBridge.Tests.Core.Leds
 {
     /// <summary>
-    /// Button lighting outside the running frames. The rule these pin: only
-    /// the user's explicit writes set a save flag, and a factory save never
-    /// follows the reset with a color report that would replace it.
+    /// Button lighting outside SimHub's effects. The rule these pin: showing
+    /// the exit frame never sets a save flag, and only a save does.
     /// </summary>
     public class ButtonLightingTests
     {
-        private static readonly byte[] ReloadSaved = { 0x01, 0xF8, 0x09, 0x0D, 0x02, 0x00, 0x00, 0x00 };
-
         // 12 color buttons (hw 0-11) and 3 brightness-only encoders (hw 12-14), like a PSWBMW.
         private static WheelCapabilities Caps(int buttons = 12, int encoders = 3)
         {
@@ -40,31 +37,49 @@ namespace FanaBridge.Tests.Core.Leds
         private static readonly byte[] AllOn = Enumerable.Repeat((byte)7, 15).ToArray();
 
         [Fact]
-        public void HandBack_BlanksThenReloadsTheSavedColors_EncodersOn_NothingSaved()
+        public void Show_WritesTheColorsLive_WithoutSaving()
         {
             var transport = new GatedTransport();
+            var colors = Enumerable.Repeat(Color.Red, 12).Concat(Enumerable.Repeat(Color.White, 3)).ToArray();
 
-            Assert.True(ButtonLighting.HandBack(new LedEncoder(transport), Caps()));
+            Assert.True(ButtonLighting.Show(new LedEncoder(transport), Caps(), colors));
 
             var writes = transport.Writes;
-            Assert.Equal(3, writes.Length);
+            Assert.Equal(2, writes.Length);
+            ushort red = ColorHelper.ToRgb565Premultiplied(Color.Red);
             Assert.True(IsColors(writes[0]));
-            Assert.All(writes[0].Skip(3).Take(24), b => Assert.Equal(0, b));
+            Assert.Equal(new[] { (byte)(red >> 8), (byte)red }, writes[0].Skip(3).Take(2));
             Assert.Equal(0, writes[0][27]);
             Assert.Equal(AllOn, Brightness(writes[1]));
             Assert.Equal(0, writes[1][18]);
-            Assert.Equal(ReloadSaved, writes[2]);
+            Assert.DoesNotContain(writes, w => w.Length == 8);
         }
 
         [Fact]
-        public void HandBack_WithoutColorButtons_JustGoesDark()
+        public void Show_WithNoColors_IsDark_EncodersOff()
         {
             var transport = new GatedTransport();
 
-            ButtonLighting.HandBack(new LedEncoder(transport), Caps(buttons: 0, encoders: 3));
+            Assert.True(ButtonLighting.Show(new LedEncoder(transport), Caps(), null));
 
-            Assert.DoesNotContain(transport.Writes, w => w.Length == 8);
-            Assert.Equal(new byte[15], Brightness(transport.Writes.Single(IsBrightness)));
+            var writes = transport.Writes;
+            Assert.All(writes[0].Skip(3).Take(24), b => Assert.Equal(0, b));
+            var levels = Brightness(writes[1]);
+            Assert.All(levels.Take(12), b => Assert.Equal(7, b));
+            Assert.All(levels.Skip(12), b => Assert.Equal(0, b));
+        }
+
+        [Fact]
+        public void PowerOnSignature_ChangesWithTheColorsAndTheProfile()
+        {
+            var white = Enumerable.Repeat(Color.White, 15).ToArray();
+            var red = Enumerable.Repeat(Color.Red, 15).ToArray();
+
+            Assert.Equal(ButtonLighting.PowerOnSignature(Caps(), white), ButtonLighting.PowerOnSignature(Caps(), white));
+            Assert.NotEqual(ButtonLighting.PowerOnSignature(Caps(), white), ButtonLighting.PowerOnSignature(Caps(), red));
+            Assert.NotEqual(
+                ButtonLighting.PowerOnSignature(Shipped("PSWBMW"), white),
+                ButtonLighting.PowerOnSignature(Caps(), white));
         }
 
         [Fact]

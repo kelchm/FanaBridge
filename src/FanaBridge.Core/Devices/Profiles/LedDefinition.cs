@@ -55,15 +55,19 @@ namespace FanaBridge.Core.Devices.Profiles
         public string DefaultColor { get; set; }
 
         /// <summary>
-        /// Where this LED's swatch sits on the device photo in the button
-        /// lighting editor, as fractions of the photo's size. Null when the
-        /// profile has no photo layout.
+        /// Where this LED's marker sits on the device photo in the Button
+        /// Lighting tab, and how big it is. Null when the profile has no photo
+        /// layout.
         /// </summary>
         [JsonProperty("editorPosition", NullValueHandling = NullValueHandling.Ignore)]
         public EditorPosition EditorPosition { get; set; }
     }
 
-    /// <summary>A point on a device photo, as fractions of its width and height from the top-left.</summary>
+    /// <summary>
+    /// An LED's marker on a device photo: its center as fractions of the
+    /// photo's width and height from the top-left, and its size as fractions
+    /// of the photo's width.
+    /// </summary>
     public class EditorPosition
     {
         [JsonProperty("x")]
@@ -71,5 +75,13 @@ namespace FanaBridge.Core.Devices.Profiles
 
         [JsonProperty("y")]
         public double Y { get; set; }
+
+        /// <summary>The marker's width: a circle's diameter, or a rectangle's width.</summary>
+        [JsonProperty("size", NullValueHandling = NullValueHandling.Ignore)]
+        public double? Size { get; set; }
+
+        /// <summary>A rectangle's height. Null for a circle.</summary>
+        [JsonProperty("height", NullValueHandling = NullValueHandling.Ignore)]
+        public double? Height { get; set; }
     }
 }

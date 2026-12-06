@@ -25,5 +25,13 @@ namespace FanaBridge.UI.Devices
             panel.Bind(settings);
             return panel;
         }
+
+        public Control CreateButtonLightingPanel(
+            FanatecDeviceSettings settings, DeviceConfig config, Func<bool> isAttached, Func<bool> isSaved)
+        {
+            var panel = new ButtonLightingPanel();
+            panel.Bind(settings, config, isAttached, isSaved);
+            return panel;
+        }
     }
 }

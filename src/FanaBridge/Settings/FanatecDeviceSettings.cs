@@ -55,6 +55,7 @@ namespace FanaBridge.Settings
         {
             _config = config;
             _host = host;
+            PushButtonLighting();
         }
 
         /// <summary>The current typed settings. Safe to read from any thread.</summary>
@@ -112,6 +113,7 @@ namespace FanaBridge.Settings
                 _residual = BuildResidual(source, projection);
                 _current = candidate;
                 _faulted = false;
+                PushButtonLighting();
             }
 
             RaiseChanged();
@@ -187,7 +189,13 @@ namespace FanaBridge.Settings
                     throw;
                 }
 
+                // The wheel still has what was last saved to it, so a reset keeps
+                // that record: otherwise the defaults would look unsaved and be
+                // written again even when the wheel already has them.
+                string savedToWheel = _current.ButtonLighting.SavedToWheel;
                 _current = FanatecSettingsSnapshot.Defaults();
+                _current = _current.WithButtonLighting(_current.ButtonLighting.WithSavedToWheel(savedToWheel));
+                PushButtonLighting();
 
                 // A reset makes the module authoritative over its whole key
                 // space again, including channels it currently has no driver
@@ -229,6 +237,40 @@ namespace FanaBridge.Settings
             }
 
             RaiseChanged();
+        }
+
+        /// <summary>Replaces the button lighting settings and notifies panels.</summary>
+        public void UpdateButtonLighting(Core.Leds.ButtonLightingSettings buttonLighting)
+        {
+            if (buttonLighting == null)
+                return;
+
+            lock (_gate)
+            {
+                _current = _current.WithButtonLighting(buttonLighting);
+                PushButtonLighting();
+            }
+
+            RaiseChanged();
+        }
+
+        /// <summary>
+        /// Gives the LED module the colors and mode it shows while SimHub runs.
+        /// Never throws: the settings are committed either way, and the next
+        /// change pushes them again.
+        /// </summary>
+        private void PushButtonLighting()
+        {
+            try
+            {
+                _host.ApplyButtonLighting(_current.ButtonLighting);
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn(
+                    "FanatecDeviceSettings[" + _config.Capabilities.Name + "]: applying button lighting to " +
+                    "the LED module failed: " + ex.Message);
+            }
         }
 
         /// <summary>

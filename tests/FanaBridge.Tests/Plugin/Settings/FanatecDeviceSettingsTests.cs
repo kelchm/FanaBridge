@@ -217,6 +217,52 @@ namespace FanaBridge.Tests.Plugin.Settings
         }
 
         [Fact]
+        public void ButtonLighting_RoundTrips_KeepingValuesFromALaterBuild()
+        {
+            var host = new FakeLedModuleHost();
+            var settings = SettingsWith(host);
+            var stored = StoredDocument();
+            stored["buttonLighting"] = new JObject
+            {
+                ["whileRunning"] = "someFutureMode",
+                ["onExit"] = "off",
+                ["colors"] = new JArray("#FF0000", "#00FF00"),
+                ["savedToWheel"] = "PSWBMW:abc",
+            };
+
+            settings.Apply(stored, isDefault: false);
+
+            var lighting = settings.Current.ButtonLighting;
+            Assert.Same(lighting, host.AppliedButtonLighting);
+            Assert.True(lighting.ShowWhileRunning);
+            Assert.False(lighting.KeepOnExit);
+            Assert.True(JToken.DeepEquals(stored["buttonLighting"], settings.Capture(false, false)["buttonLighting"]));
+        }
+
+        [Fact]
+        public void Defaults_ResetTheButtonLighting_ButRememberWhatTheWheelHolds()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var stored = StoredDocument();
+            stored["buttonLighting"] = new JObject
+            {
+                ["whileRunning"] = "off",
+                ["onExit"] = "off",
+                ["colors"] = new JArray("#FF0000"),
+                ["savedToWheel"] = "PSWBMW:abc",
+            };
+            settings.Apply(stored, isDefault: false);
+
+            settings.LoadDefaults();
+
+            var lighting = settings.Current.ButtonLighting;
+            Assert.Null(lighting.Colors);
+            Assert.True(lighting.ShowWhileRunning);
+            Assert.True(lighting.KeepOnExit);
+            Assert.Equal("PSWBMW:abc", lighting.SavedToWheel);
+        }
+
+        [Fact]
         public void SavedDeviceWithoutClassPosition_DefaultsToOff()
         {
             var settings = SettingsWith(new FakeLedModuleHost());
