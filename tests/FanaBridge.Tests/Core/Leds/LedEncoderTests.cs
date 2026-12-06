@@ -160,9 +160,12 @@ namespace FanaBridge.Tests.Core.Leds
 
             Assert.True(encoder.SaveButtonLedState(colors, intensities));
 
-            Assert.Equal(2, t.Col03Reports.Count);
-            Assert.Equal(1, LastReport(t, 0x02)[27]);
-            Assert.Equal(1, LastReport(t, 0x03)[18]);
+            // Saved, then again live: a saved report isn't reliably shown.
+            Assert.Equal(4, t.Col03Reports.Count);
+            Assert.Equal(1, t.Col03Reports[0][27]);
+            Assert.Equal(1, t.Col03Reports[1][18]);
+            Assert.Equal(0, LastReport(t, 0x02)[27]);
+            Assert.Equal(0, LastReport(t, 0x03)[18]);
 
             // What was saved is what the wheel shows, so the same frame is unchanged.
             t.Col03Reports.Clear();
@@ -178,7 +181,8 @@ namespace FanaBridge.Tests.Core.Leds
 
             Assert.True(encoder.SaveButtonLedState(null, new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE]));
 
-            Assert.Equal(0x03, Assert.Single(t.Col03Reports)[2]);
+            Assert.Equal(2, t.Col03Reports.Count);
+            Assert.All(t.Col03Reports, r => Assert.Equal(0x03, r[2]));
         }
 
         // ── Dirty tracking / ForceDirty ────────────────────────────────

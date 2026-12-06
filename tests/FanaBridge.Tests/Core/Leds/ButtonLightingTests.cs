@@ -93,8 +93,9 @@ namespace FanaBridge.Tests.Core.Leds
 
             Assert.True(ButtonLighting.Save(new LedEncoder(transport), Caps(), colors));
 
+            // Saved, then the same again live.
             var writes = transport.Writes;
-            Assert.Equal(2, writes.Length);
+            Assert.Equal(4, writes.Length);
             Assert.True(IsColors(writes[0]));
             // The same conversion the running frames use, big-endian per button.
             ushort red = ColorHelper.ToRgb565Premultiplied(Color.Red);
@@ -108,6 +109,12 @@ namespace FanaBridge.Tests.Core.Leds
             Assert.Equal(0, levels[13]);
             Assert.InRange(levels[14], 1, 6);
             Assert.Equal(1, writes[1][18]);
+
+            Assert.True(IsColors(writes[2]));
+            Assert.Equal(writes[0].Skip(3).Take(24), writes[2].Skip(3).Take(24));
+            Assert.Equal(0, writes[2][27]);
+            Assert.Equal(levels, Brightness(writes[3]));
+            Assert.Equal(0, writes[3][18]);
         }
 
         [Fact]

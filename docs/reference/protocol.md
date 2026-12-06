@@ -323,7 +323,7 @@ FanaBridge doesn't send `0x0D`. It handles the button LEDs outside its running f
 | When | What FanaBridge sends |
 |------|-----------------------|
 | Output stops (SimHub closes, the device is switched off) | The power-on lighting, live with save `0x00`: the base colors when **When SimHub closes** keeps them, otherwise black, with color buttons at brightness 7 and encoder rings at 0 |
-| The power-on lighting differs from what FanaBridge last saved to this wheel: on the first connect with a version that has the Base lighting section, or 1.5 s after the user last changed the base colors or **When SimHub closes** | The power-on lighting with save `0x01`, colors and brightness (7 for color buttons, each encoder ring's brightness for the encoder slots). Only while that device's wheel is attached; a failed save is retried after 10 s |
+| The power-on lighting differs from what FanaBridge last saved to this wheel: on the first connect with a version that has the Base lighting section, or 1.5 s after the user last changed the base colors or **When SimHub closes** | The power-on lighting with save `0x01`, colors and brightness (7 for color buttons, each encoder ring's brightness for the encoder slots), then the same two reports live with save `0x00`. Only while that device's wheel is attached; a failed save is retried after 10 s |
 
 FanaBridge can't read back what the wheel has saved, so it records what it last saved in the device's settings and compares against that.
 
@@ -601,7 +601,7 @@ The intensity payload has 15 slots while the color payload has 12 — the extra 
 
 #### Power-on state (save flags)
 
-The last byte after each payload is a **save flag**, not a commit. Each report takes effect on its own as soon as it arrives, whatever the flag says; with the flag at `0x01` the wheel also keeps that report as what it shows at power-on. Fanatec's SDK sets byte 27 only from `FSLedColorsSave` and byte 18 only from `FSLedBrightnessSave`, and the Fanatec app saves only when the user edits colors.
+The last byte after each payload is a **save flag**, not a commit. Each report takes effect on its own as soon as it arrives; with the flag at `0x01` the wheel also keeps that report as what it shows at power-on. A saved report isn't reliably shown live, though: on a PSWBMW, the encoder rings stayed dark after a saved brightness report until the next live one, so FanaBridge follows each save with the same reports live. Fanatec's SDK sets byte 27 only from `FSLedColorsSave` and byte 18 only from `FSLedBrightnessSave`, and the Fanatec app saves only when the user edits colors.
 
 Hardware-tested on a PSWBMW (lab probes 1–4):
 
