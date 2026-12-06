@@ -736,6 +736,11 @@ namespace FanaBridge.Core.Display.Session
             // legacy and nothing else is in flight.
             if (_settlePage != 0 && now >= _settleRestoreAt && now >= _settleUntil
                 && State == ItmLifecycleState.Synced && _accumCloseAt == 0 && _graceUntil == 0)
+                // A service restarted while the restore waited may not move a display already
+                // on legacy, so nothing else would show it is at it again.
+                OutsideCause(now);
+            if (_settlePage != 0 && now >= _settleRestoreAt && now >= _settleUntil
+                && State == ItmLifecycleState.Synced && _accumCloseAt == 0 && _graceUntil == 0)
             {
                 byte page = _settlePage;
                 _settlePage = 0;

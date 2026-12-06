@@ -2651,6 +2651,26 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
+        public void OutsideDrop_ServiceRestartedWhileTheRestoreWaits_WaitsOutItsWindow()
+        {
+            var c = Make(out var t, out var clock);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock, live: false);
+            long attachedAt = AttachWheel(c, t, clock, live: false);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+            long serviceStartedAt = attachedAt + 11_000;
+            c.VendorServiceAgeMs = () => clock.T >= serviceStartedAt ? clock.T - serviceStartedAt : 600_000;
+
+            // Dropped before the restart; the restart moves nothing, the display being on legacy.
+            TickUntil(c, t, clock, attachedAt + 2_000, live: false, 1);
+            fake.WheelButtonToLegacy();
+            Assert.Equal(-1, TickUntil(c, t, clock, serviceStartedAt + c.SettleWindowMs - 10, live: false, 1));
+            long sentAt = TickUntil(c, t, clock, attachedAt + 40_000, live: false, 1);
+            Assert.InRange(sentAt, serviceStartedAt + c.SettleWindowMs, serviceStartedAt + c.SettleWindowMs + 500);
+        }
+
+        [Fact]
         public void OutsideDrop_JustBeforeTheWindowCloses_CountsAsInside()
         {
             var c = Make(out var t, out var clock);
@@ -2710,8 +2730,9 @@ namespace FanaBridge.Tests.Core.Display.Session
             var fake = new FakeItmDisplay(c, t, initialPage: 1);
 
             fake.WheelButtonToLegacy();
-            while (!logs.Exists(m => m.Contains("restoring page 1")))
+            for (int i = 0; i < 3_000 && !logs.Exists(m => m.Contains("restoring page 1")); i++)
                 Tick(c, clock, 10, live: false);
+            Assert.Contains(logs, m => m.Contains("restoring page 1"));
             // Before its PageSet goes out, the display is moved again.
             long againAt = clock.T;
             fake.WheelButtonToLegacy();
