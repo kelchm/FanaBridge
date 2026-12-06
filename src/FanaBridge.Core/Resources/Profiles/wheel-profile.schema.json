@@ -117,7 +117,12 @@
           "$ref": "#/definitions/InputMapping"
         },
         "defaultColor": {
-          "description": "The color this LED shows by default, as \"#RRGGBB\": SimHub's starting button lighting preset, normally the wheel's factory color. For a buttonAuxIntensity LED only the brightness counts. Omitted means white.",
+          "description": "The color this LED shows by default, as \"#RRGGBB\": SimHub's starting button lighting preset, normally the wheel's factory color. Only for a buttonRgb LED. Omitted means white.",
+          "type": "string",
+          "pattern": "^#[0-9A-Fa-f]{6}$"
+        },
+        "fixedColor": {
+          "description": "The color a buttonAuxIntensity LED lights in, as \"#RRGGBB\". It can't be changed; only its brightness is sent. Used to draw the LED. Omitted means white.",
           "type": "string",
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },

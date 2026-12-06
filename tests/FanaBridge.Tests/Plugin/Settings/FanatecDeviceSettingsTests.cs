@@ -227,6 +227,7 @@ namespace FanaBridge.Tests.Plugin.Settings
                 ["whileRunning"] = "someFutureMode",
                 ["onExit"] = "off",
                 ["colors"] = new JArray("#FF0000", "#00FF00"),
+                ["brightness"] = new JArray(7, 2, 0),
                 ["savedToWheel"] = "PSWBMW:abc",
             };
 
@@ -249,6 +250,7 @@ namespace FanaBridge.Tests.Plugin.Settings
                 ["whileRunning"] = "off",
                 ["onExit"] = "off",
                 ["colors"] = new JArray("#FF0000"),
+                ["brightness"] = new JArray(3),
                 ["savedToWheel"] = "PSWBMW:abc",
             };
             settings.Apply(stored, isDefault: false);
@@ -257,6 +259,7 @@ namespace FanaBridge.Tests.Plugin.Settings
 
             var lighting = settings.Current.ButtonLighting;
             Assert.Null(lighting.Colors);
+            Assert.Null(lighting.Brightness);
             Assert.True(lighting.ShowWhileRunning);
             Assert.True(lighting.KeepOnExit);
             Assert.Equal("PSWBMW:abc", lighting.SavedToWheel);

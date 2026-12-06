@@ -122,14 +122,15 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
-        public void PswbmwDefaults_AreItsFactoryColors_InButtonOrder_EncodersWhite()
+        public void PswbmwDefaults_AreItsFactoryColors_InButtonOrder_EncodersInTheirOwnColorsAtFull()
         {
-            // The Fanatec app's defaults, which match the wheel and its product photo.
+            // The Fanatec app's defaults, which match the wheel and its product
+            // photo, then the encoder rings' fixed green, red and blue.
             var expected = new[]
             {
                 "#FFFFFF", "#BBFF00", "#FF0000", "#00FF00", "#FFBB00", "#00FFFF",
                 "#0000FF", "#FFFFFF", "#00FF00", "#444444", "#FF00FF", "#FFFFFF",
-                "#FFFFFF", "#FFFFFF", "#FFFFFF",
+                "#44FF00", "#FF0022", "#00BBFF",
             };
 
             var colors = ButtonLighting.DefaultColors(Shipped("PSWBMW").Profile);
@@ -138,14 +139,62 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
-        public void ShippedButtonProfiles_HaveOneDefaultPerButtonLed()
+        public void ShippedButtonProfiles_DescribeEachButtonLed()
         {
+            // A color LED has a default color; a brightness-only LED has a fixed
+            // color, which can't be set, and no default color.
             foreach (var caps in new[] { Shipped("PSWBMW"), Shipped("PHUB", "PBMR"), Shipped("CSUHV2", "PBMR"), Shipped("GTSWX") })
             {
                 Assert.True(ButtonLighting.AppliesTo(caps), caps.Name);
                 Assert.Equal(caps.ButtonLedCount, ButtonLighting.DefaultColors(caps.Profile).Length);
-                Assert.All(ButtonLighting.ButtonLeds(caps.Profile), l => Assert.NotNull(ButtonLighting.ParseColor(l.DefaultColor)));
+                Assert.All(ButtonLighting.ButtonLeds(caps.Profile), l =>
+                {
+                    bool fixedColor = l.Channel == LedChannel.ButtonAuxIntensity;
+                    Assert.Equal(fixedColor, ButtonLighting.ParseColor(l.FixedColor) != null);
+                    Assert.Equal(!fixedColor, ButtonLighting.ParseColor(l.DefaultColor) != null);
+                });
             }
+        }
+
+        [Fact]
+        public void Settings_ResolveColorsAndRingBrightness_FromTheirOwnLists()
+        {
+            var profile = Shipped("PSWBMW").Profile;
+            var lighting = new ButtonLightingSettings(
+                new[] { "#123456" }, new int?[] { 3, null, 9 }, null, null, null);
+
+            var shown = lighting.ResolveColors(profile);
+
+            Assert.Equal(Color.FromArgb(0x12, 0x34, 0x56).ToArgb(), shown[0].ToArgb());
+            Assert.Equal(Color.FromArgb(0xBB, 0xFF, 0x00).ToArgb(), shown[1].ToArgb());  // factory
+            Assert.Equal(3, ColorHelper.ColorToIntensity(shown[12]));
+            Assert.Equal(ButtonLighting.AtLevel(ButtonLighting.FixedColor(ButtonLighting.ButtonLeds(profile)[12]), 3).ToArgb(), shown[12].ToArgb());
+            Assert.Equal(7, ColorHelper.ColorToIntensity(shown[13]));  // missing: full
+            Assert.Equal(7, ColorHelper.ColorToIntensity(shown[14]));  // out of range: full
+        }
+
+        [Fact]
+        public void Settings_StoreEachPartOnlyWhenItDiffersFromTheFactory()
+        {
+            var profile = Shipped("PSWBMW").Profile;
+            var factory = ButtonLighting.DefaultColors(profile);
+
+            var untouched = ButtonLightingSettings.Default.WithButtonLeds(profile, factory);
+            Assert.Null(untouched.Colors);
+            Assert.Null(untouched.Brightness);
+
+            var dimmed = (Color[])factory.Clone();
+            dimmed[13] = ButtonLighting.AtLevel(ButtonLighting.FixedColor(ButtonLighting.ButtonLeds(profile)[13]), 2);
+            var ringOnly = ButtonLightingSettings.Default.WithButtonLeds(profile, dimmed);
+            Assert.Null(ringOnly.Colors);
+            Assert.Equal(new int?[] { 7, 2, 7 }, ringOnly.Brightness);
+
+            var recolored = (Color[])factory.Clone();
+            recolored[0] = Color.Red;
+            var colorOnly = ButtonLightingSettings.Default.WithButtonLeds(profile, recolored);
+            Assert.Equal(12, colorOnly.Colors!.Count);
+            Assert.Equal("#FF0000", colorOnly.Colors[0]);
+            Assert.Null(colorOnly.Brightness);
         }
 
         [Fact]

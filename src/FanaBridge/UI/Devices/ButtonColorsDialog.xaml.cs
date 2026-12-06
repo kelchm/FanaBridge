@@ -136,8 +136,7 @@ namespace FanaBridge.UI.Devices
             if (_suppress)
                 return;
             int level = (int)Math.Round(sldBrightness.Value);
-            int value = (int)Math.Round(level * 255.0 / 7.0);
-            SetSelected(DColor.FromArgb(value, value, value));
+            SetSelected(ButtonLighting.AtLevel(ButtonLighting.FixedColor(_leds[_selected]), level));
         }
     }
 }

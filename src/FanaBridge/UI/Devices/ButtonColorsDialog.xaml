@@ -31,7 +31,7 @@
                         IsSnapToTickEnabled="True" TickPlacement="BottomRight"
                         ValueChanged="SldBrightness_ValueChanged" />
                 <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
-                           Text="This ring is white only. The slider sets how bright it is; all the way left is off." />
+                           Text="This ring's color is fixed. The slider sets how bright it is; all the way left is off." />
             </StackPanel>
 
             <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,16,0,0"

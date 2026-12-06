@@ -298,7 +298,8 @@ namespace FanaBridge.Devices
         }
 
         private static string PowerOnWanted(ButtonLightingSettings lighting) =>
-            lighting.OnExit + "|" + string.Join(",", lighting.Colors ?? new string[0]);
+            lighting.OnExit + "|" + string.Join(",", lighting.Colors ?? new string[0]) +
+            "|" + string.Join(",", lighting.Brightness ?? new int?[0]);
 
         /// <summary>
         /// Saves the button lighting the user chose as this wheel's power-on

@@ -117,8 +117,8 @@ namespace FanaBridge.UI.Devices
         /// <summary>
         /// One LED, covering the button in its color: a disc, or a rounded
         /// rectangle for a window-shaped light. Solid, since a button's cap can
-        /// be swapped and the photo's may not be the one fitted. A white-only
-        /// encoder ring is drawn as a ring around its knob. Dashed when off.
+        /// be swapped and the photo's may not be the one fitted. A brightness-only
+        /// encoder ring is drawn as a ring around its knob, in its fixed color. Dashed when off.
         /// </summary>
         private sealed class Marker
         {
@@ -184,9 +184,9 @@ namespace FanaBridge.UI.Devices
                 double strength;
                 if (_led.Channel == LedChannel.ButtonAuxIntensity)
                 {
-                    // No color: white, as bright as its level.
-                    strength = ColorHelper.ColorToIntensity(color) / 7.0;
-                    media = Colors.White;
+                    // Its color is fixed; only how bright it is changes.
+                    strength = ColorHelper.ColorToIntensity(color) / (double)ButtonLighting.FullBrightness;
+                    media = ToMedia(ButtonLighting.FixedColor(_led));
                 }
                 else
                 {

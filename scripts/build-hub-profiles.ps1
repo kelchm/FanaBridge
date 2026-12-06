@@ -121,6 +121,7 @@ function Format-Leds($Leds) {
             role    = '"role": ' + (Format-String $led.role) + ','
             label   = '"label": ' + (Format-String $led.label) +
                       $(if (Test-Field $led 'defaultColor') { ', "defaultColor": ' + (Format-String $led.defaultColor) } else { '' }) +
+                      $(if (Test-Field $led 'fixedColor') { ', "fixedColor": ' + (Format-String $led.fixedColor) } else { '' }) +
                       $(if (Test-Field $led 'editorPosition') { ', "editorPosition": ' + (Format-Position $led.editorPosition) } else { '' })
         }
     })
@@ -230,15 +231,25 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
     if (-not @($module.leds).Count) { throw "$($file.FullName) has no LEDs." }
     foreach ($led in $module.leds) {
         Assert-Fields $led "$($file.FullName): an LED" @{
-            channel = $Channels; hwIndex = 'int'; role = $Roles; label = 'string'; defaultColor = 'string'; editorPosition = 'object'
-        } 'defaultColor', 'editorPosition'
+            channel = $Channels; hwIndex = 'int'; role = $Roles; label = 'string'
+            defaultColor = 'string'; fixedColor = 'string'; editorPosition = 'object'
+        } 'defaultColor', 'fixedColor', 'editorPosition'
         if (Test-Field $led 'editorPosition') {
             Assert-Fields $led.editorPosition "$($file.FullName): an LED's `"editorPosition`"" @{
                 x = 'fraction'; y = 'fraction'; size = 'fraction'; height = 'fraction'
             } 'size', 'height'
         }
-        if ((Test-Field $led 'defaultColor') -and $led.defaultColor -cnotmatch '^#[0-9A-Fa-f]{6}$') {
-            throw "$($file.FullName): an LED's `"defaultColor`" must be `"#RRGGBB`"."
+        foreach ($name in 'defaultColor', 'fixedColor') {
+            if ((Test-Field $led $name) -and $led.$name -cnotmatch '^#[0-9A-Fa-f]{6}$') {
+                throw "$($file.FullName): an LED's `"$name`" must be `"#RRGGBB`"."
+            }
+        }
+        # A brightness-only LED's color can't be set, only described.
+        if ((Test-Field $led 'defaultColor') -and $led.channel -ceq 'buttonAuxIntensity') {
+            throw "$($file.FullName): a buttonAuxIntensity LED takes `"fixedColor`", not `"defaultColor`"."
+        }
+        if ((Test-Field $led 'fixedColor') -and $led.channel -cne 'buttonAuxIntensity') {
+            throw "$($file.FullName): only a buttonAuxIntensity LED takes `"fixedColor`"."
         }
     }
     $modules[$module.code] = $module

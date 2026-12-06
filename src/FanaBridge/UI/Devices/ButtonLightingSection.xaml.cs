@@ -190,8 +190,7 @@ namespace FanaBridge.UI.Devices
                     return;
 
                 var lighting = _settings.Current.ButtonLighting;
-                _settings.UpdateButtonLighting(lighting.WithColors(
-                    IsFactory(dialog.EditedColors) ? null : dialog.EditedColors));
+                _settings.UpdateButtonLighting(lighting.WithButtonLeds(_profile, dialog.EditedColors));
             }
             catch (Exception ex)
             {
@@ -201,19 +200,6 @@ namespace FanaBridge.UI.Devices
             {
                 _editing = false;
             }
-        }
-
-        // Factory colors are stored as "none", so a later fix to a profile's
-        // defaults reaches everyone who never changed them.
-        private bool IsFactory(System.Drawing.Color[] colors)
-        {
-            var factory = ButtonLighting.DefaultColors(_profile);
-            if (colors.Length != factory.Length)
-                return false;
-            for (int i = 0; i < colors.Length; i++)
-                if (colors[i].ToArgb() != factory[i].ToArgb())
-                    return false;
-            return true;
         }
     }
 }

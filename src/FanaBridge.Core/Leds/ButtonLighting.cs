@@ -15,15 +15,19 @@ namespace FanaBridge.Core.Leds
     /// <remarks>
     /// "Button LEDs" here are the profile's buttonRgb and buttonAuxIntensity
     /// LEDs in profile order, which is the order of SimHub's buttons section.
-    /// A buttonAuxIntensity LED (such as a PSWBMW encoder ring) has no color,
-    /// so only the brightness of its color counts.
+    /// A buttonAuxIntensity LED (such as a PSWBMW encoder ring) has a fixed
+    /// color, so it is handled as that color at its brightness, and only the
+    /// brightness of its color is sent.
     /// </remarks>
     public static class ButtonLighting
     {
-        // Brightness the color buttons are left at. Their color is what darkens
-        // them, so a host that later restores colors without touching
-        // brightness, as the Fanatec app does, shows them.
-        private const byte FullBrightness = 7;
+        /// <summary>
+        /// The brightest level. Color buttons are always left at it, since their
+        /// color is what darkens them: a host that later restores colors without
+        /// touching brightness, as the Fanatec app does, then shows them.
+        /// Brightness-only LEDs start at it.
+        /// </summary>
+        public const byte FullBrightness = 7;
 
         /// <summary>Whether the profile has color button LEDs.</summary>
         public static bool AppliesTo(WheelCapabilities caps) => caps != null && caps.ButtonRgbCount > 0;
@@ -36,11 +40,27 @@ namespace FanaBridge.Core.Leds
             ?? new List<LedDefinition>();
 
         /// <summary>
-        /// Each button LED's default color from the profile, white where the
-        /// profile gives none or one that doesn't parse.
+        /// What each button LED shows by default: a color LED's default color,
+        /// and a brightness-only LED's fixed color at full brightness. White
+        /// where the profile gives none or one that doesn't parse.
         /// </summary>
         public static Color[] DefaultColors(WheelProfile profile) =>
-            ButtonLeds(profile).Select(l => ParseColor(l.DefaultColor) ?? Color.White).ToArray();
+            ButtonLeds(profile)
+                .Select(l => l.Channel == LedChannel.ButtonAuxIntensity
+                    ? FixedColor(l)
+                    : ParseColor(l.DefaultColor) ?? Color.White)
+                .ToArray();
+
+        /// <summary>A brightness-only LED's own color, white when the profile doesn't say.</summary>
+        public static Color FixedColor(LedDefinition led) => ParseColor(led?.FixedColor) ?? Color.White;
+
+        /// <summary><paramref name="color"/> dimmed to <paramref name="level"/> of <see cref="FullBrightness"/>.</summary>
+        public static Color AtLevel(Color color, int level)
+        {
+            double scale = Math.Min(Math.Max(level, 0), FullBrightness) / (double)FullBrightness;
+            return Color.FromArgb(
+                (int)Math.Round(color.R * scale), (int)Math.Round(color.G * scale), (int)Math.Round(color.B * scale));
+        }
 
         /// <summary>
         /// Whether every button LED has a position on the device photo, so the

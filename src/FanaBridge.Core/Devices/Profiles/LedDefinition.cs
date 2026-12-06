@@ -49,10 +49,17 @@ namespace FanaBridge.Core.Devices.Profiles
         /// <summary>
         /// The color this LED shows by default, as <c>#RRGGBB</c>: SimHub's
         /// starting button lighting preset, normally the wheel's factory color.
-        /// Null means white.
+        /// Only for a color LED. Null means white.
         /// </summary>
         [JsonProperty("defaultColor", NullValueHandling = NullValueHandling.Ignore)]
         public string DefaultColor { get; set; }
+
+        /// <summary>
+        /// The color a brightness-only LED lights in, as <c>#RRGGBB</c>, which
+        /// can't be changed. Used only to draw it. Null means white.
+        /// </summary>
+        [JsonProperty("fixedColor", NullValueHandling = NullValueHandling.Ignore)]
+        public string FixedColor { get; set; }
 
         /// <summary>
         /// Where this LED's marker sits on the device photo in the Button

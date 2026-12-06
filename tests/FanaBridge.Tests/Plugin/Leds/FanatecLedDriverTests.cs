@@ -264,7 +264,7 @@ namespace FanaBridge.Tests.Plugin.Leds
             // off too. Either way nothing asks the wheel to save.
             var caps = Caps(("buttonRgb", 12), ("buttonAuxIntensity", 3));
             var lighting = ButtonLightingSettings.Default
-                .WithColors(Enumerable.Repeat(Color.Red, 12).Concat(Enumerable.Repeat(Color.White, 3)))
+                .WithButtonLeds(caps.Profile, Enumerable.Repeat(Color.Red, 12).Concat(Enumerable.Repeat(Color.White, 3)).ToList())
                 .WithOnExit(keep ? ButtonLightingSettings.Keep : ButtonLightingSettings.Off);
             var transport = new RecordingTransport();
             var driver = BuildDriver(caps, transport, lighting);

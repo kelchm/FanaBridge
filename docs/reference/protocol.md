@@ -322,8 +322,8 @@ FanaBridge doesn't send `0x0D`. It handles the button LEDs outside its running f
 
 | When | What FanaBridge sends |
 |------|-----------------------|
-| Output stops (SimHub closes, the device is switched off) | The power-on lighting, live with save `0x00`: the base colors when **When SimHub closes** keeps them, otherwise black colors and brightness 0 |
-| The power-on lighting differs from what FanaBridge last saved to this wheel: on the first connect with a version that has the tab, or 1.5 s after the user last changed the base colors or **When SimHub closes** | The power-on lighting with save `0x01`, colors and brightness (7 for color buttons, the color's brightness for the encoder slots). Only while that device's wheel is attached; a failed save is retried after 10 s |
+| Output stops (SimHub closes, the device is switched off) | The power-on lighting, live with save `0x00`: the base colors when **When SimHub closes** keeps them, otherwise black, with color buttons at brightness 7 and encoder rings at 0 |
+| The power-on lighting differs from what FanaBridge last saved to this wheel: on the first connect with a version that has the Base lighting section, or 1.5 s after the user last changed the base colors or **When SimHub closes** | The power-on lighting with save `0x01`, colors and brightness (7 for color buttons, each encoder ring's brightness for the encoder slots). Only while that device's wheel is attached; a failed save is retried after 10 s |
 
 FanaBridge can't read back what the wheel has saved, so it records what it last saved in the device's settings and compares against that.
 

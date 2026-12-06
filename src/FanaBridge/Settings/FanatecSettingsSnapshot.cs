@@ -87,8 +87,10 @@ namespace FanaBridge.Settings
                 return ButtonLightingSettings.Default;
 
             var colors = (source["colors"] as JArray)?.Select(c => c.Type == JTokenType.String ? (string)c : null).ToList();
+            var brightness = (source["brightness"] as JArray)?.Select(b => b.Type == JTokenType.Integer ? (int?)b : null).ToList();
             return new ButtonLightingSettings(
                 colors,
+                brightness,
                 source["whileRunning"]?.Type == JTokenType.String ? (string)source["whileRunning"] : null,
                 source["onExit"]?.Type == JTokenType.String ? (string)source["onExit"] : null,
                 source["savedToWheel"]?.Type == JTokenType.String ? (string)source["savedToWheel"] : null);
@@ -103,6 +105,8 @@ namespace FanaBridge.Settings
             };
             if (lighting.Colors != null)
                 result["colors"] = new JArray(lighting.Colors.Cast<object>().ToArray());
+            if (lighting.Brightness != null)
+                result["brightness"] = new JArray(lighting.Brightness.Cast<object>().ToArray());
             if (lighting.SavedToWheel != null)
                 result["savedToWheel"] = lighting.SavedToWheel;
             return result;
