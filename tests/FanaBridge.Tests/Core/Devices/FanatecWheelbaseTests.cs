@@ -727,6 +727,27 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
+        public void ItmReports_HandedOffWithWhenTheyWereRead()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+
+            t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x11 }, readAtMs: 1_000);
+            t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x22 }, readAtMs: 1_040);
+            clock.T += 10;
+            wb.UpdateIdentity();
+
+            var drained = new List<KeyValuePair<byte, long>>();
+            wb.DrainItmReports((report, readAtMs) => drained.Add(new KeyValuePair<byte, long>(report[3], readAtMs)));
+            Assert.Equal(new[]
+            {
+                new KeyValuePair<byte, long>(0x11, 1_000),
+                new KeyValuePair<byte, long>(0x22, 1_040),
+            }, drained);
+        }
+
+        [Fact]
         public void ItmReports_BufferBounded_DropsOldestWhenFull()
         {
             // Cap is 32; a stalled consumer (e.g. during the wizard) must cost the

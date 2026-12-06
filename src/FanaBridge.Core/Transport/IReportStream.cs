@@ -30,4 +30,14 @@ namespace FanaBridge.Core.Transport
         /// </summary>
         IDisposable Tap(Action<byte[]> observer);
     }
+
+    /// <summary>A report stream that knows when each report was read off the device.</summary>
+    public interface IStampedReportStream : IReportStream
+    {
+        /// <summary>
+        /// As <see cref="IReportStream.TryRead"/>, also giving when the report was read, on
+        /// <see cref="ReportClock"/>.
+        /// </summary>
+        int TryRead(byte[] destination, int timeoutMs, out long readAtMs);
+    }
 }

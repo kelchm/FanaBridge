@@ -88,7 +88,8 @@ namespace FanaBridge.Display
         /// <summary>
         /// When true, ITM switched off by other software is switched back on, to the telemetry
         /// page the display was showing: during a game, and in the first seconds after the
-        /// wheelbase connects, a wheel is attached or Fanatec's background service starts. See
+        /// wheelbase connects, a wheel is attached or Fanatec's background service starts; and,
+        /// where the wheel's tuning-menu button is followed, whenever it wasn't just used. See
         /// <see cref="FanaBridge.Core.Display.Session.ItmLifecycleController"/>.
         /// </summary>
         public bool ItmKeepOnDuringGame { get; set; } = DefaultItmKeepOnDuringGame;

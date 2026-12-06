@@ -72,6 +72,10 @@ namespace FanaBridge.Core.Display.Session
     ///   only during a game, and a restore answered before its gate cycle found ITM still on,
     ///   so the legacy page was picked at the wheel: the display goes back to it, and the
     ///   restore is not counted.
+    /// - Where the wheel's tuning-menu button, which also changes pages, can be followed
+    ///   (<see cref="DisplayButtonTouched"/>), it settles whose drop it was: with the button touched it is the user's and is never
+    ///   restored, even inside a window; with it untouched it is restored the same way as a
+    ///   drop inside a window, during a game or not.
     ///
     /// This class is a pure state machine: injected clock, no HID reads, no threads. It consumes
     /// parsed pushes (<see cref="OnPush"/>), telemetry-liveness edges (<see cref="Tick"/>), user
@@ -139,6 +143,11 @@ namespace FanaBridge.Core.Display.Session
         /// unknown. Asked only when the display drops to legacy, since asking means listing
         /// processes.</summary>
         public Func<long?> VendorServiceAgeMs { get; set; }
+
+        /// <summary>Whether the wheel's tuning-menu button was held or just let go when the push
+        /// being handled arrived: true, false, or null when that can't be told. Unset where it
+        /// isn't followed. Asked as each push arrives.</summary>
+        public Func<bool?> DisplayButtonTouched { get; set; }
 
         /// <summary>The page the display starts on: targeted by cold entries (connect / wheel
         /// change / power cycle) and re-established at each game start. The wheel button
@@ -271,6 +280,11 @@ namespace FanaBridge.Core.Display.Session
         // When the last push arrived: a drop is put down to the vendor service by when it
         // happened, not by when the wait for a following push ran out.
         private long _lastPushAt;
+        // Whether the tuning-menu button was touched as the pushes of the change being judged
+        // arrived (null: can't be told).
+        private bool? _pushTouched;
+        // Stands for "the tuning-menu button was not touched" where a cause is named.
+        private const string ButtonUntouched = "the tuning-menu button untouched";
 
         // The user's on/off setting, and whether it has been enforced since the last
         // Stop(). Un-applied after every Stop so a reconnect re-asserts "off" — the
@@ -584,6 +598,16 @@ namespace FanaBridge.Core.Display.Session
 
             long now = _now();
             _lastPushAt = now;
+            bool? touched = null;
+            if (DisplayButtonTouched != null)
+            {
+                try { touched = DisplayButtonTouched(); }
+                catch { }
+            }
+            _pushTouched = _accumCloseAt == 0 && _graceUntil == 0 && !_judgeAtDrain ? touched
+                : _pushTouched == true || touched == true ? true
+                : _pushTouched == null || touched == null ? (bool?)null
+                : false;
             if (_accumCloseAt == 0)
                 _accumCloseAt = now + AccumulateWindowMs;
             // The display is still being moved about: wait for it to go quiet.
@@ -662,18 +686,32 @@ namespace FanaBridge.Core.Display.Session
                         byte previousPage = CurrentPage;
                         byte legacy = LegacyPageNumber();
                         bool restorable = KeepOnDuringGame && previousPage != 0 && !IsLegacyPage(previousPage);
-                        string outside = restorable ? OutsideCause(_lastPushAt) : null;
-                        if (outside != null)
+                        bool? touched = restorable || _settlePage != 0 ? _pushTouched : null;
+                        string outside = restorable && touched != true
+                            ? OutsideCause(_lastPushAt) ?? (touched == false ? ButtonUntouched : null)
+                            : null;
+                        if (touched == true)
                         {
-                            // The vendor service is part-way through resetting the display:
-                            // restoring now would lose to the rest of it. Wait it out.
+                            // Picked with the tuning-menu button: the user's choice, whatever else
+                            // is going on.
+                            CurrentPage = legacy;
+                            SyncGeneration++;
+                            _settlePage = 0;
+                            _log("ITM: Legacy page or tuning menu chosen at the wheel (tuning-menu button in use) — leaving it there");
+                        }
+                        else if (outside != null)
+                        {
+                            // Moved by other software, possibly part-way through a burst:
+                            // restoring now could lose to the rest of it. Wait it out.
                             CurrentPage = legacy;
                             SyncGeneration++;
                             _settlePage = previousPage;
                             _settleRestoreAt = now + SettleQuietMs;
-                            _log("ITM: display dropped to the Legacy page " + ((_lastPushAt - (_settleUntil - SettleWindowMs)) / 1000)
-                                 + " s after " + outside + " — bringing page " + previousPage
-                                 + " back once Fanatec's software has finished with it");
+                            _log("ITM: display dropped to the Legacy page "
+                                 + (ReferenceEquals(outside, ButtonUntouched)
+                                     ? "with " + outside
+                                     : ((_lastPushAt - (_settleUntil - SettleWindowMs)) / 1000) + " s after " + outside)
+                                 + " — bringing page " + previousPage + " back once the display is quiet");
                         }
                         else if (_settlePage != 0)
                         {
@@ -751,7 +789,7 @@ namespace FanaBridge.Core.Display.Session
                     if (_keepOnRestoreTimes.Count < KeepOnMaxRestores)
                     {
                         _keepOnLimitLogged = false;
-                        _log("ITM: Fanatec's software has finished with the display — restoring page " + page);
+                        _log("ITM: display quiet — restoring page " + page);
                         BeginSwitch(page);
                         _keepOnRestore = true;
                         _restoringOutsideDrop = true;
@@ -1004,6 +1042,23 @@ namespace FanaBridge.Core.Display.Session
                     ClearExpectation();
                     _graceUntil = 0;
                     ConfirmSync(_targetPage, "on the Legacy page");
+                    return;
+                }
+                // - A restore, and Legacy or the tuning menu picked with the tuning-menu button:
+                //   the user's choice wins. A page command already sent is ignored in the tuning
+                //   menu, or brings its page, which is then taken as a change made at the wheel.
+                if (_keepOnRestore && _pushTouched == true && ExpectsTargetPush())
+                {
+                    bool sent = !(State == ItmLifecycleState.Switching && _quietUntil != 0);
+                    AbandonInFlight();
+                    if (sent)
+                        ForgetLastKeepOnRestore();
+                    _pendingRequest = 0;
+                    _settlePage = 0;
+                    State = ItmLifecycleState.Synced;
+                    CurrentPage = LegacyPageNumber();
+                    SyncGeneration++;
+                    _log("ITM: Legacy page or tuning menu chosen at the wheel (tuning-menu button in use) — leaving it there");
                     return;
                 }
                 // - A restore waiting on the vendor service that has not sent its page yet: the

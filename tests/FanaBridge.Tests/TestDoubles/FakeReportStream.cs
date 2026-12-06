@@ -7,12 +7,13 @@ namespace FanaBridge.Tests.TestDoubles
     /// <summary>
     /// Scriptable <see cref="IReportStream"/> for transport fakes: enqueue frames
     /// with <see cref="Enqueue"/>, and they come back from <see cref="TryRead"/>
-    /// in order (-1 when empty — timeouts are not simulated). Records Flush calls
-    /// and forwards enqueued frames to any taps, mirroring the real stream.
+    /// in order (-1 when empty — timeouts are not simulated), with the read time
+    /// they were enqueued with (0 by default). Records Flush calls and forwards
+    /// enqueued frames to any taps, mirroring the real stream.
     /// </summary>
-    internal sealed class FakeReportStream : IReportStream
+    internal sealed class FakeReportStream : IStampedReportStream
     {
-        private readonly Queue<byte[]> _frames = new Queue<byte[]>();
+        private readonly Queue<KeyValuePair<byte[], long>> _frames = new Queue<KeyValuePair<byte[], long>>();
         private readonly List<Action<byte[]>> _taps = new List<Action<byte[]>>();
 
         public int FlushCount;
@@ -21,20 +22,25 @@ namespace FanaBridge.Tests.TestDoubles
         /// <summary>A shared always-empty stream for fakes that never script reads.</summary>
         public static readonly FakeReportStream Empty = new FakeReportStream();
 
-        public void Enqueue(byte[] frame)
+        public void Enqueue(byte[] frame, long readAtMs = 0)
         {
-            _frames.Enqueue(frame);
+            _frames.Enqueue(new KeyValuePair<byte[], long>(frame, readAtMs));
             foreach (var tap in _taps.ToArray())
                 tap((byte[])frame.Clone());
         }
 
         public int PendingCount => _frames.Count;
 
-        public int TryRead(byte[] destination, int timeoutMs)
+        public int TryRead(byte[] destination, int timeoutMs) => TryRead(destination, timeoutMs, out _);
+
+        public int TryRead(byte[] destination, int timeoutMs, out long readAtMs)
         {
             ReadCount++;
+            readAtMs = 0;
             if (_frames.Count == 0) return -1;
-            var frame = _frames.Dequeue();
+            var entry = _frames.Dequeue();
+            var frame = entry.Key;
+            readAtMs = entry.Value;
             int n = Math.Min(frame.Length, destination.Length);
             Array.Copy(frame, destination, n);
             return n;
