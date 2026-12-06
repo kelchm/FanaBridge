@@ -1,0 +1,33 @@
+<UserControl x:Class="FanaBridge.UI.Devices.ButtonLightingPanel"
+             xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:styles="clr-namespace:SimHub.Plugins.Styles;assembly=SimHub.Plugins">
+    <!-- Sits in the LEDs tab's extra-settings slot, above SimHub's own sections,
+         so it uses the same section style to line up with them. Shown only for
+         profiles with colour button LEDs. -->
+    <styles:SHSection x:Name="root" Title="BUTTON LIGHTS OUTSIDE SIMHUB" ShowSeparator="True" Visibility="Collapsed">
+        <StackPanel>
+            <StackPanel Orientation="Horizontal">
+                <TextBlock Text="When FanaBridge stops, show" VerticalAlignment="Center" Margin="0,0,8,0" />
+                <ComboBox x:Name="cmbChoice" Width="180"
+                          AutomationProperties.Name="What the button lights show when FanaBridge stops"
+                          SelectionChanged="CmbChoice_SelectionChanged">
+                    <ComboBoxItem Content="Factory colours" Tag="factory" />
+                    <ComboBoxItem Content="Nothing (lights off)" Tag="off" />
+                </ComboBox>
+            </StackPanel>
+            <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0"
+                       Text="Applies when SimHub closes or this device is switched off, and lasts until the wheel powers off." />
+
+            <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
+                <styles:SHButtonSecondary x:Name="btnSave" Click="BtnSave_Click" HorizontalAlignment="Left"
+                                          ToolTip="Writes this choice to the wheel as its power-on lighting">
+                    Save to Wheel
+                </styles:SHButtonSecondary>
+                <TextBlock x:Name="txtSaveResult" VerticalAlignment="Center" Margin="12,0,0,0"
+                           Foreground="#AAAAAA" FontSize="11" TextWrapping="Wrap" />
+            </StackPanel>
+            <TextBlock x:Name="txtSaveHelp" Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
+        </StackPanel>
+    </styles:SHSection>
+</UserControl>

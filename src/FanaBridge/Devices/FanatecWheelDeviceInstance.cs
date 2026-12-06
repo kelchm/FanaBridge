@@ -6,6 +6,7 @@ using FanaBridge;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Display.Session;
+using FanaBridge.Core.Leds;
 using FanaBridge.Display;
 using FanaBridge.Display.Drivers;
 using FanaBridge.Leds;
@@ -33,7 +34,7 @@ namespace FanaBridge.Devices
     /// for all HID access. Reports Connected only when the singleton's
     /// current wheel identity matches this instance's wheel type.
     /// </summary>
-    public class FanatecWheelDeviceInstance : DeviceInstance, INotifyPropertyChanged
+    public class FanatecWheelDeviceInstance : DeviceInstance, INotifyPropertyChanged, IButtonLightingOwner
     {
         private readonly DeviceConfig _config;
 
@@ -234,7 +235,7 @@ namespace FanaBridge.Devices
                 return new NoLedModuleHost();
 
             return new FanatecLedModuleHost(
-                config, () => PluginResolver(), ResolveCurrentCapabilities);
+                config, () => PluginResolver(), ResolveCurrentCapabilities, this);
         }
 
         /// <summary>
@@ -259,6 +260,39 @@ namespace FanaBridge.Devices
             _displaySettings.ItmShowClassPosition = current.ItmShowClassPosition;
             _displaySettings.ItmDefaultPage = current.ItmDefaultPage;
             _displaySettings.ItmKeepOnDuringGame = current.ItmKeepOnDuringGame;
+        }
+
+        // ── Button lighting ──────────────────────────────────────────────
+
+        WheelCapabilities IButtonLightingOwner.CurrentCapabilities => ResolveCurrentCapabilities();
+
+        string IButtonLightingOwner.ButtonLighting
+        {
+            get => _settings.Current.ButtonLighting;
+            set => _settings.UpdateButtonLighting(value);
+        }
+
+        /// <summary>
+        /// Saves the device's button lighting choice to its wheel. The only
+        /// path that writes the wheel's power-on lighting, and only ever from
+        /// the user's button press. Refuses unless this device's wheel is the
+        /// one attached, so it can't write to a different wheel.
+        /// </summary>
+        bool IButtonLightingOwner.SaveButtonLightingToWheel()
+        {
+            var plugin = PluginResolver();
+            var leds = plugin?.Leds;
+            var caps = plugin?.ResolveCapsFor(_config);
+            if (leds == null || !IsAttached(plugin, _config) || !ButtonLighting.AppliesTo(caps))
+                return false;
+
+            string choice = ButtonLighting.Resolve(_settings.Current.ButtonLighting);
+            bool ok = ButtonLighting.Apply(leds, caps, choice, save: true);
+
+            SimHub.Logging.Current.Info(
+                "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: saving button lighting '" +
+                choice + "' to the wheel " + (ok ? "succeeded" : "was not delivered"));
+            return ok;
         }
 
         // ── LED module setup ─────────────────────────────────────────────

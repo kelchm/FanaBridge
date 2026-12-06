@@ -93,11 +93,20 @@ namespace FanaBridge.Leds
         // Stopwatch timestamp of the last write scheduled, frame thread only.
         private long _lastWriteTimestamp;
 
-        public FanatecLedDriver(WheelCapabilities caps, LedEncoder leds, LegacyLedEncoder legacyLeds)
+        // The device's button lighting choice (ButtonLighting), read when output
+        // stops so a change made while driving applies on the way out.
+        private readonly Func<string> _buttonLighting;
+
+        /// <param name="buttonLighting">What the button LEDs show once output
+        /// stops; null leaves them at <see cref="ButtonLighting.Default"/>.</param>
+        public FanatecLedDriver(
+            WheelCapabilities caps, LedEncoder leds, LegacyLedEncoder legacyLeds,
+            Func<string> buttonLighting = null)
         {
             _caps = caps ?? throw new ArgumentNullException(nameof(caps));
             _leds = leds ?? throw new ArgumentNullException(nameof(leds));
             _legacyLeds = legacyLeds;
+            _buttonLighting = buttonLighting;
             _profile = caps.Profile;
 
             // Build dispatch tables from the profile
@@ -157,7 +166,7 @@ namespace FanaBridge.Leds
                 if (_caps.HasFlagRgb)
                     _leds.SetFlagLedColors(new ushort[_caps.FlagRgbCount]);
                 if (_buttonRgbSlotCount > 0 || _caps.ButtonAuxIntensityCount > 0)
-                    _leds.SetButtonLedState(new ushort[_buttonRgbSlotCount], BlankIntensities());
+                    ButtonLighting.Apply(_leds, _caps, ButtonLightingChoice(), save: false);
                 if ((_caps.HasLegacyRevOnOff || _caps.HasLegacyRevStripe || _caps.HasLegacyRev3Bit || _caps.HasLegacyFlag3Bit) && _legacyLeds != null)
                     _legacyLeds.Clear();
             }
@@ -167,24 +176,19 @@ namespace FanaBridge.Leds
             }
         }
 
-        /// <summary>
-        /// The intensity payload for a blank: the same frame a running profile
-        /// sends with every LED black. Color buttons stay at 7 (black color
-        /// already darkens them), and brightness-only LEDs such as the PSWBMW
-        /// encoders go to 0, the only way to turn them off. Keeping the buttons
-        /// at 7 means a host that later restores colors without touching
-        /// brightness, as the Fanatec app does, shows them.
-        /// </summary>
-        private byte[] BlankIntensities()
+        // Button lighting never decides whether the other LEDs go dark, so a
+        // failing lookup falls back to the default rather than skip the blank.
+        private string ButtonLightingChoice()
         {
-            var payload = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
-            for (int i = 0; i < _ledChannels.Length; i++)
+            try
             {
-                int hw = _ledHwIndices[i];
-                if (_ledChannels[i] == LedChannel.ButtonRgb && hw < payload.Length)
-                    payload[hw] = 7;
+                return _buttonLighting?.Invoke() ?? ButtonLighting.Default;
             }
-            return payload;
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanatecLedDriver: reading the button lighting choice failed: " + ex.Message);
+                return ButtonLighting.Default;
+            }
         }
 
         public void Dispose()

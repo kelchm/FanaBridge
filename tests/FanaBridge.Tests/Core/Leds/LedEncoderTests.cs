@@ -148,6 +148,59 @@ namespace FanaBridge.Tests.Core.Leds
             Assert.Equal(0x02, t.Col03Reports[0][2]);
         }
 
+        [Fact]
+        public void SaveButtonLedState_SetsBothSaveFlags_EvenWhenNothingChanged()
+        {
+            var t = new StubTransport();
+            var encoder = new LedEncoder(t);
+            var colors = new ushort[] { 0xF800 };
+            var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            encoder.SetButtonLedState(colors, intensities);
+            t.Col03Reports.Clear();
+
+            Assert.True(encoder.SaveButtonLedState(colors, intensities));
+
+            Assert.Equal(2, t.Col03Reports.Count);
+            Assert.Equal(1, LastReport(t, 0x02)[27]);
+            Assert.Equal(1, LastReport(t, 0x03)[18]);
+
+            // What was saved is what the wheel shows, so the same frame is unchanged.
+            t.Col03Reports.Clear();
+            Assert.True(encoder.SetButtonLedState(colors, intensities));
+            Assert.Empty(t.Col03Reports);
+        }
+
+        [Fact]
+        public void SaveButtonLedState_WithoutColours_SavesBrightnessOnly()
+        {
+            var t = new StubTransport();
+            var encoder = new LedEncoder(t);
+
+            Assert.True(encoder.SaveButtonLedState(null, new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE]));
+
+            Assert.Equal(0x03, Assert.Single(t.Col03Reports)[2]);
+        }
+
+        [Theory]
+        [InlineData(false, 0x00)]
+        [InlineData(true, 0x01)]
+        public void ShowFactoryButtonColors_SendsTheFactoryReport_AndRepaintsColoursNextFrame(bool save, byte saveByte)
+        {
+            var t = new StubTransport();
+            var encoder = new LedEncoder(t);
+            var colors = new ushort[] { 0x0000 };
+            var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            encoder.SetButtonLedState(colors, intensities);
+            t.Col03Reports.Clear();
+
+            Assert.True(encoder.ShowFactoryButtonColors(save));
+            Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x0D, 0x01, 0x00, 0x00, saveByte }, Assert.Single(t.Col01Reports));
+
+            // The wheel's colours changed under us; brightness didn't.
+            Assert.True(encoder.SetButtonLedState(colors, intensities));
+            Assert.Equal(0x02, Assert.Single(t.Col03Reports)[2]);
+        }
+
         // ── Dirty tracking / ForceDirty ────────────────────────────────
 
         [Fact]
