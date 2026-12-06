@@ -79,21 +79,22 @@ namespace FanaBridge.Core.Diagnostics
             return found;
         }
 
-        // How long ago the youngest process with this name started, or null when none is
-        // running or its start time can't be read.
+        // How long ago the youngest process with this name started: null when none is
+        // running, TimeSpan.MaxValue when none of their start times can be read. Throws when
+        // processes can't be listed.
         private static TimeSpan? DefaultAgeProbe(string name)
         {
-            System.Diagnostics.Process[] procs;
-            try { procs = System.Diagnostics.Process.GetProcessesByName(name); }
-            catch { return null; }
+            var procs = System.Diagnostics.Process.GetProcessesByName(name);
+            if (procs.Length == 0)
+                return null;
 
-            TimeSpan? youngest = null;
+            TimeSpan youngest = TimeSpan.MaxValue;
             foreach (var p in procs)
             {
                 try
                 {
                     var age = DateTime.Now - p.StartTime;
-                    if (youngest == null || age < youngest) youngest = age;
+                    if (age < youngest) youngest = age;
                 }
                 catch { }
                 p.Dispose();
@@ -132,17 +133,18 @@ namespace FanaBridge.Core.Diagnostics
         }
 
         /// <summary>
-        /// Milliseconds since Fanatec's background service started, or null when it isn't
-        /// running or that can't be read. Not cached: callers ask only when the display has
-        /// just been moved away from them. The service re-pages the display for several
-        /// seconds after it starts.
+        /// Milliseconds since Fanatec's background service started: null when it isn't
+        /// running, long.MaxValue when that can't be told. Not cached: callers ask only when
+        /// the display has just been moved away from them. The service re-pages the display
+        /// for several seconds after it starts.
         /// </summary>
         public long? ServiceAgeMs()
         {
             TimeSpan? age;
             try { age = _ageProbe("FanatecService"); }
-            catch { return null; }
-            return age.HasValue ? (long)age.Value.TotalMilliseconds : (long?)null;
+            catch { return long.MaxValue; }
+            if (age == null) return null;
+            return age.Value == TimeSpan.MaxValue ? long.MaxValue : (long)age.Value.TotalMilliseconds;
         }
 
         /// <summary>A user-facing warning line, or null when no co-driver is detected.</summary>

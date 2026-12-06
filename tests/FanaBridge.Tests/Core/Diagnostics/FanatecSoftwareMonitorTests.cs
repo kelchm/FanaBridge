@@ -103,10 +103,12 @@ namespace FanaBridge.Tests.Core.Diagnostics
         }
 
         [Fact]
-        public void ServiceAgeMs_ProbeFails_IsNull()
+        public void ServiceAgeMs_CantBeTold_IsMaxValue()
         {
-            var m = new FanatecSoftwareMonitor(ageProbe: _ => throw new InvalidOperationException());
-            Assert.Null(m.ServiceAgeMs());
+            Assert.Equal(long.MaxValue,
+                new FanatecSoftwareMonitor(ageProbe: _ => throw new InvalidOperationException()).ServiceAgeMs());
+            Assert.Equal(long.MaxValue,
+                new FanatecSoftwareMonitor(ageProbe: _ => TimeSpan.MaxValue).ServiceAgeMs());
         }
     }
 }

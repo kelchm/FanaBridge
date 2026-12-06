@@ -2484,9 +2484,9 @@ namespace FanaBridge.Tests.Core.Display.Session
             Sync(c, t, clock);
             clock.T += 60_000;
             var fake = new FakeItmDisplay(c, t, initialPage: 1);
-            c.VendorServiceAgeMs = () => 3_000;
-
             long droppedAt = clock.T;
+            c.VendorServiceAgeMs = () => clock.T - (droppedAt - 3_000);
+
             fake.WheelButtonToLegacy();
             // The window runs from the service's start, 3 s before the drop.
             Assert.Equal(-1, TickUntil(c, t, clock, droppedAt + 8_900, live: true, 1));
@@ -2551,6 +2551,203 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             Assert.DoesNotContain(t.Sent, IsPageSet);
             Assert.Equal(ItmLifecycleState.Disabled, c.State);
+        }
+
+        [Fact]
+        public void OutsideDrop_LegacyAskedForMeanwhile_IsKept()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock);
+            long attachedAt = AttachWheel(c, t, clock, live: true);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            fake.WheelButtonToLegacy();
+            TickUntil(c, t, clock, attachedAt + 5_000, live: true, 1);
+            c.RequestPage(legacy);
+            TickUntil(c, t, clock, attachedAt + 30_000, live: true, 1);
+
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+            Assert.Equal(legacy, c.CurrentPage);
+        }
+
+        [Fact]
+        public void OutsideDrop_GameStartsMeanwhile_ItsPageComesBackAfterTheWindow()
+        {
+            var c = Make(out var t, out var clock);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock, live: false);
+            long attachedAt = AttachWheel(c, t, clock, live: false);
+            c.DefaultPage = 3;
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            fake.WheelButtonToLegacy();
+            TickUntil(c, t, clock, attachedAt + 3_000, live: false, 1);
+            // The game starts while the service is still at it.
+            Assert.Equal(-1, TickUntil(c, t, clock, attachedAt + c.SettleWindowMs - 10, live: true, 3));
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+
+            long sentAt = TickUntil(c, t, clock, attachedAt + 20_000, live: true, 3);
+            Assert.InRange(sentAt, attachedAt + c.SettleWindowMs, attachedAt + c.SettleWindowMs + 500);
+            Assert.DoesNotContain(t.Sent, IsPageSetTo(1));
+            Assert.Equal(3, c.CurrentPage);
+        }
+
+        [Fact]
+        public void OutsideDrop_ServiceNotRunning_IsHandledAsBefore()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            c.VendorServiceAgeMs = () => null;
+            Sync(c, t, clock, live: false);
+            long attachedAt = AttachWheel(c, t, clock, live: false);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            // Nothing to wait out: a drop at idle is the user's, as before.
+            fake.WheelButtonToLegacy();
+            TickUntil(c, t, clock, attachedAt + 30_000, live: false, 1);
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+            Assert.Equal(legacy, c.CurrentPage);
+        }
+
+        [Fact]
+        public void OutsideDrop_ServiceAgeUnknown_AttachWindowStillApplies()
+        {
+            var c = Make(out var t, out var clock);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            c.VendorServiceAgeMs = () => long.MaxValue;
+            Sync(c, t, clock, live: false);
+            long attachedAt = AttachWheel(c, t, clock, live: false);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            fake.WheelButtonToLegacy();
+            long sentAt = TickUntil(c, t, clock, attachedAt + 30_000, live: false, 1);
+            Assert.InRange(sentAt, attachedAt + c.SettleWindowMs, attachedAt + c.SettleWindowMs + 500);
+        }
+
+        [Fact]
+        public void OutsideDrop_ServiceRestartedAfterTheAttach_WaitsOutTheLaterWindow()
+        {
+            var c = Make(out var t, out var clock);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock, live: false);
+            long attachedAt = AttachWheel(c, t, clock, live: false);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+            long serviceStartedAt = attachedAt + 8_000;
+            c.VendorServiceAgeMs = () => clock.T >= serviceStartedAt ? clock.T - serviceStartedAt : 600_000;
+
+            TickUntil(c, t, clock, attachedAt + 10_000, live: false, 1);
+            fake.WheelButtonToLegacy();
+            Assert.Equal(-1, TickUntil(c, t, clock, serviceStartedAt + c.SettleWindowMs - 10, live: false, 1));
+            long sentAt = TickUntil(c, t, clock, attachedAt + 30_000, live: false, 1);
+            Assert.InRange(sentAt, serviceStartedAt + c.SettleWindowMs, serviceStartedAt + c.SettleWindowMs + 500);
+        }
+
+        [Fact]
+        public void OutsideDrop_JustBeforeTheWindowCloses_CountsAsInside()
+        {
+            var c = Make(out var t, out var clock);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock, live: false);
+            long attachedAt = AttachWheel(c, t, clock, live: false);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            TickUntil(c, t, clock, attachedAt + c.SettleWindowMs - 50, live: false, 1);
+            fake.WheelButtonToLegacy();   // judged only after the window has closed
+            long sentAt = TickUntil(c, t, clock, attachedAt + 30_000, live: false, 1);
+            Assert.InRange(sentAt, attachedAt + c.SettleWindowMs - 50 + c.SettleQuietMs,
+                attachedAt + c.SettleWindowMs - 50 + c.SettleQuietMs + 500);
+        }
+
+        [Fact]
+        public void OutsideDrop_AttachWhileWaitingForAGame_StillOpensTheWindow()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock, live: false);
+            clock.T += 60_000;
+            c.SetUserEnabled(false, waitingForGame: true);
+            Tick(c, clock, 0, live: false);
+            Assert.Equal(ItmLifecycleState.Disabled, c.State);
+
+            c.OnWheelChanged();
+            long attachedAt = clock.T;
+            TickUntil(c, t, clock, attachedAt + 1_000, live: false, 1);
+            // A game starts and ITM comes up on the new wheel.
+            c.SetUserEnabled(true);
+            Tick(c, clock, 0, live: true);
+            c.OnPush(PushFor(c.DefaultPage));
+            Tick(c, clock, c.AccumulateWindowMs, live: true);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            t.Sent.Clear();
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            fake.WheelButtonToLegacy();
+            Assert.Equal(-1, TickUntil(c, t, clock, attachedAt + c.SettleWindowMs - 10, live: true, 1));
+            Assert.Equal(legacy, c.CurrentPage);
+            long sentAt = TickUntil(c, t, clock, attachedAt + 20_000, live: true, 1);
+            Assert.InRange(sentAt, attachedAt + c.SettleWindowMs, attachedAt + c.SettleWindowMs + 500);
+        }
+
+        [Fact]
+        public void OutsideDrop_DroppedAgainAsTheRestoreStarts_WaitsAgain()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            Sync(c, t, clock, live: false);
+            long attachedAt = AttachWheel(c, t, clock, live: false);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            fake.WheelButtonToLegacy();
+            while (!logs.Exists(m => m.Contains("restoring page 1")))
+                Tick(c, clock, 10, live: false);
+            // Before its PageSet goes out, the display is moved again.
+            long againAt = clock.T;
+            fake.WheelButtonToLegacy();
+            long sentAt = TickUntil(c, t, clock, attachedAt + 40_000, live: false, 1);
+
+            Assert.True(sentAt >= againAt + c.SettleQuietMs, "sent " + (sentAt - againAt) + " ms after");
+            Assert.Single(t.Sent, IsPageSetTo(1));
+            Assert.Equal(1, c.CurrentPage);
+        }
+
+        [Fact]
+        public void OutsideDrop_RestoreLimitReached_LeavesItOnLegacy()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock, out var logs);
+            c.SettleWindowMs = 12_000;
+            c.KeepOnDuringGame = true;
+            c.KeepOnMaxRestores = 1;
+            Sync(c, t, clock, live: false);
+            long attachedAt = AttachWheel(c, t, clock, live: false);
+            var fake = new FakeItmDisplay(c, t, initialPage: 1);
+
+            fake.WheelButtonToLegacy();
+            TickUntil(c, t, clock, attachedAt + 13_000, live: false, 1);
+            Assert.Equal(1, c.CurrentPage);
+
+            // The service restarts and drops it again, inside the limit's window.
+            t.Sent.Clear();
+            long restartedAt = clock.T;
+            c.VendorServiceAgeMs = () => clock.T - restartedAt;
+            TickUntil(c, t, clock, restartedAt + 1_000, live: false, 1);
+            fake.WheelButtonToLegacy();
+            TickUntil(c, t, clock, restartedAt + 20_000, live: false, 1);
+            Assert.DoesNotContain(t.Sent, IsPageSetTo(1));
+            Assert.Equal(legacy, c.CurrentPage);
+            Assert.Contains(logs, m => m.Contains("keeps dropping to legacy"));
         }
     }
 }
