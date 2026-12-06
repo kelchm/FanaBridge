@@ -1050,9 +1050,9 @@ Nothing on the wire arbitrates between hosts: whoever writes last wins, and no q
 | A game starts from its launcher, and that game has a favourite profile | Applying the profile moves the display to the Legacy page. Without a favourite profile, nothing. |
 | The Fanatec App's ITM option is on | About 30 writes a second for as long as a session runs. |
 
-A page sent while one of these bursts is still going is overwritten by the rest of it. One sent after it has finished holds, so a host restoring its page has to wait the burst out: FanaBridge waits until 12 s after a wheel attach, a wheelbase connect or the service starting, and then for 2 s without a subscription push.
+A page sent while one of these bursts is still going is overwritten by the rest of it. One sent after it has finished holds, so a host restoring its page has to wait the burst out: FanaBridge waits until it is both 12 s after a wheel attach, a wheelbase connect or the service starting, and 2 s since the last subscription push.
 
-With the service stopped, nothing else was seen writing to the display, apart from a game with its own Fanatec support (iRacing): a short burst at session start, and a rev LED write setting the default colours when it exits.
+With the service stopped, nothing else was seen writing to the display, apart from a game with its own Fanatec support (iRacing), which sends a short burst at session start. iRacing also sets the rev LEDs to their default colours when it exits.
 
 #### The Tuning-Menu Button
 
