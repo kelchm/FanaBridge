@@ -58,6 +58,8 @@ namespace FanaBridge.Core.Display.Session
     ///   legacy during live telemetry switches back to the previous telemetry page, up to
     ///   <see cref="KeepOnMaxRestores"/> times per <see cref="KeepOnWindowMs"/> window. A
     ///   restore that the recovery ladder cannot complete settles on legacy; it never retries.
+    ///   A restore answered before its gate cycle found ITM still on, so the legacy page was
+    ///   picked: the display goes back to it, and the restore is not counted.
     ///
     /// This class is a pure state machine: injected clock, no HID reads, no threads. It consumes
     /// parsed pushes (<see cref="OnPush"/>), telemetry-liveness edges (<see cref="Tick"/>), user
@@ -588,12 +590,11 @@ namespace FanaBridge.Core.Display.Session
                             PruneKeepOnRestores(now);
                             if (_keepOnRestoreTimes.Count < KeepOnMaxRestores)
                             {
-                                _keepOnRestoreTimes.Enqueue(now);
                                 _keepOnLimitLogged = false;
                                 CurrentPage = legacy;
                                 _log("ITM: display dropped to legacy during a game, " + ((now - _liveSince) / 1000)
                                      + " s after it started — restoring page " + previousPage
-                                     + " (restore " + _keepOnRestoreTimes.Count + " of " + KeepOnMaxRestores
+                                     + " (restore " + (_keepOnRestoreTimes.Count + 1) + " of " + KeepOnMaxRestores
                                      + " allowed in " + (KeepOnWindowMs / 1000) + " s)");
                                 BeginSwitch(previousPage);
                                 _keepOnRestore = true;
@@ -643,6 +644,10 @@ namespace FanaBridge.Core.Display.Session
                 && _accumCloseAt == 0)
             {
                 _quietUntil = 0;
+                // Counted against the limit only now: a restore that gave way before
+                // sending anything has done nothing.
+                if (_keepOnRestore)
+                    _keepOnRestoreTimes.Enqueue(now);
                 QueueStep(Cmd.PageSet, _targetPage);
                 ArmOnDrain(_targetPage);
             }
@@ -979,6 +984,13 @@ namespace FanaBridge.Core.Display.Session
         private void ConfirmSync(byte page, string why)
         {
             bool recovered = State == ItmLifecycleState.Recovery || State == ItmLifecycleState.Unavailable;
+            // A restore whose page command was answered before the gate cycle found ITM still
+            // on. The display had only moved to the legacy page, which someone picked: go back
+            // there. A page that returns before the command is sent came back by itself.
+            bool restoreSent = _keepOnRestore
+                && !(State == ItmLifecycleState.Switching && _quietUntil != 0);
+            bool pickedLegacy = restoreSent && page == _targetPage && LegacyPageNumber() != 0
+                && !(State == ItmLifecycleState.Recovery && _rung == Rung.GateCycle);
             _keepOnRestore = false;
             State = ItmLifecycleState.Synced;
             CurrentPage = page;
@@ -995,13 +1007,28 @@ namespace FanaBridge.Core.Display.Session
             if (!_wasLive && !IsLegacyPage(page))
                 QueueStep(Cmd.Reset);
 
-            if (_pendingRequest != 0)
+            byte next = _pendingRequest;
+            _pendingRequest = 0;
+            if (pickedLegacy)
             {
-                byte p = _pendingRequest;
-                _pendingRequest = 0;
-                if (p != page)
-                    BeginSwitch(p);
+                ForgetLastKeepOnRestore();
+                _log("ITM: page " + page + " came back at once, so ITM was still on and the legacy page"
+                     + " was picked — returning to it");
+                if (next == 0)
+                    next = LegacyPageNumber();
             }
+            if (next != 0 && next != page)
+                BeginSwitch(next);
+        }
+
+        // A legacy page someone picked is not a drop, and must not use up the restore limit.
+        private void ForgetLastKeepOnRestore()
+        {
+            int keep = _keepOnRestoreTimes.Count - 1;
+            for (int i = 0; i < keep; i++)
+                _keepOnRestoreTimes.Enqueue(_keepOnRestoreTimes.Dequeue());
+            if (keep >= 0)
+                _keepOnRestoreTimes.Dequeue();
         }
 
         // ── Command pump ─────────────────────────────────────────────────

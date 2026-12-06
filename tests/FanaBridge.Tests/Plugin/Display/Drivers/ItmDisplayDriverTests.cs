@@ -1538,14 +1538,16 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             Assert.Contains(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x05);
             Assert.DoesNotContain(t.Sent, IsValueUpdate);
 
-            // Confirm page 5 -> values resume.
+            // Page 5 answers at once, so ITM was still on and the Legacy page was picked:
+            // the display goes back to it, and nothing is drawn on page 5 on the way.
             driver.OnSubscriptionReport(TyrePush);
             clock.T += driver.Lifecycle.AccumulateWindowMs;
             driver.Update(Data(s));
+            clock.T += driver.Lifecycle.SwitchQuietMs + driver.Lifecycle.PageSetSpacingMs;
+            driver.Update(Data(s));
 
-            Assert.True(driver.IsRunning);
-            Assert.Equal(5, driver.Lifecycle.CurrentPage);
-            Assert.Contains(t.Sent, IsValueUpdate);
+            Assert.Contains(t.Sent, r => r.Length > 4 && IsPageSet(r) && r[4] == 0x06);
+            Assert.DoesNotContain(t.Sent, IsValueUpdate);
         }
     }
 }

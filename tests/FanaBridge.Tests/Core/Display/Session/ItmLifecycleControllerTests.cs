@@ -1865,8 +1865,9 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
-        public void KeepOnDuringGame_MovedToLegacyPage_RestoresPreviousPageInOnePageSet_NoRecovery()
+        public void KeepOnDuringGame_LegacyPagePickedAtTheWheel_IsReturnedTo_AndNeverCounted()
         {
+            byte legacy = LegacyPage();
             var c = Make(out var t, out var clock, out var logs);
             c.DefaultPage = 1;
             Sync(c, t, clock);
@@ -1879,28 +1880,70 @@ namespace FanaBridge.Tests.Core.Display.Session
             t.Sent.Clear();
             logs.Clear();
 
-            // Display moved to Legacy (ITM gate still on): PageSet answers immediately.
-            fake.WheelButtonToLegacy();
-            Assert.False(c.ValuesAllowed);
-
-            bool confirmed = false;
-            for (int i = 0; i < 100; i++)
+            void PickLegacyAndSettle()
             {
-                Tick(c, clock, 10, live: true);
-                if (c.State == ItmLifecycleState.Synced && c.CurrentPage == 3 && c.ValuesAllowed)
+                fake.WheelButtonToLegacy();
+                for (int i = 0; i < 200; i++)
                 {
-                    confirmed = true;
-                    break;
+                    Tick(c, clock, 10, live: true);
+                    // Page 3 is only asked for to see whether ITM is on: nothing is drawn on it.
+                    Assert.False(c.ValuesAllowed && c.CurrentPage == 3);
+                    if (c.State == ItmLifecycleState.Synced && c.CurrentPage == legacy && c.ValuesAllowed)
+                        return;
                 }
-                Assert.False(c.ValuesAllowed);
+                Assert.Fail("expected to end on the legacy page");
             }
 
-            Assert.True(confirmed, "display should re-sync on page 3 immediately");
-            Assert.Equal(1, t.Sent.Count(IsPageSet));
-            Assert.Contains(t.Sent, IsPageSetTo(3));
+            // ITM is still on, so the page asked for comes straight back: that is how a page
+            // picked at the wheel is told from ITM going off.
+            PickLegacyAndSettle();
+
+            Assert.Equal(new[] { (byte)3, legacy }, t.Sent.Where(IsPageSet).Select(r => r[4]).ToArray());
             Assert.DoesNotContain(t.Sent, IsGateOff);
             Assert.DoesNotContain(t.Sent, IsGateOn);
             Assert.DoesNotContain(logs, m => m.Contains("ITM recovery:"));
+            Assert.Contains(logs, m => m.Contains("legacy page was picked"));
+
+            // It stays there.
+            t.Sent.Clear();
+            Tick(c, clock, 60_000, live: true);
+            Assert.Empty(t.Sent);
+            Assert.Equal(legacy, c.CurrentPage);
+
+            // Picking it again and again never uses up the restore limit.
+            for (int n = 0; n < 5; n++)
+            {
+                fake.WheelButtonToPage(3);
+                Tick(c, clock, c.AccumulateWindowMs, live: true);
+                Assert.Equal(3, c.CurrentPage);
+                PickLegacyAndSettle();
+            }
+            Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to legacy"));
+            Assert.DoesNotContain("page recovery", c.Describe());
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_LegacyPagePickedAtTheWheel_GivesWayToAPageAskedForMeanwhile()
+        {
+            var c = Make(out var t, out var clock, out _);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+            Push(c, clock, UnsubAll(8).Concat(PushFor(3)).ToList());
+
+            var fake = new FakeItmDisplay(c, t, initialPage: 3);
+            c.KeepOnDuringGame = true;
+
+            fake.WheelButtonToLegacy();
+            bool requested = false;
+            for (int i = 0; i < 200; i++)
+            {
+                Tick(c, clock, 10, live: true);
+                if (!requested && c.State == ItmLifecycleState.Switching) { requested = true; c.RequestPage(2); }
+            }
+
+            Assert.True(requested);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            Assert.Equal(2, c.CurrentPage);
         }
 
         [Fact]
@@ -1985,8 +2028,8 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             void DropAndWaitForRestore()
             {
-                fake.WheelButtonToLegacy();
-                for (int i = 0; i < 100; i++)
+                fake.ExternalSwitchItmOff();
+                for (int i = 0; i < 1000; i++)
                 {
                     Tick(c, clock, 10, live: true);
                     if (c.State == ItmLifecycleState.Synced && c.CurrentPage == 3 && c.ValuesAllowed)
@@ -2009,7 +2052,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             // Fourth drop within the window hits the limit: adopts Legacy and logs once.
             t.Sent.Clear();
             Tick(c, clock, 2_000, live: true);
-            fake.WheelButtonToLegacy();
+            fake.ExternalSwitchItmOff();
             Tick(c, clock, c.AccumulateWindowMs, live: true);
             Tick(c, clock, c.UnsubGraceMs + 1, live: true);
 
@@ -2105,6 +2148,77 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Equal(3, c.CurrentPage);
             Assert.DoesNotContain(t.Sent, IsPageSet);
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_SlowPageChangesAtTheWheel_DoNotUseUpTheRestoreLimit()
+        {
+            var c = Make(out var t, out var clock, out var logs);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+            c.KeepOnDuringGame = true;
+
+            // More slow page changes than the limit allows restores, none of which sends anything.
+            byte page = 1;
+            for (int n = 0; n < c.KeepOnMaxRestores + 1; n++)
+            {
+                page = (byte)(page == 3 ? 2 : 3);
+                var subs = PushFor(page);
+                long start = clock.T;
+                c.OnPush(UnsubAll(8));
+                bool sentFirst = false, sentRest = false;
+                while (clock.T - start < 600)
+                {
+                    Tick(c, clock, 10, live: true);
+                    long at = clock.T - start;
+                    if (!sentFirst && at >= 160) { sentFirst = true; c.OnPush(subs.Take(1).ToList()); }
+                    if (!sentRest && at >= 240) { sentRest = true; c.OnPush(subs.Skip(1).ToList()); }
+                }
+                Assert.Equal(page, c.CurrentPage);
+            }
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+
+            // ITM really going off is still put right.
+            var fake = new FakeItmDisplay(c, t, initialPage: page);
+            fake.ExternalSwitchItmOff();
+            for (int i = 0; i < 1000 && !fake.GateCycleOccurred; i++)
+                Tick(c, clock, 10, live: true);
+
+            Assert.True(fake.GateCycleOccurred);
+            Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to legacy"));
+        }
+
+        [Fact]
+        public void KeepOnDuringGame_PageBackBeforeTheRestoreIsSent_IsKept_AndNeverCounted()
+        {
+            byte legacy = LegacyPage();
+            var c = Make(out var t, out var clock, out var logs);
+            c.DefaultPage = 1;
+            Sync(c, t, clock);
+            Push(c, clock, UnsubAll(8).Concat(PushFor(3)).ToList());
+            c.KeepOnDuringGame = true;
+            t.Sent.Clear();
+
+            // The page goes and comes back by itself before anything is sent to ask for it:
+            // nobody picked the legacy page, so there is nothing to go back to.
+            for (int n = 0; n < c.KeepOnMaxRestores + 1; n++)
+            {
+                c.OnPush(UnsubAll(8));
+                bool back = false;
+                for (int i = 0; i < 200; i++)
+                {
+                    Tick(c, clock, 10, live: true);
+                    if (!back && c.State == ItmLifecycleState.Switching) { back = true; c.OnPush(PushFor(3)); }
+                }
+                Assert.True(back);
+                Assert.Equal(ItmLifecycleState.Synced, c.State);
+                Assert.Equal(3, c.CurrentPage);
+            }
+
+            Assert.DoesNotContain(t.Sent, IsPageSet);
+            Assert.DoesNotContain(logs, m => m.Contains("legacy page was picked"));
+            Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to legacy"));
+            Assert.NotEqual(legacy, c.CurrentPage);
         }
 
         [Fact]
