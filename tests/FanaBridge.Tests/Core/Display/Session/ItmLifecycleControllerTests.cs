@@ -2771,7 +2771,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Contains(logs, m => m.Contains("keeps dropping to the Legacy page"));
         }
 
-        // ── The display button ───────────────────────────────────────────
+        // ── The tuning-menu button ───────────────────────────────────────────
 
         [Fact]
         public void DisplayButton_Touched_LegacyKept_EvenJustAfterAWheelAttach()
@@ -2793,7 +2793,7 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             Assert.DoesNotContain(t.Sent, IsPageSet);
             Assert.Equal(legacy, c.CurrentPage);
-            Assert.Contains(logs, m => m.Contains("picked with the display button"));
+            Assert.Contains(logs, m => m.Contains("picked with the tuning-menu button"));
         }
 
         [Fact]
@@ -2838,7 +2838,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.InRange(sentAt, droppedAt + c.SettleQuietMs, droppedAt + c.SettleQuietMs + 1_000);
             Assert.Single(t.Sent, IsPageSetTo(1));
             Assert.Equal(1, c.CurrentPage);
-            Assert.Contains(logs, m => m.Contains("with the display button was left alone"));
+            Assert.Contains(logs, m => m.Contains("with the tuning-menu button untouched"));
             Assert.DoesNotContain(logs, m => m.Contains("legacy page was picked"));
         }
 
@@ -2941,7 +2941,7 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             Assert.DoesNotContain(t.Sent, IsPageSet);
             Assert.Equal(legacy, c.CurrentPage);
-            Assert.Contains(logs, m => m.Contains("picked with the display button"));
+            Assert.Contains(logs, m => m.Contains("picked with the tuning-menu button"));
         }
 
         [Fact]

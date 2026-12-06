@@ -59,7 +59,7 @@ namespace FanaBridge.Devices
         // Volatile so SimHub action callbacks on other threads read a safely published driver.
         private volatile ItmDisplayDriver _itmDisplay;
 
-        // Follows the display button for ITM Recovery, on an input reader thread of its own.
+        // Follows the tuning-menu button for ITM Recovery, on an input reader thread of its own.
         private readonly DisplayButtonFollower _displayButton;
         private readonly Func<bool?> _displayButtonTouched;
         private readonly Action<byte[]> _handleItmPushWithButton;
