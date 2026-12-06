@@ -1283,11 +1283,17 @@ namespace FanaBridge.Tests.Core.Display.Session
             Tick(c, clock, 10);
             logs.Clear();
 
-            c.SetUserEnabled(true);         // a game starts
+            c.SetUserEnabled(true);         // a game starts: its bring-up gates off and on
+            Tick(c, clock, 10);
+            c.OnPush(PushFor(c.DefaultPage));
+            Tick(c, clock, c.AccumulateWindowMs);
+            Assert.Equal(ItmLifecycleState.Synced, c.State);
+            t.Sent.Clear();
+
             for (int i = 0; i < 1_300; i++)
                 Tick(c, clock, 10);
 
-            // Its own bring-up gates off and on; nothing after that is said again.
+            Assert.DoesNotContain(t.Sent, IsGateOff);
             Assert.DoesNotContain(logs, l => l.StartsWith("ITM: gating off again"));
         }
 
