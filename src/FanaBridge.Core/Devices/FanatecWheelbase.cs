@@ -662,8 +662,11 @@ namespace FanaBridge.Core.Devices
         /// </summary>
         public void DrainItmReports(Action<byte[]> handler)
         {
-            if (handler != null)
-                DrainItmReports((report, readAtMs) => handler(report));
+            if (handler == null) return;
+            var batch = TakeItmReports();
+            if (batch != null)
+                foreach (var r in batch)
+                    handler(r.Key);
         }
 
         /// <summary>
@@ -673,15 +676,22 @@ namespace FanaBridge.Core.Devices
         public void DrainItmReports(Action<byte[], long> handler)
         {
             if (handler == null) return;
-            KeyValuePair<byte[], long>[] batch;
+            var batch = TakeItmReports();
+            if (batch != null)
+                foreach (var r in batch)
+                    handler(r.Key, r.Value);
+        }
+
+        // The buffered ITM reports, emptying the buffer; null when there are none.
+        private KeyValuePair<byte[], long>[] TakeItmReports()
+        {
             lock (_itmLock)
             {
-                if (_itmReports.Count == 0) return;
-                batch = _itmReports.ToArray();
+                if (_itmReports.Count == 0) return null;
+                var batch = _itmReports.ToArray();
                 _itmReports.Clear();
+                return batch;
             }
-            foreach (var r in batch)
-                handler(r.Key, r.Value);
         }
 
         private void IngestReading(SystemReportReader.Reading r, long now)

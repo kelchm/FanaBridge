@@ -37,6 +37,8 @@ namespace FanaBridge.Core.Display.Session
         private int _presses;
         private bool _held;
         private bool _seen;
+        // When the first report came: what the button did before it is unknown.
+        private long _firstSeenAt;
 
         public int TouchWindowMs { get; set; } = DefaultTouchWindowMs;
 
@@ -62,6 +64,8 @@ namespace FanaBridge.Core.Display.Session
                     _pressStart[_presses++ % Remembered] = now;
                 else if (!held && _held)
                     _pressEnd[(_presses - 1) % Remembered] = now;
+                if (!_seen)
+                    _firstSeenAt = now;
                 _held = held;
                 _seen = true;
             }
@@ -69,8 +73,9 @@ namespace FanaBridge.Core.Display.Session
 
         /// <summary>
         /// Whether the button was held at <paramref name="at"/> or let go within
-        /// <see cref="TouchWindowMs"/> before it; null before the first input report. The base
-        /// sends a report when something in it changes, so none since means none changed.
+        /// <see cref="TouchWindowMs"/> before it; null when that window reaches back before the
+        /// first input report and no press shows. The base sends a report when something in it
+        /// changes, so none since means none changed.
         /// </summary>
         public bool? TouchedAt(long at)
         {
@@ -86,7 +91,7 @@ namespace FanaBridge.Core.Display.Session
                     if (_pressStart[slot] <= at + ReadSkewMs && end >= at - TouchWindowMs)
                         return true;
                 }
-                return false;
+                return at - TouchWindowMs < _firstSeenAt ? (bool?)null : false;
             }
         }
     }

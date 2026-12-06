@@ -40,7 +40,8 @@ namespace FanaBridge.Tests.Core.Display.Session
             var b = Make(clock);
             Assert.Null(b.TouchedAt(clock.T));   // no report yet
 
-            // Held from 11 000 to 11 300, reports until 13 000.
+            // Reports from 9 000 to 13 000, held from 11 000 to 11 300.
+            clock.T = 9_000;
             Feed(b, clock, 13_000, from: 11_000, to: 11_300);
 
             Assert.False(b.TouchedAt(10_900));
@@ -104,6 +105,18 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.True(b.TouchedAt(15_500));
             Assert.True(b.TouchedAt(16_000 + b.TouchWindowMs));
             Assert.False(b.TouchedAt(16_010 + b.TouchWindowMs));
+        }
+
+        [Fact]
+        public void TouchedAt_BeforeItCouldSee_CantTell()
+        {
+            var clock = new Clock();
+            var b = Make(clock);
+            // The first report shows the button up: it may just have been let go.
+            Feed(b, clock, 12_000);
+            Assert.Null(b.TouchedAt(9_000));
+            Assert.Null(b.TouchedAt(10_000 + b.TouchWindowMs - 10));
+            Assert.False(b.TouchedAt(10_000 + b.TouchWindowMs));
         }
 
         [Fact]
@@ -263,6 +276,22 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
+        public void PushReadWhileTheWatchWasDown_CantTell()
+        {
+            var r = new Rig();
+            r.F.Follow(true, TransportA, "PHUB/PBME");
+            r.InputFor(2_000, held: false);
+            r.Watches[0].IsAlive = false;
+            long readWhileDown = r.Clock.T + 1_000;
+            r.Clock.T += DisplayButtonFollower.RetryMs;
+            r.F.Follow(true, TransportA, "PHUB/PBME");
+            r.InputFor(2_000, held: false);
+
+            r.F.OnPushHandling(readWhileDown);
+            Assert.Null(r.F.Touched());
+        }
+
+        [Fact]
         public void SaysOncePerAttachment_WhetherTheButtonCanBeFollowed()
         {
             var r = new Rig { Fail = true };
@@ -307,10 +336,10 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.True(r.Watches[0].Disposed);
             Assert.Equal(new[] { TransportA, TransportB }, r.StartedOn);
 
-            // What the old transport saw is gone.
+            // What the old transport saw is gone: the new watch can't tell yet.
             r.InputFor(100, held: false);
             r.F.OnPushHandling(r.Clock.T);
-            Assert.False(r.F.Touched());
+            Assert.Null(r.F.Touched());
         }
 
         [Fact]

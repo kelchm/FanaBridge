@@ -2951,6 +2951,8 @@ namespace FanaBridge.Tests.Core.Display.Session
             byte legacy = LegacyPage();
             var c = Make(out var t, out var clock, out var logs);
             c.KeepOnDuringGame = true;
+            c.KeepOnMaxRestores = 1;
+            c.KeepOnWindowMs = 600_000;
             bool? touched = false;
             c.DisplayButtonTouched = () => touched;
             Sync(c, t, clock);
@@ -2975,6 +2977,16 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(legacy, c.CurrentPage);
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Contains(logs, m => m.Contains("chosen at the wheel (tuning-menu button in use)"));
+
+            // It wasn't counted: with a limit of one, the next drop is still restored.
+            var back = new FakeItmDisplay(c, t, initialPage: legacy);
+            back.WheelButtonToPage(1);
+            for (int i = 0; i < 100; i++) Tick(c, clock, 10);
+            Assert.Equal(1, c.CurrentPage);
+            back.WheelButtonToLegacy();
+            for (int i = 0; i < 1_000 && !t.Sent.Exists(IsPageSetTo(1)); i++)
+                Tick(c, clock, 10);
+            Assert.Contains(t.Sent, IsPageSetTo(1));
         }
 
         [Fact]

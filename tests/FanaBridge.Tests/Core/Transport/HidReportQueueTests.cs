@@ -45,6 +45,7 @@ namespace FanaBridge.Tests.Core.Transport
             long before = ReportClock.NowMs;
             queue.Enqueue(Report(1, 2), 2);
             long after = ReportClock.NowMs;
+            System.Threading.Thread.Sleep(50);   // stamped when queued, not when taken
 
             Assert.Equal(2, queue.TryRead(new byte[64], 0, out long readAt));
             Assert.InRange(readAt, before, after);
