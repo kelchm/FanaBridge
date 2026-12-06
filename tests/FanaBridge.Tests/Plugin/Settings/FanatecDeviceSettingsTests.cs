@@ -53,6 +53,7 @@ namespace FanaBridge.Tests.Plugin.Settings
             ["itmEnabled"] = false,
             ["itmShowLapTotal"] = false,
             ["itmShowPositionTotal"] = true,
+            ["itmShowClassPosition"] = true,
             ["itmDefaultPage"] = 3,
             ["encoderMode"] = "mode-b",
             // Written by a build that knows something this one doesn't.
@@ -172,6 +173,44 @@ namespace FanaBridge.Tests.Plugin.Settings
             settings.UpdateEncoderMode("mode-c");
 
             Assert.Equal("mode-c", (string?)settings.Capture(false, false)["encoderMode"]);
+        }
+
+        [Fact]
+        public void SavedDeviceWithoutClassPosition_DefaultsToOff()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var stored = StoredDocument();
+            stored.Remove("itmShowClassPosition");
+
+            settings.Apply(stored, isDefault: false);
+
+            Assert.False(settings.Current.ItmShowClassPosition);
+            var saved = settings.Capture(false, false);
+            Assert.Equal(false, (bool?)saved["itmShowClassPosition"]);
+            Assert.Equal("keep-me", (string?)saved["futureExtension"]?["nested"]);
+        }
+
+        [Fact]
+        public void ClassPosition_UpdatesAndResetsToDefaultOff()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var stored = StoredDocument();
+            stored["itmShowClassPosition"] = false;
+            settings.Apply(stored, isDefault: false);
+            Assert.False(settings.Current.ItmShowClassPosition);
+
+            settings.UpdateDisplay(new DisplaySettings { ItmShowClassPosition = true });
+            Assert.True(settings.Current.ItmShowClassPosition);
+            Assert.Equal(true, (bool?)settings.Capture(false, false)["itmShowClassPosition"]);
+
+            // Unrelated settings edits must preserve ItmShowClassPosition.
+            settings.UpdateEncoderMode("mode-c");
+            Assert.True(settings.Current.ItmShowClassPosition);
+            Assert.Equal(true, (bool?)settings.Capture(false, false)["itmShowClassPosition"]);
+
+            settings.LoadDefaults();
+            Assert.False(settings.Current.ItmShowClassPosition);
+            Assert.Equal(false, (bool?)settings.Capture(false, false)["itmShowClassPosition"]);
         }
 
         [Theory]

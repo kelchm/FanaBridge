@@ -65,6 +65,9 @@ namespace FanaBridge.Display.Drivers
         /// <summary>Whether to show the "/field size" suffix on the position field.</summary>
         public bool ShowPositionTotal { get; set; } = true;
 
+        /// <summary>Whether to report position and field size within the player's class in multi-class races.</summary>
+        public bool ShowClassPosition { get; set; } = DisplaySettings.DefaultShowClassPosition;
+
         /// <summary>
         /// The ITM page (wire page number) targeted by bring-up; the wheel's display button
         /// navigates from there. Changing it live requests a confirmed page switch.
@@ -305,7 +308,7 @@ namespace FanaBridge.Display.Drivers
                     // tank capacity it falls back to the unit label ("L"/"G") rather than a blank,
                     // so a bare fuel value still reads as fuel.
                     suffix = ShowTotalFor(paramId)
-                          && ItmTelemetryMapper.TryGetTotalSuffix(paramId, data, out var total)
+                          && ItmTelemetryMapper.TryGetTotalSuffix(paramId, data, ShowClassPosition, out var total)
                         ? total
                         : (paramId == ItmParam.Fuel ? ItmTelemetryMapper.FuelUnitLabel(data) : " ");
                 }
@@ -359,7 +362,8 @@ namespace FanaBridge.Display.Drivers
             for (int i = 0; i < subs.Count; i++)
             {
                 var kv = subs[i];
-                if (ItmTelemetryMapper.TryEncodeParam(kv.Value.ParamId, kv.Key, data, kv.Value.DataType, out var v))
+                if (ItmTelemetryMapper.TryEncodeParam(
+                        kv.Value.ParamId, kv.Key, data, kv.Value.DataType, ShowClassPosition, out var v))
                     _valueBuf.Add(v);
                 else if (_unencodableWarned.Add(kv.Value.ParamId))
                     // Firmware subscribed a parameter outside our page layouts — it will

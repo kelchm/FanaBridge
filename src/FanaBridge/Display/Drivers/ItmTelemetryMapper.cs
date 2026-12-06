@@ -152,6 +152,14 @@ namespace FanaBridge.Display.Drivers
         /// the total.
         /// </summary>
         public static bool TryGetTotalSuffix(ushort paramId, GameData data, out string suffix)
+            => TryGetTotalSuffix(paramId, data, false, out suffix);
+
+        /// <summary>
+        /// Overload of <see cref="TryGetTotalSuffix(ushort, GameData, out string)"/> that switches
+        /// the position suffix to class size when <paramref name="useClassPosition"/> is true and
+        /// plausible multi-class data is available, falling back to overall field size otherwise.
+        /// </summary>
+        public static bool TryGetTotalSuffix(ushort paramId, GameData data, bool useClassPosition, out string suffix)
         {
             suffix = null;
             var s = data?.NewData;
@@ -164,8 +172,8 @@ namespace FanaBridge.Display.Drivers
                         suffix = "/" + s.TotalLaps;
                     return suffix != null;
                 case ItmParam.Position:
-                    int field = s.OpponentsCount;   // SimHub's opponents list already includes the player
-                    if (field > 1 && field >= s.Position)
+                    var (pos, field) = ResolvePosition(s, useClassPosition);
+                    if (field > 1 && field >= pos)
                         suffix = "/" + field;
                     return suffix != null;
                 case ItmParam.Fuel:
@@ -187,7 +195,7 @@ namespace FanaBridge.Display.Drivers
         /// parameter has no known encoder.
         /// </summary>
         public static bool TryEncodeParam(ushort paramId, byte handle, GameData data, out ItmValue value)
-            => TryEncodeParam(paramId, handle, data, 0, out value);
+            => TryEncodeParam(paramId, handle, data, 0, false, out value);
 
         /// <summary>
         /// Encodes a single subscribed parameter honouring the firmware's declared slot type
@@ -198,6 +206,16 @@ namespace FanaBridge.Display.Drivers
         /// the same regardless.
         /// </summary>
         public static bool TryEncodeParam(ushort paramId, byte handle, GameData data, byte dataType, out ItmValue value)
+            => TryEncodeParam(paramId, handle, data, dataType, false, out value);
+
+        /// <summary>
+        /// Encodes a single subscribed parameter with both slot type and position mode.
+        /// When <paramref name="useClassPosition"/> is true, <see cref="ItmParam.Position"/> uses
+        /// the player's class position when plausible multi-class data is present, falling back
+        /// to overall position otherwise.
+        /// </summary>
+        public static bool TryEncodeParam(
+            ushort paramId, byte handle, GameData data, byte dataType, bool useClassPosition, out ItmValue value)
         {
             value = default;
             var status = data?.NewData;
@@ -207,6 +225,13 @@ namespace FanaBridge.Display.Drivers
             if (paramId == ItmParam.Gear && ItmTelemetry.IsTextType(dataType))
             {
                 value = ItmValue.Ascii(handle, ItmParam.Gear, GearText(status.Gear));
+                return true;
+            }
+
+            if (paramId == ItmParam.Position)
+            {
+                var (pos, _) = ResolvePosition(status, useClassPosition);
+                value = ItmValue.UInt8(handle, ItmParam.Position, ClampByte(pos));
                 return true;
             }
 
@@ -222,7 +247,8 @@ namespace FanaBridge.Display.Drivers
         /// (<see cref="ItmTelemetry.ParamsFor"/>). Returns an empty list when there is no
         /// telemetry frame or the page carries no parameters.
         /// </summary>
-        public static IReadOnlyList<ItmValue> BuildValues(ItmPage page, GameData data, byte handleBase = 0)
+        public static IReadOnlyList<ItmValue> BuildValues(
+            ItmPage page, GameData data, byte handleBase = 0, bool useClassPosition = false)
         {
             var status = data?.NewData;
             var ids = ItmTelemetry.ParamsFor(page);
@@ -231,11 +257,40 @@ namespace FanaBridge.Display.Drivers
 
             var values = new ItmValue[ids.Count];
             for (int i = 0; i < ids.Count; i++)
-                values[i] = Registry[ids[i]](status, (byte)(handleBase + i));
+            {
+                ushort id = ids[i];
+                byte handle = (byte)(handleBase + i);
+                values[i] = id == ItmParam.Position
+                    ? ItmValue.UInt8(handle, ItmParam.Position, ClampByte(ResolvePosition(status, useClassPosition).Position))
+                    : Registry[id](status, handle);
+            }
             return values;
         }
 
         // ── Encoding helpers ─────────────────────────────────────────────
+
+        // Resolves (position, field size) from one source so the displayed number and its
+        // "/total" suffix never disagree. SimHub's OpponentsCount and PlayerClassOpponentsCount
+        // both include the player. Single-class races, unclassed games, and missing or
+        // implausible class figures fall back to overall.
+        private static (int Position, int Total) ResolvePosition(StatusDataBase s, bool useClassPosition)
+        {
+            if (useClassPosition && s.HasMultipleClassOpponents)
+            {
+                int classPos = s.PlayerClassPosition;
+                int classTotal = s.PlayerClassOpponentsCount;
+                if (classPos > 0
+                    && classTotal > 0
+                    && classPos <= classTotal
+                    && (s.Position <= 0 || classPos <= s.Position)
+                    && (s.OpponentsCount <= 0 || classTotal <= s.OpponentsCount))
+                {
+                    return (classPos, classTotal);
+                }
+            }
+
+            return (s.Position, s.OpponentsCount);
+        }
 
         private static float Seconds(TimeSpan t) => (float)t.TotalSeconds;
 

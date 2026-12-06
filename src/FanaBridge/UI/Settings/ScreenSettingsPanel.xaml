@@ -43,6 +43,14 @@
                                   Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,4,0,2" />
                     </StackPanel>
 
+                    <!-- Position reporting -->
+                    <StackPanel x:Name="panelPosition" Margin="0,0,0,12">
+                        <TextBlock Text="Position" FontWeight="SemiBold" Margin="0,0,0,4" />
+                        <CheckBox x:Name="chkShowClassPosition" Content="Show class position"
+                                  ToolTip="In multi-class races, show your position in class. With Show position total on, the total is the size of your class. Other races, and games that report no classes, show overall position."
+                                  Checked="ItmOption_Changed" Unchecked="ItmOption_Changed" Margin="0,2" />
+                    </StackPanel>
+
                 </StackPanel>
             </styles:SHSubSection>
 

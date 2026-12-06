@@ -595,6 +595,101 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
                 if (pd[i + 1] == 0x83) { Assert.Equal(0x01, pd[i + 4]); Assert.Equal((byte)' ', pd[i + 5]); }
         }
 
+        private static byte? PositionValue(byte[] r)
+        {
+            for (int i = 3; i + 6 <= r.Length && r[i] != 0; i += 5 + r[i + 4])
+                if (r[i + 2] == 0xF5 && r[i + 3] == 0x01) return r[i + 5];
+            return null;
+        }
+
+        private static string? SlotSuffix(byte[] pd, byte slot)
+        {
+            for (int i = 3; i + 5 <= pd.Length && pd[i] == 0x03; i += 5 + pd[i + 4])
+                if (pd[i + 1] == slot) return System.Text.Encoding.ASCII.GetString(pd, i + 5, pd[i + 4]);
+            return null;
+        }
+
+        [Fact]
+        public void ShowClassPosition_DefaultsOff_UsesOverallPositionAndFieldSize()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            Assert.False(driver.ShowClassPosition);
+
+            var s = NewStatus();
+            Set(s, "Position", 12);
+            Set(s, "OpponentsCount", 30);
+            Set(s, "HasMultipleClassOpponents", true);
+            Set(s, "PlayerClassPosition", 3);
+            Set(s, "PlayerClassOpponentsCount", 10);
+
+            Sync(driver, clock, LapInfoPush, Data(s));
+
+            Assert.Equal((byte)12, PositionValue(t.Sent.First(IsValueUpdate)));
+            Assert.Equal("/30", SlotSuffix(t.Sent.First(IsParamDefs), 0x83));
+        }
+
+        [Fact]
+        public void ShowClassPositionOn_SendsClassPositionAndClassSize_AndUpdatesLive()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            var s = NewStatus();
+            Set(s, "Position", 12);
+            Set(s, "OpponentsCount", 30);
+            Set(s, "HasMultipleClassOpponents", true);
+            Set(s, "PlayerClassPosition", 3);
+            Set(s, "PlayerClassOpponentsCount", 10);
+
+            Sync(driver, clock, LapInfoPush, Data(s));
+            t.Sent.Clear();
+
+            // Toggling the setting live pushes the new position value and suffix on the next tick.
+            driver.ShowClassPosition = true;
+            clock.T += driver.ValueIntervalMs;
+            driver.Update(Data(s));
+
+            Assert.Equal((byte)3, PositionValue(t.Sent.Last(IsValueUpdate)));
+            Assert.Equal("/10", SlotSuffix(t.Sent.Last(IsParamDefs), 0x83));
+        }
+
+        [Fact]
+        public void ShowClassPositionOn_WithShowPositionTotalOff_SendsClassPositionAndClearsSuffix()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.ShowClassPosition = true;
+            driver.ShowPositionTotal = false;
+
+            var s = NewStatus();
+            Set(s, "Position", 12);
+            Set(s, "OpponentsCount", 30);
+            Set(s, "HasMultipleClassOpponents", true);
+            Set(s, "PlayerClassPosition", 3);
+            Set(s, "PlayerClassOpponentsCount", 10);
+
+            Sync(driver, clock, LapInfoPush, Data(s));
+
+            Assert.Equal((byte)3, PositionValue(t.Sent.First(IsValueUpdate)));
+            Assert.Equal(" ", SlotSuffix(t.Sent.First(IsParamDefs), 0x83));
+        }
+
+        [Fact]
+        public void ShowClassPositionOn_WithoutMultiClassData_FallsBackToOverall()
+        {
+            var driver = MakeDriver(out var t, out var clock);
+            driver.ShowClassPosition = true;
+
+            var s = NewStatus();
+            Set(s, "Position", 7);
+            Set(s, "OpponentsCount", 20);
+            Set(s, "HasMultipleClassOpponents", false);
+            Set(s, "PlayerClassPosition", 0);
+            Set(s, "PlayerClassOpponentsCount", 0);
+
+            Sync(driver, clock, LapInfoPush, Data(s));
+
+            Assert.Equal((byte)7, PositionValue(t.Sent.First(IsValueUpdate)));
+            Assert.Equal("/20", SlotSuffix(t.Sent.First(IsParamDefs), 0x83));
+        }
+
         [Fact]
         public void Fuel_FallsBackToUnitLabel_WhenNoCapacity()
         {

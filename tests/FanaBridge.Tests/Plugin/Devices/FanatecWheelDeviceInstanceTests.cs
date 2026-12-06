@@ -1186,6 +1186,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             ["itmEnabled"] = true,
             ["itmShowLapTotal"] = false,
             ["itmShowPositionTotal"] = true,
+            ["itmShowClassPosition"] = false,
             ["itmDefaultPage"] = 3,
             ["futureExtension"] = new JObject { ["nested"] = "keep-me" },
         };
@@ -1418,10 +1419,27 @@ namespace FanaBridge.Tests.Plugin.Devices
             var doc = FullDocument();
             doc["displayMode"] = "Gear";
             doc["itmDefaultPage"] = 5;
+            doc["itmShowClassPosition"] = true;
             inst.SetSettings(doc, isDefault: false);
 
             Assert.Equal("Gear", inst.DisplaySettingsForTest.DisplayMode);
             Assert.Equal(5, inst.DisplaySettingsForTest.ItmDefaultPage);
+            Assert.True(inst.DisplaySettingsForTest.ItmShowClassPosition);
+        }
+
+        [Fact]
+        public void SavedDeviceWithoutClassPosition_LoadsWithSettingOff()
+        {
+            var inst = InstanceWith(new FakeLedModuleHost());
+            inst.PluginResolver = () => null;
+
+            var doc = FullDocument();
+            doc.Remove("itmShowClassPosition");
+            inst.SetSettings(doc, isDefault: false);
+
+            Assert.False(inst.DisplaySettingsForTest.ItmShowClassPosition);
+            var saved = (JObject)inst.GetSettings(false, false)!;
+            Assert.Equal(false, (bool?)saved["itmShowClassPosition"]);
         }
 
         [Fact]
