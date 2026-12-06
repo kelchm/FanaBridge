@@ -697,7 +697,7 @@ namespace FanaBridge.Core.Display.Session
                             CurrentPage = legacy;
                             SyncGeneration++;
                             _settlePage = 0;
-                            _log("ITM: Legacy page picked with the display button — leaving it there");
+                            _log("ITM: Legacy page or settings menu picked with the display button — leaving it there");
                         }
                         else if (outside != null)
                         {
@@ -1057,7 +1057,7 @@ namespace FanaBridge.Core.Display.Session
                     State = ItmLifecycleState.Synced;
                     CurrentPage = LegacyPageNumber();
                     SyncGeneration++;
-                    _log("ITM: Legacy page picked with the display button — leaving it there");
+                    _log("ITM: Legacy page or settings menu picked with the display button — leaving it there");
                     return;
                 }
                 // - A restore waiting on the vendor service that has not sent its page yet: the
