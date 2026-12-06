@@ -13,7 +13,7 @@ namespace FanaBridge.Devices
     /// itself rather than through ParentDeviceTypeID, which SimHub also uses to
     /// group devices under one instance limit.
     /// </summary>
-    internal sealed class FanatecDeviceDescriptor : DeviceDescriptor
+    internal class FanatecDeviceDescriptor : DeviceDescriptor
     {
         private readonly string _logosDirectory;
         private readonly IReadOnlyList<string> _logoFileNames;
@@ -24,11 +24,13 @@ namespace FanaBridge.Devices
             _logoFileNames = logoFileNames.ToList();
         }
 
-        public override BitmapImage Icon =>
-            _logoFileNames
+        public override BitmapImage Icon => FirstLogo(_logoFileNames) ?? base.Icon;
+
+        /// <summary>The first of <paramref name="fileNames"/> that loads, or null.</summary>
+        protected BitmapImage FirstLogo(IEnumerable<string> fileNames) =>
+            fileNames
                 .Select(name => LoadLogo(_logosDirectory, name))
-                .FirstOrDefault(logo => logo != null)
-            ?? base.Icon;
+                .FirstOrDefault(logo => logo != null);
 
         /// <summary>
         /// Decodes the whole file up front so it isn't left open: the updater

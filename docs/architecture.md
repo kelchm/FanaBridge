@@ -58,6 +58,18 @@ FanaBridge runs on threads it does not create: SimHub's shared plugin update thr
 
 Domain-local fakes live next to their domain; multi-domain doubles live under `TestDoubles/`. A third layout exception lives in the test tree: the Control Mapper reflection shim (see `tests/FanaBridge.Tests/README.md` for conventions and details).
 
+## Hub + module devices in SimHub's device list
+
+Every hub + button module is its own SimHub device (`Fanatec_<hub>_<module>`) with its own settings. Listing each of them in SimHub's manual Add-device list would grow it by hubs × modules, so the list shows one card per module and SimHub then asks which hub.
+
+- **The device** is registered as before, but flagged as a non-primary variant, which keeps it out of the manual list. It belongs to no variant group, so when it is attached, SimHub's "devices found on your system" list and FanaBridge's own "Add to SimHub" prompt add exactly that device. (A grouped device that is detected gets its group's primary added in its place, which would be another hub's device.)
+- **The catalog entry** (`ModuleCatalogDescriptor`, id `FanatecCatalog_<hub>_<module>`) exists only for the manual list. A module's entries form one variant group: the first is the module's card, and each is a tile in SimHub's variant chooser. An entry is never detected.
+- **The swap.** SimHub hands a new device the descriptor it was added from. `HubModuleDeviceInstance` replaces a catalog entry with the device's own descriptor, so the device is saved, restored and limited under the device id, however it was added.
+- **Parent ids.** SimHub counts descriptors that share a parent id toward one instance limit. A hub + module device is its own parent and its catalog entry names it as parent, so a second add of the same hub + module is refused whichever way it is attempted. No two devices share a parent id; when they did, two hubs with the same module could not both be added.
+- **Pictures.** The card shows the module (`Fanatec_Module_<module>.png`) and each tile shows its hub (`Fanatec_<hub>.png`). A hub without a logo shows the module.
+
+This relies on SimHub behaviour that is public but not a documented contract. At registration `ModuleCatalog` checks that a device can still replace its descriptor and that the finished list is one SimHub accepts. If either check fails it logs why and lists every hub + module device on its own, as the list worked before.
+
 ## Frozen names
 
 These strings are invisible to the C# namespace analyzer but **breaking to rename** (SimHub persistence, embedded resources, dashboards, or the updater whitelist):
@@ -69,7 +81,7 @@ These strings are invisible to the C# namespace analyzer but **breaking to renam
 | **`Profiles` path segment** (under Core's embedded resources) | The built-in wheel-profile loader matches manifest names on a `.Profiles.` substring and `.json` suffix; keep profile JSON under a `Profiles/` folder. |
 | **`FanatecPlugin.FanaBridgeSettings.json`** | On-disk settings file under SimHub `PluginsData/Common/`. |
 | **`AttachDelegate` / `AddEvent` keys** | Property and event names registered with SimHub (`FanaBridge.*` properties, `DeviceConnected`, `DeviceDisconnected`, `WheelChanged`, …). Dashboards and automations bind to these strings. |
-| **`Fanatec_<wheel>[_<module>]`** | `DeviceTypeID` format for SimHub device descriptors; also the name of each device's logo in `DevicesLogos\`, with `Fanatec_Module_<module>.png` as the shared fallback for hubs with that module. |
+| **`Fanatec_<wheel>[_<module>]`** | `DeviceTypeID` format for SimHub device descriptors; also the name of each device's logo in `DevicesLogos\`, with `Fanatec_Module_<module>.png` as the shared fallback for hubs with that module. Catalog entries use `FanatecCatalog_`, which no device id can start with; those ids are not saved. |
 | **`FS_WHEEL_SWTYPE_<code>`** | Control Mapper variant ids (`FanaBridgeVariantProvider`); persisted in users' Control Mapper settings. |
 
 Not frozen, for the record: SimHub's `ResolveCache.json` stores plugin/registry FQNs, but the cache is hash-invalidated whenever `FanaBridge.dll` changes on disk, so those entries rebuild on every update — cache state, not durable state.

@@ -60,7 +60,7 @@ If your wheel or hub isn't listed, use the **New Profile Wizard** (see [Usage](#
 2. Connect your Fanatec wheelbase and attach a supported wheel
 3. Add the wheel as a SimHub device — either:
    - Open the **FanaBridge** settings tab and click **Add to SimHub** on the prompt that appears when a detected wheel or hub hasn't been added yet, or
-   - In SimHub, go to **Devices**, click **Add** (+), then **Add New Device**, and choose your wheel or hub/module combo
+   - In SimHub, go to **Devices**, click **Add** (+), then **Add New Device**, and choose your wheel. For a hub with a button module, choose the button module; if SimHub then asks which hub, pick the one it is on
 4. Configure LED profiles using SimHub's built-in LED Editor, or with a third-party LED profile plugin like [ATSR Hub EVO](https://github.com/ATSR-Alex/ATSR-Hub-EVO)
 
 ### Adding an unsupported wheel
