@@ -66,18 +66,6 @@ namespace FanaBridge.UI.Devices
             var canvas = new Canvas { Width = LayoutWidth, Height = height };
             canvas.Children.Add(new Image { Source = photo, Width = LayoutWidth, Height = height });
 
-            // Under each LED the photo is shown in gray, so a button's printed
-            // color doesn't tint the color drawn over it.
-            var ledAreas = new GeometryGroup();
-            var grayUnderLeds = new Image
-            {
-                Source = new FormatConvertedBitmap(photo, PixelFormats.Gray8, null, 0),
-                Width = LayoutWidth,
-                Height = height,
-                Clip = ledAreas,
-            };
-            canvas.Children.Add(grayUnderLeds);
-
             for (int i = 0; i < leds.Count; i++)
             {
                 var position = leds[i].EditorPosition ?? new EditorPosition();
@@ -88,13 +76,6 @@ namespace FanaBridge.UI.Devices
                 Canvas.SetTop(marker.Root, position.Y * height - marker.Root.Height / 2);
                 canvas.Children.Add(marker.Root);
                 _markers.Add(marker);
-
-                var area = new Rect(
-                    position.X * LayoutWidth - width / 2, position.Y * height - (rectHeight ?? width) / 2,
-                    width, rectHeight ?? width);
-                ledAreas.Children.Add(rectHeight.HasValue
-                    ? (Geometry)new RectangleGeometry(area, 3, 3)
-                    : new EllipseGeometry(area));
             }
 
             // Shrinks with a narrow window, never grows past maxWidth.
@@ -134,12 +115,17 @@ namespace FanaBridge.UI.Devices
         internal static Color ToMedia(DColor color) => Color.FromRgb(color.R, color.G, color.B);
 
         /// <summary>
-        /// One LED: a tinted disc ringed in its color (a solid rounded rectangle for a window-shaped
-        /// light), dashed when off, white when brightness-only.
+        /// One LED, covering the button in its color: a disc, or a rounded
+        /// rectangle for a window-shaped light. Solid, since a button's cap can
+        /// be swapped and the photo's may not be the one fitted. A white-only
+        /// encoder ring is drawn as a ring around its knob. Dashed when off.
         /// </summary>
         private sealed class Marker
         {
             private const double Pad = 5;
+
+            private static readonly Brush OffFill = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1A));
+            private static readonly Brush EdgeBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
 
             private readonly LedDefinition _led;
             private readonly Shape _shape;
@@ -154,7 +140,9 @@ namespace FanaBridge.UI.Devices
                 _shape = rect ? (Shape)new Rectangle { RadiusX = 3, RadiusY = 3 } : new Ellipse();
                 _shape.Width = width;
                 _shape.Height = h;
-                _shape.StrokeThickness = rect ? 2 : Math.Max(2, Math.Min(4, width / 9));
+                _shape.StrokeThickness = led.Channel == LedChannel.ButtonAuxIntensity
+                    ? Math.Max(2, Math.Min(4, width / 9))
+                    : 1.5;
 
                 _selection = rect ? (Shape)new Rectangle { RadiusX = 5, RadiusY = 5 } : new Ellipse();
                 _selection.Width = width + Pad * 2;
@@ -200,31 +188,28 @@ namespace FanaBridge.UI.Devices
                     strength = Math.Max(color.R, Math.Max(color.G, color.B)) / 255.0;
                 }
 
+                bool ring = _led.Channel == LedChannel.ButtonAuxIntensity;
                 if (strength <= 0)
                 {
                     _shape.Stroke = new SolidColorBrush(Color.FromArgb(0xAA, 0x99, 0x99, 0x99));
                     _shape.StrokeDashArray = new DoubleCollection { 2, 2 };
-                    _shape.Fill = new SolidColorBrush(Color.FromArgb(0x55, 0, 0, 0));
+                    _shape.Fill = ring ? new SolidColorBrush(Color.FromArgb(0x55, 0, 0, 0)) : OffFill;
                     _shape.Effect = null;
                     return;
                 }
 
-                byte alpha = (byte)(80 + 175 * strength);
                 _shape.StrokeDashArray = null;
-                if (_shape is Rectangle)
+                if (ring)
                 {
-                    // A window-shaped light is too small for a ring to read,
-                    // so it is filled solid, with a light edge for dark colors.
-                    _shape.Fill = new SolidColorBrush(Color.FromArgb(alpha, media.R, media.G, media.B));
-                    _shape.Stroke = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
-                    _shape.StrokeThickness = 1;
+                    _shape.Stroke = new SolidColorBrush(Color.FromArgb((byte)(80 + 175 * strength), media.R, media.G, media.B));
+                    _shape.Fill = new SolidColorBrush(Color.FromArgb((byte)(40 * strength), media.R, media.G, media.B));
                 }
                 else
                 {
-                    _shape.Stroke = new SolidColorBrush(Color.FromArgb(alpha, media.R, media.G, media.B));
-                    // Strong enough to read as the color, light enough to
-                    // leave the button's printed label visible.
-                    _shape.Fill = new SolidColorBrush(Color.FromArgb((byte)(150 * strength), media.R, media.G, media.B));
+                    // The color as the LED shows it, so a dim color looks dim,
+                    // with a light edge to set dark colors off the photo.
+                    _shape.Fill = new SolidColorBrush(media);
+                    _shape.Stroke = EdgeBrush;
                 }
                 _shape.Effect = new DropShadowEffect
                 {
