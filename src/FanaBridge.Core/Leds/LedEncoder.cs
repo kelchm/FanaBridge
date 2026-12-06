@@ -142,7 +142,7 @@ namespace FanaBridge.Core.Leds
                         }
                         else
                         {
-                            // The wheel's colours are now unknown: forget them so a
+                            // The wheel's colors are now unknown: forget them so a
                             // return to the previous state isn't mistaken for no change.
                             _lastColors.Remove(SUBCMD_BUTTON_COLORS);
                             ok = false;

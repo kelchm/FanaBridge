@@ -45,7 +45,7 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         }
 
         [Fact]
-        public void Button_leds_send_colours_then_intensities_in_the_requested_format_without_saving()
+        public void Button_leds_send_colors_then_intensities_in_the_requested_format_without_saving()
         {
             _out.Set(Set("buttonLeds", s => { s.Color = "#00FF00"; s.Count = 12; s.ColorFormat = "rgb555"; s.Intensity = 5; }));
             Assert.Equal(2, _io.Writes.Length);

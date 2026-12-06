@@ -1,7 +1,7 @@
 {
   "id": "probe-pswbmw-led-flags",
   "title": "Probe: PSWBMW button and encoder LEDs, the save flags, and the exit blank",
-  "description": "Checks what the button LED reports really do on the PSWBMW: whether a colour or brightness report applies on its own with byte 27 / byte 18 at 0 (FanaBridge calls these commit bytes; Fanatec's SDK only sets them to save), whether an all-zero brightness payload darkens the colourless encoder LEDs, whether the encoders come back when the host lets go, and what the wheel shows at power-on afterwards. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed. Some steps write the wheel's saved LED state; the last step saves brightness 7 again.",
+  "description": "Checks what the button LED reports really do on the PSWBMW: whether a color or brightness report applies on its own with byte 27 / byte 18 at 0 (FanaBridge calls these commit bytes; Fanatec's SDK only sets them to save), whether an all-zero brightness payload darkens the colorless encoder LEDs, whether the encoders come back when the host lets go, and what the wheel shows at power-on afterwards. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed. Some steps write the wheel's saved LED state; the last step saves brightness 7 again.",
   "mode": "standalone",
   "estimatedMinutes": 15,
 
@@ -10,7 +10,7 @@
       {
         "type": "observe", "id": "look", "text": "Look at the PSWBMW {{when}}.",
         "questions": [
-          { "id": "buttons", "prompt": "Button lights (12)", "answers": ["Cyan", "Magenta", "Dark", "Lit, another colour"] },
+          { "id": "buttons", "prompt": "Button lights (12)", "answers": ["Cyan", "Magenta", "Dark", "Lit, another color"] },
           { "id": "encoders", "prompt": "Encoder lights (3)", "answers": ["Bright", "Dim", "Dark"] }
         ]
       }
@@ -28,9 +28,9 @@
       "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00" },
     { "type": "use", "template": "look", "prefix": "a", "with": { "when": "after brightness 7 and cyan, both sent with the save flag at 0 (expected: cyan, encoders bright)" } },
 
-    { "type": "set", "id": "b.magenta", "output": "raw", "ch": "col03", "title": "Colour report only: magenta, save flag 0",
+    { "type": "set", "id": "b.magenta", "output": "raw", "ch": "col03", "title": "Color report only: magenta, save flag 0",
       "hex": "FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00" },
-    { "type": "use", "template": "look", "prefix": "b", "with": { "when": "after a colour report on its own, save flag 0 (if this applies, nothing needs a commit byte)" } },
+    { "type": "use", "template": "look", "prefix": "b", "with": { "when": "after a color report on its own, save flag 0 (if this applies, nothing needs a commit byte)" } },
 
     { "type": "set", "id": "c.enc-off", "output": "raw", "ch": "col03", "title": "Running-style dark encoders: buttons 7, encoders 0, save flag 0",
       "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00" },
@@ -70,7 +70,7 @@
       "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
     { "type": "set", "id": "j.cyan", "output": "raw", "ch": "col03", "title": "Buttons cyan, save flag 0",
       "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00" },
-    { "type": "set", "id": "j.exit-colours", "output": "raw", "ch": "col03", "title": "FanaBridge's exit blank, part 1: black colours, byte 27 = 0",
+    { "type": "set", "id": "j.exit-colors", "output": "raw", "ch": "col03", "title": "FanaBridge's exit blank, part 1: black colors, byte 27 = 0",
       "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00" },
     { "type": "set", "id": "j.exit-brightness", "output": "raw", "ch": "col03", "allowPersistent": true,
       "title": "FanaBridge's exit blank, part 2: all brightness 0, byte 18 = 1",
@@ -86,14 +86,14 @@
     { "type": "wait", "id": "k.settle", "ms": 3000 },
     { "type": "use", "template": "look", "prefix": "k", "with": { "when": "at power-on, after the exit blank was saved (compare with the very first look)" } },
 
-    { "type": "set", "id": "l.user-default", "output": "raw", "ch": "col01", "title": "Reload the wheel's saved colours (01 F8 09 0D 02, no save)",
+    { "type": "set", "id": "l.user-default", "output": "raw", "ch": "col01", "title": "Reload the wheel's saved colors (01 F8 09 0D 02, no save)",
       "hex": "01 F8 09 0D 02 00 00 00" },
-    { "type": "use", "template": "look", "prefix": "l", "with": { "when": "after asking the wheel to reload its saved colours (how Fanatec's app hands the LEDs back)" } },
+    { "type": "use", "template": "look", "prefix": "l", "with": { "when": "after asking the wheel to reload its saved colors (how Fanatec's app hands the LEDs back)" } },
 
     { "type": "set", "id": "z.bright-save", "output": "raw", "ch": "col03", "allowPersistent": true,
       "title": "Put saved brightness back to 7 on all 15 slots (byte 18 = 1)",
       "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01" },
     { "type": "use", "template": "look", "prefix": "z", "with": { "when": "after saving brightness 7 again" } },
-    { "type": "instruct", "id": "end", "text": "That's the session. If the buttons should get Fanatec's factory colours back, the Fanatec app's \"default RGB LED colour\" button does it (01 F8 09 0D 01 00 00 01). Press Done to save the session." }
+    { "type": "instruct", "id": "end", "text": "That's the session. If the buttons should get Fanatec's factory colors back, the Fanatec app's \"default RGB LED color\" button does it (01 F8 09 0D 01 00 00 01). Press Done to save the session." }
   ]
 }

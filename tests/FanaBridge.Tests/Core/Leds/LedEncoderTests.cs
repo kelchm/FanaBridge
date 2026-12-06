@@ -111,9 +111,9 @@ namespace FanaBridge.Tests.Core.Leds
         [Fact]
         public void ButtonReports_NeverSetTheSaveFlags()
         {
-            // Byte 27 (colours) and byte 18 (brightness) make the wheel keep the
+            // Byte 27 (colors) and byte 18 (brightness) make the wheel keep the
             // report as its power-on state. Every combination of changes must
-            // leave both at 0: colour and brightness together, colour only, and
+            // leave both at 0: color and brightness together, color only, and
             // brightness only.
             var t = new StubTransport();
             var encoder = new LedEncoder(t);
@@ -132,10 +132,10 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
-        public void ColourOnlyChange_SendsOnlyTheColourReport()
+        public void ColorOnlyChange_SendsOnlyTheColorReport()
         {
             // Each report applies on its own, so an unchanged brightness is not
-            // resent alongside a colour change.
+            // resent alongside a color change.
             var t = new StubTransport();
             var encoder = new LedEncoder(t);
             var intensities = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];

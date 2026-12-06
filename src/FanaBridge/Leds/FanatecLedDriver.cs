@@ -169,10 +169,10 @@ namespace FanaBridge.Leds
 
         /// <summary>
         /// The intensity payload for a blank: the same frame a running profile
-        /// sends with every LED black. Colour buttons stay at 7 (black colour
+        /// sends with every LED black. Color buttons stay at 7 (black color
         /// already darkens them), and brightness-only LEDs such as the PSWBMW
         /// encoders go to 0, the only way to turn them off. Keeping the buttons
-        /// at 7 means a host that later restores colours without touching
+        /// at 7 means a host that later restores colors without touching
         /// brightness, as the Fanatec app does, shows them.
         /// </summary>
         private byte[] BlankIntensities()
