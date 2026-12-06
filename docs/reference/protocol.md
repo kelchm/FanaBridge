@@ -58,6 +58,8 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
     - [Firmware Subscription Pushes (Device → Host)](#firmware-subscription-pushes-device--host)
     - [Timing & Rate Limiting](#timing--rate-limiting)
     - [Automatic Page Changes (Alerts)](#automatic-page-changes-alerts)
+    - [Other Writers](#other-writers)
+    - [The Display Button](#the-display-button)
   - [0x08 — System Report (Identity)](#0x08--system-report-identity)
     - [Enable / Trigger](#enable--trigger)
     - [Report Layout](#report-layout-device--host)
@@ -1035,6 +1037,28 @@ The official software supports automatic page switching based on telemetry event
 **Favorite Page:**
 
 Each device has a configurable favorite page with a display duration (default 10 seconds, range 3–60 seconds). After a trigger-caused page change, the display reverts to the favorite page after the duration expires.
+
+#### Other Writers
+
+Nothing on the wire arbitrates between hosts: whoever writes last wins, and no query tells a host that another one is writing. Fanatec's background service (`FanatecService`) is the usual other writer. Observed on a Podium DD+ with a Podium Hub and PBME:
+
+| When | What the service does to the display |
+|------|--------------------------------------|
+| It starts | About 5 s in, a PageSet to the Legacy page; about 8 s in, the gate on. |
+| A wheel is attached | For about 4 s: two DisplayResets, gate off and on, and about eight PageSets to the Legacy page (page 6 on a PBME). |
+| A wheel is removed | The gate off. |
+| A game starts from its launcher, and that game has a favourite profile | Applying the profile moves the display to the Legacy page. Without a favourite profile, nothing. |
+| The Fanatec App's ITM option is on | About 30 writes a second for as long as a session runs. |
+
+A page sent while one of these bursts is still going is overwritten by the rest of it. One sent after it has finished holds, so a host restoring its page has to wait the burst out: FanaBridge waits until 12 s after a wheel attach, a wheelbase connect or the service starting, and then for 2 s without a subscription push.
+
+With the service stopped, nothing else was seen writing to the display, apart from a game with its own Fanatec support (iRacing): a short burst at session start, and a rev LED write setting the default colours when it exits.
+
+#### The Display Button
+
+On a PBME, a tap on the button by the display enters or leaves the wheel's settings menu, and holding it while turning the funky switch changes the ITM page. In the settings menu the base ignores PageSet and gate commands and sends no push. On leaving, it brings back the page that was showing by itself.
+
+The button shows in the base's col01 input report, report ID 1 (34 bytes, about 100 a second): byte 4, bit `0x80`, set while held. Observed on a PBME on a Podium Hub only; other wheels and modules may place it elsewhere or not report it. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software.
 
 ### 0x08 — System Report (Identity)
 
