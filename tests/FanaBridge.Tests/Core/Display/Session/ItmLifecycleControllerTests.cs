@@ -2414,7 +2414,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Equal(1, c.CurrentPage);
             Assert.DoesNotContain(logs, m => m.Contains("Legacy page was picked"));
-            Assert.Contains(logs, m => m.Contains("display left alone — restoring page 1"));
+            Assert.Contains(logs, m => m.Contains("display quiet — restoring page 1"));
         }
 
         [Fact]
@@ -2793,7 +2793,7 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             Assert.DoesNotContain(t.Sent, IsPageSet);
             Assert.Equal(legacy, c.CurrentPage);
-            Assert.Contains(logs, m => m.Contains("picked with the tuning-menu button"));
+            Assert.Contains(logs, m => m.Contains("chosen at the wheel (tuning-menu button in use)"));
         }
 
         [Fact]
@@ -2839,7 +2839,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Single(t.Sent, IsPageSetTo(1));
             Assert.Equal(1, c.CurrentPage);
             Assert.Contains(logs, m => m.Contains("with the tuning-menu button untouched"));
-            Assert.DoesNotContain(logs, m => m.Contains("legacy page was picked"));
+            Assert.DoesNotContain(logs, m => m.Contains("Legacy page was picked"));
         }
 
         [Fact]
@@ -2889,7 +2889,7 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             fake.WheelButtonToLegacy();
             for (int i = 0; i < 300; i++) Tick(c, clock, 10);
-            Assert.Contains(logs, m => m.Contains("dropped to legacy during a game"));
+            Assert.Contains(logs, m => m.Contains("dropped to the Legacy page during a game"));
         }
 
         [Fact]
@@ -2941,7 +2941,7 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             Assert.DoesNotContain(t.Sent, IsPageSet);
             Assert.Equal(legacy, c.CurrentPage);
-            Assert.Contains(logs, m => m.Contains("picked with the tuning-menu button"));
+            Assert.Contains(logs, m => m.Contains("chosen at the wheel (tuning-menu button in use)"));
         }
 
         [Fact]

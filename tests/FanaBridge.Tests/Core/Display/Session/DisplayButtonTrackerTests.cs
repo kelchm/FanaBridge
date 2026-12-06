@@ -131,6 +131,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             public bool Fail;
             public bool NoButton;
             public int Located;
+            public readonly List<string> Logs = new List<string>();
             public readonly DisplayButtonFollower F;
 
             public Rig()
@@ -157,7 +158,8 @@ namespace FanaBridge.Tests.Core.Display.Session
                         Taps.Add(tap);
                         return tap;
                     },
-                    Clock.Now);
+                    Clock.Now,
+                    Logs.Add);
             }
 
             public void InputFor(long ms, bool held)
@@ -246,6 +248,27 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(2, r.Watches.Count);
             Assert.True(r.Watches[0].Disposed);
             Assert.True(r.Taps[0].Disposed);
+        }
+
+        [Fact]
+        public void SaysOncePerAttachment_WhetherTheButtonCanBeFollowed()
+        {
+            var r = new Rig { Fail = true };
+            for (int i = 0; i < 3; i++)
+            {
+                r.F.Follow(true, TransportA, "PHUB/PBME");
+                r.Clock.T += DisplayButtonFollower.RetryMs;
+            }
+            Assert.Equal(2, r.Logs.Count);
+            Assert.Contains("report 1, byte 4, mask 0x80", r.Logs[0]);
+            Assert.Contains("can't read the wheelbase's input reports", r.Logs[1]);
+
+            r.Logs.Clear();
+            r.NoButton = true;
+            r.F.Follow(true, TransportA, "GTSWX/");
+            r.F.Follow(true, TransportA, "GTSWX/");
+            Assert.Single(r.Logs);
+            Assert.Contains("reports no tuning-menu button", r.Logs[0]);
         }
 
         [Fact]

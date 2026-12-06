@@ -212,7 +212,8 @@ namespace FanaBridge.Devices
                     ?.LocateCol01Button(DisplayButtonTracker.TuningMenuButton),
                 (transport, onReport) => (transport as Core.Transport.FanatecTransport)?.WatchCol01Input(onReport),
                 (transport, onPush) => (transport as Core.Transport.IDeviceTransport)?.ItmReports.Tap(onPush),
-                () => s_displayButtonClock.ElapsedMilliseconds);
+                () => s_displayButtonClock.ElapsedMilliseconds,
+                message => SimHub.Logging.Current.Info("FanaBridge: " + message));
             _displayButtonTouched = _displayButton.Touched;
             _handleItmPushWithButton = report =>
             {

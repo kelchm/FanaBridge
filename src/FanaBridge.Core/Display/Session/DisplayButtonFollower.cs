@@ -21,11 +21,13 @@ namespace FanaBridge.Core.Display.Session
         private readonly Func<object, Action<byte[], int>, IInputWatch> _startInputWatch;
         private readonly Func<object, Action<byte[]>, IDisposable> _tapPushes;
         private readonly Func<long> _now;
+        private readonly Action<string> _log;
 
         private readonly object _lock = new object();
         private object _transport;
         private string _attached;
         private bool _located;
+        private bool _watchFailLogged;
         private volatile DisplayButtonTracker _tracker;
         private volatile IInputWatch _watch;
         private IDisposable _tap;
@@ -43,16 +45,19 @@ namespace FanaBridge.Core.Display.Session
         /// transport into the callback; null when it can't.</param>
         /// <param name="tapPushes">Has the given transport hand each ITM push to the callback as
         /// it is read; null when it can't.</param>
+        /// <param name="log">Told once per attachment whether the button can be followed.</param>
         public DisplayButtonFollower(
             Func<object, ButtonPlace?> locate,
             Func<object, Action<byte[], int>, IInputWatch> startInputWatch,
             Func<object, Action<byte[]>, IDisposable> tapPushes,
-            Func<long> nowMs)
+            Func<long> nowMs,
+            Action<string> log = null)
         {
             _locate = locate ?? throw new ArgumentNullException(nameof(locate));
             _startInputWatch = startInputWatch ?? throw new ArgumentNullException(nameof(startInputWatch));
             _tapPushes = tapPushes ?? throw new ArgumentNullException(nameof(tapPushes));
             _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
+            _log = log ?? (_ => { });
         }
 
         /// <summary>
@@ -79,7 +84,15 @@ namespace FanaBridge.Core.Display.Session
                     try { place = _locate(transport); }
                     catch { }
                     if (place.HasValue)
+                    {
                         _tracker = new DisplayButtonTracker(place.Value, _now);
+                        _log("ITM Recovery: following the tuning-menu button (HID Button "
+                             + DisplayButtonTracker.TuningMenuButton + ": report " + place.Value.ReportId
+                             + ", byte " + place.Value.ByteIndex + ", mask 0x" + place.Value.Mask.ToString("X2") + ")");
+                    }
+                    else
+                        _log("ITM Recovery: the wheelbase reports no tuning-menu button (HID Button "
+                             + DisplayButtonTracker.TuningMenuButton + ") — judging drops without it");
                 }
                 if (_tracker == null)
                     return false;
@@ -94,6 +107,12 @@ namespace FanaBridge.Core.Display.Session
                     catch { }
                     try { _watch = _startInputWatch(transport, _tracker.OnReport); }
                     catch { }
+                    if (_watch == null && !_watchFailLogged)
+                    {
+                        _watchFailLogged = true;
+                        _log("ITM Recovery: can't read the wheelbase's input reports — judging drops"
+                             + " without the tuning-menu button, retrying every " + (RetryMs / 1000) + " s");
+                    }
                 }
                 return true;
             }
@@ -155,6 +174,7 @@ namespace FanaBridge.Core.Display.Session
             StopReadsLocked();
             _tracker = null;
             _located = false;
+            _watchFailLogged = false;
             _transport = null;
             _attached = null;
             _nextTryAt = long.MinValue / 2;

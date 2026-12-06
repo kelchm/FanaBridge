@@ -697,7 +697,7 @@ namespace FanaBridge.Core.Display.Session
                             CurrentPage = legacy;
                             SyncGeneration++;
                             _settlePage = 0;
-                            _log("ITM: Legacy page or tuning menu picked with the tuning-menu button — leaving it there");
+                            _log("ITM: Legacy page or tuning menu chosen at the wheel (tuning-menu button in use) — leaving it there");
                         }
                         else if (outside != null)
                         {
@@ -711,7 +711,7 @@ namespace FanaBridge.Core.Display.Session
                                  + (ReferenceEquals(outside, ButtonUntouched)
                                      ? "with " + outside
                                      : ((_lastPushAt - (_settleUntil - SettleWindowMs)) / 1000) + " s after " + outside)
-                                 + " — bringing page " + previousPage + " back once it is left alone");
+                                 + " — bringing page " + previousPage + " back once the display is quiet");
                         }
                         else if (_settlePage != 0)
                         {
@@ -789,7 +789,7 @@ namespace FanaBridge.Core.Display.Session
                     if (_keepOnRestoreTimes.Count < KeepOnMaxRestores)
                     {
                         _keepOnLimitLogged = false;
-                        _log("ITM: display left alone — restoring page " + page);
+                        _log("ITM: display quiet — restoring page " + page);
                         BeginSwitch(page);
                         _keepOnRestore = true;
                         _restoringOutsideDrop = true;
@@ -1057,7 +1057,7 @@ namespace FanaBridge.Core.Display.Session
                     State = ItmLifecycleState.Synced;
                     CurrentPage = LegacyPageNumber();
                     SyncGeneration++;
-                    _log("ITM: Legacy page or tuning menu picked with the tuning-menu button — leaving it there");
+                    _log("ITM: Legacy page or tuning menu chosen at the wheel (tuning-menu button in use) — leaving it there");
                     return;
                 }
                 // - A restore waiting on the vendor service that has not sent its page yet: the
