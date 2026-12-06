@@ -325,7 +325,7 @@ namespace FanaBridge.UI.Settings
         }
 
         // Each mode's settings stay in place, disabled while the mode is not in use.
-        // The two checkboxes that only count in the ITM mode show unticked outside it.
+        // The no-game checkbox only counts in the ITM mode, and shows unticked outside it.
         private void UpdateItmModeState()
         {
             if (!_isItm) return;

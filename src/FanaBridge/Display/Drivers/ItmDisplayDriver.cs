@@ -174,10 +174,14 @@ namespace FanaBridge.Display.Drivers
         }
 
         /// <summary>
-        /// Switches ITM back on if it is off only because no game is running. The wheel
-        /// keeps the switch across power cycles, so it must not be left off on the way out.
+        /// Switches ITM back on if this driver has it off for any reason but the user's own
+        /// ITM-off. The wheel keeps the switch across power cycles, so it must not be left off
+        /// on the way out. A declined write stays owed, and a later call tries again.
         /// </summary>
-        public void RestoreIfWaitingForGame() => _lifecycle.RestoreIfWaitingForGame();
+        public bool RestoreItmIfOwed() => _lifecycle.RestoreItmIfOwed();
+
+        /// <summary>True while leaving now would leave ITM switched off on the wheel.</summary>
+        public bool ItmRestoreOwed => _lifecycle.ItmRestoreOwed;
 
         /// <summary>True while ITM is switched off only until a game starts.</summary>
         public bool WaitingForGame => _lifecycle.WaitingForGame;

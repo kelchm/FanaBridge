@@ -565,10 +565,11 @@ namespace FanaBridge.Devices
             // choice we leave the OLED on its last frame (matching existing
             // switch-away-from-ITM behavior and avoiding persistent SetItmMode(false))
             // rather than issuing DisplayReset.
-            if (displayType != DisplayType.Itm && _itmDisplay != null)
+            if (displayType != DisplayType.Itm && _itmDisplay != null
+                // ITM off on the wheel because of us: nothing else would switch it back on,
+                // so the driver is kept until the wheel has taken that.
+                && (_itmDisplay.RestoreItmIfOwed() || !_itmDisplay.ItmRestoreOwed))
             {
-                // Off only until a game starts: nothing else would switch it back on.
-                _itmDisplay.RestoreIfWaitingForGame();
                 _itmDisplay.Stop();
                 _itmDisplay = null;
                 _itmWasRunning = false;
@@ -753,10 +754,11 @@ namespace FanaBridge.Devices
             if (DisplayNeedsExitBlank)
                 _displayManager.Clear();
             _itmStatusSnapshot = null;   // stop routing actions / don't show a stale ITM row while disconnected
-            // ITM switched off only until the next game would otherwise stay off: the
-            // wheel keeps that switch, and nothing is left running to turn it back on.
+            // ITM switched off by us (until the next game, or part-way through a bring-up)
+            // would otherwise stay off: the wheel keeps that switch, and nothing is left
+            // running to turn it back on.
             if (restoreItm)
-                _itmDisplay?.RestoreIfWaitingForGame();
+                _itmDisplay?.RestoreItmIfOwed();
             _itmDisplay?.Stop();
             _itmWasRunning = false;
             // Reset the one-shot error latch so a reconnect can log again. Leave
@@ -854,11 +856,11 @@ namespace FanaBridge.Devices
                 catch (Exception ex) { LogCleanupFailure("clearing the display", ex); }
             }
 
-            // Still off-until-a-game only if this wheel was being driven to the last frame.
+            // Tried again here in case the wheel declined it when output stopped.
             try
             {
                 if (ItmSwitchIsStillOurs())
-                    _itmDisplay?.RestoreIfWaitingForGame();
+                    _itmDisplay?.RestoreItmIfOwed();
                 _itmDisplay?.Stop();
             }
             catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }

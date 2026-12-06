@@ -236,6 +236,51 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
+        public void BringUp_StoppedAfterItsGateOff_OwesTheWheelAGateOn()
+        {
+            var c = Make(out var t, out var clock);
+            t.Decide = r => !IsPageSet(r);   // gate-off accepted, then stuck before the gate-on
+            c.Start();
+            c.Tick(true);
+            Assert.Contains(t.Sent, IsGateOff);
+            Assert.True(c.ItmRestoreOwed);
+
+            // The wheel declines the gate-on on the way out: still owed, across Stop too.
+            t.Decide = r => false;
+            Assert.False(c.RestoreItmIfOwed());
+            c.Stop();
+            Assert.True(c.ItmRestoreOwed);
+
+            t.Decide = null;
+            t.Sent.Clear();
+            Assert.True(c.RestoreItmIfOwed());
+            Assert.Single(t.Sent, IsGateOn);
+            Assert.False(c.ItmRestoreOwed);
+
+            // Paid once.
+            Assert.False(c.RestoreItmIfOwed());
+            Assert.Single(t.Sent, IsGateOn);
+        }
+
+        [Fact]
+        public void BringUp_Completed_OwesNothing_NorDoesTheUsersOwnItmOff()
+        {
+            var c = Make(out var t, out var clock);
+            Sync(c, t, clock);
+            Assert.False(c.ItmRestoreOwed);
+
+            c.SetUserEnabled(false);
+            Tick(c, clock, 10);
+            Assert.Contains(t.Sent, IsGateOff);
+            Assert.False(c.ItmRestoreOwed);
+
+            t.Sent.Clear();
+            c.Stop();
+            Assert.False(c.RestoreItmIfOwed());
+            Assert.Empty(t.Sent);
+        }
+
+        [Fact]
         public void BringUp_PushDeadlineMissed_EntersRecovery()
         {
             // A PageSet to the page the display is already on correctly pushes nothing, so a

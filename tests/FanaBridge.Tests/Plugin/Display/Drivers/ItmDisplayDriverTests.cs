@@ -491,19 +491,19 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
         }
 
         [Fact]
-        public void RestoreIfWaitingForGame_SwitchesItmBackOn_OnlyWhenItIsOffForWantOfAGame()
+        public void RestoreItmIfOwed_SwitchesItmBackOn_OnlyWhenItIsOffForWantOfAGame()
         {
             var driver = MakeDriver(out var t, out var clock);
             driver.BlankWhenIdle = true;
             Sync(driver, clock);
             t.Sent.Clear();
 
-            driver.RestoreIfWaitingForGame();          // showing a page: nothing to restore
+            driver.RestoreItmIfOwed();          // showing a page: nothing to restore
             Assert.Empty(t.Sent);
 
             driver.Update(NotRunningData());
             t.Sent.Clear();
-            driver.RestoreIfWaitingForGame();
+            driver.RestoreItmIfOwed();
             Assert.Single(t.Sent, IsItmModeOn);
 
             // Off because the user turned it off: that must stay off.
@@ -511,7 +511,7 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             driver.Update(NotRunningData());
             Assert.Equal("Disabled", driver.Lifecycle.Describe());
             t.Sent.Clear();
-            driver.RestoreIfWaitingForGame();
+            driver.RestoreItmIfOwed();
             Assert.Empty(t.Sent);
         }
 

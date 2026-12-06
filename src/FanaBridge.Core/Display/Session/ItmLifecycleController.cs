@@ -237,6 +237,9 @@ namespace FanaBridge.Core.Display.Session
         private bool _enabledApplied;
         // ITM is off only until a game starts, not because the user turned it off.
         private bool _waitingForGame;
+        // The last gate command the transport accepted from here was a gate-off. Kept across
+        // Stop, so the way out can still put right an off that was never meant to last.
+        private bool _gatedOff;
 
         public ItmLifecycleController(ItmEncoder encoder, byte deviceId = ItmEncoder.DefaultDeviceId,
             Func<long> nowMs = null, Action<string> log = null)
@@ -381,14 +384,25 @@ namespace FanaBridge.Core.Display.Session
         }
 
         /// <summary>
-        /// Gates ITM back on, at once, if it is off only until a game starts. For the way
-        /// out: the gate setting persists on the wheel, and nothing would turn it back on.
-        /// Returns whether a gate-on was accepted.
+        /// Gates ITM back on, at once, if a restore is owed (see <see cref="ItmRestoreOwed"/>).
+        /// For the way out: the gate setting persists on the wheel, and nothing would turn it
+        /// back on. Returns whether a gate-on was accepted; a declined one stays owed, across
+        /// <see cref="Stop"/> too, so a later call can try again.
         /// </summary>
-        public bool RestoreIfWaitingForGame()
+        public bool RestoreItmIfOwed()
         {
-            return WaitingForGame && _encoder.SetItmMode(true);
+            if (!ItmRestoreOwed || !_encoder.SetItmMode(true))
+                return false;
+            _gatedOff = false;
+            return true;
         }
+
+        /// <summary>
+        /// True while ITM is gated off from here for any reason but the user's own ITM-off:
+        /// waiting for a game, or part-way through a bring-up or a gate cycle. Until a
+        /// gate-on is accepted, leaving would leave it off on the wheel.
+        /// </summary>
+        public bool ItmRestoreOwed => _gatedOff && (_userEnabled || _waitingForGame);
 
         /// <summary>True while ITM is gated off only until a game starts.</summary>
         public bool WaitingForGame => State == ItmLifecycleState.Disabled && _waitingForGame;
@@ -1063,9 +1077,11 @@ namespace FanaBridge.Core.Display.Session
                 {
                     case Cmd.GateOn:
                         ok = _encoder.SetItmMode(true);
+                        if (ok) _gatedOff = false;
                         break;
                     case Cmd.GateOff:
                         ok = _encoder.SetItmMode(false);
+                        if (ok) _gatedOff = true;
                         break;
                     case Cmd.Enable:
                         ok = _encoder.EnableItm();
