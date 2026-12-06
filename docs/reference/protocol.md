@@ -1058,7 +1058,7 @@ With the service stopped, nothing else was seen writing to the display, apart fr
 
 On a PBME, a tap on the button by the display enters or leaves the wheel's settings menu, and holding it while turning the funky switch changes the ITM page. In the settings menu the base ignores PageSet and gate commands and sends no push. On leaving, it brings back the page that was showing by itself.
 
-The button shows in the base's col01 input report, report ID 1 (34 bytes, about 100 a second): byte 4, bit `0x80`, set while held. Observed on a PBME on a Podium Hub only; other wheels and modules may place it elsewhere or not report it. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software.
+The button shows in the base's col01 input report, report ID 1 (34 bytes): byte 4, bit `0x80`, set while held. Read through Windows, the report came when something in it changed: none for seconds with the wheel still, tens to hundreds a second while it turned. Reading it on a second handle alongside the game controller and Fanatec's service worked. Observed on a PBME on a Podium Hub only; other wheels and modules may place it elsewhere or not report it. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software.
 
 ### 0x08 — System Report (Identity)
 
