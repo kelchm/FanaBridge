@@ -273,6 +273,8 @@ namespace FanaBridge.Core.Display.Session
         // Until when the vendor service may still be resetting the display, and why.
         private long _settleUntil;
         private string _settleWhy;
+        // When to gate off again, once that window has passed (0 = not to).
+        private long _offAgainAt;
         // A restore waiting for the vendor service to finish: the page, and the earliest
         // time it may be sent (0 = none waiting).
         private byte _settlePage;
@@ -404,6 +406,7 @@ namespace FanaBridge.Core.Display.Session
             _enabledApplied = false;
             _settleUntil = 0;
             _settlePage = 0;
+            _offAgainAt = 0;
         }
 
         /// <summary>
@@ -426,11 +429,15 @@ namespace FanaBridge.Core.Display.Session
                 // Enforce "off" from any state, including Idle (user may have ITM disabled
                 // from the start, or the device may have just reconnected with the gate
                 // setting persisted on — the display must be gated off either way).
+                long now = _now();
+                if (State == ItmLifecycleState.Idle)
+                    OpenSettleWindow(now, "the wheelbase connected");
                 AbandonInFlight();
                 _startPending = false;
                 _settlePage = 0;
                 State = ItmLifecycleState.Disabled;
                 QueueGateOff();
+                GateOffAgainAfterTheWindow(now);
                 _log(_waitingForGame
                     ? "ITM: no game running — gating off until one starts"
                     : "ITM: disabled by user — gating off (setting persists until re-enabled here or in vendor software)");
@@ -567,6 +574,7 @@ namespace FanaBridge.Core.Display.Session
                     // The new wheel comes up with whatever gate setting persisted — re-assert off.
                     QueueGateOff();
                     OpenSettleWindow(_now(), "a wheel was attached");
+                    GateOffAgainAfterTheWindow(_now());
                     return;
                 default:
                     ColdEntry("wheel changed");
@@ -630,6 +638,16 @@ namespace FanaBridge.Core.Display.Session
             {
                 _startPending = false;
                 ColdEntry("start");
+            }
+
+            if (_offAgainAt != 0 && now >= _offAgainAt)
+            {
+                _offAgainAt = 0;
+                if (State == ItmLifecycleState.Disabled)
+                {
+                    QueueGateOff();
+                    _log("ITM: gating off again — Fanatec's software may have switched ITM on after " + _settleWhy);
+                }
             }
 
             // Telemetry live→dead edge (game exit): clear the fields to placeholders so no
@@ -1379,6 +1397,14 @@ namespace FanaBridge.Core.Display.Session
                 _settleUntil = until;
                 _settleWhy = why;
             }
+        }
+
+        // The vendor service may switch ITM back on while it greets a wheel, without a push
+        // to show it: say off again once it is done.
+        private void GateOffAgainAfterTheWindow(long now)
+        {
+            OutsideCause(now);
+            _offAgainAt = _settleUntil > now ? _settleUntil : 0;
         }
 
         // What the vendor service may have been doing to the display at `at`, or null when it
