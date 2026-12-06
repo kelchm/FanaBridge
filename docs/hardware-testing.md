@@ -213,13 +213,14 @@ The outputs for `set`:
 | Output | Fields | Sends |
 |--------|--------|-------|
 | `revLeds`, `flagLeds` | `colors` (a list of `#RRGGBB`), or `color` and `count` | col03 `FF 01 00` / `FF 01 01` |
-| `buttonLeds` | `colors`, or `color` and `count` (at most 12); `intensities` (15 values 0–7) or `intensity` (default 7); `colorFormat`: `rgb565` (default) or `rgb555` for the PBMR | col03 `FF 01 02` staged, then `FF 01 03` committing |
+| `buttonLeds` | `colors`, or `color` and `count` (at most 12); `intensities` (15 values 0–7) or `intensity` (default 7); `colorFormat`: `rgb565` (default) or `rgb555` for the PBMR | col03 `FF 01 02`, then `FF 01 03`, both with the save byte at 0 |
+| `buttonAnimation` | `ms` (1000–120000) | About 60 frames a second for `ms`: a rainbow chase on the 12 button colors and a 0–7 fade on intensity slots 12–14, both reports with the save byte at 0. Leaves the last frame showing |
 | `legacyRev` | `leds`: up to 9 booleans | col01 `0x08` bitmask |
 | `baseRev` | `leds`: up to 9 booleans | col01 `0x13`, the base's own strip |
 | `display` | `text` | col01 7-segment |
 | `displayOwnership` | `host`: true or false | col01 `0x18`. If the lab took the 7-segment (`host: true`), `blank all` and the end of the session hand it back to the firmware |
 | `itm` | `page` (default 1); `values`: parameter name (as in `ItmParam`, such as `Speed`, `Lap`) or number → value | Brings ITM up through the product's lifecycle, waits for the page's push, then sends the values at the handles the firmware assigned, encoded by the type it declared |
-| `raw` | `ch`: `col01` or `col03`; `hex`; `allowPersistent` | Exactly those bytes; a col03 report is padded to 64. A report that writes a setting the base keeps (a tuning write `FF 03 00`, save `FF 03 03` or factory reset `FF 03 04`, the ITM gate `FF 05 02`, the RevStripe setting `01 F8 09 06`) is refused unless the step has `"allowPersistent": true` |
+| `raw` | `ch`: `col01` or `col03`; `hex`; `allowPersistent` | Exactly those bytes; a col03 report is padded to 64. A report that writes a setting the base keeps (a tuning write `FF 03 00`, save `FF 03 03` or factory reset `FF 03 04`, the ITM gate `FF 05 02`, the RevStripe setting `01 F8 09 06`, a button color or intensity report with its save byte set, a button color reset `01 F8 09 0D` with its save byte set) is refused unless the step has `"allowPersistent": true` |
 
 The `software` actions:
 
@@ -295,8 +296,12 @@ Exit code 0 means the sessions are the same, 1 different, 2 an error, and 3 inva
 |----------|------|-------|----------|
 | `facts-1-leds-and-swaps` | Standalone | Rev, flag and button LEDs across a reseat, a swap and a module hot-plug; the 7-segment repaint in each swap direction; a 7-segment and LED write with no wheel attached; one re-check of the base-held 7-segment buffer and of the ITM cold drop; two fast swaps for the no-wheel window | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
 | `facts-2-usb-and-power` | Standalone | Every output across the host closing its handles, a USB restart with the base powered, ten seconds with the USB device disabled, the Fanatec app starting, and a power cycle; whether the base's own rev LEDs follow the legacy channel after power-up | DD+ base, Podium Hub with PBME, PSWBMW |
+| `probe-pswbmw-led-flags` | Standalone | Whether the button LED "commit" bytes are save flags: each report alone with the flag at 0, an all-zero intensity payload, the host disconnecting, FanaBridge's old exit bytes, and a power cycle. Saves brightness 0, then 7 again | DD+ base, PSWBMW |
+| `probe-pswbmw-led-flags-tail` | Standalone | What the wheel has saved (a reload of saved colors), and whether saved encoder brightness is used at power-on. Saves brightness, ending on 7 | DD+ base, PSWBMW |
+| `probe-pswbmw-led-flags-3` | Standalone | Saved colors are the power-on colors (saves cyan), and the factory color reset works. Leaves factory colors | DD+ base, PSWBMW |
+| `probe-pswbmw-led-animation` | Standalone | A live button and encoder animation with no save, a live blank, and a reload and a power cycle to show nothing was saved | DD+ base, PSWBMW |
 | `parity-simhub` | SimHub | Cold connect, rim reseat and module hot-plug during output, a swap, a 7-segment value left showing while the wheel is pulled and another attached, Reconnect, USB restart, plugin disable and enable, an optional game exit, the wizard and the display test, SimHub exit | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
 
-Each takes about 20–25 minutes of the person's time.
+The facts and parity scenarios each take about 20–25 minutes of the person's time; the probes take 5–15.
 
 In `parity-simhub`, each transition's instruction and the wait after it are one `group`, and each instruction says when to press Done, so a person's timing does not move reports from one step to the other. The display test uses static text. The game step is marked `"compare": "ignore"`, because what FanaBridge sends during a game follows the game, and the wait after it is compared as usual.

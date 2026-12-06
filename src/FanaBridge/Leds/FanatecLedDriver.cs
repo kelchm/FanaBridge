@@ -157,8 +157,7 @@ namespace FanaBridge.Leds
                 if (_caps.HasFlagRgb)
                     _leds.SetFlagLedColors(new ushort[_caps.FlagRgbCount]);
                 if (_buttonRgbSlotCount > 0 || _caps.ButtonAuxIntensityCount > 0)
-                    _leds.SetButtonLedState(new ushort[_buttonRgbSlotCount],
-                                              new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE]);
+                    _leds.SetButtonLedState(new ushort[_buttonRgbSlotCount], BlankIntensities());
                 if ((_caps.HasLegacyRevOnOff || _caps.HasLegacyRevStripe || _caps.HasLegacyRev3Bit || _caps.HasLegacyFlag3Bit) && _legacyLeds != null)
                     _legacyLeds.Clear();
             }
@@ -166,6 +165,26 @@ namespace FanaBridge.Leds
             {
                 SimHub.Logging.Current.Warn("FanatecLedDriver: Clear failed: " + ex.Message);
             }
+        }
+
+        /// <summary>
+        /// The intensity payload for a blank: the same frame a running profile
+        /// sends with every LED black. Colour buttons stay at 7 (black colour
+        /// already darkens them), and brightness-only LEDs such as the PSWBMW
+        /// encoders go to 0, the only way to turn them off. Keeping the buttons
+        /// at 7 means a host that later restores colours without touching
+        /// brightness, as the Fanatec app does, shows them.
+        /// </summary>
+        private byte[] BlankIntensities()
+        {
+            var payload = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            for (int i = 0; i < _ledChannels.Length; i++)
+            {
+                int hw = _ledHwIndices[i];
+                if (_ledChannels[i] == LedChannel.ButtonRgb && hw < payload.Length)
+                    payload[hw] = 7;
+            }
+            return payload;
         }
 
         public void Dispose()

@@ -165,7 +165,7 @@ namespace FanaBridge.HardwareLab.Scenarios
         public string? SourcePath { get; set; }
 
         public static readonly string[] SetOutputs =
-            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "displayOwnership", "itm", "raw" };
+            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "displayOwnership", "itm", "raw", "buttonAnimation" };
 
         public static readonly string[] BlankOutputs =
             { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "itm", "all" };

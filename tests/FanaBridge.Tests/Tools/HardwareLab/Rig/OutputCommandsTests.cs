@@ -45,18 +45,18 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         }
 
         [Fact]
-        public void Button_leds_stage_colours_then_commit_intensities_in_the_requested_format()
+        public void Button_leds_send_colours_then_intensities_in_the_requested_format_without_saving()
         {
             _out.Set(Set("buttonLeds", s => { s.Color = "#00FF00"; s.Count = 12; s.ColorFormat = "rgb555"; s.Intensity = 5; }));
             Assert.Equal(2, _io.Writes.Length);
             var colors = _io.Writes[0];
             Assert.Equal("FF0102", Hex(colors, 3));
             Assert.Equal("03E0", Hex(colors, 5).Substring(6));     // green in 5 bits, bit 10 clear
-            Assert.Equal(0x00, colors[27]);                        // staged
+            Assert.Equal(0x00, colors[27]);                        // no save
             var intensities = _io.Writes[1];
             Assert.Equal("FF0103", Hex(intensities, 3));
             Assert.All(intensities.Skip(3).Take(15), b => Assert.Equal(5, b));
-            Assert.Equal(0x01, intensities[18]);                   // commit
+            Assert.Equal(0x00, intensities[18]);                   // no save
         }
 
         [Fact]

@@ -114,6 +114,64 @@ namespace FanaBridge.HardwareLab.Rig
             return ok;
         }
 
+        /// <summary>
+        /// Sends one frame of the button LED animation, <paramref name="elapsedMs"/>
+        /// into it: a rainbow chase on the 12 button colours and a breathing
+        /// 0–7 sweep on the three brightness-only slots (12–14), each a third
+        /// of a cycle apart. Both reports go out with their save byte (27 on
+        /// the colour report, 18 on the brightness report) at 0, so nothing
+        /// is written to the wheel's power-on state. Written raw, not through
+        /// <see cref="LedEncoder"/>, which sets those bytes. Returns false when
+        /// a report was not delivered.
+        /// </summary>
+        public bool ButtonAnimationFrame(long elapsedMs)
+        {
+            double t = elapsedMs / 1000.0;
+            var colors = new byte[64];
+            colors[0] = 0xFF; colors[1] = 0x01; colors[2] = 0x02;
+            for (int i = 0; i < ButtonColorSlots; i++)
+            {
+                double hue = (t * 0.5 + i / (double)ButtonColorSlots) % 1.0;
+                HueToRgb(hue, out byte r, out byte g, out byte b);
+                ushort c = ColorHelper.RgbToRgb565(r, g, b);
+                colors[3 + i * 2] = (byte)(c >> 8);
+                colors[4 + i * 2] = (byte)c;
+            }
+            // colors[27], the save byte, stays 0.
+
+            var levels = new byte[64];
+            levels[0] = 0xFF; levels[1] = 0x01; levels[2] = 0x03;
+            for (int i = 0; i < ButtonColorSlots; i++) levels[3 + i] = 7;
+            for (int e = 0; e < 3; e++)
+            {
+                // Triangle wave over 2 s, so each encoder spends a moment fully off.
+                double phase = (t / 2.0 + e / 3.0) % 1.0;
+                double tri = phase < 0.5 ? phase * 2 : 2 - phase * 2;
+                levels[3 + ButtonColorSlots + e] = (byte)Math.Round(tri * 7);
+            }
+            // levels[18], the save byte, stays 0.
+
+            bool ok = _io.SendCol03(colors);
+            return _io.SendCol03(levels) && ok;
+        }
+
+        private static void HueToRgb(double hue, out byte r, out byte g, out byte b)
+        {
+            double h = hue * 6;
+            double x = 1 - Math.Abs(h % 2 - 1);
+            double rr, gg, bb;
+            switch ((int)h)
+            {
+                case 0: rr = 1; gg = x; bb = 0; break;
+                case 1: rr = x; gg = 1; bb = 0; break;
+                case 2: rr = 0; gg = 1; bb = x; break;
+                case 3: rr = 0; gg = x; bb = 1; break;
+                case 4: rr = x; gg = 0; bb = 1; break;
+                default: rr = 1; gg = 0; bb = x; break;
+            }
+            r = (byte)(rr * 255); g = (byte)(gg * 255); b = (byte)(bb * 255);
+        }
+
         /// <summary>Blanks one output (not ITM, not "all"). Returns false when a report was not delivered.</summary>
         public bool Blank(string output)
         {
@@ -185,6 +243,10 @@ namespace FanaBridge.HardwareLab.Rig
                     break;
                 case "itm":
                     LabItm.Validate(s);
+                    break;
+                case "buttonAnimation":
+                    if (s.Ms == null || s.Ms < 1000 || s.Ms > 120000)
+                        throw new ArgumentException("buttonAnimation needs ms, from 1000 to 120000.");
                     break;
                 case "raw":
                     var raw = RawReport(s);
@@ -294,9 +356,15 @@ namespace FanaBridge.HardwareLab.Rig
                     return b[2] == 0x00 ? "a tuning write (FF 03 00)" : b[2] == 0x03 ? "a tuning save (FF 03 03)" : "a tuning factory reset (FF 03 04)";
                 if (b[1] == 0x05 && b[2] == 0x02)
                     return "the persistent ITM gate (FF 05 02)";
+                if (b[1] == 0x01 && b[2] == 0x02 && b.Length > 27 && b[27] != 0)
+                    return "the wheel's power-on button colours (FF 01 02 with byte 27 set)";
+                if (b[1] == 0x01 && b[2] == 0x03 && b.Length > 18 && b[18] != 0)
+                    return "the wheel's power-on button brightness (FF 01 03 with byte 18 set)";
             }
             if (ch == "col01" && b.Length >= 4 && b[1] == 0xF8 && b[2] == 0x09 && b[3] == 0x06)
                 return "the RevStripe enable setting (01 F8 09 06)";
+            if (ch == "col01" && b.Length >= 8 && b[1] == 0xF8 && b[2] == 0x09 && b[3] == 0x0D && b[7] != 0)
+                return "the wheel's power-on button colours (01 F8 09 0D with the save byte set)";
             return null;
         }
     }
