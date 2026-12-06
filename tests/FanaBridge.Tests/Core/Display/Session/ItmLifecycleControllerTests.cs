@@ -1901,7 +1901,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(new[] { (byte)3, legacy }, t.Sent.Where(IsPageSet).Select(r => r[4]).ToArray());
             Assert.DoesNotContain(t.Sent, IsGateOff);
             Assert.DoesNotContain(t.Sent, IsGateOn);
-            Assert.DoesNotContain(logs, m => m.Contains("ITM recovery:"));
+            Assert.DoesNotContain(logs, m => m.Contains("ITM retry:"));
             Assert.Contains(logs, m => m.Contains("legacy page was picked"));
 
             // It stays there.
@@ -1919,7 +1919,7 @@ namespace FanaBridge.Tests.Core.Display.Session
                 PickLegacyAndSettle();
             }
             Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to legacy"));
-            Assert.DoesNotContain("page recovery", c.Describe());
+            Assert.DoesNotContain("ITM Recovery", c.Describe());
         }
 
         [Fact]
@@ -2047,7 +2047,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(3, c.CurrentPage);
             Assert.Contains(logs, m => m.Contains("s after it started") && m.Contains("(restore 1 of 3 allowed in 30 s)"));
             Assert.Contains(logs, m => m.Contains("(restore 3 of 3 allowed in 30 s)"));
-            Assert.DoesNotContain("page recovery", c.Describe());
+            Assert.DoesNotContain("ITM Recovery", c.Describe());
 
             // Fourth drop within the window hits the limit: adopts Legacy and logs once.
             t.Sent.Clear();
@@ -2060,14 +2060,14 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(legacy, c.CurrentPage);
             Assert.DoesNotContain(t.Sent, IsPageSet);
             Assert.Single(logs, m => m.Contains("keeps dropping to legacy") && m.Contains("leaving it there"));
-            Assert.EndsWith(" — page recovery paused after 3 restores in 30 s", c.Describe());
+            Assert.EndsWith(" — ITM Recovery paused after 3 restores in 30 s", c.Describe());
 
             // Another drop while still in the same window is also adopted without re-logging.
             // The status note goes as soon as the page changes.
             fake.WheelButtonToPage(3);
             Tick(c, clock, c.AccumulateWindowMs, live: true);
             Assert.Equal(3, c.CurrentPage);
-            Assert.DoesNotContain("page recovery", c.Describe());
+            Assert.DoesNotContain("ITM Recovery", c.Describe());
             fake.WheelButtonToLegacy();
             Tick(c, clock, c.AccumulateWindowMs, live: true);
             Tick(c, clock, c.UnsubGraceMs + 1, live: true);
@@ -2111,7 +2111,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.True(settled, "one failed pass of the ladder ends on legacy");
             Assert.Equal(1, t.Sent.Count(IsGateOn));
             Assert.Contains(logs, m => m.Contains("could not bring page 3 back"));
-            Assert.EndsWith(" — page recovery could not bring the page back", c.Describe());
+            Assert.EndsWith(" — ITM Recovery could not bring the page back", c.Describe());
 
             // Twenty minutes on, it has not touched the display again.
             t.Sent.Clear();

@@ -222,7 +222,7 @@ namespace FanaBridge.Core.Display.Session
         private readonly Queue<long> _keepOnRestoreTimes = new Queue<long>();
         private bool _keepOnLimitLogged;
         private long _liveSince;           // when the game now running started
-        // Why page recovery left the display on legacy, shown in the status line until
+        // Why ITM Recovery left the display on legacy, shown in the status line until
         // the page next changes (SyncGeneration moves on).
         private string _keepOnNote;
         private int _keepOnNoteGeneration;
@@ -263,7 +263,7 @@ namespace FanaBridge.Core.Display.Session
                         + ", " + _subs.Count + " params"
                         + (_keepOnNote != null && _keepOnNoteGeneration == SyncGeneration ? " — " + _keepOnNote : "");
                 case ItmLifecycleState.Recovery:
-                    return "Recovering (" + RungName(_rung) + ", target page " + _targetPage + ")";
+                    return "Retrying (" + RungName(_rung) + ", target page " + _targetPage + ")";
                 case ItmLifecycleState.Unavailable:
                     long wait = _retryAt - _now();
                     return "Unavailable — retry in " + Math.Max(0, (wait + 999) / 1000) + " s";
@@ -603,7 +603,7 @@ namespace FanaBridge.Core.Display.Session
                             {
                                 CurrentPage = legacy;
                                 SyncGeneration++;
-                                NoteKeepOnStopped("page recovery paused after " + KeepOnMaxRestores
+                                NoteKeepOnStopped("ITM Recovery paused after " + KeepOnMaxRestores
                                     + " restores in " + (KeepOnWindowMs / 1000) + " s");
                                 if (!_keepOnLimitLogged)
                                 {
@@ -731,13 +731,13 @@ namespace FanaBridge.Core.Display.Session
             {
                 case Rung.PageSet1:
                 case Rung.PageSet2:
-                    _log("ITM recovery: " + RungName(_rung) + " — PageSet(" + _targetPage + ")");
+                    _log("ITM retry: " + RungName(_rung) + " — PageSet(" + _targetPage + ")");
                     QueueStep(Cmd.PageSet, _targetPage);
                     ArmOnDrain(_targetPage);
                     break;
                 case Rung.FlipAway:
                     _flipPage = PickFlipPage(_targetPage);
-                    _log("ITM recovery: flip-away-and-back — PageSet(" + _flipPage + ") then back to " + _targetPage);
+                    _log("ITM retry: flip-away-and-back — PageSet(" + _flipPage + ") then back to " + _targetPage);
                     QueueStep(Cmd.PageSet, _flipPage);
                     ArmOnDrain(_flipPage);
                     break;
@@ -746,7 +746,7 @@ namespace FanaBridge.Core.Display.Session
                     ArmOnDrain(_targetPage);
                     break;
                 case Rung.GateCycle:
-                    _log("ITM recovery: gate cycle — gate-off, PageSet(" + _targetPage + ") while off, gate-on (display blanks briefly)");
+                    _log("ITM retry: gate cycle — gate-off, PageSet(" + _targetPage + ") while off, gate-on (display blanks briefly)");
                     QueueStep(Cmd.GateOff);
                     QueueStep(Cmd.PageSet, _targetPage);
                     QueueStep(Cmd.GateOn);
@@ -772,7 +772,7 @@ namespace FanaBridge.Core.Display.Session
                 case ItmLifecycleState.AwaitPush:
                 case ItmLifecycleState.Switching:
                     _log("ITM: no push within " + PushDeadlineMs + " ms for page " + _targetPage +
-                         " — entering recovery (a PageSet to the already-shown page correctly pushes nothing;" +
+                         " — retrying (a PageSet to the already-shown page correctly pushes nothing;" +
                          " the ladder disambiguates)");
                     EnterRecovery(_targetPage, Rung.PageSet1);
                     break;
@@ -814,7 +814,7 @@ namespace FanaBridge.Core.Display.Session
             State = ItmLifecycleState.Synced;
             CurrentPage = LegacyPageNumber();
             SyncGeneration++;
-            NoteKeepOnStopped("page recovery could not bring the page back");
+            NoteKeepOnStopped("ITM Recovery could not bring the page back");
             _log("ITM: could not bring page " + target + " back — leaving the display on legacy");
 
             byte pending = _pendingRequest;
@@ -840,7 +840,7 @@ namespace FanaBridge.Core.Display.Session
                     _backoffIdx++;
             }
             _retryAt = _now() + backoff;
-            _log("ITM: recovery ladder exhausted for page " + _targetPage + " — display unavailable, retrying in "
+            _log("ITM: retries exhausted for page " + _targetPage + " — display unavailable, retrying in "
                  + (backoff / 1000) + " s. If this persists, another program may be driving the display.");
         }
 
@@ -998,7 +998,7 @@ namespace FanaBridge.Core.Display.Session
             _backoffIdx = 0;
             SyncGeneration++;
             _log("ITM: " + why + " — page " + (page == 0 ? "?" : page.ToString())
-                 + (recovered ? " (recovered)" : "") + ": " + DescribeMap());
+                 + (recovered ? " (after retrying)" : "") + ": " + DescribeMap());
 
             // Reached a synced display with no game feeding it — a bring-up at connect or a
             // page change while idle. Clear the fields to placeholders so the page shows --- ,
