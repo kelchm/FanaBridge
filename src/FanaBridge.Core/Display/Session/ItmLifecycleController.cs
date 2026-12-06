@@ -671,7 +671,7 @@ namespace FanaBridge.Core.Display.Session
                             SyncGeneration++;
                             _settlePage = previousPage;
                             _settleRestoreAt = now + SettleQuietMs;
-                            _log("ITM: display dropped to legacy " + ((_lastPushAt - (_settleUntil - SettleWindowMs)) / 1000)
+                            _log("ITM: display dropped to the Legacy page " + ((_lastPushAt - (_settleUntil - SettleWindowMs)) / 1000)
                                  + " s after " + outside + " — bringing page " + previousPage
                                  + " back once Fanatec's software has finished with it");
                         }
@@ -688,7 +688,7 @@ namespace FanaBridge.Core.Display.Session
                             {
                                 _keepOnLimitLogged = false;
                                 CurrentPage = legacy;
-                                _log("ITM: display dropped to legacy during a game, " + ((now - _liveSince) / 1000)
+                                _log("ITM: display dropped to the Legacy page during a game, " + ((now - _liveSince) / 1000)
                                      + " s after it started — restoring page " + previousPage
                                      + " (restore " + (_keepOnRestoreTimes.Count + 1) + " of " + KeepOnMaxRestores
                                      + " allowed in " + (KeepOnWindowMs / 1000) + " s)");
@@ -704,7 +704,7 @@ namespace FanaBridge.Core.Display.Session
                                 if (!_keepOnLimitLogged)
                                 {
                                     _keepOnLimitLogged = true;
-                                    _log("ITM: display keeps dropping to legacy — leaving it there");
+                                    _log("ITM: display keeps dropping to the Legacy page — leaving it there");
                                 }
                             }
                         }
@@ -716,7 +716,7 @@ namespace FanaBridge.Core.Display.Session
                             // back to a telemetry page (that was the "can't select legacy" bug).
                             CurrentPage = legacy;
                             SyncGeneration++;
-                            _log("ITM: on the legacy ITM page (no telemetry parameters)");
+                            _log("ITM: on the Legacy page");
                         }
                     }
                     else
@@ -757,7 +757,7 @@ namespace FanaBridge.Core.Display.Session
                         if (!_keepOnLimitLogged)
                         {
                             _keepOnLimitLogged = true;
-                            _log("ITM: display keeps dropping to legacy — leaving it there");
+                            _log("ITM: display keeps dropping to the Legacy page — leaving it there");
                         }
                     }
                 }
@@ -896,7 +896,7 @@ namespace FanaBridge.Core.Display.Session
             if ((State == ItmLifecycleState.AwaitPush || State == ItmLifecycleState.Switching)
                 && IsLegacyPage(_targetPage))
             {
-                ConfirmSync(_targetPage, "on the legacy ITM page (no push expected)");
+                ConfirmSync(_targetPage, "on the Legacy page (no push expected)");
                 return;
             }
 
@@ -948,7 +948,7 @@ namespace FanaBridge.Core.Display.Session
             CurrentPage = LegacyPageNumber();
             SyncGeneration++;
             NoteKeepOnStopped("ITM Recovery could not bring the page back");
-            _log("ITM: could not bring page " + target + " back — leaving the display on legacy");
+            _log("ITM: could not bring page " + target + " back — leaving the display on the Legacy page");
 
             byte pending = _pendingRequest;
             _pendingRequest = 0;
@@ -997,7 +997,7 @@ namespace FanaBridge.Core.Display.Session
                 {
                     ClearExpectation();
                     _graceUntil = 0;
-                    ConfirmSync(_targetPage, "on the legacy ITM page");
+                    ConfirmSync(_targetPage, "on the Legacy page");
                     return;
                 }
                 // - A restore waiting on the vendor service that has not sent its page yet: the
@@ -1164,7 +1164,7 @@ namespace FanaBridge.Core.Display.Session
             if (pickedLegacy)
             {
                 ForgetLastKeepOnRestore();
-                _log("ITM: page " + page + " came back at once, so ITM was still on and the legacy page"
+                _log("ITM: page " + page + " came back at once, so ITM was still on and the Legacy page"
                      + " was picked — returning to it");
                 if (next == 0)
                     next = LegacyPageNumber();

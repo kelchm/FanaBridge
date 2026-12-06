@@ -1914,7 +1914,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Equal(3, c.CurrentPage);
             Assert.DoesNotContain(t.Sent, IsValueUpdate);
-            Assert.Contains(logs, m => m.Contains("dropped to legacy during a game") && m.Contains("page 3"));
+            Assert.Contains(logs, m => m.Contains("dropped to the Legacy page during a game") && m.Contains("page 3"));
 
             int off = t.Sent.FindIndex(IsGateOff);
             int page = t.Sent.FindIndex(off >= 0 ? off : 0, r => IsPageSetTo(3)(r));
@@ -1960,7 +1960,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.DoesNotContain(t.Sent, IsGateOff);
             Assert.DoesNotContain(t.Sent, IsGateOn);
             Assert.DoesNotContain(logs, m => m.Contains("ITM retry:"));
-            Assert.Contains(logs, m => m.Contains("legacy page was picked"));
+            Assert.Contains(logs, m => m.Contains("Legacy page was picked"));
 
             // It stays there.
             t.Sent.Clear();
@@ -1976,7 +1976,7 @@ namespace FanaBridge.Tests.Core.Display.Session
                 Assert.Equal(3, c.CurrentPage);
                 PickLegacyAndSettle();
             }
-            Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to legacy"));
+            Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to the Legacy page"));
             Assert.DoesNotContain("ITM Recovery", c.Describe());
         }
 
@@ -2117,7 +2117,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Equal(legacy, c.CurrentPage);
             Assert.DoesNotContain(t.Sent, IsPageSet);
-            Assert.Single(logs, m => m.Contains("keeps dropping to legacy") && m.Contains("leaving it there"));
+            Assert.Single(logs, m => m.Contains("keeps dropping to the Legacy page") && m.Contains("leaving it there"));
             Assert.EndsWith(" — ITM Recovery paused after 3 restores in 30 s", c.Describe());
 
             // Another drop while still in the same window is also adopted without re-logging.
@@ -2132,7 +2132,7 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             Assert.Equal(legacy, c.CurrentPage);
             Assert.DoesNotContain(t.Sent, IsPageSet);
-            Assert.Single(logs, m => m.Contains("keeps dropping to legacy") && m.Contains("leaving it there"));
+            Assert.Single(logs, m => m.Contains("keeps dropping to the Legacy page") && m.Contains("leaving it there"));
 
             // Once the window has passed, a later drop is restored again.
             Tick(c, clock, c.KeepOnWindowMs + 1_000, live: true);
@@ -2202,7 +2202,7 @@ namespace FanaBridge.Tests.Core.Display.Session
                 if (!sentRest && at >= 240) { sentRest = true; c.OnPush(page3.Skip(1).ToList()); }
             }
 
-            Assert.Contains(logs, m => m.Contains("dropped to legacy during a game"));
+            Assert.Contains(logs, m => m.Contains("dropped to the Legacy page during a game"));
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Equal(3, c.CurrentPage);
             Assert.DoesNotContain(t.Sent, IsPageSet);
@@ -2243,7 +2243,7 @@ namespace FanaBridge.Tests.Core.Display.Session
                 Tick(c, clock, 10, live: true);
 
             Assert.True(fake.GateCycleOccurred);
-            Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to legacy"));
+            Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to the Legacy page"));
         }
 
         [Fact]
@@ -2274,8 +2274,8 @@ namespace FanaBridge.Tests.Core.Display.Session
             }
 
             Assert.DoesNotContain(t.Sent, IsPageSet);
-            Assert.DoesNotContain(logs, m => m.Contains("legacy page was picked"));
-            Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to legacy"));
+            Assert.DoesNotContain(logs, m => m.Contains("Legacy page was picked"));
+            Assert.DoesNotContain(logs, m => m.Contains("keeps dropping to the Legacy page"));
             Assert.NotEqual(legacy, c.CurrentPage);
         }
 
@@ -2403,7 +2403,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(-1, TickUntil(c, t, clock, attachedAt + c.SettleWindowMs - 10, live, 1));
             Assert.Equal(legacy, c.CurrentPage);
             Assert.Contains("bringing page 1 back shortly", c.Describe());
-            Assert.Contains(logs, m => m.Contains("dropped to legacy 1 s after a wheel was attached"));
+            Assert.Contains(logs, m => m.Contains("dropped to the Legacy page 1 s after a wheel was attached"));
 
             // Then the page comes back, once, and stays: it coming straight back is not a
             // legacy page picked at the wheel.
@@ -2413,7 +2413,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.DoesNotContain(t.Sent, IsPageSetTo(legacy));
             Assert.Equal(ItmLifecycleState.Synced, c.State);
             Assert.Equal(1, c.CurrentPage);
-            Assert.DoesNotContain(logs, m => m.Contains("legacy page was picked"));
+            Assert.DoesNotContain(logs, m => m.Contains("Legacy page was picked"));
             Assert.Contains(logs, m => m.Contains("finished with the display — restoring page 1"));
         }
 
@@ -2747,7 +2747,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             TickUntil(c, t, clock, restartedAt + 20_000, live: false, 1);
             Assert.DoesNotContain(t.Sent, IsPageSetTo(1));
             Assert.Equal(legacy, c.CurrentPage);
-            Assert.Contains(logs, m => m.Contains("keeps dropping to legacy"));
+            Assert.Contains(logs, m => m.Contains("keeps dropping to the Legacy page"));
         }
     }
 }
