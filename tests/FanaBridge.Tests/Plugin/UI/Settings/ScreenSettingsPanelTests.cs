@@ -47,14 +47,14 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
         private static readonly (string, object)[] NoGameOnOled =
         {
-            ("Turn the display off", "Blank"),
+            ("Blank the display", "Blank"),
             ("Show the Fanatec logo", "Logo"),
             ("Show the inverted Fanatec logo", "LogoInverted"),
         };
 
         private static readonly (string, object)[] NoGameOnItm =
         {
-            ("Turn the display off", "Blank"),
+            ("Blank the display", "Blank"),
             ("Keep the ITM page up", "ItmPage"),
         };
 
@@ -148,7 +148,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.False(page.LimitShown);
                 Assert.Equal(Limits, Items(page.Limit));
                 Assert.Equal(15, Page.Selected(page.Limit));
-                Assert.Equal("Turns the display off when a game ends.", page.NoGameHelp);
+                Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
 
                 Assert.Equal(0, page.Changed);
             });
@@ -168,7 +168,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.True(page.LimitShown);
                 Assert.Equal(15, settings.IdleDisplayMinutes);
                 Assert.Equal(
-                    "Shows the Fanatec logo for the first 15 minutes without a game, then turns the display off.",
+                    "Shows the Fanatec logo for the first 15 minutes without a game, then blanks the display.",
                     page.NoGameHelp);
 
                 Page.Pick(page.NoGameScreen, "LogoInverted");
@@ -180,7 +180,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Page.Pick(page.NoGameScreen, "Blank");
                 Assert.Equal("Blank", settings.IdleDisplayMode);
-                Assert.Equal("Turns the display off when a game ends.", page.NoGameHelp);
+                Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
                 Assert.False(page.LimitShown);
                 Assert.Equal(0, Page.Selected(page.Limit));
                 Assert.Equal(0, settings.IdleDisplayMinutes);
@@ -332,7 +332,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(TelemetryModesInGame, Items(page.Mode));
                 Assert.False(page.NoGameListShown);
                 Assert.False(page.LimitShown);
-                Assert.Equal("Turns the display off when a game ends.", page.NoGameHelp);
+                Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
 
                 // Shown as Gear, which is what the display falls back to, while the
                 // stored choice survives for a wheel that can show it.
@@ -403,7 +403,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.True(page.NoGameScreen.IsEnabled);
                 Assert.False(page.LimitShown);
                 Assert.Equal(
-                    "Turns the display off when a game ends. "
+                    "Blanks the display when a game ends. "
                     + "ITM comes back on the Starting Page when a game starts.",
                     page.NoGameHelp);
 
@@ -544,7 +544,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Blank", Page.Selected(page.NoGameScreen));
                 Assert.False(page.NoGameScreen.IsEnabled);
                 Assert.False(page.LimitShown);
-                Assert.Equal("Turns the display off when a game ends.", page.NoGameHelp);
+                Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
 
                 Page.Pick(page.Basic, "Speed");
 
@@ -602,7 +602,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.True(page.LimitShown);
                 Assert.Equal(
                     "Shows the ITM page, with its fields empty, for the first 15 minutes without a game, "
-                    + "then turns the display off. "
+                    + "then blanks the display. "
                     + "ITM comes back on the Starting Page when a game starts.",
                     page.NoGameHelp);
 
@@ -614,7 +614,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Blank", settings.IdleDisplayMode);
                 Assert.False(page.LimitShown);
                 Assert.Equal(
-                    "Turns the display off when a game ends. "
+                    "Blanks the display when a game ends. "
                     + "ITM comes back on the Starting Page when a game starts.",
                     page.NoGameHelp);
                 Assert.Equal(2, page.Changed);

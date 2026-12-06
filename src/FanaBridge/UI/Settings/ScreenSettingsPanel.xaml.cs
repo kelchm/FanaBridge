@@ -171,7 +171,7 @@ namespace FanaBridge.UI.Settings
         private void FillIdleChoices()
         {
             cmbIdleDisplayMode.Items.Clear();
-            cmbIdleDisplayMode.Items.Add(new ComboBoxItem { Content = "Turn the display off", Tag = DisplaySettings.IdleModeBlank });
+            cmbIdleDisplayMode.Items.Add(new ComboBoxItem { Content = "Blank the display", Tag = DisplaySettings.IdleModeBlank });
             if (_isItm)
                 cmbIdleDisplayMode.Items.Add(new ComboBoxItem { Content = "Keep the ITM page up", Tag = DisplaySettings.IdleModeItmPage });
             if (_logoOptions)
@@ -245,10 +245,10 @@ namespace FanaBridge.UI.Settings
 
             if (_idleChoice == DisplaySettings.IdleModeBlank)
                 txtIdleHelp.Text = inGame
-                    ? "Turns the display off when a game ends."
+                    ? "Blanks the display when a game ends."
                     : "With both off, FanaBridge never writes to this display.";
             else
-                txtIdleHelp.Text = ShowsWithoutAGame(Says(_idleChoice), "turns the display off.");
+                txtIdleHelp.Text = ShowsWithoutAGame(Says(_idleChoice), "blanks the display.");
         }
 
         // What a screen kept up with no game does: shows, for its time limit, then ends.
@@ -275,12 +275,12 @@ namespace FanaBridge.UI.Settings
             if (_itmMode == DisplaySettings.ModeNone)
                 txtIdleHelp.Text = "FanaBridge writes nothing to the display.";
             else if (!itm)
-                txtIdleHelp.Text = "Turns the display off when a game ends.";
+                txtIdleHelp.Text = "Blanks the display when a game ends.";
             else if (_idleChoice == DisplaySettings.IdleModeBlank)
-                txtIdleHelp.Text = "Turns the display off when a game ends. " + comesBack;
+                txtIdleHelp.Text = "Blanks the display when a game ends. " + comesBack;
             else
                 txtIdleHelp.Text = ShowsWithoutAGame(Says(DisplaySettings.IdleModeItmPage),
-                    "turns the display off. " + comesBack);
+                    "blanks the display. " + comesBack);
 
             if (itm)
                 txtLegacyPageHelp.Text = _legacyPage
