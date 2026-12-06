@@ -40,11 +40,7 @@ namespace FanaBridge.Display.Drivers
         private byte? _shownBuiltInScreen;
         private DateTime _lastScreenSentAt = DateTime.MinValue;
 
-        // No-game time limit: null while a game is running, set when the game
-        // stops or when either no-game setting changes.
-        private DateTime? _idleSince;
-        private string _lastIdleDisplayMode;
-        private int _lastIdleDisplayMinutes;
+        private readonly NoGameTimer _noGame;
 
         // True while this driver has unblanked content on the display (telemetry,
         // a built-in screen, or unblanked display-test residue). Cleared only once
@@ -71,8 +67,8 @@ namespace FanaBridge.Display.Drivers
             HasLogoScreens = hasLogoScreens;
             _clock = clock ?? (() => DateTime.UtcNow);
             _knownWrites = display.WriteCount;
-            _lastIdleDisplayMode = _settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
-            _lastIdleDisplayMinutes = _settings.IdleDisplayMinutes;
+            _noGame = new NoGameTimer(_settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode,
+                _settings.IdleDisplayMinutes);
         }
 
         /// <summary>Whether the active wheel profile has a basic OLED display with built-in logo screens.</summary>
@@ -139,29 +135,9 @@ namespace FanaBridge.Display.Drivers
             bool gameRunning = data != null && data.GameRunning;
             bool hasTelemetry = gameRunning && data.NewData != null;
 
-            string idleMode = settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
-            int idleMinutes = settings.IdleDisplayMinutes;
-            if (idleMode != _lastIdleDisplayMode || idleMinutes != _lastIdleDisplayMinutes)
-            {
-                _lastIdleDisplayMode = idleMode;
-                _lastIdleDisplayMinutes = idleMinutes;
-                if (_idleSince.HasValue)
-                    _idleSince = now;
-            }
-
-            TimeSpan idleElapsed;
-            if (gameRunning)
-            {
-                _idleSince = null;
-                idleElapsed = TimeSpan.Zero;
-            }
-            else
-            {
-                // A clock set backwards restarts the limit instead of stretching it.
-                if (!_idleSince.HasValue || now < _idleSince.Value)
-                    _idleSince = now;
-                idleElapsed = now - _idleSince.Value;
-            }
+            TimeSpan idleElapsed = _noGame.Elapsed(gameRunning,
+                settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode, settings.IdleDisplayMinutes,
+                now.Ticks / TimeSpan.TicksPerMillisecond);
 
             // Someone else has drawn since: a device that just lost this hub
             // blanking on its way out, or the display test. What this driver

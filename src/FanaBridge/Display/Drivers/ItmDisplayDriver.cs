@@ -82,10 +82,17 @@ namespace FanaBridge.Display.Drivers
         public bool KeepOnDuringGame { get; set; }
 
         /// <summary>
-        /// When true, ITM is switched off while no game is running and back on when one
-        /// starts. Read live each frame.
+        /// What shows while no game is running, as <see cref="DisplaySettings.IdleDisplayMode"/>:
+        /// the ITM page for "ItmPage", for <see cref="IdleDisplayMinutes"/>; otherwise ITM is
+        /// switched off until a game starts. Read live each frame.
         /// </summary>
-        public bool BlankWhenIdle { get; set; }
+        public string IdleDisplayMode { get; set; } = DisplaySettings.IdleModeItmPage;
+
+        /// <summary>Minutes the ITM page stays up with no game running; 0 means no limit.</summary>
+        public int IdleDisplayMinutes { get; set; }
+
+        private readonly NoGameTimer _noGame =
+            new NoGameTimer(DisplaySettings.IdleModeItmPage, 0);
 
         /// <summary>
         /// Whether the ITM display is enabled. Set false to turn ITM off (the display is gated
@@ -312,7 +319,11 @@ namespace FanaBridge.Display.Drivers
             _lifecycle.KeepOnDuringGame = KeepOnDuringGame;
             // A running game, not a telemetry sample, decides this: a session that pauses
             // its samples must not switch ITM off and bring it up again.
-            bool waitingForGame = Enabled && BlankWhenIdle && !(data != null && data.GameRunning);
+            bool gameRunning = data != null && data.GameRunning;
+            TimeSpan noGameFor = _noGame.Elapsed(gameRunning, IdleDisplayMode, IdleDisplayMinutes, now);
+            bool pageUp = IdleDisplayMode == DisplaySettings.IdleModeItmPage
+                && NoGameTimer.StillUp(IdleDisplayMinutes, noGameFor);
+            bool waitingForGame = Enabled && !gameRunning && !pageUp;
             _lifecycle.SetUserEnabled(Enabled && !waitingForGame, waitingForGame);
             if (_lastRequestedPage == null)
                 _lastRequestedPage = DefaultPage;

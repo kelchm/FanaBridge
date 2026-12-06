@@ -5,57 +5,34 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="8">
 
-            <!-- What the display does in a game and out of one: a checkbox for each,
-                 with its lists underneath. Lists under an unticked checkbox stay in
-                 place, disabled, and the line under each part says what its current
-                 setting does. On ITM devices the in-game list picks the mode, whose
-                 settings are in the sections below. -->
+            <!-- What the display does in a game and out of one: a list for each, and a
+                 line under each saying what its current choice does. On ITM devices the
+                 in-game list picks the mode, whose settings are in the sections below. -->
             <styles:SHSubSection x:Name="sectionDisplayMode" Title="Display Mode">
                 <StackPanel>
-                    <CheckBox x:Name="chkDisplayInGame" FontWeight="SemiBold" HorizontalAlignment="Left"
-                              Content="Use the display while a game is running"
-                              Checked="DisplayInGame_Changed" Unchecked="DisplayInGame_Changed"
-                              Margin="0,2,0,6" />
-                    <StackPanel Margin="24,0,0,0">
-                        <ComboBox x:Name="cmbDisplayMode"
-                                  AutomationProperties.Name="What to show while a game is running"
-                                  SelectionChanged="CmbDisplayMode_SelectionChanged"
-                                  Width="220" HorizontalAlignment="Left" />
-                        <TextBlock x:Name="txtDisplayInGameHelp"
-                                   Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
-                    </StackPanel>
+                    <TextBlock Text="While a game is running" FontWeight="SemiBold" Margin="0,2,0,4" />
+                    <ComboBox x:Name="cmbDisplayMode"
+                              AutomationProperties.Name="While a game is running"
+                              SelectionChanged="CmbDisplayMode_SelectionChanged"
+                              Width="260" HorizontalAlignment="Left" />
+                    <TextBlock x:Name="txtDisplayInGameHelp"
+                               Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,4,0,0" />
 
-                    <!-- Wheels with built-in screens only. -->
-                    <StackPanel x:Name="panelIdleDisplay" Margin="0,14,0,0" Visibility="Collapsed">
-                        <CheckBox x:Name="chkIdleScreen" FontWeight="SemiBold" HorizontalAlignment="Left"
-                                  Content="Show a built-in screen when no game is running"
-                                  Checked="IdleScreen_Changed" Unchecked="IdleScreen_Changed"
-                                  Margin="0,2,0,6" />
-                        <StackPanel Margin="24,0,0,0">
-                            <WrapPanel>
-                                <ComboBox x:Name="cmbIdleDisplayMode"
-                                          AutomationProperties.Name="Which screen when no game is running"
-                                          SelectionChanged="CmbIdleDisplayMode_SelectionChanged"
-                                          Width="220" Margin="0,0,8,4" />
-                                <ComboBox x:Name="cmbIdleDisplayMinutes"
-                                          AutomationProperties.Name="How long the screen stays up"
-                                          SelectionChanged="CmbIdleDisplayMinutes_SelectionChanged"
-                                          Width="220" Margin="0,0,8,4" />
-                            </WrapPanel>
-                            <TextBlock x:Name="txtIdleHelp"
-                                       Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
-                        </StackPanel>
-                    </StackPanel>
-
-                    <!-- ITM devices only. Unticked and disabled outside the ITM mode. -->
-                    <StackPanel x:Name="panelItmIdle" Margin="0,14,0,0" Visibility="Collapsed">
-                        <CheckBox x:Name="chkItmIdlePage" FontWeight="SemiBold" HorizontalAlignment="Left"
-                                  Content="Show the ITM page when no game is running"
-                                  Checked="ItmIdlePage_Changed" Unchecked="ItmIdlePage_Changed"
-                                  Margin="0,2,0,6" />
-                        <TextBlock x:Name="txtItmIdleHelp" Margin="24,0,0,0"
-                                   Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
-                    </StackPanel>
+                    <!-- The list is shown only where there is a screen to pick, and the time
+                         limit only beside one. On an ITM device it counts only in the ITM mode. -->
+                    <TextBlock Text="When no game is running" FontWeight="SemiBold" Margin="0,16,0,4" />
+                    <WrapPanel>
+                        <ComboBox x:Name="cmbIdleDisplayMode"
+                                  AutomationProperties.Name="When no game is running"
+                                  SelectionChanged="CmbIdleDisplayMode_SelectionChanged"
+                                  Width="260" Margin="0,0,8,4" />
+                        <ComboBox x:Name="cmbIdleDisplayMinutes"
+                                  AutomationProperties.Name="How long it stays up"
+                                  SelectionChanged="CmbIdleDisplayMinutes_SelectionChanged"
+                                  Width="180" Margin="0,0,8,4" />
+                    </WrapPanel>
+                    <TextBlock x:Name="txtIdleHelp"
+                               Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
                 </StackPanel>
             </styles:SHSubSection>
 
@@ -110,20 +87,17 @@
                 </StackPanel>
             </styles:SHSubSection>
 
-            <!-- ITM devices only: what the Basic mode shows, and whether the ITM mode's
-                 Legacy page shows it too. The list is disabled while neither uses it,
-                 and the checkbox outside the ITM mode. -->
-            <styles:SHSubSection x:Name="sectionBasic" Title="Basic" Visibility="Collapsed">
+            <!-- ITM devices only: what the Basic mode shows, and in the ITM mode what the
+                 Legacy page shows, where "Nothing" leaves it alone. Disabled while neither
+                 is in use; "Nothing" only counts in the ITM mode. -->
+            <styles:SHSubSection x:Name="sectionBasic" Title="Basic (Legacy)" Visibility="Collapsed">
                 <StackPanel>
                     <TextBlock Text="Shows" FontWeight="SemiBold" Margin="0,0,0,4" />
                     <ComboBox x:Name="cmbBasicMode"
                               AutomationProperties.Name="What the Basic display shows"
                               SelectionChanged="CmbBasicMode_SelectionChanged"
                               Width="220" HorizontalAlignment="Left" />
-                    <CheckBox x:Name="chkLegacyPage" Content="Also show on the ITM Legacy page"
-                              HorizontalAlignment="Left"
-                              Checked="LegacyPage_Changed" Unchecked="LegacyPage_Changed" Margin="0,12,0,4" />
-                    <TextBlock x:Name="txtLegacyPageHelp" Margin="24,0,0,0"
+                    <TextBlock x:Name="txtLegacyPageHelp" Margin="0,4,0,0"
                                Foreground="#999999" FontSize="11" TextWrapping="Wrap" />
                 </StackPanel>
             </styles:SHSubSection>
