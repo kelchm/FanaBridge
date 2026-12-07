@@ -26,8 +26,7 @@ namespace FanaBridge.Core.Leds
 
         // Button LED reports — fixed byte offsets in the 64-byte report. The
         // byte after each payload is a save flag: 1 asks the wheel to keep the
-        // report as its power-on state (Fanatec's SDK sets it only from
-        // FSLedColorsSave / FSLedBrightnessSave). Each report applies live on
+        // report as its power-on state. Each report applies live on
         // its own with the flag at 0. Only SaveButtonLedState sets it, for a
         // save the user asked for.
         // The flag's position limits button LEDs to MAX_BUTTON_LEDS.

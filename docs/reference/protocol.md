@@ -302,7 +302,7 @@ The brightness value goes through the same conversion the col03 intensity path a
 
 #### 0x0D — Button LED Colors: Reload or Factory Reset
 
-Replaces the live [button colors](#0x02--button-colors) with a set the wheel keeps itself. Fanatec's SDK sends it as `FSLedColorsDefaultSet`.
+Replaces the live [button colors](#0x02--button-colors) with a set the wheel keeps itself.
 
 ```
 [ReportID, 0xF8, 0x09, 0x0D, mode, 0x00, 0x00, save]
@@ -316,7 +316,7 @@ Replaces the live [button colors](#0x02--button-colors) with a set the wheel kee
 - **`01 F8 09 0D 01 00 00 01`** is the Fanatec app's "default RGB LED color" button. It restores the wheel's factory palette and saves it. The palette comes from the wheel's firmware, so the same report suits every device with button LEDs. On a PSWBMW the factory colors appear straight away and survive a power cycle (hardware-tested).
 - **`01 F8 09 0D 02 00 00 00`** shows the saved power-on colors without changing anything. Fanatec's app sends it to hand the button LEDs back after its LED test. It reloads colors only: brightness, including the PSWBMW's brightness-only encoder slots, stays as it was.
 
-- **`01 F8 09 0D 01 00 00 00`**, mode 1 without the save (`FSLedColorsDefaultSet` with `bSave` false), shows the factory colors live and leaves the saved ones alone. On a PSWBMW with cyan saved, it showed factory colors, a reload then showed cyan, and the wheel booted cyan (hardware-tested). Saving the factory colors this way (brightness saved first, then `0D 01` with save `0x01`) made the wheel boot with factory colors even after a live dark frame.
+- **`01 F8 09 0D 01 00 00 00`**, mode 1 without the save, shows the factory colors live and leaves the saved ones alone. On a PSWBMW with cyan saved, it showed factory colors, a reload then showed cyan, and the wheel booted cyan (hardware-tested). Saving the factory colors this way (brightness saved first, then `0D 01` with save `0x01`) made the wheel boot with factory colors even after a live dark frame.
 
 A host can't read back what a wheel has saved: no report returns it.
 
@@ -591,7 +591,7 @@ The intensity payload has 15 slots while the color payload has 12 — the extra 
 
 #### Power-on state (save flags)
 
-The last byte after each payload is a **save flag**, not a commit. Each report takes effect on its own as soon as it arrives, with either flag value; with the flag at `0x01` the wheel also keeps that report as what it shows at power-on. Fanatec's SDK sets byte 27 only from `FSLedColorsSave` and byte 18 only from `FSLedBrightnessSave`, and the Fanatec app saves only when the user edits colors.
+The last byte after each payload is a **save flag**, not a commit. Each report takes effect on its own as soon as it arrives, with either flag value; with the flag at `0x01` the wheel also keeps that report as what it shows at power-on. Fanatec's own software sets it only when it means to save, which the Fanatec app does only when the user edits colors.
 
 Hardware-tested on a PSWBMW:
 
