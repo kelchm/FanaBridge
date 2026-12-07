@@ -74,6 +74,41 @@ namespace FanaBridge.Settings
         /// </summary>
         public bool EnableControlMapperIntegration { get; set; } = true;
 
+        /// <summary>
+        /// The display name FanaBridge last stamped in Control Mapper, by variant id.
+        /// A Control Mapper name equal to it is FanaBridge's to refresh; any other
+        /// name is the user's. See <see cref="ControlMapper.ControlMapperBridge"/>.
+        /// </summary>
+        /// <remarks>
+        /// Written on the plugin update thread and serialized on others, so the map
+        /// is replaced on every change and never mutated once published.
+        /// </remarks>
+        public Dictionary<string, string> ControlMapperStampedNames
+        {
+            get => _controlMapperStampedNames;
+            set => _controlMapperStampedNames = CaseInsensitive(value);
+        }
+
+        private volatile Dictionary<string, string> _controlMapperStampedNames = CaseInsensitive(null);
+
+        /// <summary>The name last stamped for <paramref name="variant"/>, or null if none is recorded.</summary>
+        internal string GetControlMapperStampedName(string variant)
+        {
+            if (string.IsNullOrEmpty(variant)) return null;
+            return _controlMapperStampedNames.TryGetValue(variant, out var name) && !string.IsNullOrEmpty(name)
+                ? name
+                : null;
+        }
+
+        /// <summary>Records <paramref name="name"/> as the name last stamped for <paramref name="variant"/>.</summary>
+        internal void SetControlMapperStampedName(string variant, string name)
+        {
+            if (string.IsNullOrEmpty(variant) || string.IsNullOrEmpty(name)) return;
+            var next = CaseInsensitive(_controlMapperStampedNames);
+            next[variant] = name;
+            _controlMapperStampedNames = next;
+        }
+
         // ---- Updates ----
 
         /// <summary>

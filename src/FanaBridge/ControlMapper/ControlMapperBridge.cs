@@ -344,10 +344,12 @@ namespace FanaBridge.ControlMapper
         /// Sets a friendly <c>CustomName</c> on the connected wheel's configured Control
         /// Mapper source(s) so the UI shows the SimHub device's name (the user's device
         /// rename if set, else its short name) while the match key stays the stable id.
-        /// Applies when the name is empty OR still holds a name FanaBridge itself stamped
-        /// (so a device rename propagates and older stamps migrate) — but never touches a
-        /// name the user typed in Control Mapper. SimHub's per-tick <c>CopyFrom</c> doesn't
-        /// touch <c>CustomName</c>, so it persists across re-enumeration and restarts.
+        /// Applies when the name is empty or is the name FanaBridge last stamped for that
+        /// variant (<see cref="Settings.FanatecPluginSettings.ControlMapperStampedNames"/>),
+        /// so the name keeps following device renames and profile changes — but never
+        /// touches a name the user typed in Control Mapper. SimHub's per-tick
+        /// <c>CopyFrom</c> doesn't touch <c>CustomName</c>, so it persists across
+        /// re-enumeration and restarts.
         /// Idempotent and cheap to call each reconcile; no-op until registered.
         /// </summary>
         public void StampFriendlyNames()
@@ -358,25 +360,35 @@ namespace FanaBridge.ControlMapper
                 var plugin = FanatecPlugin.Instance;
                 var wheelbase = plugin?.Wheelbase;
                 if (wheelbase == null || !wheelbase.IsConnected) return;
-                StampFriendlyNamesCore(plugin, wheelbase.Snapshot);
+                var snap = wheelbase.Snapshot;
+                string deviceName;
+                try { deviceName = plugin.GetConnectedWheelDisplayName(snap); }
+                catch { return; }
+                StampFriendlyNamesCore(snap, deviceName, plugin.Settings);
             }
         }
 
         /// <summary>
         /// Stamps Control Mapper's <c>CustomName</c> from one pre-captured snapshot so
-        /// the variant id, device display name, fallback friendly name, and default-name
-        /// check all come from the same attachment.
+        /// the variant id, fallback friendly name, and default-name check all come from
+        /// the same attachment.
         /// </summary>
-        internal void StampFriendlyNames(FanatecPlugin plugin, Core.Devices.WheelbaseSnapshot snap)
+        /// <param name="deviceName">The SimHub device's display name for that
+        /// attachment, or null when no added device matches it.</param>
+        /// <param name="settings">Holds the last stamped name per variant; null
+        /// behaves as if nothing had been stamped.</param>
+        internal void StampFriendlyNames(
+            Core.Devices.WheelbaseSnapshot snap, string deviceName, Settings.FanatecPluginSettings settings)
         {
             lock (_sync)
             {
                 if (!_registered || !_resolved || _pm == null) return;
-                StampFriendlyNamesCore(plugin, snap);
+                StampFriendlyNamesCore(snap, deviceName, settings);
             }
         }
 
-        private void StampFriendlyNamesCore(FanatecPlugin plugin, Core.Devices.WheelbaseSnapshot snap)
+        private void StampFriendlyNamesCore(
+            Core.Devices.WheelbaseSnapshot snap, string deviceName, Settings.FanatecPluginSettings settings)
         {
             if (snap == null || !snap.Connected || !snap.WheelDetected) return;
 
@@ -384,13 +396,11 @@ namespace FanaBridge.ControlMapper
             try
             {
                 id = FanaBridgeVariantProvider.ComputeCurrentVariant(snap);
-                // Prefer the SimHub device's own name — the user's rename if they set
-                // one, otherwise its short name — so the Control Mapper controller
-                // matches what's shown in the Devices view. Fall back to the computed
-                // short/friendly name if no device instance is connected.
-                friendly = plugin?.GetConnectedWheelDisplayName(snap);
-                if (string.IsNullOrEmpty(friendly))
-                    friendly = FanaBridgeVariantProvider.ComputeFriendlyName(snap);
+                // Prefer the SimHub device's own name so the controller matches the
+                // Devices view; fall back to the computed name when no device is added.
+                friendly = string.IsNullOrEmpty(deviceName)
+                    ? FanaBridgeVariantProvider.ComputeFriendlyName(snap)
+                    : deviceName;
             }
             catch { return; }
             if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(friendly)) return;
@@ -398,8 +408,12 @@ namespace FanaBridge.ControlMapper
             try
             {
                 object cm = LiveControlMapper();
-                object settings = cm != null ? ReadSettings(cm) : null;
-                if (!(GetProp(settings, "ControllerMappings") is IEnumerable maps)) return;
+                object cmSettings = cm != null ? ReadSettings(cm) : null;
+                if (!(GetProp(cmSettings, "ControllerMappings") is IEnumerable maps)) return;
+
+                // Read once: every mapping of this variant is judged against the same record.
+                string lastStamped = settings?.GetControlMapperStampedName(id);
+                bool carriesOurName = false;
 
                 foreach (object csm in maps)
                 {
@@ -410,22 +424,42 @@ namespace FanaBridge.ControlMapper
                     if (!string.Equals(AsString(desc, "Variant"), id, StringComparison.OrdinalIgnoreCase)) continue;
 
                     string current = AsString(desc, "CustomName");
-                    // Set when unnamed, or refresh a name WE previously stamped (so a
-                    // device rename propagates and old stamps migrate) — but never a
-                    // name the user typed in Control Mapper.
-                    bool oursToSet = string.IsNullOrEmpty(current)
-                        || FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, current);
-                    if (!oursToSet) continue;
-                    if (string.Equals(current, friendly, StringComparison.Ordinal)) continue; // already correct
+                    // A name equal to today's is recorded as ours, which also adopts a
+                    // stamp made before the record existed.
+                    if (string.Equals(current, friendly, StringComparison.Ordinal))
+                    {
+                        carriesOurName = true;
+                        continue;
+                    }
+                    if (!IsOursToRename(current, lastStamped, snap)) continue;
                     if (SetCustomName(desc, friendly))
+                    {
+                        carriesOurName = true;
                         SimHub.Logging.Current.Debug(
                             "FanaBridge: set Control Mapper display name \"" + friendly + "\" for " + id);
+                    }
                 }
+
+                if (carriesOurName && !string.Equals(lastStamped, friendly, StringComparison.Ordinal))
+                    settings?.SetControlMapperStampedName(id, friendly);
             }
             catch (Exception ex)
             {
                 SimHub.Logging.Current.Debug("FanaBridge: StampFriendlyNames failed: " + ex.Message);
             }
+        }
+
+        /// <summary>
+        /// Whether a Control Mapper name is FanaBridge's to replace: unnamed, or the name
+        /// last stamped for the variant. Only a variant with nothing recorded falls back
+        /// to comparing with today's default names, which is how a stamp made before the
+        /// record existed is recognised; any other name is the user's.
+        /// </summary>
+        private static bool IsOursToRename(string current, string lastStamped, Core.Devices.WheelbaseSnapshot snap)
+        {
+            if (string.IsNullOrEmpty(current)) return true;
+            if (lastStamped != null) return string.Equals(current, lastStamped, StringComparison.Ordinal);
+            return FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, current);
         }
 
         private static bool SetCustomName(object desc, string name)

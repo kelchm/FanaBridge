@@ -41,5 +41,40 @@ namespace FanaBridge.Tests.Plugin.Settings
             Assert.NotNull(settings.ProfileOverrides);
             Assert.Empty(settings.ProfileOverrides);
         }
+
+        [Fact]
+        public void ControlMapperStampedNames_RoundTripThroughJson()
+        {
+            var settings = new FanatecPluginSettings();
+            settings.SetControlMapperStampedName("FS_WHEEL_SWTYPE_PSWBMW", "My rim");
+
+            var reloaded = JsonConvert.DeserializeObject<FanatecPluginSettings>(
+                JsonConvert.SerializeObject(settings));
+
+            Assert.Equal("My rim", reloaded!.GetControlMapperStampedName("fs_wheel_swtype_pswbmw"));
+        }
+
+        [Fact]
+        public void ControlMapperStampedNames_MissingFromOlderSettingsFile_IsEmpty()
+        {
+            var settings = JsonConvert.DeserializeObject<FanatecPluginSettings>(
+                "{ \"EnableControlMapperIntegration\": true }");
+
+            Assert.Empty(settings!.ControlMapperStampedNames);
+            Assert.Null(settings.GetControlMapperStampedName("FS_WHEEL_SWTYPE_PSWBMW"));
+        }
+
+        [Fact]
+        public void SetControlMapperStampedName_ReplacesTheMap_SoASaveInProgressSeesAStableOne()
+        {
+            var settings = new FanatecPluginSettings();
+            settings.SetControlMapperStampedName("A", "one");
+            Dictionary<string, string> published = settings.ControlMapperStampedNames;
+
+            settings.SetControlMapperStampedName("B", "two");
+
+            Assert.Single(published);
+            Assert.Equal(2, settings.ControlMapperStampedNames.Count);
+        }
     }
 }
