@@ -105,17 +105,19 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         [Fact]
         public void Raw_sends_several_reports_in_order_with_waits_between()
         {
-            var step = Set("raw", s => { s.Ch = "col03"; s.Hex = "FF 01 03 | wait 2 | FF 01 02"; });
+            var step = Set("raw", s => { s.Ch = "col03"; s.Hex = "FF 01 03 | wait 20 | FF 01 02"; });
             OutputCommands.Validate(step);
+            var clock = System.Diagnostics.Stopwatch.StartNew();
             _out.Set(step);
+            Assert.True(clock.ElapsedMilliseconds >= 20, "the wait between the reports was skipped");
             Assert.Equal(new[] { "FF0103", "FF0102" }, _io.Writes.Select(w => Hex(w, 3)).ToArray());
         }
 
         [Fact]
         public void Raw_checks_each_report_for_a_save()
         {
-            // The second report saves the button brightness.
-            var hex = "FF 01 03 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01";
+            // The first report saves the button brightness; the last one doesn't.
+            var hex = "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01 | FF 01 03";
             Assert.Throws<ArgumentException>(() => OutputCommands.Validate(Set("raw", s => { s.Ch = "col03"; s.Hex = hex; })));
             OutputCommands.Validate(Set("raw", s => { s.Ch = "col03"; s.Hex = hex; s.AllowPersistent = true; }));
         }
@@ -125,11 +127,19 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         [InlineData("raw", "col02", "01")]
         [InlineData("raw", "col03", "FF 01 03 | wait 2000")]
         [InlineData("raw", "col03", "FF 01 03 | wait -1")]
+        [InlineData("raw", "col03", "wait 5")]
         [InlineData("legacyRev", null, null)]
         [InlineData("display", null, null)]
         public void Bad_parameters_are_rejected(string output, string? ch, string? hex)
         {
             Assert.Throws<ArgumentException>(() => OutputCommands.Validate(Set(output, s => { s.Ch = ch; s.Hex = hex; })));
+        }
+
+        [Fact]
+        public void The_button_animation_is_blanked_with_the_button_leds()
+        {
+            _out.ButtonAnimationFrame(0);
+            Assert.Equal(new[] { "buttonLeds" }, _out.Touched.ToArray());
         }
 
         [Fact]

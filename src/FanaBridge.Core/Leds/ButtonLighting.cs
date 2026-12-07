@@ -185,7 +185,8 @@ namespace FanaBridge.Core.Leds
         {
             if (value == null || value.Length != 7 || value[0] != '#')
                 return null;
-            if (!int.TryParse(value.Substring(1), NumberStyles.HexNumber, CultureInfo.InvariantCulture, out int rgb))
+            // AllowHexSpecifier alone: HexNumber also allows surrounding spaces.
+            if (!int.TryParse(value.Substring(1), NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out int rgb))
                 return null;
             return Color.FromArgb((rgb >> 16) & 0xFF, (rgb >> 8) & 0xFF, rgb & 0xFF);
         }

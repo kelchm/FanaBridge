@@ -1,7 +1,7 @@
 {
   "id": "probe-pswbmw-button-report-timing",
   "title": "Probe 7: how soon after a color report the PSWBMW takes a brightness report",
-  "description": "Probe 6 found that a brightness report sent about 1 ms after a color report is lost, so the encoder rings keep their old brightness, while one sent first, or seconds later, is shown. This checks whether saved reports are shown live, whether two brightness reports back to back both land, and how long after a color report a brightness report is taken: 3, 8 and 20 ms. Leaves the wheel saved with FanaBridge's PSWBMW factory colors at brightness 7. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed.",
+  "description": "Probe 6 found that a brightness report sent about 1 ms after a color report is lost, so the encoder rings keep their old brightness, while one sent first, or seconds later, is shown. This checks whether saved reports are shown live, whether the second of two brightness reports sent back to back lands (the first can't be seen), and how long after a color report a brightness report is taken: 3, 8 and 20 ms. Leaves the wheel saved with FanaBridge's PSWBMW factory colors at brightness 7. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed.",
   "mode": "standalone",
   "estimatedMinutes": 5,
   "templates": {
@@ -114,7 +114,7 @@
       "id": "h.burst",
       "output": "raw",
       "ch": "col03",
-      "title": "Two brightness reports back to back: rings 0, then rings 7, live",
+      "title": "Two brightness reports back to back: rings 0, then rings 7, live. Only the second can be seen",
       "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00"
     },
     {

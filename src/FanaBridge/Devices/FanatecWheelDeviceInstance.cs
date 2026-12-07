@@ -326,6 +326,11 @@ namespace FanaBridge.Devices
                     return;
             }
 
+            // The frame checked the wheel when it started; a save is persistent,
+            // so check again that this device's wheel is still the one attached.
+            if (!IsAttached(plugin, _config))
+                return;
+
             bool ok = ButtonLighting.Save(plugin.Leds, caps, colors);
             SimHub.Logging.Current.Info(
                 "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: saving the button lighting " +

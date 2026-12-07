@@ -214,7 +214,7 @@ The outputs for `set`:
 |--------|--------|-------|
 | `revLeds`, `flagLeds` | `colors` (a list of `#RRGGBB`), or `color` and `count` | col03 `FF 01 00` / `FF 01 01` |
 | `buttonLeds` | `colors`, or `color` and `count` (at most 12); `intensities` (15 values 0–7) or `intensity` (default 7); `colorFormat`: `rgb565` (default) or `rgb555` for the PBMR | col03 `FF 01 02`, then `FF 01 03`, both with the save byte at 0 |
-| `buttonAnimation` | `ms` (1000–120000) | About 60 frames a second for `ms`: a rainbow chase on the 12 button colors and a 0–7 fade on intensity slots 12–14, both reports with the save byte at 0. Leaves the last frame showing |
+| `buttonAnimation` | `ms` (1000–120000) | About 60 frames a second for `ms`: a rainbow chase on the 12 button colors and a 0–7 fade on intensity slots 12–14, both reports with the save byte at 0. Leaves the last frame showing until `buttonLeds` is blanked, which `blank all` and the end of the session do |
 | `legacyRev` | `leds`: up to 9 booleans | col01 `0x08` bitmask |
 | `baseRev` | `leds`: up to 9 booleans | col01 `0x13`, the base's own strip |
 | `display` | `text` | col01 7-segment |

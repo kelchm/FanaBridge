@@ -313,7 +313,7 @@ Replaces the live [button colors](#0x02--button-colors) with a set the wheel kee
 | 4 | mode | `0x01` = factory colors, `0x02` = the saved power-on colors |
 | 7 | save | `0x01` = also save the result as the power-on colors |
 
-- **`01 F8 09 0D 01 00 00 01`** is the Fanatec app's "default RGB LED color" button. It restores the wheel's factory palette and saves it. The palette comes from the wheel's firmware, so the same report suits every device. On a PSWBMW the factory colors appear straight away and survive a power cycle (hardware-tested).
+- **`01 F8 09 0D 01 00 00 01`** is the Fanatec app's "default RGB LED color" button. It restores the wheel's factory palette and saves it. The palette comes from the wheel's firmware, so the same report should suit every device, but only the PSWBMW has been tested. On a PSWBMW the factory colors appear straight away and survive a power cycle (hardware-tested).
 - **`01 F8 09 0D 02 00 00 00`** shows the saved power-on colors without changing anything. Fanatec's app sends it to hand the button LEDs back after its LED test. It reloads colors only: brightness, including the PSWBMW's brightness-only encoder slots, stays as it was.
 
 - **`01 F8 09 0D 01 00 00 00`**, mode 1 without the save (`FSLedColorsDefaultSet` with `bSave` false), shows the factory colors live and leaves the saved ones alone. On a PSWBMW with cyan saved, it showed factory colors, a reload then showed cyan, and the wheel booted cyan (hardware-tested, lab probe 5). Saving the factory colors this way (brightness saved first, then `0D 01` with save `0x01`) made the wheel boot with factory colors even after a live dark frame.
@@ -322,12 +322,12 @@ FanaBridge doesn't send `0x0D`. It handles the button LEDs outside its running f
 
 | When | What FanaBridge sends |
 |------|-----------------------|
-| Output stops (SimHub closes, the device is switched off) | The power-on lighting, live with save `0x00`: the base colors when **When SimHub closes** keeps them, otherwise black, with color buttons at brightness 7 and encoder rings at 0 |
-| The power-on lighting differs from what FanaBridge last saved to this wheel: on the first connect with a version that has the Base lighting section, or 1.5 s after the user last changed the base colors or **When SimHub closes** | The power-on lighting with save `0x01`, colors and brightness (7 for color buttons, each encoder ring's brightness for the encoder slots), at least 16 ms after the last brightness report (see [Pacing](#pacing-colors-after-brightness)). Only while that device's wheel is attached; a failed save is retried after 10 s |
+| Output stops (SimHub closes, the device is switched off) | The power-on lighting, live with save `0x00`: the base colors when **When SimHub closes** keeps them, otherwise black. Color buttons at brightness 7; encoder rings at their base brightness when kept, otherwise 0 |
+| The power-on lighting differs from what FanaBridge last saved to this wheel: on the first connect with a version that has the Base lighting section, or 1.5 s after the user last changed the base colors or **When SimHub closes** | The power-on lighting with save `0x01`, colors and brightness (7 for color buttons, each encoder ring's brightness for the encoder slots), at least 16 ms after the last brightness report (see [Pacing](#pacing-colors-after-brightness)). Only while that device is switched on and its wheel is attached; a failed save is retried after 10 s |
 
 FanaBridge can't read back what the wheel has saved, so it records what it last saved in the device's settings and compares against that.
 
-Stopping saves nothing: the live power-on lighting it sends is what the wheel already has saved, so it looks the same as the next power-on.
+Stopping saves nothing. Once the save has gone through, the live power-on lighting it sends is what the wheel has saved, so it looks the same as the next power-on. If SimHub stops before then (within 1.5 s of an edit, or after a failed save), the wheel powers on with what it had saved before.
 
 #### 0x01 — Extended Operations (Group)
 
@@ -624,7 +624,7 @@ A brightness report can be lost if a color report follows it too closely. On a P
 
 This is how an earlier version of the Base lighting save left the encoder rings dark: it sent the saved pair, then the same pair live, right after a frame's pair, so each color report discarded the brightness report before it. Earlier FanaBridge versions never sent more than one pair per frame, so never hit it.
 
-FanaBridge holds a button color report until 16 ms after the last brightness report, and any button report, brightness too, until 30 ms after a save. Frames that change only colors never wait; a frame after a brightness change waits at most one frame.
+FanaBridge holds a button color report until 16 ms after the last brightness report, and any button report, brightness too, until 30 ms after a save. A run of frames that change only colors doesn't wait, since no brightness report goes out between them; the first colors after a brightness change wait at most one frame.
 
 ### 0x02 — ITM Enable
 
