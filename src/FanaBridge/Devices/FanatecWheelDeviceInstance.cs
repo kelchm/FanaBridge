@@ -52,10 +52,6 @@ namespace FanaBridge.Devices
         // Display manager — null when the wheel has no display.
         private FanatecDisplayDriver _displayManager;
 
-        // Never replaced: drivers read it every frame and an open panel edits
-        // it directly, so a swap would orphan both.
-        private readonly DisplaySettings _displaySettings = new DisplaySettings();
-
         // ITM display driver — null until a wheel with an ITM display is driven.
         // Volatile so SimHub action callbacks on other threads read a safely published driver.
         private volatile ItmDisplayDriver _itmDisplay;
@@ -120,12 +116,6 @@ namespace FanaBridge.Devices
         /// <summary>Test hook: this device's settings owner.</summary>
         internal FanatecDeviceSettings SettingsForTest => _settings;
 
-        /// <summary>
-        /// Test hook: the live settings object the display and ITM drivers read
-        /// every frame — what loaded settings must reach, over and above the
-        /// persisted document.
-        /// </summary>
-        internal DisplaySettings DisplaySettingsForTest => _displaySettings;
         internal ItmDisplayDriver ItmDisplayForTest => _itmDisplay;
 
         // ITM status snapshot for the Device Status panel / diagnostics. Composed on the
@@ -224,10 +214,6 @@ namespace FanaBridge.Devices
             // event, or a device that hides one property would go quiet on all
             // the others. Self-referential, so it cannot keep this alive.
             base.PropertyChanged += ForwardBaseNotification;
-
-            // Start from defaults so the device is coherent even if SimHub never
-            // delivers settings (a freshly added device).
-            ApplySnapshotToDisplaySettings();
         }
 
         private IFanatecLedModuleHost CreateLedHost(DeviceConfig config)
@@ -242,30 +228,8 @@ namespace FanaBridge.Devices
                 () => _panels?.CreateButtonLightingSection(_settings, _config, GetPowerOnLightingStatus));
         }
 
-        /// <summary>
-        /// Mirrors the committed settings into the object the display and ITM
-        /// drivers read, and pushes them to the display driver.
-        /// </summary>
-        private void OnSettingsChanged(object sender, EventArgs e)
-        {
-            ApplySnapshotToDisplaySettings();
-            _displayManager?.UpdateSettings(_displaySettings);
-            NotePowerOnLightingEdit();
-        }
-
-        private void ApplySnapshotToDisplaySettings()
-        {
-            var current = _settings.Current;
-            _displaySettings.DisplayMode = current.DisplayMode;
-            _displaySettings.IdleDisplayMode = current.IdleDisplayMode;
-            _displaySettings.IdleDisplayMinutes = current.IdleDisplayMinutes;
-            _displaySettings.ItmEnabled = current.ItmEnabled;
-            _displaySettings.ItmShowLapTotal = current.ItmShowLapTotal;
-            _displaySettings.ItmShowPositionTotal = current.ItmShowPositionTotal;
-            _displaySettings.ItmShowClassPosition = current.ItmShowClassPosition;
-            _displaySettings.ItmDefaultPage = current.ItmDefaultPage;
-            _displaySettings.ItmKeepOnDuringGame = current.ItmKeepOnDuringGame;
-        }
+        // Display settings need no listener: each frame reads the current ones.
+        private void OnSettingsChanged(object sender, EventArgs e) => NotePowerOnLightingEdit();
 
         // ── Wheel power-on lighting ──────────────────────────────────────
 
@@ -665,6 +629,12 @@ namespace FanaBridge.Devices
             if (plugin.WizardActive)
                 return;
 
+            // One set of display settings for the whole frame, read once and
+            // never changed in place, so both display drivers work from values
+            // that were stored together. The owner's lock is held only for the
+            // read, not while anything is sent to the wheel.
+            var display = _settings.Current.Display;
+
             // ── Display ──────────────────────────────────────────────────
             // Resolve THIS descriptor's caps override-aware from the frame's
             // snapshot — shared by both display and LED paths so a mid-frame
@@ -743,22 +713,22 @@ namespace FanaBridge.Devices
                 // DataUpdate call. Log the first failure, then stay quiet to avoid spam.
                 try
                 {
-                    _itmDisplay.Enabled = _displaySettings.ItmEnabled;
-                    if (_displaySettings.ItmEnabled)
+                    _itmDisplay.Enabled = display.ItmEnabled;
+                    if (display.ItmEnabled)
                         _itmDisplay.Start();   // idempotent — re-arms bring-up after a disconnect
-                    _itmDisplay.ShowLapTotal = _displaySettings.ItmShowLapTotal;
-                    _itmDisplay.ShowPositionTotal = _displaySettings.ItmShowPositionTotal;
-                    _itmDisplay.ShowClassPosition = _displaySettings.ItmShowClassPosition;
-                    _itmDisplay.DefaultPage = _displaySettings.ItmDefaultPage;
-                    _itmDisplay.KeepOnDuringGame = _displaySettings.ItmKeepOnDuringGame;
+                    _itmDisplay.ShowLapTotal = display.ItmShowLapTotal;
+                    _itmDisplay.ShowPositionTotal = display.ItmShowPositionTotal;
+                    _itmDisplay.ShowClassPosition = display.ItmShowClassPosition;
+                    _itmDisplay.DefaultPage = display.ItmDefaultPage;
+                    _itmDisplay.KeepOnDuringGame = display.ItmKeepOnDuringGame;
                     // Only ITM Recovery asks whose drop it was. The tuning-menu button changes
                     // pages on the wheel and module displays (id 3), not the base's or Bentley's.
                     bool followButton = _displayButton.Follow(
-                        _displaySettings.ItmKeepOnDuringGame && frameCaps.ItmDeviceId == 3,
+                        display.ItmKeepOnDuringGame && frameCaps.ItmDeviceId == 3,
                         device, snap.WheelCode + "/" + snap.ModuleCode);
                     _itmDisplay.Lifecycle.DisplayButtonTouched = followButton ? _displayButtonTouched : null;
-                    _itmDisplay.IdleDisplayMode = _displaySettings.IdleDisplayMode;
-                    _itmDisplay.IdleDisplayMinutes = _displaySettings.IdleDisplayMinutes;
+                    _itmDisplay.IdleDisplayMode = display.IdleDisplayMode;
+                    _itmDisplay.IdleDisplayMinutes = display.IdleDisplayMinutes;
 
                     // A wheel/hub/module change (identity layer, FF 08) resets the display to
                     // a cold state that is invisible on the ITM channel — restart the ITM
@@ -821,7 +791,7 @@ namespace FanaBridge.Devices
                         _itmIdleRevealNoted = true;
                         _displayManager.OnUnknownContentRevealed();
                     }
-                    UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest);
+                    UpdateSegmentDisplay(plugin, data, display, frameCaps.HasLogoScreens, displayTest);
                 }
                 catch (Exception ex)
                 {
@@ -839,7 +809,7 @@ namespace FanaBridge.Devices
                 // Same drive (and mode-"None" gate) as the ITM legacy page: "None"
                 // stops all display writes so another application can own the screen
                 // while FanaBridge keeps driving the LEDs.
-                UpdateSegmentDisplay(plugin, data, frameCaps.HasLogoScreens, displayTest);
+                UpdateSegmentDisplay(plugin, data, display, frameCaps.HasLogoScreens, displayTest);
             }
             else
             {
@@ -947,13 +917,13 @@ namespace FanaBridge.Devices
         /// so in-game "None" combined with an idle built-in screen works seamlessly.
         /// </summary>
         private void UpdateSegmentDisplay(
-            FanatecPlugin plugin, GameData data, bool hasLogoScreens, bool displayTest)
+            FanatecPlugin plugin, GameData data, DisplaySettings display, bool hasLogoScreens, bool displayTest)
         {
             // No encoder means this generation cannot reach a display at all;
             // a driver built around one could only throw.
             if (_displayManager == null && plugin.Display != null)
             {
-                _displayManager = new FanatecDisplayDriver(plugin.Display, _displaySettings, hasLogoScreens);
+                _displayManager = new FanatecDisplayDriver(plugin.Display, display, hasLogoScreens);
                 SimHub.Logging.Current.Info(
                     "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: Created display manager");
             }
@@ -961,6 +931,7 @@ namespace FanaBridge.Devices
             if (_displayManager == null)
                 return;
 
+            _displayManager.UpdateSettings(display);
             _displayManager.HasLogoScreens = hasLogoScreens;
             if (!displayTest)
                 _displayManager.Update(data);
@@ -1061,9 +1032,8 @@ namespace FanaBridge.Devices
                 // override can change without the restart a display change needs.
                 var capsNow = PluginResolver()?.ResolveCapsFor(_config) ?? _config.Capabilities;
                 var screenPanel = _panels.CreateScreenPanel(
-                    _displaySettings, _config.Capabilities.Display, _config.Capabilities.ItmDeviceId,
-                    capsNow.HasLogoScreens,
-                    settingsChanged: () => _settings.UpdateDisplay(_displaySettings));
+                    _settings, _config.Capabilities.Display, _config.Capabilities.ItmDeviceId,
+                    capsNow.HasLogoScreens);
 
                 yield return new DeviceSettingControl(
                     screenPanel,

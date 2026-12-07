@@ -38,6 +38,7 @@ namespace FanaBridge.Tests.Contracts
         private static readonly string[] Ide0130Allowlist =
         {
             "src/FanaBridge.Core/Logging/Log.cs",
+            "src/FanaBridge/Properties/IsExternalInit.cs",
             "src/FanaBridge/Properties/ModuleInitializerAttribute.cs",
             "tests/FanaBridge.Tests/Plugin/ControlMapper/ControlMapperFakes.cs",
         };

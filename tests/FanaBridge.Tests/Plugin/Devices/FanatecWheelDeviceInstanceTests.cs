@@ -1417,7 +1417,7 @@ namespace FanaBridge.Tests.Plugin.Devices
         private sealed class StubPanelFactory : IDevicePanelFactory
         {
             public System.Windows.Controls.Control CreateScreenPanel(
-                DisplaySettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens, Action settingsChanged)
+                FanatecDeviceSettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens)
                 => new System.Windows.Controls.ContentControl();
 
             public System.Windows.Controls.Control CreateTuningPanel(FanatecDeviceSettings settings)
@@ -1574,10 +1574,10 @@ namespace FanaBridge.Tests.Plugin.Devices
         [Fact]
         public void LoadedSettings_ReachTheLiveDisplayView()
         {
-            // The display and ITM drivers read a live settings object every
-            // frame; settings that only landed in the document would never
-            // reach the hardware — so this asserts on that live object, not
-            // on what GetSettings re-serializes.
+            // The display and ITM drivers are handed the owner's current
+            // display settings every frame; settings that only landed in the
+            // document would never reach the hardware — so this asserts on
+            // those, not on what GetSettings re-serializes.
             var inst = InstanceWith(new FakeLedModuleHost());
             inst.PluginResolver = () => null;
 
@@ -1589,11 +1589,11 @@ namespace FanaBridge.Tests.Plugin.Devices
             doc["idleDisplayMode"] = "ItmPage";
             inst.SetSettings(doc, isDefault: false);
 
-            Assert.Equal("Gear", inst.DisplaySettingsForTest.DisplayMode);
-            Assert.Equal(5, inst.DisplaySettingsForTest.ItmDefaultPage);
-            Assert.True(inst.DisplaySettingsForTest.ItmShowClassPosition);
-            Assert.True(inst.DisplaySettingsForTest.ItmKeepOnDuringGame);
-            Assert.Equal("ItmPage", inst.DisplaySettingsForTest.IdleDisplayMode);
+            Assert.Equal("Gear", inst.SettingsForTest.Current.Display.DisplayMode);
+            Assert.Equal(5, inst.SettingsForTest.Current.Display.ItmDefaultPage);
+            Assert.True(inst.SettingsForTest.Current.Display.ItmShowClassPosition);
+            Assert.True(inst.SettingsForTest.Current.Display.ItmKeepOnDuringGame);
+            Assert.Equal("ItmPage", inst.SettingsForTest.Current.Display.IdleDisplayMode);
         }
 
         [Fact]
@@ -1606,7 +1606,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             doc.Remove("itmShowClassPosition");
             inst.SetSettings(doc, isDefault: false);
 
-            Assert.False(inst.DisplaySettingsForTest.ItmShowClassPosition);
+            Assert.False(inst.SettingsForTest.Current.Display.ItmShowClassPosition);
             var saved = (JObject)inst.GetSettings(false, false)!;
             Assert.Equal(false, (bool?)saved["itmShowClassPosition"]);
         }
@@ -1628,7 +1628,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             inst.PluginResolver = () => plugin;
 
             // Default is off, and a saved document without the key loads with it off.
-            Assert.False(inst.DisplaySettingsForTest.ItmKeepOnDuringGame);
+            Assert.False(inst.SettingsForTest.Current.Display.ItmKeepOnDuringGame);
             inst.SetSettings(new JObject
             {
                 ["wheelType"] = "WHEELHUB",
@@ -1644,14 +1644,116 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.False(driver.Lifecycle.KeepOnDuringGame);
 
             // Turning it on takes effect on the same live lifecycle without rebuilding the driver.
-            inst.DisplaySettingsForTest.ItmKeepOnDuringGame = true;
-            inst.SettingsForTest.UpdateDisplay(inst.DisplaySettingsForTest);
+            inst.SettingsForTest.UpdateDisplay(d => d with { ItmKeepOnDuringGame = true });
             inst.DataUpdate(null, ref data);
 
             Assert.Same(driver, inst.ItmDisplayForTest);
             Assert.True(driver.KeepOnDuringGame);
             Assert.True(driver.Lifecycle.KeepOnDuringGame);
             Assert.Equal(true, (bool?)((JObject)inst.GetSettings(false, false)!)["itmKeepOnDuringGame"]);
+        }
+
+        // Two documents with no display setting in common.
+        private static JObject ItmHubDocument(bool first) => new JObject
+        {
+            ["wheelType"] = "WHEELHUB",
+            ["displayMode"] = first ? "Gear" : "None",
+            ["idleDisplayMode"] = first ? "ItmPage" : "Blank",
+            ["idleDisplayMinutes"] = first ? 5 : 60,
+            ["itmEnabled"] = first,
+            ["itmShowLapTotal"] = first,
+            ["itmShowPositionTotal"] = first,
+            ["itmShowClassPosition"] = !first,
+            ["itmDefaultPage"] = first ? 1 : 2,
+            ["itmKeepOnDuringGame"] = !first,
+        };
+
+        private static void AssertItmDriverRuns(FanaBridge.Display.Drivers.ItmDisplayDriver driver, bool first)
+        {
+            Assert.Equal(first, driver.Enabled);
+            Assert.Equal(first, driver.ShowLapTotal);
+            Assert.Equal(first, driver.ShowPositionTotal);
+            Assert.Equal(!first, driver.ShowClassPosition);
+            Assert.Equal(first ? 1 : 2, driver.DefaultPage);
+            Assert.Equal(!first, driver.KeepOnDuringGame);
+            Assert.Equal(first ? "ItmPage" : "Blank", driver.IdleDisplayMode);
+            Assert.Equal(first ? 5 : 60, driver.IdleDisplayMinutes);
+        }
+
+        [Fact]
+        public void SettingsAppliedDuringAFrame_ReachBothDisplayDriversTogether_OnTheNextFrame()
+        {
+            // A frame reads the display settings once and uses them to its
+            // end. When each driver read a shared settings object for itself,
+            // a document applied part-way through a frame reached the basic
+            // display in that frame, after the ITM driver had already been
+            // given the old values.
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            WriteHubProfile(profiles, "wh-itm-frame.json", "WH_ITM_FRAME", display: "itm", revLeds: 0);
+            profiles.Reload();
+
+            var profile = WheelProfileStore.GetById("WH_ITM_FRAME");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) });
+            var plugin = PluginWithHub("WHEELHUB", out _, out var transport,
+                withDisplayEncoder: true, withAllEncoders: true);
+            inst.PluginResolver = () => plugin;
+
+            // The ITM driver asks for the time while it runs, which is inside
+            // the frame's output. The second document is applied there, from
+            // another thread as SimHub would, and has to get in without
+            // waiting for the frame to end.
+            var clock = new Clock();
+            bool applyDuringThisFrame = false;
+            bool? appliedDuringTheFrame = null;
+            inst.ItmClockForTest = () =>
+            {
+                if (applyDuringThisFrame)
+                {
+                    applyDuringThisFrame = false;
+                    var apply = new System.Threading.Thread(
+                        () => inst.SetSettings(ItmHubDocument(first: false), isDefault: false));
+                    apply.Start();
+                    appliedDuringTheFrame = apply.Join(TimeSpan.FromSeconds(10));
+                }
+                return clock.T;
+            };
+
+            inst.SetSettings(ItmHubDocument(first: true), isDefault: false);
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            var itm = inst.ItmDisplayForTest;
+            Assert.NotNull(itm);
+            AssertItmDriverRuns(itm!, first: true);
+            Assert.NotEmpty(DisplayFrames(transport));
+            transport.Col01Sent.Clear();
+
+            applyDuringThisFrame = true;
+            data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+
+            // The document went in while the frame was running...
+            Assert.True(appliedDuringTheFrame, "applying settings had to wait for the frame");
+            Assert.Equal("None", inst.SettingsForTest.Current.Display.DisplayMode);
+            // ...and the frame finished on the settings it started with: the
+            // ITM driver ran on the first document, and the basic display drew
+            // the new gear, which the second document would have blanked.
+            AssertItmDriverRuns(itm!, first: true);
+            var drawn = Assert.Single(DisplayFrames(transport));
+            Assert.NotEqual(SevenSegment.Blank, drawn[6]);
+            transport.Col01Sent.Clear();
+
+            // The next frame is the second document's, in both drivers.
+            inst.DataUpdate(null, ref data);
+
+            Assert.Same(itm, inst.ItmDisplayForTest);
+            AssertItmDriverRuns(itm!, first: false);
+            var blank = Assert.Single(DisplayFrames(transport));
+            Assert.Equal(SevenSegment.Blank, blank[5]);
+            Assert.Equal(SevenSegment.Blank, blank[6]);
+            Assert.Equal(SevenSegment.Blank, blank[7]);
         }
 
         private static bool ItmSwitch(byte[] r, byte on) =>
@@ -2572,9 +2674,9 @@ namespace FanaBridge.Tests.Plugin.Devices
             doc["idleDisplayMinutes"] = 5;
             inst.SetSettings(doc, isDefault: false);
 
-            Assert.Equal("LogoInverted", inst.DisplaySettingsForTest.DisplayMode);
-            Assert.Equal("Logo", inst.DisplaySettingsForTest.IdleDisplayMode);
-            Assert.Equal(5, inst.DisplaySettingsForTest.IdleDisplayMinutes);
+            Assert.Equal("LogoInverted", inst.SettingsForTest.Current.Display.DisplayMode);
+            Assert.Equal("Logo", inst.SettingsForTest.Current.Display.IdleDisplayMode);
+            Assert.Equal(5, inst.SettingsForTest.Current.Display.IdleDisplayMinutes);
 
             var idle = IdleData();
             inst.DataUpdate(null, ref idle);
@@ -2746,7 +2848,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             inst.DataUpdate(null, ref data);   // sends PageSet(dev 3, page 2)
 
             Assert.Contains(transport.Col03Sent, r => IsItmPageSetTo(r, 3, 2));
-            Assert.Equal(1, inst.DisplaySettingsForTest.ItmDefaultPage);
+            Assert.Equal(1, inst.SettingsForTest.Current.Display.ItmDefaultPage);
             var saved = (JObject)inst.GetSettings(forTemplate: false, forDefaultSettings: false);
             Assert.Equal(1, (int?)saved["itmDefaultPage"]);
         }

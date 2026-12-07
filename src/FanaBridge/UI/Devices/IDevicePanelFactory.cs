@@ -1,7 +1,6 @@
 using System;
 using System.Windows.Controls;
 using FanaBridge.Core.Devices.Profiles;
-using FanaBridge.Display;
 using FanaBridge.Settings;
 
 namespace FanaBridge.UI.Devices
@@ -17,8 +16,8 @@ namespace FanaBridge.UI.Devices
     /// </summary>
     internal interface IDevicePanelFactory
     {
-        /// <summary>A bound Screen settings panel; <paramref name="settingsChanged"/> fires on any user change.</summary>
-        Control CreateScreenPanel(DisplaySettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens, Action settingsChanged);
+        /// <summary>A Screen settings panel bound to the device's settings owner, which it reads and edits.</summary>
+        Control CreateScreenPanel(FanatecDeviceSettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens);
 
         /// <summary>A bound Tuning settings panel.</summary>
         Control CreateTuningPanel(FanatecDeviceSettings settings);
