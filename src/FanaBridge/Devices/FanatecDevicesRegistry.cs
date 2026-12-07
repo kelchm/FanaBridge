@@ -199,24 +199,33 @@ namespace FanaBridge.Devices
             var groups = new Dictionary<string, WheelProfile>(StringComparer.OrdinalIgnoreCase);
             var ordered = new List<WheelProfile>();
 
+            // A throw from here reaches SimHub, so a profile that throws is
+            // skipped and costs only its own device.
             foreach (var profile in WheelProfileStore.GetAll())
             {
-                if (profile.IsBare)
+                try
                 {
-                    Info("Skipping bare profile '" + profile.Id + "' (" + profile.Source + ")");
-                    continue;
-                }
+                    if (profile.IsBare)
+                    {
+                        Info("Skipping bare profile '" + profile.Id + "' (" + profile.Source + ")");
+                        continue;
+                    }
 
-                string deviceTypeId = new DeviceConfig { Profile = profile }.DeviceTypeId;
-                if (groups.TryGetValue(deviceTypeId, out var first))
+                    string deviceTypeId = new DeviceConfig { Profile = profile }.DeviceTypeId;
+                    if (groups.TryGetValue(deviceTypeId, out var first))
+                    {
+                        Info("Profile '" + profile.Id + "' (" + profile.Source + ") shares device " +
+                            deviceTypeId + " with '" + first.Id + "' (" + first.Source + ")");
+                        continue;
+                    }
+
+                    groups[deviceTypeId] = profile;
+                    ordered.Add(profile);
+                }
+                catch (Exception ex)
                 {
-                    Info("Profile '" + profile.Id + "' (" + profile.Source + ") shares device " +
-                        deviceTypeId + " with '" + first.Id + "' (" + first.Source + ")");
-                    continue;
+                    Warn(Unusable(profile, ex));
                 }
-
-                groups[deviceTypeId] = profile;
-                ordered.Add(profile);
             }
 
             var overrides = PersistedPluginSettings.ReadProfileOverrides();
@@ -224,24 +233,36 @@ namespace FanaBridge.Devices
 
             foreach (var first in ordered)
             {
-                // The resolver never picks a bare profile automatically while the
-                // group has one that can drive something, so a bare result here is
-                // an explicit override — the user's choice, registered as such.
-                var profile = ResolveProfileFor(first, overrides, Info, Warn);
-                var config = new DeviceConfig
+                var profile = first;
+                try
                 {
-                    Profile = profile,
-                    Capabilities = new WheelCapabilities(profile),
-                };
+                    // The resolver never picks a bare profile automatically while the
+                    // group has one that can drive something, so a bare result here is
+                    // an explicit override — the user's choice, registered as such.
+                    profile = ResolveProfileFor(first, overrides, Info, Warn);
+                    var config = new DeviceConfig
+                    {
+                        Profile = profile,
+                        Capabilities = new WheelCapabilities(profile),
+                    };
 
-                Info("Registering " + config.Capabilities.Name + " (" + config.DeviceTypeId +
-                    ") with profile '" + profile.Id + "' (" + profile.Source + ")");
-                configs.Add(config);
+                    Info("Registering " + config.Capabilities.Name + " (" + config.DeviceTypeId +
+                        ") with profile '" + profile.Id + "' (" + profile.Source + ")");
+                    configs.Add(config);
+                }
+                catch (Exception ex)
+                {
+                    Warn(Unusable(profile, ex));
+                }
             }
 
             LogIfChanged(decisions);
             return configs;
         }
+
+        private static string Unusable(WheelProfile profile, Exception ex) =>
+            "No device for profile '" + profile.Id + "' (" + (profile.SourcePath ?? profile.Source.ToString()) +
+            "): " + ex.Message;
 
         /// <summary>
         /// The profile backing the device for <paramref name="first"/>'s attachment:

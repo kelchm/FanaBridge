@@ -170,6 +170,7 @@ namespace FanaBridge.Core.Devices.Profiles
                                 continue;
                             }
 
+                            Validate(profile);
                             CanonicalizeMatch(profile);
 
                             if (loaded.TryGetValue(profile.Id, out var first))
@@ -239,6 +240,7 @@ namespace FanaBridge.Core.Devices.Profiles
                         continue;
                     }
 
+                    Validate(profile);
                     CanonicalizeMatch(profile);
 
                     if (loaded.TryGetValue(profile.Id, out var first))
@@ -299,6 +301,21 @@ namespace FanaBridge.Core.Devices.Profiles
                         "WheelProfileStore: Failed to load " + file + ": " + ex.Message);
                 }
             }
+        }
+
+        /// <summary>
+        /// Throws for a profile that would throw when read later, so the loader
+        /// rejects it while it can still name the file.
+        /// </summary>
+        private static void Validate(WheelProfile profile)
+        {
+            int empty = profile.Leds.IndexOf(null);
+            if (empty >= 0)
+                throw new InvalidDataException(
+                    "'leds' entry " + (empty + 1) + " is empty; check for a stray comma");
+
+            // Everything that uses a profile builds this first.
+            _ = new WheelCapabilities(profile);
         }
 
         /// <summary>
