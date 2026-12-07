@@ -517,25 +517,11 @@ namespace FanaBridge.UI.Settings
                     return;
                 }
             }
-            // Stored page isn't offered by this device — fall back to the first page AND correct the
-            // stored setting, so it can't persist a page this device doesn't have. (SelectionChanged
-            // is suppressed while the page is filled, so the setting is corrected here directly.)
+            // A stored page this display doesn't have is left as stored, like the other values
+            // the page is filled from. The list shows the display's first page, which is the
+            // page the display starts on in that case, and only a choice made here replaces it.
             if (combo.Items.Count > 0)
-            {
                 combo.SelectedIndex = 0;
-                if (((ComboBoxItem)combo.Items[0]).Tag is byte first)
-                    Store(d => IsOffered(combo, d.ItmDefaultPage) ? d : d with { ItmDefaultPage = first });
-            }
-        }
-
-        private static bool IsOffered(ComboBox combo, byte pageNumber)
-        {
-            foreach (ComboBoxItem item in combo.Items)
-            {
-                if (item.Tag is byte n && n == pageNumber)
-                    return true;
-            }
-            return false;
         }
 
         private void CmbDefaultPage_SelectionChanged(object sender, SelectionChangedEventArgs e)
