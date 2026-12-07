@@ -20,6 +20,8 @@ These profiles have been verified on hardware.
 | Podium Hub + Button Module Endurance | Full color | Full color | — | ITM |
 | Podium Hub + Button Module Rally | — | — | Full color | 3-digit |
 
+> **CSL Steering Wheel P1 V2:** this wheel identifies itself as the CSL Elite P1 (PS4) and uses that profile, which was confirmed by the owner of a P1 V2. The CSL Steering Wheel BMW has the same RevStripe and 3-digit display and may identify the same way, but nobody has reported one. If you have one, please [submit a report](https://github.com/kelchm/FanaBridge/issues/new/choose).
+
 > **ITM displays:** devices marked *ITM* show live telemetry pages on their graphical display, plus a legacy page with the classic gear/speed modes. Tested on the Podium Hub + Button Module Endurance, GT Extreme and ClubSport Formula V3; the Podium Bentley GT3's page layout is inferred and not yet tested on hardware.
 
 ## Unverified
@@ -51,5 +53,9 @@ These profiles are based on SDK data and should work, but have not been tested o
 > **Hubs with a button module:** a button module is expected to behave the same on every hub it fits, so these profiles reuse what was tested on the Podium Hub. The ClubSport Universal Hub V2 profiles also match profiles their owners reported working. If you have one of these, please confirm it works.
 
 > **Hubs without a button module:** these profiles drive the hub's own 3-digit display, and apply only while no button module is fitted. The ClubSport Universal Hub V2 and CSL Universal Hub profiles match profiles their owners posted; the other two follow Fanatec's documentation. If you have one of these, please confirm it works. The Podium Hub has nothing to drive without a module.
+
+> **Hubs not listed by name:** the ClubSport Universal Hub V2 for Xbox and the CSL Universal Hub V2 are expected to identify as the ClubSport Universal Hub V2 and the CSL Universal Hub, and to use those profiles. Nobody has confirmed either yet, so if you have one, please [submit a report](https://github.com/kelchm/FanaBridge/issues/new/choose) with **Copy Debug Info** from the Settings page. Fanatec lists the Button Module Rally for the Podium Hub and the two ClubSport Universal Hub V2 models only, and the Button Module Endurance for those plus the ClubSport Universal Hub for Xbox One, so no other hub + module pairing has a profile.
+
+> **Fanatec Wheel Hub:** this mount for third-party wheels has nothing on it to drive. Per Fanatec, it lets the wheelbase detect that a wheel is attached without carrying data or power to it, and it takes no button module.
 
 > **A button module FanaBridge doesn't recognize:** the hub is shown as carrying an unknown module and is not treated as a hub with no module, so nothing is driven until there is a profile for that hub with that module. The **New Profile Wizard** can create one in the meantime; please also [submit a report](https://github.com/kelchm/FanaBridge/issues/new/choose).
