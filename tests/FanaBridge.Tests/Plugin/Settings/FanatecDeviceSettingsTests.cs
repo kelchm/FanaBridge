@@ -63,6 +63,37 @@ namespace FanaBridge.Tests.Plugin.Settings
         };
 
         [Fact]
+        public void SnapshotUpdates_PreserveEveryUnrelatedSetting()
+        {
+            var stored = StoredDocument();
+            stored["itmShowPositionTotal"] = false;
+            stored["buttonLighting"] = new JObject { ["onExit"] = ButtonLightingSettings.Off };
+            var original = FanatecSettingsSnapshot.FromJson(stored);
+            var defaults = FanatecSettingsSnapshot.Defaults();
+
+            var display = original.WithDisplay(new DisplaySettings
+            {
+                DisplayMode = null, IdleDisplayMode = null, IdleDisplayMinutes = -1,
+            });
+            var encoder = original.WithEncoderMode(null);
+            var lighting = original.WithButtonLighting(null);
+
+            foreach (var property in typeof(FanatecSettingsSnapshot).GetProperties())
+            {
+                var value = property.GetValue(original);
+                var fallback = property.GetValue(defaults);
+                Assert.False(Equals(value, fallback), $"Give {property.Name} a non-default fixture value.");
+
+                bool isDisplay = typeof(DisplaySettings).GetProperty(property.Name) != null;
+                bool isEncoder = property.Name == nameof(original.EncoderMode);
+                bool isLighting = property.Name == nameof(original.ButtonLighting);
+                Assert.Equal(isDisplay ? fallback : value, property.GetValue(display));
+                Assert.Equal(isEncoder ? fallback : value, property.GetValue(encoder));
+                Assert.Equal(isLighting ? fallback : value, property.GetValue(lighting));
+            }
+        }
+
+        [Fact]
         public void StoredDocument_SurvivesARoundTrip()
         {
             var settings = SettingsWith(new FakeLedModuleHost());
