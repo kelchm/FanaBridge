@@ -94,7 +94,9 @@ namespace FanaBridge.UI.Settings
         // and what the page remembers between choices is kept.
         private void Refresh()
         {
-            if (_settings == null)
+            // One queued before the page left the screen has nothing to redraw;
+            // the page catches up when it is shown again.
+            if (_settings == null || !_attached)
                 return;
 
             var stored = _settings.Current.Display;
@@ -121,10 +123,13 @@ namespace FanaBridge.UI.Settings
             // A stored value this wheel cannot show is left as stored: the lists
             // show what the display does instead, and only a choice made here
             // replaces it.
+            // "None" says nothing about the mode to go back to, so the one the page
+            // remembers is kept when the page is filled again.
             string storedMode = stored.DisplayMode ?? DisplaySettings.DefaultMode;
-            _lastMode = IsTelemetryMode(storedMode) || (_logoOptions && IsScreen(storedMode))
-                ? storedMode
-                : DisplaySettings.DefaultMode;
+            if (IsTelemetryMode(storedMode) || (_logoOptions && IsScreen(storedMode)))
+                _lastMode = storedMode;
+            else if (storedMode != DisplaySettings.ModeNone)
+                _lastMode = DisplaySettings.DefaultMode;
 
             string idle = stored.IdleDisplayMode;
             _idleChoice = (_isItm && idle == DisplaySettings.IdleModeItmPage) || (_logoOptions && IsScreen(idle))
@@ -136,10 +141,12 @@ namespace FanaBridge.UI.Settings
             {
                 // ITM on is the ITM mode, where the stored mode says whether the Legacy
                 // page is drawn on. ITM off with a mode stored is Basic, and with
-                // "None" nothing is in use.
+                // "None" nothing is in use. Outside the ITM mode nothing stored says
+                // whether the Legacy page is drawn on, so what the page remembers is kept.
                 bool drawsBasic = storedMode != DisplaySettings.ModeNone;
                 _itmMode = stored.ItmEnabled ? ModeItm : drawsBasic ? ModeBasic : DisplaySettings.ModeNone;
-                _legacyPage = !stored.ItmEnabled || drawsBasic;
+                if (stored.ItmEnabled)
+                    _legacyPage = drawsBasic;
                 shown = _itmMode;
             }
             else
@@ -452,8 +459,25 @@ namespace FanaBridge.UI.Settings
                 if (_itmMode == ModeItm)
                     _legacyPage = true;
             }
-            StoreItmMode();
+            StoreBasicMode(mode);
             UpdateHelp();
+        }
+
+        // A pick in the Basic list is about the stored display mode only, never the ITM
+        // switch. What it means depends on the mode the device is in, so that is read from
+        // the settings as they are when the change is made, not from what the page shows:
+        // "Nothing" is the Legacy page's choice, which only the ITM mode has, and a telemetry
+        // mode applies wherever the Basic display is in use. If the device was put in another
+        // mode since the page was filled and the pick no longer applies, nothing is stored.
+        private void StoreBasicMode(string mode)
+        {
+            Store(d =>
+            {
+                bool basicInUse = d.ItmEnabled || d.DisplayMode != DisplaySettings.ModeNone;
+                bool applies = mode == DisplaySettings.ModeNone ? d.ItmEnabled : basicInUse;
+                return applies ? d with { DisplayMode = mode } : d;
+            });
+            UpdateItmModeState();
         }
 
         private void CmbIdleDisplayMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
