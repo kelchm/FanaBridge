@@ -480,7 +480,7 @@ On every other device (LED 7-segment displays and basic OLED displays such as th
 
 ##### 0x50 — Built-In OLED Screen
 
-Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`); FanaBridge offers the normal (`0x01`) and inverted (`0x02`) Fanatec logo screens on every wheel profile classified with `"display": "basic"` and `"displayPanel": "oled"`. Behaviour on other basic OLED devices has not yet been confirmed on hardware.
+Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`). Behaviour on other basic OLED devices has not yet been confirmed on hardware.
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x50, <screen>, 0x00, 0x00]
@@ -492,9 +492,8 @@ Selects a firmware built-in screen on basic OLED displays. Observed on the Podiu
 
 **Observed behaviour:**
 
-- The firmware reverts to its normal display content roughly 60 seconds after the last `0x50` command. To hold a built-in screen continuously, the host must resend the command periodically (FanaBridge resends every 15 seconds).
+- The firmware reverts to its normal display content roughly 60 seconds after the last `0x50` command. To hold a built-in screen continuously, the host must resend the command periodically.
 - Any normal [7-segment display](#0x02--7-segment-display-data) write (`0x02`), including an all-blank write (`00 00 00`), immediately replaces the built-in screen.
-- In wheel profiles, `"displayPanel": "oled"` (alongside `"display": "basic"`) classifies a basic OLED display and enables both logo options (`"displayPanel": "segment"` classifies a physical LED 7-segment display). Profiles created by the Wheel Profile Wizard omit `displayPanel`; it can be added to a profile JSON file by hand.
 
 ### 0x13 / 0x14 — Base Rev LEDs
 
@@ -1091,7 +1090,7 @@ Nothing on the wire arbitrates between hosts: whoever writes last wins, and no q
 | A game starts from its launcher, and that game has a favourite profile | Applying the profile moves the display to the Legacy page. Without a favourite profile, nothing. |
 | The Fanatec App's ITM option is on | About 30 writes a second for as long as a session runs. |
 
-A page sent while one of these bursts is still going is overwritten by the rest of it. One sent after it has finished holds, so a host restoring its page has to wait the burst out: FanaBridge waits until it is both 12 s after a wheel attach, a wheelbase connect or the service starting, and 2 s since the last subscription push.
+A page sent while one of these bursts is still going is overwritten by the rest of it. One sent after it has finished holds, so a host restoring its page has to wait the burst out.
 
 With the service stopped, nothing else was seen writing to the display, apart from a game with its own Fanatec support (iRacing), which sends a short burst at session start. iRacing also sets the rev LEDs to their default colours when it exits.
 
@@ -1099,7 +1098,7 @@ With the service stopped, nothing else was seen writing to the display, apart fr
 
 On a PBME, a tap on the tuning-menu button by the display enters or leaves the wheel's tuning menu, and holding it while turning the funky switch changes the ITM page. In the tuning menu the base ignores PageSet and gate commands and sends no push. On leaving, it brings back the page that was showing by itself.
 
-The base reports it in its col01 input report as HID Button 28 (usage page 9), set while held. On a Podium DD+ the report descriptor places it in report ID 1 (34 bytes) at byte 4, bit `0x80`; FanaBridge reads its place from the descriptor rather than assuming it. Read through Windows, the report came when something in it changed: none for seconds with the wheel still, tens to hundreds a second while it turned. Reading it on a second handle alongside the game controller and Fanatec's service worked. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software. Checked on a PBME on a Podium Hub; other wheels with a tuning-menu button are expected to report it the same way.
+The base reports it in its col01 input report as HID Button 28 (usage page 9), set while held. On a Podium DD+ the report descriptor places it in report ID 1 (34 bytes) at byte 4, bit `0x80`; other bases may place it elsewhere, so read its place from the descriptor rather than assuming it. Read through Windows, the report came when something in it changed: none for seconds with the wheel still, tens to hundreds a second while it turned. Reading it on a second handle alongside the game controller and Fanatec's service worked. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software. Checked on a PBME on a Podium Hub; other wheels with a tuning-menu button are expected to report it the same way.
 
 ### 0x08 — System Report (Identity)
 
@@ -1124,7 +1123,7 @@ The base replies on col03 with a 64-byte report beginning `FF 08`. Identity-bear
 |--------|-------|-------------|
 | `0x02`–`0x03` | SystemConfig | 16-bit little-endian (`byte[3] << 8 \| byte[2]`). Its only effect is selecting the firmware-version field widths: legacy (`< 6`) uses 1-byte version fields, extended (`≥ 6`) uses 4-byte blocks. It does **not** affect the identity offsets below. Every base observed reports the extended layout with `byte[3] = 0x00`; the legacy layout is inferred from the field structure, not yet observed. `byte[0x02]` is the **low byte** of this word and doubles as a [BaseType](devices.md#wheelbases) (wheelbase model) hint — but only while `byte[0x03]` is `0x00`; if a base ever set `byte[0x03]` nonzero, `byte[0x02]` would be a version low-byte, not a base code. |
 | `0x18` | WheelCode | Attached wheel or hub, as a single-byte code. `0x00` = nothing attached; `0xFF` = `EXT_INFO`, a reserved escape for devices that report identity through extended fields instead. Code → device: see [devices.md](devices.md). |
-| `0x1F` | Module | Button-module presence, read whenever a **hub** is attached: `0x00` = none, `0x01` = PBME, `0x02` = PBMR. FanaBridge treats any other value on a hub as a module it doesn't know. Not all hubs accept modules, and what a hub that takes none sends here has not been reported; `0x00` is assumed. |
+| `0x1F` | Module | Button-module presence, read whenever a **hub** is attached: `0x00` = none, `0x01` = PBME, `0x02` = PBMR. Other values are not known. Not all hubs accept modules, and what a hub that takes none sends here has not been reported; `0x00` is assumed. |
 
 The `WheelCode` (`0x18`) and `Module` (`0x1F`) bytes sit at fixed offsets, outside the firmware-version fields and read independently of `SystemConfig`, so they decode identically on either layout. Remaining offsets carry firmware-version fields (widths set by `SystemConfig`) and transient status bytes that are **not** part of identity and may differ between consecutive reports.
 
