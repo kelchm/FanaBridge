@@ -25,6 +25,28 @@
                  a gap, and they sit at different heights anyway. -->
             <styles:SHSection x:Name="sectionDeviceStatus" Grid.Column="0" Title="DEVICE STATUS" ShowSeparator="False">
                 <StackPanel>
+                    <!-- Shown when SimHub is older than this build supports
+                         (UpdateSimHubNotice). -->
+                    <Border x:Name="borderSimHubAlert" Visibility="Collapsed"
+                            Background="#1AFFCC00" BorderBrush="#FFCC00" BorderThickness="1"
+                            CornerRadius="4" Padding="12,10" Margin="0,2,0,12"
+                            HorizontalAlignment="Left" MaxWidth="700">
+                        <Grid>
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="Auto" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Grid.Column="0" Text="&#x26A0;" FontSize="18" Foreground="#FFCC00"
+                                       VerticalAlignment="Center" Margin="0,0,12,0" />
+                            <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                <TextBlock Text="SimHub update needed" Foreground="#FFEEBB" FontSize="12"
+                                           FontWeight="SemiBold" TextWrapping="Wrap" />
+                                <TextBlock x:Name="txtSimHubAlertDetail" Foreground="#FFEEBB" Opacity="0.7"
+                                           FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0" />
+                            </StackPanel>
+                        </Grid>
+                    </Border>
+
                     <!-- Device chain: ● wheelbase › wheel/hub › module.
                          The status dot lives on the wheelbase node (the base is
                          what connects). The wheelbase node is always present so

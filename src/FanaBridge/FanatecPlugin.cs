@@ -630,8 +630,19 @@ namespace FanaBridge
             if (!_updaterInitialized)
             {
                 _updaterInitialized = true;
+                LogSimHubVersion();
                 InitializeUpdater();
             }
+        }
+
+        private static void LogSimHubVersion()
+        {
+            string running = SimHubHost.Version ?? "unknown";
+            if (SimHubHost.IsTooOld)
+                SimHub.Logging.Current.Warn("FanaBridge: requires SimHub "
+                    + BuildIdentity.MinimumSimHubVersion + " or later, running in " + running);
+            else
+                SimHub.Logging.Current.Info("FanaBridge: running in SimHub " + running);
         }
 
         /// <summary>
