@@ -6,7 +6,7 @@ This exists because getting it wrong destroys user data. In August 2026 a user's
 
 ## What SimHub does
 
-Three behaviours of SimHub shape everything here. They were established against 9.11.21, where this design was manually validated. The build now pins SimHub 9.13.7 (see `.simhub-version`), and [Threading Model](threading.md) lists the host behaviour the current code assumes.
+Three behaviors of SimHub shape everything here. They were established against 9.11.21, where this design was manually validated. The build pins the current SimHub release in `.simhub-version`, and [Threading Model](threading.md) lists the host behavior the current code assumes.
 
 **A device's settings file is rewritten from a single call, wholesale.** SimHub asks a device to serialize itself and writes the result over the file. There is no merge against what is already on disk, so anything the device does not include is erased. A device cannot repair this later — by the time it notices, the previous contents are gone.
 
@@ -32,7 +32,7 @@ The LED editor and the settings owner are created with the device instance, from
 
 The consequence is the point: a device can always describe its settings, so a save while FanaBridge is disabled reproduces what was loaded instead of dropping what it cannot see.
 
-Because the editor's slot count is fixed once built, the profile that sizes it has to be the one the user actually chose. Device registration therefore resolves the user's profile override itself, reading the stored settings file directly rather than through the plugin — which may not be running. An override is only honoured when it matches the same wheel and module, since the device's identity, and therefore the name of its settings file, is derived from those. Registration, the running plugin and the settings page's profile picker all resolve a profile through the same rule in `WheelProfileStore.Resolve`, so the profile that sizes the editor is the one that drives the wheel.
+Because the editor's slot count is fixed once built, the profile that sizes it has to be the one the user actually chose. Device registration therefore resolves the user's profile override itself, reading the stored settings file directly rather than through the plugin — which may not be running. An override is only honored when it matches the same wheel and module, since the device's identity, and therefore the name of its settings file, is derived from those. Registration, the running plugin and the settings page's profile picker all resolve a profile through the same rule in `WheelProfileStore.Resolve`, so the profile that sizes the editor is the one that drives the wheel.
 
 Changing an override to one with a different LED layout still needs a SimHub restart for the editor to resize. That is unchanged, and the settings page says so.
 
@@ -47,7 +47,7 @@ One type owns the answer. It composes each document in this order, so that later
 
 Two rules in there are load-bearing:
 
-**Unrecognised settings survive.** Anything this build does not understand is kept and written back untouched. Without this, opening SimHub with an older build silently deleted settings a newer one had written — and a feature branch's settings were dropped on every reload.
+**Unrecognized settings survive.** Anything this build does not understand is kept and written back untouched. Without this, opening SimHub with an older build silently deleted settings a newer one had written — and a feature branch's settings were dropped on every reload.
 
 The promise covers whole roots. Settings nested *inside* the LED module's own data are re-serialized by the module and are not preserved.
 
@@ -63,7 +63,7 @@ The rule is that a device would rather save nothing than save something incomple
 
 **Failing to construct or load leaves the device unpublished** rather than half-built. SimHub keeps its settings directory, so nothing is lost.
 
-**Anything the runtime does is not a failure of this kind.** No plugin means no LED output, and the device presents itself as not enabled: SimHub greys a device's settings while it is switched off, and one nothing can drive gets the same treatment. Editing is therefore unavailable — deliberately, and consistently with how SimHub already treats a device the user switched off.
+**Anything the runtime does is not a failure of this kind.** No plugin means no LED output, and the device presents itself as not enabled: SimHub grays a device's settings while it is switched off, and one nothing can drive gets the same treatment. Editing is therefore unavailable — deliberately, and consistently with how SimHub already treats a device the user switched off.
 
 What that does *not* mean is data loss. The device still describes its settings in full, so a save taken in that state reproduces what was loaded, and the user's own on/off choice is left exactly as they set it — a click on the toggle while nothing can drive the device is declined rather than stored, since the interface would refuse to show it either way.
 
@@ -81,11 +81,11 @@ When there is nothing to drive, it returns no driver rather than throwing — Si
 
 ## Presenting availability to SimHub's UI
 
-SimHub greys a device's settings pane and labels its header by binding to the device's `Enabled` property, and it persists the same property as the user's on/off choice. Those two roles conflict for a device nothing can drive: the UI should show it as unavailable, but the stored choice must not change. The device resolves this by *hiding* the base property (`new`, not `override`): WPF resolves binding paths on the runtime type and sees "off while nothing can drive it", while every SimHub code path reads through a `DeviceInstance`-typed reference, which binds to the base member at compile time and keeps seeing the real choice. The setter declines writes while nothing can drive the device — only WPF's two-way toggle binding reaches it, and a click the UI refuses to show must not rewrite stored state.
+SimHub grays a device's settings pane and labels its header by binding to the device's `Enabled` property, and it persists the same property as the user's on/off choice. Those two roles conflict for a device nothing can drive: the UI should show it as unavailable, but the stored choice must not change. The device resolves this by *hiding* the base property (`new`, not `override`): WPF resolves binding paths on the runtime type and sees "off while nothing can drive it", while every SimHub code path reads through a `DeviceInstance`-typed reference, which binds to the base member at compile time and keeps seeing the real choice. The setter declines writes while nothing can drive the device — only WPF's two-way toggle binding reaches it, and a click the UI refuses to show must not rewrite stored state.
 
 Because the hidden property answers from state SimHub cannot observe, nothing raises `PropertyChanged` when a plugin appears or disappears — and the base raises through a compiler-generated member a derived class cannot call. The device therefore hides the event too, which re-implements `INotifyPropertyChanged` against the derived member; WPF subscribes through the interface, so its subscription lands there, and base notifications are forwarded on. Availability transitions are announced from `DataUpdate`, which SimHub's device loop keeps calling regardless of plugin state, so the UI self-corrects within a frame.
 
-Both mechanisms are undocumented host behaviour, pinned by probe tests (`EnabledHidingProbeTests`, `EnabledNotificationProbeTests`) built on real WPF bindings — a future SimHub or WPF change fails there rather than silently reverting the UX.
+Both mechanisms are undocumented host behavior, pinned by probe tests (`EnabledHidingProbeTests`, `EnabledNotificationProbeTests`) built on real WPF bindings — a future SimHub or WPF change fails there rather than silently reverting the UX.
 
 `GetDeviceState` reports `Scanning`, never `Disabled`, while the plugin is absent: SimHub reserves `Disabled` for a device the user switched off and forces an enabled device claiming it back to `Scanning` every frame, so the pair never settles and every flip is logged (127,145 lines in one recorded session).
 
@@ -97,7 +97,7 @@ Both mechanisms are undocumented host behaviour, pinned by probe tests (`Enabled
 
 ## Known gaps
 
-A settings panel left open while SimHub applies a different document to the same device shows the previous values until it is reopened. The stored settings and the hardware are correct; only the open panel is stale.
+A Screen or Tuning settings panel left open while SimHub applies a different document to the same device shows the previous values until it is reopened. The stored settings and the hardware are correct; only the open panel is stale. (The LEDs tab's **Base lighting** section subscribes to settings changes while loaded and refreshes automatically.)
 
 Two narrow races remain, both requiring a settings document to be applied at the same moment as something else, and neither able to corrupt the stored file:
 
