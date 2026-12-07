@@ -877,19 +877,23 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         }
 
         [Fact]
-        public void AStartingPageThisDisplayLacks_IsShownAsTheFirstPage_AndCorrectedWhereItIsStored()
+        public void AStartingPageThisDisplayLacks_IsShownAsTheFirstPage_AndOpeningThePageChangesNothing()
         {
             OnStaThread(() =>
             {
                 var page = new Page();
-                page.Bind(new DisplaySettings { ItmDefaultPage = 250, DisplayMode = "Speed" }, DisplayType.Itm);
+                var stored = new DisplaySettings { ItmDefaultPage = 250, DisplayMode = "Speed" };
+                page.Bind(stored, DisplayType.Itm);
 
-                var first = (ComboBoxItem)page.StartingPage.Items[0];
-                Assert.Same(first, page.StartingPage.SelectedItem);
-                Assert.Equal((byte)first.Tag, page.Stored.ItmDefaultPage);
-                // Nothing else was touched.
-                Assert.Equal(new DisplaySettings { ItmDefaultPage = (byte)first.Tag, DisplayMode = "Speed" }, page.Stored);
-                Assert.Equal(1, page.Changed);
+                // The first page is the one the display starts on when the stored page is not one of its own.
+                Assert.Same(page.StartingPage.Items[0], page.StartingPage.SelectedItem);
+                Assert.Equal(stored, page.Stored);
+                Assert.Equal(0, page.Changed);
+
+                // A choice made here is what replaces it.
+                var second = (ComboBoxItem)page.StartingPage.Items[1];
+                page.StartingPage.SelectedItem = second;
+                Assert.Equal(stored with { ItmDefaultPage = (byte)second.Tag }, page.Stored);
             });
         }
     }
