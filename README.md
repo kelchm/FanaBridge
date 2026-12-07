@@ -56,7 +56,7 @@ If your wheel or hub isn't listed, use the **New Profile Wizard** (see [Usage](#
 
 ## Usage
 
-1. Keep Fanatec's background program, **FanatecService**, closed while you drive: disable it in Task Manager's **Startup apps** and end it in Task Manager (closing the Fanatec App doesn't stop it). It moves ITM displays to the Legacy page when it starts, when a wheel is attached and when a game with a Favourite profile launches. If you need it running, turn ITM off in the Fanatec App and turn on **ITM Recovery** on the Screen tab. See [Running alongside Fanatec's software](docs/fanatec-software.md)
+1. Keep Fanatec's background program, **FanatecService**, closed while you drive: disable it in Task Manager's **Startup apps** and end it in Task Manager (closing the Fanatec App doesn't stop it). It moves ITM displays to the Legacy page when it starts, when a wheel or hub is attached and when a game with a Favorite profile launches. If you need it running, turn ITM off in the Fanatec App and turn on **ITM Recovery** on the Screen tab. See [Running alongside Fanatec's software](docs/fanatec-software.md)
 2. Connect your Fanatec wheelbase and attach a supported wheel
 3. Add the wheel as a SimHub device — either:
    - Open the **FanaBridge** settings tab and click **Add to SimHub** on the prompt that appears when a detected wheel or hub hasn't been added yet, or
