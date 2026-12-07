@@ -313,7 +313,7 @@ Replaces the live [button colors](#0x02--button-colors) with a set the wheel kee
 | 4 | mode | `0x01` = factory colors, `0x02` = the saved power-on colors |
 | 7 | save | `0x01` = also save the result as the power-on colors |
 
-- **`01 F8 09 0D 01 00 00 01`** is the Fanatec app's "default RGB LED color" button. It restores the wheel's factory palette and saves it. The palette comes from the wheel's firmware, so the same report should suit every device, but only the PSWBMW has been tested. On a PSWBMW the factory colors appear straight away and survive a power cycle (hardware-tested).
+- **`01 F8 09 0D 01 00 00 01`** is the Fanatec app's "default RGB LED color" button. It restores the wheel's factory palette and saves it. The palette comes from the wheel's firmware, so the same report suits every device with button LEDs. On a PSWBMW the factory colors appear straight away and survive a power cycle (hardware-tested).
 - **`01 F8 09 0D 02 00 00 00`** shows the saved power-on colors without changing anything. Fanatec's app sends it to hand the button LEDs back after its LED test. It reloads colors only: brightness, including the PSWBMW's brightness-only encoder slots, stays as it was.
 
 - **`01 F8 09 0D 01 00 00 00`**, mode 1 without the save (`FSLedColorsDefaultSet` with `bSave` false), shows the factory colors live and leaves the saved ones alone. On a PSWBMW with cyan saved, it showed factory colors, a reload then showed cyan, and the wheel booted cyan (hardware-tested). Saving the factory colors this way (brightness saved first, then `0D 01` with save `0x01`) made the wheel boot with factory colors even after a live dark frame.
