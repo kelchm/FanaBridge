@@ -114,16 +114,16 @@ The byte after a button LED report's payload (byte 27 for colors, byte 18 for in
 ## Tuning & Configuration
 
 ### Tuning Menu
-The wheelbase settings system (SEN, FF, SPR, DPR, etc.) controlled via col03 command class `0x03`. Uses a read-modify-write pattern — the device rejects writes that don't reflect the current state. See [Tuning Menu Protocol](reference/protocol.md#0x03--tuning-menu).
+The wheelbase settings system (SEN, FF, SPR, DPR, etc.) controlled via col03 command class `0x03`. Uses a read-modify-write pattern because each WRITE carries the whole tuning payload. See [Tuning Menu Protocol](reference/protocol.md#0x03--tuning-menu).
 
 ### CBP (Clutch Bite Point)
 The engagement threshold for analog clutch paddles. Uses a completely separate command path from the tuning menu — sent via col01 through the WheelCommand interface (not the TuningMenu interface). Value range 0–100. See [Clutch Bite Point Protocol](reference/protocol.md#0x17--set-clutch-bite-point).
 
 ### APM (Advanced Paddle Mode)
-A tuning parameter (struct offset 17) only relevant to wheels with a rotary encoder. Zero on all other devices. See [APM](reference/devices.md#apm-advanced-paddle-mode) for the specific wheels.
+A tuning parameter (payload offset 17). Listed for wheels with a rotary encoder in [APM](reference/devices.md#apm-advanced-paddle-mode), though on hardware observed so far it reads `0x01` even on setups outside that list.
 
 ### Setup Slot
-The tuning menu supports 5 setup slots (index 0–4). Each slot stores a complete set of tuning parameters. The active slot can be switched via the SELECT SETUP subcmd (`0x01`) or by writing `UserSetupIndex` in the tuning data.
+The tuning menu holds a full set of tuning parameters per setup: Auto Setup and five custom setups (Setup 1–5) in the advanced menu, or Auto Setup and one custom setup in the standard menu. On the wire, the first payload byte is the [setup byte](reference/protocol.md#setup-byte) (`1` = Auto Setup, `2`–`6` = Setup 1–5, with bit 7 set in the standard menu; not all values are confirmed on hardware). Switching the active setup uses the [SELECT SETUP](reference/protocol.md#0x01--select-setup) subcmd (`0x01`, not yet confirmed on hardware); leave the setup byte as read in WRITE reports.
 
 ---
 

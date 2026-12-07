@@ -1504,4 +1504,4 @@ Only these steering wheels report APM (Advanced Paddle Mode) via the tuning menu
 | CSLSWGT3 |
 | CSSWFORMV3 |
 
-For all other wheels, APM is ignored (always zero).
+On hardware observed so far, offset 17 reads `0x01` even with setups outside this list.
