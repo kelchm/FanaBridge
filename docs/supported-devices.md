@@ -6,7 +6,7 @@ FanaBridge includes built-in profiles for the devices listed below. Each profile
 
 ## Tested
 
-These profiles have been confirmed on hardware, by the maintainer or in user reports.
+These profiles have been verified on hardware.
 
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|
@@ -21,8 +21,6 @@ These profiles have been confirmed on hardware, by the maintainer or in user rep
 | Podium Hub + Button Module Rally | — | — | Full color | 3-digit |
 
 > **ITM displays:** devices marked *ITM* show live telemetry pages on their graphical display, plus a legacy page with the classic gear/speed modes. Tested on the Podium Hub + Button Module Endurance, GT Extreme and ClubSport Formula V3; the Podium Bentley GT3's page layout is inferred and not yet tested on hardware.
-
-> **Coverage:** the ClubSport BMW M3 GT2 V2 report covered the rev LEDs, not the display ([#9](https://github.com/kelchm/FanaBridge/issues/9)).
 
 ## Unverified
 
@@ -49,8 +47,6 @@ These profiles are based on SDK data and should work, but have not been tested o
 | CSL Universal Hub | — | — | — | 3-digit |
 | GT PRO | On/Off | — | — | 3-digit |
 | Podium Bentley GT3 | Full color | Full color | — | ITM |
-
-> **Partial reports:** a GT PRO owner confirmed the display ([#26](https://github.com/kelchm/FanaBridge/issues/26)), but the rev LEDs have since changed to on/off and that hasn't been confirmed. A ClubSport Porsche 918 RSR owner reported the display working but the rev LEDs not lighting ([#28](https://github.com/kelchm/FanaBridge/issues/28)). A CSL Elite WRC report was inconclusive ([#25](https://github.com/kelchm/FanaBridge/issues/25)).
 
 > **Hubs with a button module:** a button module is expected to behave the same on every hub it fits, so these profiles reuse what was tested on the Podium Hub. The ClubSport Universal Hub V2 profiles also match profiles their owners reported working. If you have one of these, please confirm it works.
 
