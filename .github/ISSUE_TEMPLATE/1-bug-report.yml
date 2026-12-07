@@ -30,12 +30,15 @@ body:
   - type: dropdown
     id: fanatec-app
     attributes:
-      label: Fanatec App LED/Display output
-      description: Fanatec App and FanaLab fight FanaBridge over LEDs and displays if left on.
+      label: Fanatec software
+      description: Pick all that apply. Closing the Fanatec App leaves FanatecService running; check Task Manager. See [Running alongside Fanatec's software](https://github.com/kelchm/FanaBridge/blob/main/docs/fanatec-software.md).
+      multiple: true
       options:
-        - Disabled
-        - Not installed
-        - Enabled
+        - FanatecService not running
+        - FanatecService running, ITM off in the Fanatec App
+        - FanatecService running, ITM on in the Fanatec App
+        - FanaLab running
+        - Fanatec software not installed
         - Not sure
     validations:
       required: true

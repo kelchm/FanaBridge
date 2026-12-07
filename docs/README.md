@@ -19,6 +19,7 @@ Documentation specific to the FanaBridge plugin:
 | Document | Description |
 |----------|-------------|
 | [Supported Devices](supported-devices.md) | Wheels and hub + module combos with built-in FanaBridge profiles — tested vs. unverified, and their LED/display capabilities |
+| [Running alongside Fanatec's software](fanatec-software.md) | Keeping FanatecService closed while you drive, what it does to the display, and what to set if you keep it running |
 | [Displays](displays.md) | How FanaBridge drives basic 3-digit/OLED screens and ITM telemetry displays — modes, built-in logos, lifecycle, and ITM Recovery |
 | [Button Lighting](button-lighting.md) | How FanaBridge drives button and encoder LEDs outside SimHub's effects — Base lighting, exit state, power-on saves, and report pacing |
 | [Architecture](architecture.md) | Solution layers, namespace rule, test-tree convention, hub + module catalog and profiles, and frozen names |

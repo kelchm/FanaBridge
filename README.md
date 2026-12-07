@@ -20,7 +20,7 @@
 
 - **RGB button and encoder LEDs** — Full RGB color and 8-level intensity per LED, including Rev/RPM and Flag/status LED strips where present
 - **3-digit display** — Wheels with a basic display show gear, speed, gear-then-speed overlay, or gear with upshift brackets. Basic OLED wheels can also show the built-in Fanatec logo (normal or inverted) while a game is running, when none is, or both, and blank it after a set time without a game
-- **ITM telemetry display** — Wheels/modules with a graphical ITM display (e.g. Button Module Endurance) show live SimHub telemetry across all pages — speed, gear, lap times, position (overall or in-class), fuel/ERS/DRS, car settings, tire temps. Pages can be changed with the wheel's display button or bound to any button through SimHub's Controls and Events actions. With no game running the ITM page stays up with its fields empty; the Screen tab can blank the display instead, or keep the page up only for a set time. An optional, experimental setting on the Screen tab, **ITM Recovery**, switches ITM back on if other software switches it off during a game, or in the first seconds after a wheel is attached or Fanatec's software starts
+- **ITM telemetry display** — Wheels/modules with a graphical ITM display (e.g. Button Module Endurance) show live SimHub telemetry across all pages — speed, gear, lap times, position (overall or in-class), fuel/ERS/DRS, car settings, tire temps. Pages can be changed with the wheel's display button or bound to any button through SimHub's Controls and Events actions. With no game running the ITM page stays up with its fields empty; the Screen tab can blank the display instead, or keep the page up only for a set time. An optional, experimental setting on the Screen tab, **ITM Recovery**, brings the ITM page back if other software switches ITM off or moves the display to the Legacy page during a game, or in the first seconds after a wheel is attached or Fanatec's software starts
 - **SimHub LED profiles** — Wheels appear in SimHub's Devices view with standard LED Editor support
 - **Compatible with LED profile plugins** — Works with [ATSR Hub EVO](https://github.com/ATSR-Alex/ATSR-Hub-EVO) and other SimHub LED profile plugins
 - **Automatic detection** — Detects connected wheels, hubs and button modules directly over HID and matches to a profile
@@ -41,7 +41,7 @@ If your wheel or hub isn't listed, use the **New Profile Wizard** (see [Usage](#
 
 ## Requirements
 
-- [SimHub](https://www.simhubdash.com/) (latest version recommended)
+- [SimHub](https://www.simhubdash.com/) 9.13.4 or later (latest version recommended)
 - A Fanatec wheelbase connected via USB
 - A supported Fanatec steering wheel
 
@@ -56,7 +56,7 @@ If your wheel or hub isn't listed, use the **New Profile Wizard** (see [Usage](#
 
 ## Usage
 
-1. In the Fanatec software, set **Fanatec App LED/Display output** to **Disabled** (otherwise the Fanatec driver and FanaBridge will fight over control of the LEDs and display)
+1. Keep Fanatec's background program, **FanatecService**, closed while you drive: disable it in Task Manager's **Startup apps** and end it in Task Manager (closing the Fanatec App doesn't stop it). It moves ITM displays to the Legacy page when it starts, when a wheel or hub is attached and when a game with a Favorite profile launches. If you need it running, turn ITM off in the Fanatec App and turn on **ITM Recovery** on the Screen tab. See [Running alongside Fanatec's software](docs/fanatec-software.md)
 2. Connect your Fanatec wheelbase and attach a supported wheel
 3. Add the wheel as a SimHub device — either:
    - Open the **FanaBridge** settings tab and click **Add to SimHub** on the prompt that appears when a detected wheel or hub hasn't been added yet, or
@@ -116,6 +116,7 @@ Project documentation lives in [docs/](docs/):
   - [Devices](docs/reference/devices.md) — Hardware catalog (wheelbases, wheels, hubs, modules)
   - [Protocol](docs/reference/protocol.md) — HID protocol reference (col01, col03, tuning, ITM, LEDs)
 - [Terminology](docs/terminology.md) — Glossary of Fanatec ecosystem concepts
+- [Running alongside Fanatec's software](docs/fanatec-software.md) — Keeping FanatecService closed, or what to set if you keep it running
 
 ## Disclaimer
 
