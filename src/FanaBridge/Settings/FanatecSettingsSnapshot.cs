@@ -33,7 +33,7 @@ namespace FanaBridge.Settings
         /// </summary>
         public string EncoderMode { get; private set; }
 
-        /// <summary>The Button Lighting tab's settings. Never null.</summary>
+        /// <summary>The Base lighting section's settings. Never null.</summary>
         public ButtonLightingSettings ButtonLighting { get; private set; } = ButtonLightingSettings.Default;
 
         public static FanatecSettingsSnapshot Defaults() => new FanatecSettingsSnapshot
@@ -96,24 +96,38 @@ namespace FanaBridge.Settings
                 source["savedToWheel"]?.Type == JTokenType.String ? (string)source["savedToWheel"] : null);
         }
 
-        private static JObject WriteButtonLighting(ButtonLightingSettings lighting)
+        // Writes the lighting into the stored object, keeping any part of it
+        // this build doesn't know. Removes the object when it holds nothing
+        // but defaults. A template leaves out what was saved to this wheel:
+        // another wheel it is applied to hasn't had it.
+        private static void WriteButtonLighting(JObject target, ButtonLightingSettings lighting, bool forTemplate)
         {
-            var result = new JObject
-            {
-                ["whileRunning"] = lighting.WhileRunning,
-                ["onExit"] = lighting.OnExit,
-            };
-            if (lighting.Colors != null)
-                result["colors"] = new JArray(lighting.Colors.Cast<object>().ToArray());
-            if (lighting.Brightness != null)
-                result["brightness"] = new JArray(lighting.Brightness.Cast<object>().ToArray());
-            if (lighting.SavedToWheel != null)
-                result["savedToWheel"] = lighting.SavedToWheel;
-            return result;
+            var result = target["buttonLighting"] as JObject ?? new JObject();
+            result["whileRunning"] = lighting.WhileRunning;
+            result["onExit"] = lighting.OnExit;
+            SetOrRemove(result, "colors", lighting.Colors == null ? null : new JArray(lighting.Colors.Cast<object>().ToArray()));
+            SetOrRemove(result, "brightness", lighting.Brightness == null ? null : new JArray(lighting.Brightness.Cast<object>().ToArray()));
+            SetOrRemove(result, "savedToWheel", forTemplate || lighting.SavedToWheel == null ? null : new JValue(lighting.SavedToWheel));
+
+            bool onlyDefaults = result.Count == 2
+                && lighting.WhileRunning == ButtonLightingSettings.Default.WhileRunning
+                && lighting.OnExit == ButtonLightingSettings.Default.OnExit;
+            if (onlyDefaults)
+                target.Remove("buttonLighting");
+            else
+                target["buttonLighting"] = result;
+        }
+
+        private static void SetOrRemove(JObject target, string name, JToken value)
+        {
+            if (value == null)
+                target.Remove(name);
+            else
+                target[name] = value;
         }
 
         /// <summary>Writes these values into a document being persisted.</summary>
-        public void WriteTo(JObject target)
+        public void WriteTo(JObject target, bool forTemplate = false)
         {
             target["displayMode"] = DisplayMode;
             target["idleDisplayMode"] = IdleDisplayMode;
@@ -124,9 +138,8 @@ namespace FanaBridge.Settings
             target["itmShowClassPosition"] = ItmShowClassPosition;
             target["itmDefaultPage"] = ItmDefaultPage;
             target["itmKeepOnDuringGame"] = ItmKeepOnDuringGame;
-            // Never set stays absent, like the encoder mode below.
-            if (!ReferenceEquals(ButtonLighting, ButtonLightingSettings.Default))
-                target["buttonLighting"] = WriteButtonLighting(ButtonLighting);
+            // All defaults stays absent, like the encoder mode below.
+            WriteButtonLighting(target, ButtonLighting, forTemplate);
 
             // Absent stays absent: writing a null would turn "never set" into a
             // stored value and change what a later build reads.

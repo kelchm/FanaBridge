@@ -327,7 +327,7 @@ FanaBridge doesn't send `0x0D`. It handles the button LEDs outside its running f
 
 FanaBridge can't read back what the wheel has saved, so it records what it last saved in the device's settings and compares against that.
 
-Stopping hands the buttons back to whatever the wheel powers on with and saves nothing. It blanks before the reload, so a wheel that ignores `0D` is left dark rather than on SimHub's last frame. FanaBridge never reads back what a wheel has saved: there's no report for it.
+Stopping saves nothing: the live power-on lighting it sends is what the wheel already has saved, so it looks the same as the next power-on.
 
 #### 0x01 — Extended Operations (Group)
 
@@ -624,7 +624,7 @@ A brightness report can be lost if a color report follows it too closely. On a P
 
 This is how an earlier version of the Base lighting save left the encoder rings dark: it sent the saved pair, then the same pair live, right after a frame's pair, so each color report discarded the brightness report before it. Earlier FanaBridge versions never sent more than one pair per frame, so never hit it.
 
-FanaBridge holds a button color report until 16 ms after the last brightness report, or 30 ms after a save. Frames that change only colors never wait; a frame after a brightness change waits at most one frame.
+FanaBridge holds a button color report until 16 ms after the last brightness report, and any button report, brightness too, until 30 ms after a save. Frames that change only colors never wait; a frame after a brightness change waits at most one frame.
 
 ### 0x02 — ITM Enable
 

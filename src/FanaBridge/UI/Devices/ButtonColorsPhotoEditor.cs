@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.ComponentModel;
 using System.Linq;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using System.Windows.Media.Imaging;
 using FanaBridge.Core.Devices.Profiles;
 using SimHub.Plugins.OutputPlugins.GraphicalDash.UI;
@@ -24,6 +25,8 @@ namespace FanaBridge.UI.Devices
 
         private readonly ButtonLightingPhoto _photo;
         private List<DefaultLedModel> _models = new List<DefaultLedModel>();
+        private bool _attached;
+        private bool _refreshQueued;
 
         public ButtonColorsPhotoEditor(BitmapSource photo, IReadOnlyList<LedDefinition> buttonLeds)
         {
@@ -32,32 +35,51 @@ namespace FanaBridge.UI.Devices
 
             _photo = new ButtonLightingPhoto(photo, buttonLeds, PhotoWidth);
             Content = _photo;
+
+            // SimHub's models outlive the editor, so follow them only while it's on screen.
+            Loaded += (s, e) => { Attach(); Refresh(); };
+            Unloaded += (s, e) => Detach();
         }
 
         public void SetContext(List<DefaultLedModel> model, DColor[] defaultcolors)
         {
-            foreach (var old in _models)
-                old.PropertyChanged -= OnModelChanged;
-
+            Detach();
             _models = model?.ToList() ?? new List<DefaultLedModel>();
-            foreach (var led in _models)
-                led.PropertyChanged += OnModelChanged;
-
+            if (IsLoaded)
+                Attach();
             Refresh();
         }
 
-        private void OnModelChanged(object sender, PropertyChangedEventArgs e)
+        private void Attach()
         {
-            if (e.PropertyName != nameof(DefaultLedModel.Color))
-                return;
-
-            if (Dispatcher.CheckAccess())
-                Refresh();
-            else
-                Dispatcher.BeginInvoke(new Action(Refresh));
+            if (_attached) return;
+            foreach (var led in _models)
+                led.PropertyChanged += OnModelChanged;
+            _attached = true;
         }
 
-        private void Refresh() =>
+        private void Detach()
+        {
+            if (!_attached) return;
+            foreach (var led in _models)
+                led.PropertyChanged -= OnModelChanged;
+            _attached = false;
+        }
+
+        // An effect changes every LED each frame, so the changes are drawn
+        // together once the dispatcher gets to them.
+        private void OnModelChanged(object sender, PropertyChangedEventArgs e)
+        {
+            if (e.PropertyName != nameof(DefaultLedModel.Color) || _refreshQueued)
+                return;
+            _refreshQueued = true;
+            Dispatcher.BeginInvoke(DispatcherPriority.Render, new Action(Refresh));
+        }
+
+        private void Refresh()
+        {
+            _refreshQueued = false;
             _photo.Show(_models.Select(m => DColor.FromArgb(m.Color.R, m.Color.G, m.Color.B)).ToList());
+        }
     }
 }

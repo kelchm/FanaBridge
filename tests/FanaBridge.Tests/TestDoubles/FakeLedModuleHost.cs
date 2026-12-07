@@ -140,6 +140,10 @@ namespace FanaBridge.Tests.TestDoubles
         public void ApplyButtonLighting(FanaBridge.Core.Leds.ButtonLightingSettings lighting) =>
             AppliedButtonLighting = lighting;
 
+        public int RepaintCount { get; private set; }
+
+        public void RepaintNextFrame() => RepaintCount++;
+
         public int HotSwapCount { get; private set; }
         public WheelCapabilities? LastHotSwapCaps { get; private set; }
 

@@ -110,8 +110,10 @@ namespace FanaBridge.UI.Devices
 
         private void Select(int index)
         {
-            _selected = index;
+            // Losing focus can commit a half-typed color, which must go to
+            // the button it was typed for, so clear focus before switching.
             Keyboard.ClearFocus();
+            _selected = index;
             Refresh();
         }
 

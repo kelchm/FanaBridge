@@ -51,8 +51,21 @@ namespace FanaBridge.Core.Leds
                     : ParseColor(l.DefaultColor) ?? Color.White)
                 .ToArray();
 
-        /// <summary>A brightness-only LED's own color, white when the profile doesn't say.</summary>
-        public static Color FixedColor(LedDefinition led) => ParseColor(led?.FixedColor) ?? Color.White;
+        /// <summary>
+        /// A brightness-only LED's own color at full strength, white when the
+        /// profile doesn't say. Brightness is applied on top of it, so a
+        /// profile color given dimmer is brought up to full strength.
+        /// </summary>
+        public static Color FixedColor(LedDefinition led)
+        {
+            var color = ParseColor(led?.FixedColor) ?? Color.White;
+            int max = Math.Max(color.R, Math.Max(color.G, color.B));
+            if (max == 0 || max == 255)
+                return color;
+            double scale = 255.0 / max;
+            return Color.FromArgb(
+                (int)Math.Round(color.R * scale), (int)Math.Round(color.G * scale), (int)Math.Round(color.B * scale));
+        }
 
         /// <summary><paramref name="color"/> dimmed to <paramref name="level"/> of <see cref="FullBrightness"/>.</summary>
         public static Color AtLevel(Color color, int level)

@@ -274,7 +274,7 @@ namespace FanaBridge.Devices
         internal TimeSpan PowerOnLightingSaveDelay { get; set; } = TimeSpan.FromSeconds(1.5);
 
         // After a save the wheel didn't take, how long to wait before trying again.
-        private static readonly TimeSpan PowerOnLightingRetryDelay = TimeSpan.FromSeconds(10);
+        internal TimeSpan PowerOnLightingRetryDelay { get; set; } = TimeSpan.FromSeconds(10);
 
         // What the user last asked the wheel to power on with, and when that
         // changed. Frame thread and settings listeners both touch these.
@@ -331,11 +331,15 @@ namespace FanaBridge.Devices
                 "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: saving the button lighting " +
                 "as the wheel's power-on lighting " + (ok ? "succeeded" : "was not delivered"));
 
-            if (ok)
-            {
-                _settings.UpdateButtonLighting(lighting.WithSavedToWheel(signature));
-            }
-            else
+            // A saved report also shows live, and SimHub's next frame is
+            // skipped when it hasn't changed, so ask for it to be drawn again.
+            _ledHost.RepaintNextFrame();
+
+            // Recorded on the current settings, which the user may have changed
+            // meanwhile. A failed save may still have saved part of it, so what
+            // the wheel has is then unknown, and the next attempt saves again.
+            _settings.RecordSavedToWheel(ok ? signature : null);
+            if (!ok)
             {
                 lock (_powerOnGate)
                     _powerOnFailedAt = now;
@@ -356,7 +360,8 @@ namespace FanaBridge.Devices
             if (lighting.SavedToWheel == ButtonLighting.PowerOnSignature(caps, lighting.PowerOnColors(caps.Profile)))
                 return PowerOnLightingStatus.Saved;
 
-            return IsAttached(PluginResolver(), _config)
+            // Only saved while the device is switched on and its settings are sound.
+            return IsAttached(PluginResolver(), _config) && ShouldBeRunning() && !_settings.IsFaulted
                 ? PowerOnLightingStatus.Saving
                 : PowerOnLightingStatus.WaitingForWheel;
         }

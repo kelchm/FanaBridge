@@ -62,8 +62,8 @@ namespace FanaBridge.Core.Devices.Profiles
         public string FixedColor { get; set; }
 
         /// <summary>
-        /// Where this LED's marker sits on the device photo in the Button
-        /// Lighting tab, and how big it is. Null when the profile has no photo
+        /// Where this LED's marker sits on the device photo in the Base
+        /// lighting section, and how big it is. Null when the profile has no photo
         /// layout.
         /// </summary>
         [JsonProperty("editorPosition", NullValueHandling = NullValueHandling.Ignore)]

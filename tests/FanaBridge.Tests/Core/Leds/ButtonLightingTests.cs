@@ -156,6 +156,17 @@ namespace FanaBridge.Tests.Core.Leds
             }
         }
 
+        [Theory]
+        [InlineData("#00C000", 0x00, 0xFF, 0x00)]   // brought up to full strength
+        [InlineData("#804000", 0xFF, 0x80, 0x00)]
+        [InlineData("#00FF00", 0x00, 0xFF, 0x00)]
+        [InlineData(null, 0xFF, 0xFF, 0xFF)]        // none given: white
+        public void FixedColor_IsAtFullStrength_SoBrightnessAloneDimsIt(string? given, int r, int g, int b)
+        {
+            var led = new LedDefinition { FixedColor = given };
+            Assert.Equal(Color.FromArgb(r, g, b).ToArgb(), ButtonLighting.FixedColor(led).ToArgb());
+        }
+
         [Fact]
         public void Settings_ResolveColorsAndRingBrightness_FromTheirOwnLists()
         {

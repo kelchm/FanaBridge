@@ -20,7 +20,8 @@ namespace FanaBridge.UI.Devices
     {
         private const double PreviewWidth = 300;
 
-        private static readonly Brush SavedBrush = new SolidColorBrush(Color.FromRgb(0x7C, 0xC4, 0x7C));
+        private static readonly Brush SavedBrush = ButtonLightingPhoto.Frozen(Color.FromRgb(0x7C, 0xC4, 0x7C));
+        private static readonly Brush PendingBrush = ButtonLightingPhoto.Frozen(Color.FromRgb(0x99, 0x99, 0x99));
 
         private readonly DispatcherTimer _statusTimer;
 
@@ -32,6 +33,7 @@ namespace FanaBridge.UI.Devices
         private Func<PowerOnLightingStatus> _status;
         private bool _suppress;
         private bool _editing;
+        private bool _attached;
 
         public ButtonLightingSection()
         {
@@ -45,8 +47,9 @@ namespace FanaBridge.UI.Devices
             _statusTimer.Tick += (s, e) => RefreshStatus();
             Loaded += (s, e) =>
             {
-                if (_settings == null)
+                if (_settings == null || _attached)
                     return;
+                _attached = true;
                 _settings.Changed += OnSettingsChanged;
                 Refresh();
                 _statusTimer.Start();
@@ -54,8 +57,9 @@ namespace FanaBridge.UI.Devices
             Unloaded += (s, e) =>
             {
                 _statusTimer.Stop();
-                if (_settings != null)
+                if (_attached)
                     _settings.Changed -= OnSettingsChanged;
+                _attached = false;
             };
         }
 
@@ -136,7 +140,7 @@ namespace FanaBridge.UI.Devices
                 txtStatus.Text = status == PowerOnLightingStatus.Saving
                     ? "Saving to the wheel…"
                     : "Saved to the wheel the next time it's connected.";
-                txtStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x99, 0x99, 0x99));
+                txtStatus.Foreground = PendingBrush;
             }
         }
 

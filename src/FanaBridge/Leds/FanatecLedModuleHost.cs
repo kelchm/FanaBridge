@@ -308,6 +308,8 @@ namespace FanaBridge.Leds
                 preset.CurrentColor = colors.ToArray();
         }
 
+        public void RepaintNextFrame() => (_manager.GetDriverInstance() as FanatecLedDriver)?.RepaintNextFrame();
+
         public void HotSwapIfNeeded(WheelCapabilities currentCaps) =>
             _manager.HotSwapIfNeeded(currentCaps);
 

@@ -26,7 +26,7 @@ namespace FanaBridge.UI.Devices
         private const double LayoutWidth = 520;
         private const double DefaultMarkerSize = 0.045;
 
-        private static readonly Brush SelectionBrush = new SolidColorBrush(Color.FromRgb(0x4D, 0xA3, 0xFF));
+        private static readonly Brush SelectionBrush = Frozen(Color.FromRgb(0x4D, 0xA3, 0xFF));
 
         private readonly List<Marker> _markers = new List<Marker>();
 
@@ -114,6 +114,14 @@ namespace FanaBridge.UI.Devices
 
         internal static Color ToMedia(DColor color) => Color.FromRgb(color.R, color.G, color.B);
 
+        // Shared brushes are frozen, so any thread can use them and WPF doesn't watch them for changes.
+        internal static Brush Frozen(Color color)
+        {
+            var brush = new SolidColorBrush(color);
+            brush.Freeze();
+            return brush;
+        }
+
         /// <summary>
         /// One LED, covering the button in its color: a disc, or a rounded
         /// rectangle for a window-shaped light. Solid, since a button's cap can
@@ -127,8 +135,8 @@ namespace FanaBridge.UI.Devices
             // Below this a marker can't fit its number, so the tooltip carries it.
             private const double NumberedSize = 20;
 
-            private static readonly Brush OffFill = new SolidColorBrush(Color.FromRgb(0x1A, 0x1A, 0x1A));
-            private static readonly Brush EdgeBrush = new SolidColorBrush(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
+            private static readonly Brush OffFill = Frozen(Color.FromRgb(0x1A, 0x1A, 0x1A));
+            private static readonly Brush EdgeBrush = Frozen(Color.FromArgb(0xCC, 0xFF, 0xFF, 0xFF));
 
             private readonly LedDefinition _led;
             private readonly Shape _shape;

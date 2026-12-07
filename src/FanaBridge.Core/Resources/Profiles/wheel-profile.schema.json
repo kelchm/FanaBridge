@@ -127,7 +127,7 @@
           "pattern": "^#[0-9A-Fa-f]{6}$"
         },
         "editorPosition": {
-          "description": "Where this LED's marker sits on the device photo in the Button Lighting tab: its center as fractions of the photo's width (x) and height (y) from the top-left corner, and its size as fractions of the photo's width. The photo layout is used only when every button LED has one.",
+          "description": "Where this LED's marker sits on the device photo in the Base lighting section: its center as fractions of the photo's width (x) and height (y) from the top-left corner, and its size as fractions of the photo's width. The photo layout is used only when every button LED has one.",
           "type": "object",
           "required": ["x", "y"],
           "additionalProperties": false,

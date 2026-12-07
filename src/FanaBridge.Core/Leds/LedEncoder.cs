@@ -53,13 +53,15 @@ namespace FanaBridge.Core.Leds
         // buttons and encoder rings keep their old brightness. A colors and
         // brightness pair takes between 8 and 15 ms, and anything sent 16 ms
         // apart lands (hardware lab probes 6 to 9). After a save, colors and
-        // brightness 7 ms later were both lost; 14 and 30 ms were safe.
+        // brightness 7 ms later were both lost; 14 and 30 ms were safe. A
+        // brightness report would also replace a saved one still waiting, so
+        // after a save every button report waits.
 
         /// <summary>How long after a brightness report the next button color report waits.</summary>
         public static readonly TimeSpan ColorsAfterBrightnessDelay = TimeSpan.FromMilliseconds(16);
 
-        /// <summary>How long after a save the next button color report waits.</summary>
-        public static readonly TimeSpan ColorsAfterSaveDelay = TimeSpan.FromMilliseconds(30);
+        /// <summary>How long after a save the next button report, of either kind, waits.</summary>
+        public static readonly TimeSpan AfterSaveDelay = TimeSpan.FromMilliseconds(30);
 
         private readonly IDeviceTransport _transport;
 
@@ -85,8 +87,10 @@ namespace FanaBridge.Core.Leds
         private volatile bool _forceDirty;
 
         // Stopwatch ticks before which a button color report would discard a
-        // brightness report the base hasn't forwarded yet. 0 for none.
+        // brightness report the base hasn't forwarded yet, and before which
+        // any button report could disturb a save. 0 for none.
         private long _colorsHeldUntil;
+        private long _allHeldUntil;
 
         /// <summary>The time, in <see cref="Stopwatch"/> ticks, and a wait. Replaced in tests.</summary>
         internal Func<long> Now = Stopwatch.GetTimestamp;
@@ -153,8 +157,7 @@ namespace FanaBridge.Core.Leds
                 if (!colorsChanged && !intensitiesChanged)
                     return true;
 
-                if (colorsChanged)
-                    WaitForBrightnessToLand();
+                WaitUntil(colorsChanged ? Math.Max(_colorsHeldUntil, _allHeldUntil) : _allHeldUntil);
 
                 bool ok = true;
                 using (_transport.BeginBatch())
@@ -217,8 +220,7 @@ namespace FanaBridge.Core.Leds
             {
                 ConsumePendingForceDirty();
 
-                if (colors != null && colors.Length > 0)
-                    WaitForBrightnessToLand();
+                WaitUntil(colors != null && colors.Length > 0 ? Math.Max(_colorsHeldUntil, _allHeldUntil) : _allHeldUntil);
 
                 bool ok = true;
                 using (_transport.BeginBatch())
@@ -243,6 +245,7 @@ namespace FanaBridge.Core.Leds
                     }
                 }
 
+                _allHeldUntil = Math.Max(_allHeldUntil, Now() + Ticks(AfterSaveDelay));
                 return ok;
             }
         }
@@ -374,19 +377,26 @@ namespace FanaBridge.Core.Leds
             bool ok = _transport.SendCol03(_reportBuf);
 
             // Held whether or not it was delivered: it may still have reached the base.
-            var hold = save ? ColorsAfterSaveDelay : ColorsAfterBrightnessDelay;
-            _colorsHeldUntil = Now() + (long)(hold.TotalSeconds * Stopwatch.Frequency);
+            _colorsHeldUntil = Math.Max(_colorsHeldUntil, Now() + Ticks(ColorsAfterBrightnessDelay));
             return ok;
         }
 
-        // Waits until a button color report can no longer discard a brightness
-        // report the base is still holding. Called under _sync but outside the
-        // transport's batch, so other senders aren't held up.
-        private void WaitForBrightnessToLand()
+        private static long Ticks(TimeSpan time) => (long)(time.TotalSeconds * Stopwatch.Frequency);
+
+        // Waits until a deadline above has passed. Called under _sync but
+        // outside the transport's batch, so other senders aren't held up.
+        private void WaitUntil(long deadline)
         {
-            long remaining = _colorsHeldUntil - Now();
-            if (remaining > 0)
-                Delay(TimeSpan.FromSeconds(remaining / (double)Stopwatch.Frequency));
+            // A sleep can end early (one under a millisecond doesn't sleep at
+            // all), so wait again until the deadline has passed.
+            long remaining;
+            while ((remaining = deadline - Now()) > 0)
+            {
+                var wait = TimeSpan.FromSeconds(remaining / (double)Stopwatch.Frequency);
+                Delay(wait < OneMillisecond ? OneMillisecond : wait);
+            }
         }
+
+        private static readonly TimeSpan OneMillisecond = TimeSpan.FromMilliseconds(1);
     }
 }

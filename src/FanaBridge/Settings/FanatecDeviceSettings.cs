@@ -158,7 +158,7 @@ namespace FanaBridge.Settings
                     result[prop.Name] = prop.Value.DeepClone();
                 }
 
-                _current.WriteTo(result);
+                _current.WriteTo(result, forTemplate);
 
                 result["wheelType"] = _config.WheelCode ?? "";
                 result["moduleType"] = _config.ModuleCode ?? "";
@@ -194,7 +194,8 @@ namespace FanaBridge.Settings
                 // written again even when the wheel already has them.
                 string savedToWheel = _current.ButtonLighting.SavedToWheel;
                 _current = FanatecSettingsSnapshot.Defaults();
-                _current = _current.WithButtonLighting(_current.ButtonLighting.WithSavedToWheel(savedToWheel));
+                if (savedToWheel != null)
+                    _current = _current.WithButtonLighting(_current.ButtonLighting.WithSavedToWheel(savedToWheel));
                 PushButtonLighting();
 
                 // A reset makes the module authoritative over its whole key
@@ -249,6 +250,24 @@ namespace FanaBridge.Settings
             {
                 _current = _current.WithButtonLighting(buttonLighting);
                 PushButtonLighting();
+            }
+
+            RaiseChanged();
+        }
+
+        /// <summary>
+        /// Records what the wheel now has saved as its power-on lighting, or
+        /// null when that is unknown, on the current settings: a save runs on
+        /// the device's thread, and the user may have changed the lighting
+        /// meanwhile. The LED module doesn't use it, so isn't pushed.
+        /// </summary>
+        public void RecordSavedToWheel(string savedToWheel)
+        {
+            lock (_gate)
+            {
+                if (string.Equals(_current.ButtonLighting.SavedToWheel, savedToWheel, StringComparison.Ordinal))
+                    return;
+                _current = _current.WithButtonLighting(_current.ButtonLighting.WithSavedToWheel(savedToWheel));
             }
 
             RaiseChanged();

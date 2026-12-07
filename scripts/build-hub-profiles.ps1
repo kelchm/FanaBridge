@@ -238,6 +238,12 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
             Assert-Fields $led.editorPosition "$($file.FullName): an LED's `"editorPosition`"" @{
                 x = 'fraction'; y = 'fraction'; size = 'fraction'; height = 'fraction'
             } 'size', 'height'
+            # A marker needs a size to be seen.
+            foreach ($name in 'size', 'height') {
+                if ((Test-Field $led.editorPosition $name) -and $led.editorPosition.$name -le 0) {
+                    throw "$($file.FullName): an LED's `"editorPosition`" `"$name`" must be more than 0."
+                }
+            }
         }
         foreach ($name in 'defaultColor', 'fixedColor') {
             if ((Test-Field $led $name) -and $led.$name -cnotmatch '^#[0-9A-Fa-f]{6}$') {
@@ -247,6 +253,9 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
         # A brightness-only LED's color can't be set, only described.
         if ((Test-Field $led 'defaultColor') -and $led.channel -ceq 'buttonAuxIntensity') {
             throw "$($file.FullName): a buttonAuxIntensity LED takes `"fixedColor`", not `"defaultColor`"."
+        }
+        if ((Test-Field $led 'defaultColor') -and $led.channel -cne 'buttonRgb') {
+            throw "$($file.FullName): only a buttonRgb LED takes `"defaultColor`"."
         }
         if ((Test-Field $led 'fixedColor') -and $led.channel -cne 'buttonAuxIntensity') {
             throw "$($file.FullName): only a buttonAuxIntensity LED takes `"fixedColor`"."

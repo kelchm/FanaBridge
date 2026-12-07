@@ -214,8 +214,9 @@ namespace FanaBridge.Leds
 
             // Skip unchanged frames — avoid color conversion and USB I/O
             // ...unless the last write failed, in which case resend the same
-            // state, throttled to RetryInterval.
-            if (!stateComparer.HasChanged(state) && !forceRefresh)
+            // state, throttled to RetryInterval, or a repaint was asked for.
+            bool repaint = _repaint;
+            if (!stateComparer.HasChanged(state) && !forceRefresh && !repaint)
             {
                 if (!_retryPending)
                     return true;
@@ -223,6 +224,9 @@ namespace FanaBridge.Leds
                     < (long)(RetryInterval.TotalSeconds * Stopwatch.Frequency))
                     return true;
             }
+
+            if (repaint)
+                _repaint = false;
 
             // ── Build into the current ping-pong slot ────────────────
             // The previous task (using the other slot) is guaranteed complete
@@ -372,6 +376,14 @@ namespace FanaBridge.Leds
             stateComparer.SetLastState(state);
             return true;
         }
+
+        private volatile bool _repaint;
+
+        /// <summary>
+        /// Draws the next frame even if SimHub's state is unchanged: a save
+        /// to the wheel also changed what it shows.
+        /// </summary>
+        public void RepaintNextFrame() => _repaint = true;
 
         public IPhysicalMapper GetPhysicalMapper()
         {

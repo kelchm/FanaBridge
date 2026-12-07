@@ -29,6 +29,8 @@ namespace FanaBridge.Leds
 
         public void ApplyButtonLighting(Core.Leds.ButtonLightingSettings lighting) { }
 
+        public void RepaintNextFrame() { }
+
         public void HotSwapIfNeeded(WheelCapabilities currentCaps) { }
 
         public IEnumerable<DynamicButtonAction> GetDynamicActions() =>
