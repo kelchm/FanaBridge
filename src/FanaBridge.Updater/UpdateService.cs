@@ -55,13 +55,25 @@ namespace FanaBridge.Updater
         /// <summary>True when a Failed apply was permission-denied.</summary>
         public bool AccessDenied { get; }
 
+        /// <summary>
+        /// Non-null when the release needs a newer SimHub than the one running;
+        /// the update is shown but can't be installed.
+        /// </summary>
+        public string? RequiredSimHubVersion { get; }
+
         /// <summary>Creates an immutable snapshot.</summary>
-        public UpdateSnapshot(UpdatePhase phase, ReleaseInfo? release, string? failureDetail, bool accessDenied)
+        public UpdateSnapshot(
+            UpdatePhase phase,
+            ReleaseInfo? release,
+            string? failureDetail,
+            bool accessDenied,
+            string? requiredSimHubVersion = null)
         {
             Phase = phase;
             Release = release;
             FailureDetail = failureDetail;
             AccessDenied = accessDenied;
+            RequiredSimHubVersion = requiredSimHubVersion;
         }
     }
 
@@ -83,6 +95,7 @@ namespace FanaBridge.Updater
         private readonly UpdateFileSwapper _swapper;
         private readonly Func<string> _stagingDirFactory;
         private readonly Func<DateTime> _utcNow;
+        private readonly string? _simHubVersion;
 
         private readonly SemaphoreSlim _gate = new SemaphoreSlim(1, 1);
         private volatile UpdateSnapshot _snapshot =
@@ -90,10 +103,12 @@ namespace FanaBridge.Updater
 
         private DateTime? _lastCheckCompletedUtc;
         private bool _loggedUnparseableCurrent;
+        private bool _loggedUnknownSimHub;
 
         /// <summary>
         /// Creates the service. <paramref name="swapper"/>, <paramref name="stagingDirFactory"/>,
         /// and <paramref name="utcNow"/> are optional seams for tests.
+        /// <paramref name="simHubVersion"/> is the running SimHub, or null when unknown.
         /// </summary>
         public UpdateService(
             string currentVersion,
@@ -105,7 +120,8 @@ namespace FanaBridge.Updater
             Action<string> logWarn,
             UpdateFileSwapper? swapper = null,
             Func<string>? stagingDirFactory = null,
-            Func<DateTime>? utcNow = null)
+            Func<DateTime>? utcNow = null,
+            string? simHubVersion = null)
         {
             _currentVersion = currentVersion ?? throw new ArgumentNullException(nameof(currentVersion));
             _installDir = installDir ?? throw new ArgumentNullException(nameof(installDir));
@@ -118,6 +134,7 @@ namespace FanaBridge.Updater
             _stagingDirFactory = stagingDirFactory
                 ?? (() => Path.Combine(Path.GetTempPath(), "FanaBridge-update-" + Path.GetRandomFileName()));
             _utcNow = utcNow ?? (() => DateTime.UtcNow);
+            _simHubVersion = simHubVersion;
         }
 
         /// <summary>Current immutable snapshot; never null. Starts at <see cref="UpdatePhase.Idle"/>.</summary>
@@ -166,9 +183,27 @@ namespace FanaBridge.Updater
 
                     if (IsNewerThanCurrent(release))
                     {
+                        string? requiredSimHub = null;
+                        if (release.ManifestUrl != null && SimHubVersionKnown())
+                        {
+                            string manifest = await _fetchText(release.ManifestUrl, ct).ConfigureAwait(false);
+                            if (!ReleaseManifest.TryParse(manifest, out string? minimum, out string? manifestError))
+                            {
+                                _logWarn("Release manifest unreadable: " + manifestError);
+                                release = release.WithInstallBlocked(
+                                    "Release manifest is unreadable; open the release page to install manually.");
+                            }
+                            else if (HostRequirement.IsUnmet(_simHubVersion, minimum))
+                            {
+                                requiredSimHub = minimum;
+                            }
+                        }
+
                         _logInfo("Update available: " + release.TagName
-                            + (release.CanSelfInstall ? "" : " (notify-only: " + release.InstallBlockedReason + ")"));
-                        Publish(new UpdateSnapshot(UpdatePhase.UpdateAvailable, release, null, false));
+                            + (requiredSimHub != null
+                                ? " (needs SimHub " + requiredSimHub + " or later, running " + _simHubVersion + ")"
+                                : release.CanSelfInstall ? "" : " (notify-only: " + release.InstallBlockedReason + ")"));
+                        Publish(new UpdateSnapshot(UpdatePhase.UpdateAvailable, release, null, false, requiredSimHub));
                     }
                     else
                     {
@@ -218,7 +253,8 @@ namespace FanaBridge.Updater
         /// Downloads, verifies, extracts, and applies the current
         /// <see cref="UpdatePhase.UpdateAvailable"/> release when it is self-installable.
         /// Permanent no-op from <see cref="UpdatePhase.ReadyToRestart"/>; otherwise a no-op
-        /// unless phase is UpdateAvailable with <see cref="ReleaseInfo.CanSelfInstall"/>.
+        /// unless phase is UpdateAvailable with <see cref="ReleaseInfo.CanSelfInstall"/>
+        /// and no <see cref="UpdateSnapshot.RequiredSimHubVersion"/>.
         /// </summary>
         public async Task DownloadAndApplyAsync(CancellationToken ct = default)
         {
@@ -233,6 +269,7 @@ namespace FanaBridge.Updater
                 UpdateSnapshot start = _snapshot;
                 ReleaseInfo? release = start.Release;
                 if (start.Phase != UpdatePhase.UpdateAvailable
+                    || start.RequiredSimHubVersion != null
                     || release == null
                     || !release.CanSelfInstall
                     || string.IsNullOrWhiteSpace(release.ZipUrl)
@@ -345,6 +382,19 @@ namespace FanaBridge.Updater
                 return false;
 
             return remote.CompareTo(current) > 0;
+        }
+
+        private bool SimHubVersionKnown()
+        {
+            if (_simHubVersion != null)
+                return true;
+
+            if (!_loggedUnknownSimHub)
+            {
+                _logWarn("SimHub version unknown; not checking the SimHub version releases need.");
+                _loggedUnknownSimHub = true;
+            }
+            return false;
         }
 
         private void Publish(UpdateSnapshot snapshot)

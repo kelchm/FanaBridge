@@ -283,6 +283,130 @@ namespace FanaBridge.Tests.Updater
             Assert.False(Directory.Exists(staging));
         }
 
+        [Theory]
+        [InlineData("9.13.4", @"{""minimumSimHubVersion"":""9.14.0""}", "9.14.0")]
+        [InlineData("9.14.0", @"{""minimumSimHubVersion"":""9.14.0""}", null)]
+        [InlineData("9.15.2", @"{""minimumSimHubVersion"":""9.14.0""}", null)]
+        [InlineData("9.13.4", "{}", null)]
+        public async Task CheckAsync_Manifest_BlocksOnlyWhenSimHubIsOlder(
+            string simHubVersion, string manifest, string? expectedRequired)
+        {
+            var svc = CreateService(
+                currentVersion: "0.6.0",
+                fetchText: FeedWithManifest("0.7.0", manifest),
+                simHubVersion: simHubVersion);
+
+            await svc.CheckAsync();
+
+            Assert.Equal(UpdatePhase.UpdateAvailable, svc.Snapshot.Phase);
+            Assert.Equal(expectedRequired, svc.Snapshot.RequiredSimHubVersion);
+            Assert.True(svc.Snapshot.Release!.CanSelfInstall);
+        }
+
+        [Fact]
+        public async Task DownloadAndApplyAsync_SimHubTooOld_NoOp()
+        {
+            bool downloaded = false;
+            var svc = CreateService(
+                currentVersion: "0.6.0",
+                fetchText: FeedWithManifest("0.7.0", @"{""minimumSimHubVersion"":""9.14.0""}"),
+                fetchBytes: (_, __) =>
+                {
+                    downloaded = true;
+                    return Task.FromResult(Array.Empty<byte>());
+                },
+                simHubVersion: "9.13.4");
+
+            await svc.CheckAsync();
+            await svc.DownloadAndApplyAsync();
+
+            Assert.False(downloaded);
+            Assert.Equal(UpdatePhase.UpdateAvailable, svc.Snapshot.Phase);
+            Assert.Equal("9.14.0", svc.Snapshot.RequiredSimHubVersion);
+        }
+
+        [Theory]
+        [InlineData("0.6.0", null)]     // SimHub version unknown
+        [InlineData("0.7.0", "9.13.4")] // already up to date
+        public async Task CheckAsync_ManifestNotNeeded_NotFetched(string currentVersion, string? simHubVersion)
+        {
+            var fetched = new List<string>();
+            var feed = FeedWithManifest("0.7.0", @"{""minimumSimHubVersion"":""9.14.0""}");
+            var svc = CreateService(
+                currentVersion: currentVersion,
+                fetchText: (url, ct) =>
+                {
+                    fetched.Add(url);
+                    return feed(url, ct);
+                },
+                simHubVersion: simHubVersion);
+
+            await svc.CheckAsync();
+
+            Assert.Single(fetched);
+            Assert.Null(svc.Snapshot.RequiredSimHubVersion);
+        }
+
+        [Fact]
+        public async Task CheckAsync_NoManifestAsset_InstallableWithoutSecondFetch()
+        {
+            int fetches = 0;
+            var svc = CreateService(
+                currentVersion: "0.6.0",
+                fetchText: (_, __) =>
+                {
+                    fetches++;
+                    return Task.FromResult(FeedJson("0.7.0", digest: GoodDigestHex()));
+                },
+                simHubVersion: "9.0.0");
+
+            await svc.CheckAsync();
+
+            Assert.Equal(1, fetches);
+            Assert.Equal(UpdatePhase.UpdateAvailable, svc.Snapshot.Phase);
+            Assert.Null(svc.Snapshot.RequiredSimHubVersion);
+            Assert.True(svc.Snapshot.Release!.CanSelfInstall);
+        }
+
+        [Fact]
+        public async Task CheckAsync_ManifestFetchFails_CheckFailed()
+        {
+            var svc = CreateService(
+                currentVersion: "0.6.0",
+                fetchText: (url, _) => url.EndsWith(".json")
+                    ? throw new IOException("network down")
+                    : Task.FromResult(FeedJson("0.7.0", digest: GoodDigestHex(), manifest: true)),
+                simHubVersion: "9.13.4");
+
+            await svc.CheckAsync();
+
+            Assert.Equal(UpdatePhase.CheckFailed, svc.Snapshot.Phase);
+            Assert.Contains("network down", svc.Snapshot.FailureDetail);
+        }
+
+        [Theory]
+        [InlineData("not json")]
+        [InlineData(@"{""minimumSimHubVersion"":""latest""}")]
+        public async Task CheckAsync_ManifestUnreadable_NotifyOnly(string manifest)
+        {
+            var svc = CreateService(
+                currentVersion: "0.6.0",
+                fetchText: FeedWithManifest("0.7.0", manifest),
+                simHubVersion: "9.13.4");
+
+            await svc.CheckAsync();
+
+            Assert.Equal(UpdatePhase.UpdateAvailable, svc.Snapshot.Phase);
+            Assert.Null(svc.Snapshot.RequiredSimHubVersion);
+            Assert.False(svc.Snapshot.Release!.CanSelfInstall);
+            Assert.Contains("manifest", svc.Snapshot.Release.InstallBlockedReason);
+        }
+
+        private static Func<string, CancellationToken, Task<string>> FeedWithManifest(string version, string manifest)
+            => (url, _) => Task.FromResult(url.EndsWith(".json")
+                ? manifest
+                : FeedJson(version, digest: GoodDigestHex(), manifest: true));
+
         private static UpdateService CreateService(
             string currentVersion,
             Func<string, CancellationToken, Task<string>>? fetchText = null,
@@ -291,7 +415,8 @@ namespace FanaBridge.Tests.Updater
             UpdateFileSwapper? swapper = null,
             Func<string>? stagingDirFactory = null,
             Func<DateTime>? utcNow = null,
-            Action<string>? logWarn = null)
+            Action<string>? logWarn = null,
+            string? simHubVersion = null)
         {
             return new UpdateService(
                 currentVersion: currentVersion,
@@ -303,11 +428,16 @@ namespace FanaBridge.Tests.Updater
                 logWarn: logWarn ?? (_ => { }),
                 swapper: swapper,
                 stagingDirFactory: stagingDirFactory,
-                utcNow: utcNow);
+                utcNow: utcNow,
+                simHubVersion: simHubVersion);
         }
 
-        private static string FeedJson(string version, string? digest)
+        private static string FeedJson(string version, string? digest, bool manifest = false)
         {
+            string manifestAsset = manifest
+                ? @", { ""name"": ""FanaBridge-" + version + @".json"", ""browser_download_url"": ""https://example.com/FanaBridge-"
+                    + version + @".json"" }"
+                : "";
             string tag = "v" + version;
             string asset = "FanaBridge-" + version + ".zip";
             string digestJson = digest == null
@@ -321,7 +451,7 @@ namespace FanaBridge.Tests.Updater
     ""browser_download_url"": ""https://example.com/" + asset + @""",
     ""size"": 100
     " + digestJson + @"
-  }]
+  }" + manifestAsset + @"]
 }";
         }
 

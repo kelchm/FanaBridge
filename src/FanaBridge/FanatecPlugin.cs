@@ -760,7 +760,8 @@ namespace FanaBridge
                     GitHubHttpClient.GetBytesAsync,
                     GitHubHttpClient.LatestReleaseUrl,
                     msg => SimHub.Logging.Current.Info(msg),
-                    msg => SimHub.Logging.Current.Warn(msg));
+                    msg => SimHub.Logging.Current.Warn(msg),
+                    simHubVersion: SimHubHost.Version);
                 _updateService.Changed += _ => UpdateStateChanged?.Invoke();
 
                 // One CTS for the updater's whole lifetime — it also covers

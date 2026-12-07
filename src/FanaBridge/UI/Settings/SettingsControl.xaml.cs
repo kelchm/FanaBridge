@@ -1233,7 +1233,14 @@ namespace FanaBridge.UI.Settings
                     txtUpdateCheckResult.Text = "";
                     StyleUpdateBanner(failed: false);
                     runUpdateHeadline.Text = "Update available: FanaBridge " + release.Version;
-                    if (release.CanSelfInstall)
+                    btnUpdateNow.IsEnabled = snapshot.RequiredSimHubVersion == null;
+                    if (snapshot.RequiredSimHubVersion != null)
+                    {
+                        SetUpdateDetail("Requires SimHub " + snapshot.RequiredSimHubVersion
+                            + " or later — you have " + SimHubHost.Version + ". Update SimHub first.");
+                        btnUpdateNow.Content = "Update";
+                    }
+                    else if (release.CanSelfInstall)
                     {
                         SetUpdateDetail(null);
                         btnUpdateNow.Content = "Update";
@@ -1244,7 +1251,6 @@ namespace FanaBridge.UI.Settings
                             + release.InstallBlockedReason + ") — install it manually from the release page.");
                         btnUpdateNow.Content = "Open release page";
                     }
-                    btnUpdateNow.IsEnabled = true;
                     borderUpdateAlert.Visibility = Visibility.Visible;
                     break;
 
