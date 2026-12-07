@@ -149,6 +149,7 @@ namespace FanaBridge.Updater
             string expectedZip = "FanaBridge-" + version + ".zip";
             string expectedManifest = "FanaBridge-" + version + ".json";
             string? manifestUrl = null;
+            bool manifestUnusable = false;
             string? zipName = null;
             string? zipUrl = null;
             long zipSize = 0;
@@ -166,6 +167,7 @@ namespace FanaBridge.Updater
                     {
                         string? url = ao.Value<string>("browser_download_url");
                         manifestUrl = string.IsNullOrWhiteSpace(url) ? null : url;
+                        manifestUnusable = manifestUrl == null;
                         continue;
                     }
 
@@ -204,6 +206,10 @@ namespace FanaBridge.Updater
                     digestHex = m.Groups[1].Value.ToLowerInvariant();
                 }
             }
+
+            // A manifest that is listed but can't be fetched must not skip the check.
+            if (blocked == null && manifestUnusable)
+                blocked = "Release manifest is unreadable; open the release page to install manually.";
 
             bool canInstall = blocked == null && digestHex != null && !string.IsNullOrWhiteSpace(zipUrl);
             return new ReleaseInfo(

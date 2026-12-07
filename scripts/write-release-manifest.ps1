@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 $RepoRoot = Split-Path $PSScriptRoot -Parent
 
 $MinimumSimHub = (Get-Content (Join-Path $RepoRoot '.simhub-min-version') -Raw).Trim()
-if ($MinimumSimHub -notmatch '^\d+(\.\d+){1,3}$') {
+if ($MinimumSimHub -notmatch '^[0-9]{1,9}(\.[0-9]{1,9}){1,2}$') {
     throw "Invalid SimHub version '$MinimumSimHub' in .simhub-min-version."
 }
 

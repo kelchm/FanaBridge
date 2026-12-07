@@ -46,7 +46,6 @@ namespace FanaBridge.Tests.Updater
 
         [Theory]
         [InlineData("FanaBridge-0.7.0.json", "https://example.com/m.json", "https://example.com/m.json")]
-        [InlineData("FanaBridge-0.7.0.json", "", null)]
         [InlineData("FanaBridge-0.7.1.json", "https://example.com/m.json", null)]
         [InlineData("manifest.json", "https://example.com/m.json", null)]
         public void Parse_Manifest_FoundOnlyUnderTheZipsName(string assetName, string assetUrl, string? expected)
@@ -69,6 +68,26 @@ namespace FanaBridge.Tests.Updater
                 Assert.Equal(expected, info!.ManifestUrl);
                 Assert.True(info.CanSelfInstall);
             }
+        }
+
+        [Fact]
+        public void Parse_ManifestWithoutDownloadUrl_IsNotifyOnly()
+        {
+            string json = @"{ ""tag_name"": ""v0.7.0"", ""html_url"": ""https://example.com/r"", ""assets"": [
+  { ""name"": ""FanaBridge-0.7.0.json"", ""browser_download_url"": """" },
+  {
+    ""name"": ""FanaBridge-0.7.0.zip"",
+    ""browser_download_url"": ""https://example.com/z.zip"",
+    ""size"": 1,
+    ""digest"": ""sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""
+  } ] }";
+
+            ReleaseInfo? info = ReleaseFeed.Parse(json, out string? error);
+
+            Assert.Null(error);
+            Assert.Null(info!.ManifestUrl);
+            Assert.False(info.CanSelfInstall);
+            Assert.Contains("manifest", info.InstallBlockedReason);
         }
 
         [Fact]

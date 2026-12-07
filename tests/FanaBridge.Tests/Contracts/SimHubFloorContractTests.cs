@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Reflection;
+using FanaBridge.Updater;
 using Xunit;
 
 namespace FanaBridge.Tests.Contracts
@@ -11,10 +12,12 @@ namespace FanaBridge.Tests.Contracts
     /// </summary>
     public class SimHubFloorContractTests
     {
+        // At most three parts: the running SimHub version is reported as major.minor.revision.
         [Fact]
-        public void FloorFile_IsAPlainVersion()
+        public void FloorFile_IsAVersionTheUpdaterCanRead()
         {
-            Assert.Matches(@"^\d+(\.\d+){1,3}$", ReadFloor());
+            Assert.Matches(@"^[0-9]{1,9}(\.[0-9]{1,9}){1,2}$", ReadFloor());
+            Assert.True(UpdateVersion.TryParse(ReadFloor(), out _));
         }
 
         [Fact]

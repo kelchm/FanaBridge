@@ -12,8 +12,8 @@ namespace FanaBridge.Updater
     {
         /// <summary>
         /// Reads <c>minimumSimHubVersion</c>. A manifest without the field succeeds
-        /// with null; malformed JSON or a value that isn't a version fails with
-        /// <paramref name="error"/> set.
+        /// with null; malformed JSON or a value that isn't a version string (null
+        /// included) fails with <paramref name="error"/> set.
         /// </summary>
         public static bool TryParse(string? json, out string? minimumSimHubVersion, out string? error)
         {
@@ -32,10 +32,10 @@ namespace FanaBridge.Updater
             }
 
             JToken? token = root["minimumSimHubVersion"];
-            if (token == null || token.Type == JTokenType.Null)
+            if (token == null)
                 return true;
 
-            string? value = token.Type == JTokenType.String ? ((string?)token)?.Trim() : null;
+            string? value = token.Type == JTokenType.String ? token.ToString().Trim() : null;
             if (!UpdateVersion.TryParse(value, out _))
             {
                 error = "minimumSimHubVersion is not a version: " + token.ToString(Newtonsoft.Json.Formatting.None);

@@ -17,7 +17,6 @@ namespace FanaBridge.Tests.Updater
 
         [Theory]
         [InlineData("{}")]
-        [InlineData(@"{""minimumSimHubVersion"":null}")]
         [InlineData(@"{""somethingNew"":true}")]
         public void TryParse_NoMinimum_SucceedsWithNull(string json)
         {
@@ -33,6 +32,7 @@ namespace FanaBridge.Tests.Updater
         [InlineData("[]")]
         [InlineData(@"{""minimumSimHubVersion"":""latest""}")]
         [InlineData(@"{""minimumSimHubVersion"":""""}")]
+        [InlineData(@"{""minimumSimHubVersion"":null}")]
         [InlineData(@"{""minimumSimHubVersion"":9}")]
         [InlineData(@"{""minimumSimHubVersion"":{""version"":""9.13.4""}}")]
         public void TryParse_Unusable_Fails(string? json)
