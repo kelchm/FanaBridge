@@ -404,14 +404,12 @@ namespace FanaBridge.Tests.Core.Tracing
             var writer = new GatedWriter(open: true);
             var session = NewSession(writer);
 
-            // The sender stamps the request just before its write call. The
-            // device answers so fast that the reader records the reply before
-            // the write call returns and the request is recorded.
+            // The reader records the reply while the sender is still in the write call.
             long submitted = TraceSession.Timestamp();
             var reply = new byte[64]; reply[0] = 0xFF; reply[1] = 0x08;
-            session.Received(TraceChannel.Col03, reply, reply.Length);
+            session.Received(TraceChannel.Col03, reply, reply.Length, completed: submitted + 1);
             session.Sent(TraceChannel.Col03, new byte[] { 0xFF, 0x08 }, 2, TraceOutcome.Delivered,
-                started: submitted, via: TraceWritePath.Stream);
+                started: submitted, via: TraceWritePath.Stream, completed: submitted + 2);
             Assert.True(session.Close(Wait));
 
             var events = Lines(writer.Text).Where(l => l["seq"] != null).ToList();
