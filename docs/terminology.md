@@ -57,16 +57,16 @@ RPM / shift indicator LEDs, typically a strip of 9 LEDs across the top of a whee
 Status / warning indicator LEDs. Found on select wheels and modules. See [devices](reference/devices.md#flag-leds) for the support matrix.
 
 ### Button LEDs
-Per-button backlight LEDs. Found on some wheels and modules. Driven on col03 by two reports, one for colors and one for intensities, each applying on its own. Each report ends in a save flag that would also make it the wheel's power-on state; FanaBridge never sets it. See [Power-on state](reference/protocol.md#power-on-state-save-flags).
+Per-button backlight LEDs. Found on some wheels and modules. Driven on col03 by two reports, one for colors and one for intensities, each applying on its own. Each report ends in a save flag that also makes it the wheel's power-on state. FanaBridge's running frames leave it clear; it sets it only when it saves the Base Lighting as the power-on lighting. See [Power-on state](reference/protocol.md#power-on-state-save-flags).
 
 ### Base Lighting
-What a wheel's button and encoder LEDs show when no effect lights them: the first layer of the device's LEDs tab, with SimHub's button effects drawn on top. Its **Base lighting** section, which replaces SimHub's own lighting presets, sets one color per button LED (a brightness for brightness-only encoder rings) in an editor on the device photo, starting from the profile's `defaultColor` values and full brightness for encoder rings, whose color (`fixedColor`) is fixed; whether SimHub shows them always, only during a game, or not at all; and whether the wheel keeps them or goes dark once SimHub closes. FanaBridge saves that last choice to the wheel as its power-on lighting. See [Power-on state](reference/protocol.md#power-on-state-save-flags).
+What a wheel's button and encoder LEDs show when no effect lights them: the first layer of the device's LEDs tab, with SimHub's button effects drawn on top. Its **Base lighting** section, which replaces SimHub's own lighting presets, sets one color per button LED (a brightness for brightness-only encoder rings) in an editor on the device photo, starting from the profile's `defaultColor` values and full brightness for encoder rings, whose color (`fixedColor`) is fixed; whether SimHub shows them always, only during a game, or not at all; and whether the wheel keeps them or goes dark once SimHub closes. FanaBridge saves that last choice to the wheel as its power-on lighting. See [Button Lighting](button-lighting.md).
 
 ### RevStripe
 A single-color LED strip (not individually-addressable) found on a small number of wheels. Controlled as a single unit with RGB333 color encoding. Uses inverted enable semantics (`0x00` = on, `0x01` = off). See [devices](reference/devices.md#revstripe) for the specific wheels.
 
 ### Encoder LEDs
-LEDs associated with rotary encoders on button modules. Controlled via the button intensity payload on col03, with no color of their own, so intensity 0 is the only way to turn them off. On the PSWBMW they always come on bright at power-on, whatever was saved.
+LEDs associated with rotary encoders. Some are ordinary color button LEDs (`buttonRgb`), like the PBMR's. Others, like the PSWBMW's three rings, are brightness-only (`buttonAuxIntensity`): set through the extra slots of the button intensity payload on col03, with a fixed color of their own (`fixedColor`), so intensity 0 is the only way to turn them off. The PSWBMW's rings always come on bright at power-on, whatever was saved.
 
 ---
 

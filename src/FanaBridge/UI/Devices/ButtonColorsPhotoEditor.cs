@@ -79,7 +79,11 @@ namespace FanaBridge.UI.Devices
         private void Refresh()
         {
             _refreshQueued = false;
-            _photo.Show(_models.Select(m => DColor.FromArgb(m.Color.R, m.Color.G, m.Color.B)).ToList());
+            _photo.Show(_models.Select(m => Opaque(m.Color.A, m.Color.R, m.Color.G, m.Color.B)).ToList());
         }
+
+        // The wheel dims a color by its alpha (see ColorHelper), so the preview does too.
+        private static DColor Opaque(byte a, byte r, byte g, byte b) =>
+            DColor.FromArgb(r * a / 255, g * a / 255, b * a / 255);
     }
 }

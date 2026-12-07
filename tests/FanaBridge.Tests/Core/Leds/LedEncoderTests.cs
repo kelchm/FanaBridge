@@ -225,6 +225,23 @@ namespace FanaBridge.Tests.Core.Leds
         }
 
         [Fact]
+        public void Colors_AreSent_OnlyAfterTheWait()
+        {
+            var t = new StubTransport();
+            var clock = new FakeClock();
+            var encoder = clock.Encoder(t);
+            encoder.SetButtonLedState(new ushort[] { 0xF800 }, Levels());
+            int sentBeforeWait = -1;
+            encoder.Delay = wait => { sentBeforeWait = t.Col03Reports.Count; clock.Advance(wait.TotalMilliseconds); };
+
+            clock.Advance(6);
+            Assert.True(encoder.SetButtonLedState(new ushort[] { 0x07E0 }, Levels()));
+
+            Assert.Equal(2, sentBeforeWait);                 // only the first frame's pair
+            Assert.Equal(3, t.Col03Reports.Count);
+        }
+
+        [Fact]
         public void Colors_DontWait_OnceTheHoldHasPassed_OrWhenOnlyBrightnessChanges()
         {
             var t = new StubTransport();

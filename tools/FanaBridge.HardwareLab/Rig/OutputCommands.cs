@@ -164,6 +164,8 @@ namespace FanaBridge.HardwareLab.Rig
             }
             // levels[18], the save byte, stays 0.
 
+            // Blanked as buttonLeds, so blank all and cleanup turn it off.
+            _touched.Add("buttonLeds");
             bool ok = _io.SendCol03(colors);
             return _io.SendCol03(levels) && ok;
         }
@@ -262,7 +264,10 @@ namespace FanaBridge.HardwareLab.Rig
                         throw new ArgumentException("buttonAnimation needs ms, from 1000 to 120000.");
                     break;
                 case "raw":
-                    foreach (var raw in RawReports(s))
+                    var reports = RawReports(s).ToList();
+                    if (reports.Count == 0)
+                        throw new ArgumentException("raw needs at least one report, not only waits.");
+                    foreach (var raw in reports)
                     {
                         string? persistent = PersistentWrite(s.Ch!, raw);
                         if (persistent != null && s.AllowPersistent != true)

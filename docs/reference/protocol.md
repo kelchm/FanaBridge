@@ -302,7 +302,7 @@ The brightness value goes through the same conversion the col03 intensity path a
 
 #### 0x0D — Button LED Colors: Reload or Factory Reset
 
-Replaces the live [button colors](#0x02--button-colors) with a set the wheel keeps itself. Fanatec's SDK sends it as `FSLedColorsDefaultSet`.
+Replaces the live [button colors](#0x02--button-colors) with a set the wheel keeps itself.
 
 ```
 [ReportID, 0xF8, 0x09, 0x0D, mode, 0x00, 0x00, save]
@@ -313,21 +313,12 @@ Replaces the live [button colors](#0x02--button-colors) with a set the wheel kee
 | 4 | mode | `0x01` = factory colors, `0x02` = the saved power-on colors |
 | 7 | save | `0x01` = also save the result as the power-on colors |
 
-- **`01 F8 09 0D 01 00 00 01`** is the Fanatec app's "default RGB LED color" button. It restores the wheel's factory palette and saves it. The palette comes from the wheel's firmware, so the same report suits every device. On a PSWBMW the factory colors appear straight away and survive a power cycle (hardware-tested).
+- **`01 F8 09 0D 01 00 00 01`** is the Fanatec app's "default RGB LED color" button. It restores the wheel's factory palette and saves it. The palette comes from the wheel's firmware, so the same report suits every device with button LEDs. On a PSWBMW the factory colors appear straight away and survive a power cycle (hardware-tested).
 - **`01 F8 09 0D 02 00 00 00`** shows the saved power-on colors without changing anything. Fanatec's app sends it to hand the button LEDs back after its LED test. It reloads colors only: brightness, including the PSWBMW's brightness-only encoder slots, stays as it was.
 
-- **`01 F8 09 0D 01 00 00 00`**, mode 1 without the save (`FSLedColorsDefaultSet` with `bSave` false), shows the factory colors live and leaves the saved ones alone. On a PSWBMW with cyan saved, it showed factory colors, a reload then showed cyan, and the wheel booted cyan (hardware-tested, lab probe 5). Saving the factory colors this way (brightness saved first, then `0D 01` with save `0x01`) made the wheel boot with factory colors even after a live dark frame.
+- **`01 F8 09 0D 01 00 00 00`**, mode 1 without the save, shows the factory colors live and leaves the saved ones alone. On a PSWBMW with cyan saved, it showed factory colors, a reload then showed cyan, and the wheel booted cyan (hardware-tested). Saving the factory colors this way (brightness saved first, then `0D 01` with save `0x01`) made the wheel boot with factory colors even after a live dark frame.
 
-FanaBridge doesn't send `0x0D`. It handles the button LEDs outside its running frames with the color and brightness reports, as set in the **Base lighting** section of the device's LEDs tab:
-
-| When | What FanaBridge sends |
-|------|-----------------------|
-| Output stops (SimHub closes, the device is switched off) | The power-on lighting, live with save `0x00`: the base colors when **When SimHub closes** keeps them, otherwise black, with color buttons at brightness 7 and encoder rings at 0 |
-| The power-on lighting differs from what FanaBridge last saved to this wheel: on the first connect with a version that has the Base lighting section, or 1.5 s after the user last changed the base colors or **When SimHub closes** | The power-on lighting with save `0x01`, colors and brightness (7 for color buttons, each encoder ring's brightness for the encoder slots), at least 16 ms after the last brightness report (see [Pacing](#pacing-colors-after-brightness)). Only while that device's wheel is attached; a failed save is retried after 10 s |
-
-FanaBridge can't read back what the wheel has saved, so it records what it last saved in the device's settings and compares against that.
-
-Stopping saves nothing: the live power-on lighting it sends is what the wheel already has saved, so it looks the same as the next power-on.
+A host can't read back what a wheel has saved: no report returns it.
 
 #### 0x01 — Extended Operations (Group)
 
@@ -489,7 +480,7 @@ On every other device (LED 7-segment displays and basic OLED displays such as th
 
 ##### 0x50 — Built-In OLED Screen
 
-Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`); FanaBridge offers the normal (`0x01`) and inverted (`0x02`) Fanatec logo screens on every wheel profile classified with `"display": "basic"` and `"displayPanel": "oled"`. Behaviour on other basic OLED devices has not yet been confirmed on hardware.
+Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`). Behaviour on other basic OLED devices has not yet been confirmed on hardware.
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x50, <screen>, 0x00, 0x00]
@@ -501,9 +492,8 @@ Selects a firmware built-in screen on basic OLED displays. Observed on the Podiu
 
 **Observed behaviour:**
 
-- The firmware reverts to its normal display content roughly 60 seconds after the last `0x50` command. To hold a built-in screen continuously, the host must resend the command periodically (FanaBridge resends every 15 seconds).
+- The firmware reverts to its normal display content roughly 60 seconds after the last `0x50` command. To hold a built-in screen continuously, the host must resend the command periodically.
 - Any normal [7-segment display](#0x02--7-segment-display-data) write (`0x02`), including an all-blank write (`00 00 00`), immediately replaces the built-in screen.
-- In wheel profiles, `"displayPanel": "oled"` (alongside `"display": "basic"`) classifies a basic OLED display and enables both logo options (`"displayPanel": "segment"` classifies a physical LED 7-segment display). Profiles created by the Wheel Profile Wizard omit `displayPanel`; it can be added to a profile JSON file by hand.
 
 ### 0x13 / 0x14 — Base Rev LEDs
 
@@ -601,9 +591,9 @@ The intensity payload has 15 slots while the color payload has 12 — the extra 
 
 #### Power-on state (save flags)
 
-The last byte after each payload is a **save flag**, not a commit. Each report takes effect on its own as soon as it arrives, with either flag value; with the flag at `0x01` the wheel also keeps that report as what it shows at power-on. Fanatec's SDK sets byte 27 only from `FSLedColorsSave` and byte 18 only from `FSLedBrightnessSave`, and the Fanatec app saves only when the user edits colors.
+The last byte after each payload is a **save flag**, not a commit. Each report takes effect on its own as soon as it arrives, with either flag value; with the flag at `0x01` the wheel also keeps that report as what it shows at power-on. Fanatec's own software sets it only when it means to save, which the Fanatec app does only when the user edits colors.
 
-Hardware-tested on a PSWBMW (lab probes 1–4):
+Hardware-tested on a PSWBMW:
 
 - Both reports apply live with the flag at `0x00`, alone or together. A 20 s animation at about 60 frames a second, with both flags at `0x00`, ran smoothly on the buttons and on the encoder slots, and changed nothing the wheel kept.
 - An all-zero intensity payload darkens every slot live, with or without the flag.
@@ -611,20 +601,18 @@ Hardware-tested on a PSWBMW (lab probes 1–4):
 - **At power-on the buttons show the last saved colors.** Saved black colors boot dark, saved cyan boots cyan.
 - **The encoder slots (12–14) always boot bright.** Saving 0 or 1 for them makes no difference, so a host can only switch them off while it's connected.
 
-Earlier FanaBridge versions treated these bytes as commits and set them on almost every update. A color-only change saved the colors, so SimHub's black idle frame and the black exit blank became the wheel's power-on colors, and the buttons booted dark while the encoders booted bright. FanaBridge's running frames now always send `0x00`. It sets the flag only to save the power-on lighting chosen in a device's **Base lighting** section (see [0x0D](#0x0d--button-led-colors-reload-or-factory-reset)). It saves once on the first connect after upgrading, which repairs a wheel left with saved black colors.
+So a host that sets these flags on every update makes whatever it shows last, often a black idle or exit frame, the wheel's power-on lighting: the buttons then boot dark while the encoder slots boot bright. Running updates should send `0x00`, and a host should set the flag only when it means to change what the wheel powers on with.
 
 #### Pacing: colors after brightness
 
-A brightness report can be lost if a color report follows it too closely. On a PSWBMW on a DD+ base (lab probes 6–9, `probe-pswbmw-encoder-save`, `probe-pswbmw-button-report-timing`, `probe-pswbmw-ring-model` and `probe-pswbmw-ring-model-2`):
+A brightness report can be lost if a color report follows it too closely. Hardware-tested on a PSWBMW on a DD+ base:
 
 - The base forwards one button LED report to the wheel at a time. A colors and brightness pair takes between 8 and 15 ms to go through.
 - While it is busy it keeps only the newest waiting color report and the newest waiting brightness report. When it is free, a waiting color report goes first and the waiting brightness report is discarded. A lost brightness report leaves every slot, buttons and encoder rings alike, as it was.
 - So a pair sent on its own always lands, back to back or in either order, saved or live: a 60 fps animation sending colors then brightness about 1 ms apart every 16 ms ran smoothly. But colors sent before the last brightness report has gone through lose it: colors, brightness, then colors 2 ms later, or a second pair 6 ms after the first, left the brightness unchanged. A second pair 14 or 30 ms after the first landed.
 - The save flag doesn't change this. One case is unexplained: after a pair with both flags set, a live pair 7 ms later was lost entirely, colors too.
 
-This is how an earlier version of the Base lighting save left the encoder rings dark: it sent the saved pair, then the same pair live, right after a frame's pair, so each color report discarded the brightness report before it. Earlier FanaBridge versions never sent more than one pair per frame, so never hit it.
-
-FanaBridge holds a button color report until 16 ms after the last brightness report, and any button report, brightness too, until 30 ms after a save. Frames that change only colors never wait; a frame after a brightness change waits at most one frame.
+So a host should hold a color report until about 16 ms after its last brightness report, and any button report until about 30 ms after a save, since a brightness report sent too soon would also replace a saved one still waiting. Color reports alone can follow each other at once: with no brightness report between them, there is nothing to lose.
 
 ### 0x02 — ITM Enable
 
@@ -1102,7 +1090,7 @@ Nothing on the wire arbitrates between hosts: whoever writes last wins, and no q
 | A game starts from its launcher, and that game has a favourite profile | Applying the profile moves the display to the Legacy page. Without a favourite profile, nothing. |
 | The Fanatec App's ITM option is on | About 30 writes a second for as long as a session runs. |
 
-A page sent while one of these bursts is still going is overwritten by the rest of it. One sent after it has finished holds, so a host restoring its page has to wait the burst out: FanaBridge waits until it is both 12 s after a wheel attach, a wheelbase connect or the service starting, and 2 s since the last subscription push.
+A page sent while one of these bursts is still going is overwritten by the rest of it. One sent after it has finished holds, so a host restoring its page has to wait the burst out.
 
 With the service stopped, nothing else was seen writing to the display, apart from a game with its own Fanatec support (iRacing), which sends a short burst at session start. iRacing also sets the rev LEDs to their default colours when it exits.
 
@@ -1110,7 +1098,7 @@ With the service stopped, nothing else was seen writing to the display, apart fr
 
 On a PBME, a tap on the tuning-menu button by the display enters or leaves the wheel's tuning menu, and holding it while turning the funky switch changes the ITM page. In the tuning menu the base ignores PageSet and gate commands and sends no push. On leaving, it brings back the page that was showing by itself.
 
-The base reports it in its col01 input report as HID Button 28 (usage page 9), set while held. On a Podium DD+ the report descriptor places it in report ID 1 (34 bytes) at byte 4, bit `0x80`; FanaBridge reads its place from the descriptor rather than assuming it. Read through Windows, the report came when something in it changed: none for seconds with the wheel still, tens to hundreds a second while it turned. Reading it on a second handle alongside the game controller and Fanatec's service worked. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software. Checked on a PBME on a Podium Hub; other wheels with a tuning-menu button are expected to report it the same way.
+The base reports it in its col01 input report as HID Button 28 (usage page 9), set while held. On a Podium DD+ the report descriptor places it in report ID 1 (34 bytes) at byte 4, bit `0x80`; other bases may place it elsewhere, so read its place from the descriptor rather than assuming it. Read through Windows, the report came when something in it changed: none for seconds with the wheel still, tens to hundreds a second while it turned. Reading it on a second handle alongside the game controller and Fanatec's service worked. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software. Checked on a PBME on a Podium Hub; other wheels with a tuning-menu button are expected to report it the same way.
 
 ### 0x08 — System Report (Identity)
 
@@ -1135,7 +1123,7 @@ The base replies on col03 with a 64-byte report beginning `FF 08`. Identity-bear
 |--------|-------|-------------|
 | `0x02`–`0x03` | SystemConfig | 16-bit little-endian (`byte[3] << 8 \| byte[2]`). Its only effect is selecting the firmware-version field widths: legacy (`< 6`) uses 1-byte version fields, extended (`≥ 6`) uses 4-byte blocks. It does **not** affect the identity offsets below. Every base observed reports the extended layout with `byte[3] = 0x00`; the legacy layout is inferred from the field structure, not yet observed. `byte[0x02]` is the **low byte** of this word and doubles as a [BaseType](devices.md#wheelbases) (wheelbase model) hint — but only while `byte[0x03]` is `0x00`; if a base ever set `byte[0x03]` nonzero, `byte[0x02]` would be a version low-byte, not a base code. |
 | `0x18` | WheelCode | Attached wheel or hub, as a single-byte code. `0x00` = nothing attached; `0xFF` = `EXT_INFO`, a reserved escape for devices that report identity through extended fields instead. Code → device: see [devices.md](devices.md). |
-| `0x1F` | Module | Button-module presence, read whenever a **hub** is attached: `0x00` = none, `0x01` = PBME, `0x02` = PBMR. FanaBridge treats any other value on a hub as a module it doesn't know. Not all hubs accept modules, and what a hub that takes none sends here has not been reported; `0x00` is assumed. |
+| `0x1F` | Module | Button-module presence, read whenever a **hub** is attached: `0x00` = none, `0x01` = PBME, `0x02` = PBMR. Other values are not known. Not all hubs accept modules, and what a hub that takes none sends here has not been reported; `0x00` is assumed. |
 
 The `WheelCode` (`0x18`) and `Module` (`0x1F`) bytes sit at fixed offsets, outside the firmware-version fields and read independently of `SystemConfig`, so they decode identically on either layout. Remaining offsets carry firmware-version fields (widths set by `SystemConfig`) and transient status bytes that are **not** part of identity and may differ between consecutive reports.
 

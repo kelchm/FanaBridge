@@ -1,0 +1,55 @@
+# Displays
+
+How FanaBridge drives wheel and button-module displays on top of the HID commands in the [protocol reference](reference/protocol.md). Each wheel profile declares `"display"` as `"none"`, `"basic"` (a 3-digit LED 7-segment or basic OLED screen driven over col01), or `"itm"` (a graphical multi-page telemetry display driven over col03, with an optional col01 Legacy page).
+
+## Basic displays (7-segment and basic OLED)
+
+Basic displays are driven by `FanatecDisplayDriver` over `DisplayEncoder`. The **Screen** tab splits behavior into two independent settings:
+
+- **While a game is running (`displayMode`)** — `Gear` (default), `Speed`, `GearAndSpeed` (shows speed, switching to gear for 2 s after each gear change), `GearUpshiftBrackets` (`[G]` when RPM is above zero and redline is reached), built-in logo screens (`Logo`, `LogoInverted`) on basic OLED profiles, or `None` (leave the display to other software).
+- **When no game is running (`idleDisplayMode`, `idleDisplayMinutes`)** — defaults to blanking what FanaBridge drew once when a game ends; on basic OLED profiles it can instead show the normal or inverted Fanatec logo for 1, 5, 15, or 60 minutes, or until the next game (`0` means no limit).
+
+When `displayMode` is `None` (and no idle screen is active), FanaBridge blanks anything it previously drew once, releases its hold on `DisplayEncoder` (`HasWritten` becomes false), and writes nothing further — including at plugin shutdown — so another application can own the screen.
+
+### Built-in OLED screens
+
+FanaBridge offers the normal (`0x01`) and inverted (`0x02`) Fanatec logo screens of col01 [`0x50`](reference/protocol.md#0x50--built-in-oled-screen) on every wheel profile classified with `"display": "basic"` and `"displayPanel": "oled"`. Because the firmware drops a built-in screen about 60 s after the last `0x50`, `FanatecDisplayDriver` resends it every **15 s**. Switching back to gear or speed clears the driver's cached text latches so the first telemetry write always goes out, even when the value matches what was shown before the logo.
+
+In wheel profiles, `"displayPanel": "oled"` alongside `"display": "basic"` marks a basic OLED display and enables both logo options; `"displayPanel": "segment"` marks a physical LED 7-segment display. Profiles created by the New Profile Wizard omit `displayPanel`, and it can be added to a profile JSON file by hand. Changing a profile override in a way that adds or removes built-in screens requires a SimHub restart, because SimHub builds the Screen tab once per session.
+
+### Sharing the encoder across devices and tests
+
+`DisplayEncoder` is shared across all device instances and the settings page's Display Test, and increments `WriteCount` on every accepted write. Each `FanatecDisplayDriver` skips unchanged values, so it checks `WriteCount` each frame to notice when another writer (such as a hub device blanking during a module hot-plug, or the Display Test) overwrote the screen and repaints on the next frame.
+
+## ITM displays
+
+Graphical ITM displays are driven by two layers: `ItmLifecycleController` (a pure state machine that owns bring-up, page switches, recovery, and gate management) and `ItmDisplayDriver` (telemetry mapping, rate limiting, and `ParamDefs` suffixes).
+
+### Lifecycle and sync
+
+The firmware's col03 subscription push is the protocol's only acknowledgment. FanaBridge never caches a page-to-handle table: it adopts handle bindings and declared data types from each push, identifies pages by matching their subscribed parameter set against `ItmDeviceCatalog`, and suspends all `ValueUpdate` and `ParamDefs` sends whenever a page switch, push accumulation window (50 ms), unsubscribe grace window (100 ms), or recovery rung is open.
+
+- **Cold bring-up** — on connect, re-enable, or wheel change (`WheelChangeCount`), FanaBridge clears its handle map and sends `DisplayReset` → gate-off (`FF 05 02 00`) → ITM Enable (`FF 02 02 00`) → `PageSet(DefaultPage)` → gate-on (`FF 05 02 01`). Each command is retried on subsequent frames until the transport accepts it.
+- **Recovery ladder** — if no confirming push arrives within 250 ms, FanaBridge escalates through re-`PageSet` (twice) → flip-away-and-back (forces a genuine page change to distinguish silence from already being on that page) → gate cycle (gate-off, `PageSet`, gate-on) → `Unavailable` (retrying the gate cycle on a 5 s, 30 s, 300 s backoff).
+- **Telemetry pacing and suffixes** — after each sync, `ItmDisplayDriver` paints values immediately and double-taps them 20 ms later, then sends `ParamDefs` for unit and total suffixes (double-tapped 50 ms later) whenever the suffix set changes. Steady value updates are capped at 40 ms spacing and re-asserted every 500 ms even when unchanged.
+
+### No-game behavior and persistent gate cleanup
+
+- **Game exit and start** — when a game stops while **When no game is running** is set to keep the ITM page up, FanaBridge sends `DisplayReset` (`FF 05 05 01`) to clear fields to placeholders while leaving the ITM page visible. When a game starts again from a settled display, FanaBridge switches back to the configured **Starting Page**.
+- **Gating ITM off** — when **When no game is running** blanks the display (immediately or after its time limit), or when the user chooses Basic or Nothing on the Screen tab, FanaBridge sends gate-off (`FF 05 02 00`). While ITM stays disabled and `FanatecService` is running, FanaBridge queues a second gate-off once the 12 s settle window passes, since the service can switch ITM back on while greeting a wheel without emitting a push.
+- **Restoring the persistent gate on exit** — because the wheel remembers the `FF 05 02` gate across power cycles, any gate-off FanaBridge sent for a reason other than the user turning ITM off (waiting for a game, or an interrupted bring-up or gate cycle) marks a gate-on as owed. When output stops, the plugin shuts down, or the device switches away from ITM, FanaBridge sends gate-on (`FF 05 02 01`) — except when the wheelbase is still connected and now carries a different wheel.
+
+### Page switching and the Legacy page
+
+Unexpected subscription pushes from the wheel's own controls are adopted immediately rather than fought, except when ITM Recovery identifies a drop to the Legacy page as coming from other software.
+
+SimHub actions (`ItmNextPage`, `ItmPreviousPage`, `ItmPage*`) post into a thread-safe mailbox on `ItmDisplayDriver` and apply only in `Synced` or `Switching` without changing the saved **Starting Page**. On an ITM device, the optional col01 **Basic (Legacy)** mode drives the Legacy page alongside ITM when enabled, or writes nothing to it when set to `None`.
+
+### ITM Recovery
+
+**ITM Recovery** (`itmKeepOnDuringGame`, experimental, off by default) restores the previous telemetry page when another program — usually Fanatec's background service (`FanatecService`) — drops the display to the Legacy page.
+
+- **Waiting out service bursts** — `FanatecService` moves the ITM display to the Legacy page in bursts (see [Other Writers](reference/protocol.md#other-writers)), and a page sent during a burst is overwritten. When `FanatecService` is running, FanaBridge waits until it is both **12 s** after a wheel attach, a wheelbase connect, or `FanatecService` starting, and **2 s** since the last subscription push before restoring the page. A page requested meanwhile cancels the waiting restore.
+- **Following the tuning-menu button** — on wheel and module OLED displays (ITM device ID 3, such as PBME, GT Extreme, and Formula V3), ITM Recovery follows the [tuning-menu button](reference/protocol.md#the-tuning-menu-button) (HID Button 28) on a separate col01 input stream. `HidButtonLocator` reads the button's byte and bit position from the col01 report descriptor rather than assuming the Podium DD+'s offset (report ID 1, byte 4, bit `0x80`). If the button was held when the push was read or released within **1.5 s** (with a 50 ms margin for cross-thread read skew), the drop is treated as the user's choice and is never restored, even inside a settle window. If the button is known to be untouched, the drop is treated as an outside drop and restored once the display goes quiet (and past any active settle window), whether or not a game is running.
+- **Fallback without the button** — when the button cannot be followed (ITM device ID other than 3, no Button 28 in the descriptor, or the col01 watch failed to start, retried every 5 s), drops inside the 12 s settle window while `FanatecService` is running are waited out and restored regardless of game state. Outside that window, drops are restored only during a game; if the first `PageSet` is answered before the gate-cycle rung, ITM was still on — meaning someone chose Legacy at the wheel — so FanaBridge returns to Legacy without counting the restore.
+- **Rate limit and co-driver warning** — ITM Recovery performs at most **3 restores in 30 s**, and a restore that exhausts the recovery ladder settles on Legacy rather than looping. Separately, `FanatecSoftwareMonitor` checks for running `FanatecService` or `Fanatec` processes (cached for 10 s) to warn in the Device Status panel and log when another driver is active.

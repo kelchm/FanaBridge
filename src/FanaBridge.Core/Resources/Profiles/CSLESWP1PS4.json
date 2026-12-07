@@ -9,7 +9,7 @@
   },
   "display": "basic",
   "displayPanel": "segment",
-  "verified": false,
+  "verified": true,
   "leds": [
     { "channel": "legacyRevStripe", "hwIndex": 0, "role": "rev", "label": "RevStripe" }
   ]

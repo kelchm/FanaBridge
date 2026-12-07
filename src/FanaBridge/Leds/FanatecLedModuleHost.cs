@@ -24,6 +24,11 @@ namespace FanaBridge.Leds
         private readonly WheelCapabilities _caps;
         private bool _disposed;
 
+        // The lighting last applied, and the profile its factory colors came
+        // from: the attached wheel's, once the frame has seen one.
+        private volatile ButtonLightingSettings _lighting;
+        private volatile WheelProfile _profile;
+
         public FanatecLedModuleHost(
             DeviceConfig config,
             Func<FanatecPlugin> pluginResolver,
@@ -275,6 +280,7 @@ namespace FanaBridge.Leds
             if (lighting == null)
                 return;
 
+            _lighting = lighting;
             _manager.ButtonLighting = lighting;
             if (!ButtonLighting.AppliesTo(_caps))
                 return;
@@ -282,7 +288,7 @@ namespace FanaBridge.Leds
             // The colors SimHub draws under its effects while no effect lights a
             // button. Set on the active preset too: SimHub reads that once it
             // exists, and creates it from the defaults only the first time.
-            var colors = lighting.ResolveColors(_caps.Profile);
+            var colors = lighting.ResolveColors(_profile ?? _caps.Profile);
             SetColors(_module.ButtonsColorManager, colors);
 
             // SimHub hands the effects editor its preview whenever it rebuilds
@@ -310,8 +316,29 @@ namespace FanaBridge.Leds
 
         public void RepaintNextFrame() => (_manager.GetDriverInstance() as FanatecLedDriver)?.RepaintNextFrame();
 
-        public void HotSwapIfNeeded(WheelCapabilities currentCaps) =>
+        public void HotSwapIfNeeded(WheelCapabilities currentCaps)
+        {
             _manager.HotSwapIfNeeded(currentCaps);
+
+            // Base colors left at the factory colors come from the profile, and
+            // the exit lighting and the save already use the attached wheel's.
+            // Follow a switch to another profile with the same button LEDs (with
+            // others, SimHub's slots no longer fit until it restarts). Applied on
+            // the UI thread, where the settings apply it.
+            var profile = currentCaps?.Profile;
+            var lighting = _lighting;
+            if (profile == null || lighting == null || ReferenceEquals(profile, _profile ?? _caps.Profile)
+                || !ButtonLighting.AppliesTo(_caps)
+                || ButtonLighting.ButtonLeds(profile).Count != ButtonLighting.ButtonLeds(_caps.Profile).Count)
+                return;
+
+            _profile = profile;
+            var app = System.Windows.Application.Current;
+            if (app == null)
+                ApplyButtonLighting(lighting);
+            else
+                app.Dispatcher.BeginInvoke(new Action(() => ApplyButtonLighting(_lighting)));
+        }
 
         public IEnumerable<DynamicButtonAction> GetDynamicActions() =>
             _module.GetDynamicActions() ?? Enumerable.Empty<DynamicButtonAction>();

@@ -81,13 +81,28 @@ namespace FanaBridge.Settings
             };
         }
 
+        // A level that isn't a whole number in range is unreadable, like a missing one.
+        private static int? ReadLevel(JToken token)
+        {
+            if (token.Type != JTokenType.Integer)
+                return null;
+            try
+            {
+                return (int)token;
+            }
+            catch (System.OverflowException)
+            {
+                return null;
+            }
+        }
+
         private static ButtonLightingSettings ReadButtonLighting(JObject source)
         {
             if (source == null)
                 return ButtonLightingSettings.Default;
 
             var colors = (source["colors"] as JArray)?.Select(c => c.Type == JTokenType.String ? (string)c : null).ToList();
-            var brightness = (source["brightness"] as JArray)?.Select(b => b.Type == JTokenType.Integer ? (int?)b : null).ToList();
+            var brightness = (source["brightness"] as JArray)?.Select(ReadLevel).ToList();
             return new ButtonLightingSettings(
                 colors,
                 brightness,

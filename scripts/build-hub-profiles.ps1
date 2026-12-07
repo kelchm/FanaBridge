@@ -143,7 +143,8 @@ function Format-Position($Position) {
 }
 
 function Format-Fraction($Value) {
-    return ([double]$Value).ToString('0.000', [Globalization.CultureInfo]::InvariantCulture)
+    # At least three decimals, for aligned columns, and every digit the part gives.
+    return ([double]$Value).ToString('0.000##############', [Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Test-Field($Object, [string]$Name) {

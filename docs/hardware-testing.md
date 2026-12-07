@@ -70,7 +70,7 @@ A write attempt (`out`):
 - `result` is `delivered` (the call succeeded), `failed` (the call failed; `error` says why) or `refused` (no call was made because the transport was not open or the report had the wrong length; `error` says which).
 - `written` is the byte count `WriteFile` reported. When it is less than the report, the line also has `"short":true`; the transport still treats that as sent, as it always has.
 
-A received report (`in`) has `ch`, `hex` and, on col03, `family`: `identity` (FF 08), `itm` (FF 05), `srm` (DD), `tuning` (FF 03) or `other`. The reader thread records every report it reads, including the ones the transport then drops as `other`. On col01 only the diagnostics capture reads, and those reads are recorded too.
+A received report (`in`) has `ch`, `hex` and, on col03, `family`: `identity` (FF 08), `itm` (FF 05), `srm` (DD), `tuning` (FF 03) or `other`. The reader thread records every report it reads, including the ones the transport then drops as `other`. On col01, the diagnostics capture's reads are recorded too (the separate col01 input watch for ITM Recovery's tuning-menu button is not).
 
 A marker (`mark`) has a `name` and optional `fields`. The transport and connection monitor write these:
 
@@ -141,7 +141,7 @@ Standalone sessions drive the base through FanaBridge.Core, so they send what th
 
 - `FF 02 02 00`, ITM Enable, which the ITM lifecycle sends at bring-up to match the official software. In testing it has had no observable effect; its semantics are unresolved (see [the protocol reference](reference/protocol.md#0x02--itm-enable)).
 - The SRM query, `00 DE FA AD` on col03, which Core sends to identify an SRM kit. It is not documented by Fanatec.
-- `FF 05 02 01`, the ITM gate-on. The gate is persistent: it survives power cycles. The lifecycle's last recovery rung sends gate-off, a page set and gate-on, so the lab remembers a gate-off it sent without a delivered gate-on and sends gate-on when it lets ITM go, at a timeout, a cancel, an abort or the end of the session. There is no command to read the gate's state, so the lab never changes a gate it did not turn off itself.
+- `FF 05 02 01`, the ITM gate-on. The gate is persistent: it survives power cycles. The lifecycle's cold bring-up and its last recovery rung both send gate-off, a page set, and gate-on, so the lab remembers a gate-off it sent without a delivered gate-on and sends gate-on when it lets ITM go, at a timeout, a cancel, an abort or the end of the session. There is no command to read the gate's state, so the lab never changes a gate it did not turn off itself.
 
 On the way out of a standalone session (the end, an abort or closing the window), the lab also blanks every output it lit, as best it can, and hands the 7-segment back to the firmware.
 
@@ -214,7 +214,7 @@ The outputs for `set`:
 |--------|--------|-------|
 | `revLeds`, `flagLeds` | `colors` (a list of `#RRGGBB`), or `color` and `count` | col03 `FF 01 00` / `FF 01 01` |
 | `buttonLeds` | `colors`, or `color` and `count` (at most 12); `intensities` (15 values 0–7) or `intensity` (default 7); `colorFormat`: `rgb565` (default) or `rgb555` for the PBMR | col03 `FF 01 02`, then `FF 01 03`, both with the save byte at 0 |
-| `buttonAnimation` | `ms` (1000–120000) | About 60 frames a second for `ms`: a rainbow chase on the 12 button colors and a 0–7 fade on intensity slots 12–14, both reports with the save byte at 0. Leaves the last frame showing |
+| `buttonAnimation` | `ms` (1000–120000) | About 60 frames a second for `ms`: a rainbow chase on the 12 button colors and a 0–7 fade on intensity slots 12–14, both reports with the save byte at 0. Leaves the last frame showing until `buttonLeds` is blanked, which `blank all` and the end of the session do |
 | `legacyRev` | `leds`: up to 9 booleans | col01 `0x08` bitmask |
 | `baseRev` | `leds`: up to 9 booleans | col01 `0x13`, the base's own strip |
 | `display` | `text` | col01 7-segment |
@@ -280,7 +280,7 @@ A step is:
 
 A step marked `"compare": "presence"` passes when both sides sent the same distinct reports, in any order and number. Use it for traffic that follows something nobody controls, such as a game. Timing is compared only on steps marked `"timed": true`. That's for an automated step whose own start triggers the traffic, never one that a person, a USB event or a polling delay can shift.
 
-Two runs of the same build might differ in ORDER between ITM reports, sent on SimHub's update thread, and LED reports, sent from a background task, around a connect, reseat or reconnect; an A/A run (main against main) decides whether that happens, and until then the order stays strict.
+Two runs of the same build might differ in ORDER between ITM reports, sent on the device's update thread, and LED reports, sent from a background task, around a connect, reseat or reconnect; an A/A run (main against main) decides whether that happens, and until then the order stays strict.
 
 The comparison is **INVALID**, and never passes, when either session dropped events, has a file without its footer or a line that could not be read, has no HID traffic or no steps, or when the two ran different scenarios.
 
