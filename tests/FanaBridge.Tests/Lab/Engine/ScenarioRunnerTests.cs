@@ -3,12 +3,12 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using FanaBridge.HardwareLab.Engine;
-using FanaBridge.HardwareLab.Scenarios;
+using FanaBridge.Lab.Engine;
+using FanaBridge.Lab.Scenarios;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
-namespace FanaBridge.Tests.Tools.HardwareLab.Engine
+namespace FanaBridge.Tests.Lab.Engine
 {
     public class ScenarioRunnerTests
     {

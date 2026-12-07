@@ -1,10 +1,10 @@
 using System;
 using System.IO;
 using System.Linq;
-using FanaBridge.HardwareLab.Scenarios;
+using FanaBridge.Lab.Scenarios;
 using Xunit;
 
-namespace FanaBridge.Tests.Tools.HardwareLab.Scenarios
+namespace FanaBridge.Tests.Lab.Scenarios
 {
     public class ScenarioTests
     {

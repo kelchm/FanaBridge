@@ -20,6 +20,7 @@ namespace FanaBridge.Tests.Contracts
             ("src/FanaBridge.Core", "FanaBridge.Core"),
             ("src/FanaBridge", "FanaBridge"),
             ("src/FanaBridge.Updater", "FanaBridge.Updater"),
+            ("src/FanaBridge.Lab", "FanaBridge.Lab"),
             ("tests/FanaBridge.Tests", "FanaBridge.Tests"),
             ("tools/FanaBridge.HardwareLab", "FanaBridge.HardwareLab"),
         };

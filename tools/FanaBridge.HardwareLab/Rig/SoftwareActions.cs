@@ -9,7 +9,7 @@ using System.Security.Principal;
 using System.Threading;
 using System.Threading.Tasks;
 using FanaBridge.Core.Tracing;
-using FanaBridge.HardwareLab.Engine;
+using FanaBridge.Lab.Engine;
 using HidSharp;
 
 namespace FanaBridge.HardwareLab.Rig

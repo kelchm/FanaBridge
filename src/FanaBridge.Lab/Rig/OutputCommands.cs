@@ -5,9 +5,9 @@ using System.Linq;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Core.Leds;
 using FanaBridge.Core.Transport;
-using FanaBridge.HardwareLab.Scenarios;
+using FanaBridge.Lab.Scenarios;
 
-namespace FanaBridge.HardwareLab.Rig
+namespace FanaBridge.Lab.Rig
 {
     /// <summary>
     /// Turns set and blank steps into encoder calls. Every call is sent, even

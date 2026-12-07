@@ -2,13 +2,14 @@
 
 ## Layout
 
-The test tree mirrors the three product projects and the hardware lab tool (+ this test project):
+The test tree mirrors the three product projects, the hardware lab's runner and the hardware lab tool (+ this test project):
 
 | Folder | Source project | Product namespace root | Test namespace root |
 |--------|----------------|------------------------|--------------------|
 | `Core/` | `src/FanaBridge.Core` | `FanaBridge.Core` | `FanaBridge.Tests.Core` |
 | `Plugin/` | `src/FanaBridge` | `FanaBridge` | `FanaBridge.Tests.Plugin` |
 | `Updater/` | `src/FanaBridge.Updater` | `FanaBridge.Updater` | `FanaBridge.Tests.Updater` |
+| `Lab/` | `src/FanaBridge.Lab` | `FanaBridge.Lab` | `FanaBridge.Tests.Lab` |
 | `Tools/HardwareLab/` | `tools/FanaBridge.HardwareLab` | `FanaBridge.HardwareLab` | `FanaBridge.Tests.Tools.HardwareLab` |
 | `Contracts/` | (repo / external contracts) | — | `FanaBridge.Tests.Contracts` |
 
@@ -29,6 +30,7 @@ Current residents:
 
 - `FakeReportStream` — transport stream fake used across Core and Plugin domains.
 - `FakeLedModuleHost` — LED module host seam used by Plugin Devices and Settings tests.
+- `RigTransport` (with `NoBus`) — a connected transport that logs what is sent and when it is closed; used by the lab runner's tests and the lab tool's.
 - `TempUserProfiles` — writes user wheel profiles into the directory the real profile store reads, and removes them on dispose; used by Core and Plugin Devices tests.
 
 Domain-local (not here):
