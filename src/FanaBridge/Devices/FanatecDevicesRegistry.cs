@@ -199,38 +199,31 @@ namespace FanaBridge.Devices
             var groups = new Dictionary<string, WheelProfile>(StringComparer.OrdinalIgnoreCase);
             var ordered = new List<WheelProfile>();
 
-            // A throw from here reaches SimHub, so a profile that throws is
-            // skipped and costs only its own device.
             foreach (var profile in WheelProfileStore.GetAll())
             {
-                try
+                if (profile.IsBare)
                 {
-                    if (profile.IsBare)
-                    {
-                        Info("Skipping bare profile '" + profile.Id + "' (" + profile.Source + ")");
-                        continue;
-                    }
-
-                    string deviceTypeId = new DeviceConfig { Profile = profile }.DeviceTypeId;
-                    if (groups.TryGetValue(deviceTypeId, out var first))
-                    {
-                        Info("Profile '" + profile.Id + "' (" + profile.Source + ") shares device " +
-                            deviceTypeId + " with '" + first.Id + "' (" + first.Source + ")");
-                        continue;
-                    }
-
-                    groups[deviceTypeId] = profile;
-                    ordered.Add(profile);
+                    Info("Skipping bare profile '" + profile.Id + "' (" + profile.Source + ")");
+                    continue;
                 }
-                catch (Exception ex)
+
+                string deviceTypeId = new DeviceConfig { Profile = profile }.DeviceTypeId;
+                if (groups.TryGetValue(deviceTypeId, out var first))
                 {
-                    Warn(Unusable(profile, ex));
+                    Info("Profile '" + profile.Id + "' (" + profile.Source + ") shares device " +
+                        deviceTypeId + " with '" + first.Id + "' (" + first.Source + ")");
+                    continue;
                 }
+
+                groups[deviceTypeId] = profile;
+                ordered.Add(profile);
             }
 
             var overrides = PersistedPluginSettings.ReadProfileOverrides();
             var configs = new List<DeviceConfig>();
 
+            // A throw from here reaches SimHub, so a profile that throws is
+            // skipped and costs only its own device.
             foreach (var first in ordered)
             {
                 var profile = first;
@@ -252,17 +245,15 @@ namespace FanaBridge.Devices
                 }
                 catch (Exception ex)
                 {
-                    Warn(Unusable(profile, ex));
+                    Warn("No device for profile '" + profile.Id + "' (" +
+                        (profile.SourcePath ?? profile.Source.ToString()) + "): " +
+                        ex.GetType().Name + ": " + ex.Message);
                 }
             }
 
             LogIfChanged(decisions);
             return configs;
         }
-
-        private static string Unusable(WheelProfile profile, Exception ex) =>
-            "No device for profile '" + profile.Id + "' (" + (profile.SourcePath ?? profile.Source.ToString()) +
-            "): " + ex.Message;
 
         /// <summary>
         /// The profile backing the device for <paramref name="first"/>'s attachment:

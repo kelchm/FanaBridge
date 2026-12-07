@@ -52,10 +52,12 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         [Fact]
         public void NullLeds_LoadsAsAProfileWithNoLeds()
         {
-            Load("fb189-null-leds.json", Profile("\"FB189\"", "\"display\": \"basic\", \"leds\": null"));
+            var warnings = Load("fb189-null-leds.json",
+                Profile("\"FB189\"", "\"display\": \"basic\", \"leds\": null"));
 
             var profile = WheelProfileStore.FindByWheelType(TestWheel);
 
+            Assert.DoesNotContain(warnings, w => w.Contains("FB189") || w.Contains("fb189-null-leds.json"));
             Assert.NotNull(profile);
             Assert.False(profile.HasLeds);
             Assert.False(profile.IsBare);
@@ -70,7 +72,8 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
 
             Assert.Null(WheelProfileStore.GetById("FB189"));
             Assert.Null(WheelProfileStore.FindByWheelType(TestWheel));
-            Assert.Contains(warnings, w => w.Contains("fb189-stray-comma.json") && w.Contains("leds"));
+            Assert.Contains(warnings, w =>
+                w.Contains("fb189-stray-comma.json") && w.Contains("'leds' entry 2 is empty"));
         }
 
         [Fact]
@@ -128,6 +131,79 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
 
             Assert.NotNull(profile);
             Assert.Equal(1, new WheelCapabilities(profile).ButtonLedCount);
+        }
+
+        [Theory]
+        [InlineData("revRgb", -1)]
+        [InlineData("revRgb", 30)]
+        [InlineData("buttonRgb", 12)]
+        [InlineData("buttonAuxIntensity", 15)]
+        [InlineData("legacyRev3Bit", 715827883)]
+        [InlineData("buttonRgb", int.MaxValue)]
+        public void HwIndexOutOfRange_RejectsTheProfile_NamingTheFileAndEntry(string channel, int hwIndex)
+        {
+            // Each of these loaded, then threw when an LED frame was built.
+            var warnings = Load("fb189-hwindex.json", Profile("\"FB189\"", "\"display\": \"none\", \"leds\": [ " +
+                Led + ", { \"channel\": \"" + channel + "\", \"hwIndex\": " + hwIndex + ", \"role\": \"rev\" } ]"));
+
+            Assert.Null(WheelProfileStore.GetById("FB189"));
+            Assert.Contains(warnings, w =>
+                w.Contains("fb189-hwindex.json") && w.Contains("'leds' entry 2 has hwIndex " + hwIndex));
+        }
+
+        [Theory]
+        [InlineData("revRgb", 29)]
+        [InlineData("buttonRgb", 11)]
+        [InlineData("buttonAuxIntensity", 14)]
+        public void HwIndexAtTheTopOfItsRange_StillLoads(string channel, int hwIndex)
+        {
+            Load("fb189-hwindex.json", Profile("\"FB189\"", "\"display\": \"none\", \"leds\": [ " +
+                "{ \"channel\": \"" + channel + "\", \"hwIndex\": " + hwIndex + ", \"role\": \"rev\" } ]"));
+
+            Assert.NotNull(WheelProfileStore.GetById("FB189"));
+        }
+
+        [Theory]
+        [InlineData("\"size\": -0.03")]
+        [InlineData("\"size\": 0")]
+        [InlineData("\"size\": 1.5")]
+        [InlineData("\"size\": \"Infinity\"")]
+        [InlineData("\"size\": \"NaN\"")]
+        [InlineData("\"size\": 0.03, \"height\": -0.1")]
+        public void EditorPositionWithABadSize_RejectsTheProfile_NamingTheFileAndEntry(string size)
+        {
+            // A negative or infinite size threw in the Base lighting photo.
+            var warnings = Load("fb189-marker.json", Profile("\"FB189\"", "\"display\": \"none\", \"leds\": [ " +
+                "{ \"channel\": \"buttonRgb\", \"hwIndex\": 0, \"role\": \"button\", " +
+                "\"editorPosition\": { \"x\": 0.4, \"y\": 0.4, " + size + " } } ]"));
+
+            Assert.Null(WheelProfileStore.GetById("FB189"));
+            Assert.Contains(warnings, w =>
+                w.Contains("fb189-marker.json") && w.Contains("'leds' entry 1 has an editorPosition"));
+        }
+
+        [Theory]
+        [InlineData("")]
+        [InlineData(", \"size\": 0.03")]
+        [InlineData(", \"size\": 1, \"height\": 0.05")]
+        public void EditorPositionWithAUsableSize_StillLoads(string size)
+        {
+            Load("fb189-marker.json", Profile("\"FB189\"", "\"display\": \"none\", \"leds\": [ " +
+                "{ \"channel\": \"buttonRgb\", \"hwIndex\": 0, \"role\": \"button\", " +
+                "\"editorPosition\": { \"x\": 0.4, \"y\": 0.4" + size + " } } ]"));
+
+            Assert.NotNull(WheelProfileStore.GetById("FB189"));
+        }
+
+        [Fact]
+        public void EveryBuiltInProfile_StillLoads()
+        {
+            var resources = typeof(WheelProfileStore).Assembly.GetManifestResourceNames().Count(n =>
+                n.IndexOf(".Profiles.", StringComparison.OrdinalIgnoreCase) >= 0
+                && n.EndsWith(".json", StringComparison.OrdinalIgnoreCase)
+                && !n.EndsWith(".schema.json", StringComparison.OrdinalIgnoreCase));
+
+            Assert.Equal(resources, WheelProfileStore.GetAll().Count(p => p.Source == ProfileSource.BuiltIn));
         }
 
         [Fact]

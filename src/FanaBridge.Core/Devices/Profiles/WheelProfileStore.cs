@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using FanaBridge.Core.Devices.Identity;
+using FanaBridge.Core.Leds;
 using Newtonsoft.Json;
 
 namespace FanaBridge.Core.Devices.Profiles
@@ -309,14 +310,44 @@ namespace FanaBridge.Core.Devices.Profiles
         /// </summary>
         private static void Validate(WheelProfile profile)
         {
-            int empty = profile.Leds.IndexOf(null);
-            if (empty >= 0)
-                throw new InvalidDataException(
-                    "'leds' entry " + (empty + 1) + " is empty; check for a stray comma");
+            for (int i = 0; i < profile.Leds.Count; i++)
+            {
+                var led = profile.Leds[i];
+                string entry = "'leds' entry " + (i + 1);
+                if (led == null)
+                    throw new InvalidDataException(entry + " is empty; check for a stray comma");
+
+                int limit = HwIndexLimit(led.Channel);
+                if (led.HwIndex < 0 || led.HwIndex >= limit)
+                    throw new InvalidDataException(
+                        entry + " has hwIndex " + led.HwIndex + "; " + led.Channel +
+                        " takes 0 to " + (limit - 1));
+
+                var position = led.EditorPosition;
+                if (position != null && !(IsMarkerSize(position.Size) && IsMarkerSize(position.Height)))
+                    throw new InvalidDataException(
+                        entry + " has an editorPosition size or height that isn't above 0 and at most 1");
+            }
 
             // Everything that uses a profile builds this first.
             _ = new WheelCapabilities(profile);
         }
+
+        // The LED drivers index their buffers with hwIndex unchecked.
+        private static int HwIndexLimit(LedChannel channel)
+        {
+            switch (channel)
+            {
+                case LedChannel.ButtonRgb: return LedEncoder.MAX_BUTTON_LEDS;
+                case LedChannel.ButtonAuxIntensity: return LedEncoder.INTENSITY_PAYLOAD_SIZE;
+                default: return LedEncoder.MAX_RGB565_PER_REPORT;
+            }
+        }
+
+        // The photo editor sizes a WPF shape from these, which throws on a
+        // negative or infinite size.
+        private static bool IsMarkerSize(double? fraction) =>
+            fraction == null || (fraction > 0 && fraction <= 1);
 
         /// <summary>
         /// Looks up a profile by its ID.  When a built-in and a user profile
