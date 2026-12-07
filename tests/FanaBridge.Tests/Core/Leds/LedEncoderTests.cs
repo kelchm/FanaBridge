@@ -181,6 +181,92 @@ namespace FanaBridge.Tests.Core.Leds
             Assert.Equal(0x03, Assert.Single(t.Col03Reports)[2]);
         }
 
+        // ── Holding colors until brightness has landed ─────────────────
+
+        // An encoder on a clock that moves only when told, recording each wait.
+        private static LedEncoder TimedEncoder(StubTransport t, List<TimeSpan> waits, Func<long> now)
+        {
+            var encoder = new LedEncoder(t) { Now = now };
+            encoder.Delay = waits.Add;
+            return encoder;
+        }
+
+        private static long Ticks(double ms) => (long)(ms / 1000 * System.Diagnostics.Stopwatch.Frequency);
+
+        [Fact]
+        public void Colors_WaitOutTheRestOfTheHold_AfterABrightnessReport()
+        {
+            var t = new StubTransport();
+            var waits = new List<TimeSpan>();
+            long now = 0;
+            var encoder = TimedEncoder(t, waits, () => now);
+            var levels = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+
+            // The first frame sends colors, then brightness; nothing to wait for yet.
+            Assert.True(encoder.SetButtonLedState(new ushort[] { 0xF800 }, levels));
+            Assert.Empty(waits);
+
+            // New colors 6 ms later would discard that brightness at the base.
+            now += Ticks(6);
+            Assert.True(encoder.SetButtonLedState(new ushort[] { 0x07E0 }, levels));
+            var wait = Assert.Single(waits);
+            Assert.Equal(10, wait.TotalMilliseconds, 3);
+        }
+
+        [Fact]
+        public void Colors_DontWait_OnceTheHoldHasPassed_OrWhenOnlyBrightnessChanges()
+        {
+            var t = new StubTransport();
+            var waits = new List<TimeSpan>();
+            long now = 0;
+            var encoder = TimedEncoder(t, waits, () => now);
+            var levels = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            encoder.SetButtonLedState(new ushort[] { 0xF800 }, levels);
+
+            // Brightness alone can follow brightness at once.
+            levels[12] = 7;
+            Assert.True(encoder.SetButtonLedState(new ushort[] { 0xF800 }, levels));
+
+            now += Ticks(LedEncoder.ColorsAfterBrightnessDelay.TotalMilliseconds);
+            Assert.True(encoder.SetButtonLedState(new ushort[] { 0x07E0 }, levels));
+
+            Assert.Empty(waits);
+            Assert.Equal(new byte[] { 0x02, 0x03, 0x03, 0x02 }, t.Col03Reports.Select(r => r[2]));
+        }
+
+        [Fact]
+        public void Colors_WaitLonger_AfterASave()
+        {
+            var t = new StubTransport();
+            var waits = new List<TimeSpan>();
+            long now = 0;
+            var encoder = TimedEncoder(t, waits, () => now);
+            var levels = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+
+            Assert.True(encoder.SaveButtonLedState(new ushort[] { 0xF800 }, levels));
+            now += Ticks(20);
+            Assert.True(encoder.SetButtonLedState(new ushort[] { 0x07E0 }, levels));
+
+            Assert.Equal(10, Assert.Single(waits).TotalMilliseconds, 3);
+        }
+
+        [Fact]
+        public void Save_WaitsForTheFramesBrightness_BeforeItsColors()
+        {
+            var t = new StubTransport();
+            var waits = new List<TimeSpan>();
+            long now = 0;
+            var encoder = TimedEncoder(t, waits, () => now);
+            var levels = new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE];
+            encoder.SetButtonLedState(new ushort[] { 0x0000 }, levels);
+
+            // The save follows a frame within a millisecond, as on first connect.
+            now += Ticks(1);
+            Assert.True(encoder.SaveButtonLedState(new ushort[] { 0xF800 }, levels));
+
+            Assert.Equal(15, Assert.Single(waits).TotalMilliseconds, 3);
+        }
+
         // ── Dirty tracking / ForceDirty ────────────────────────────────
 
         [Fact]

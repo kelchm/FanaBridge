@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
 using FanaBridge.Core.Transport;
 
 namespace FanaBridge.Core.Leds
@@ -43,6 +45,22 @@ namespace FanaBridge.Core.Leds
         /// </summary>
         public const int INTENSITY_PAYLOAD_SIZE = BUTTON_INTENSITY_SAVE_OFFSET - HEADER_SIZE;  // 15
 
+        // A PSWBMW's base forwards one LED report to the wheel at a time, and
+        // while it is busy keeps only the newest waiting color report and the
+        // newest waiting brightness report. A waiting color report goes first
+        // and discards the waiting brightness report. So a color report sent
+        // before the last brightness report has gone through loses it: the
+        // buttons and encoder rings keep their old brightness. A colors and
+        // brightness pair takes between 8 and 15 ms, and anything sent 16 ms
+        // apart lands (hardware lab probes 6 to 9). After a save, colors and
+        // brightness 7 ms later were both lost; 14 and 30 ms were safe.
+
+        /// <summary>How long after a brightness report the next button color report waits.</summary>
+        public static readonly TimeSpan ColorsAfterBrightnessDelay = TimeSpan.FromMilliseconds(16);
+
+        /// <summary>How long after a save the next button color report waits.</summary>
+        public static readonly TimeSpan ColorsAfterSaveDelay = TimeSpan.FromMilliseconds(30);
+
         private readonly IDeviceTransport _transport;
 
         // Guards the pooled report buffer and the dirty-tracking state below.
@@ -65,6 +83,14 @@ namespace FanaBridge.Core.Leds
         // Set by ForceDirty (any thread), consumed at the top of each send path
         // (sender thread) — see ForceDirty.
         private volatile bool _forceDirty;
+
+        // Stopwatch ticks before which a button color report would discard a
+        // brightness report the base hasn't forwarded yet. 0 for none.
+        private long _colorsHeldUntil;
+
+        /// <summary>The time, in <see cref="Stopwatch"/> ticks, and a wait. Replaced in tests.</summary>
+        internal Func<long> Now = Stopwatch.GetTimestamp;
+        internal Action<TimeSpan> Delay = Thread.Sleep;
 
         // ── Pooled report buffer — avoid per-frame heap allocations ──────
         private readonly byte[] _reportBuf = new byte[REPORT_LENGTH];
@@ -127,6 +153,9 @@ namespace FanaBridge.Core.Leds
                 if (!colorsChanged && !intensitiesChanged)
                     return true;
 
+                if (colorsChanged)
+                    WaitForBrightnessToLand();
+
                 bool ok = true;
                 using (_transport.BeginBatch())
                 {
@@ -187,6 +216,9 @@ namespace FanaBridge.Core.Leds
             lock (_sync)
             {
                 ConsumePendingForceDirty();
+
+                if (colors != null && colors.Length > 0)
+                    WaitForBrightnessToLand();
 
                 bool ok = true;
                 using (_transport.BeginBatch())
@@ -339,7 +371,22 @@ namespace FanaBridge.Core.Leds
 
             Array.Copy(intensities, 0, _reportBuf, HEADER_SIZE, intensities.Length);
             _reportBuf[BUTTON_INTENSITY_SAVE_OFFSET] = (byte)(save ? 1 : 0);
-            return _transport.SendCol03(_reportBuf);
+            bool ok = _transport.SendCol03(_reportBuf);
+
+            // Held whether or not it was delivered: it may still have reached the base.
+            var hold = save ? ColorsAfterSaveDelay : ColorsAfterBrightnessDelay;
+            _colorsHeldUntil = Now() + (long)(hold.TotalSeconds * Stopwatch.Frequency);
+            return ok;
+        }
+
+        // Waits until a button color report can no longer discard a brightness
+        // report the base is still holding. Called under _sync but outside the
+        // transport's batch, so other senders aren't held up.
+        private void WaitForBrightnessToLand()
+        {
+            long remaining = _colorsHeldUntil - Now();
+            if (remaining > 0)
+                Delay(TimeSpan.FromSeconds(remaining / (double)Stopwatch.Frequency));
         }
     }
 }
