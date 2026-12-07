@@ -9,27 +9,6 @@
     <ScrollViewer>
         <StackPanel>
 
-            <!-- Shown when SimHub is older than this build supports
-                 (UpdateSimHubNotice). Margins match SHSection's content inset. -->
-            <Border x:Name="borderSimHubAlert" Visibility="Collapsed"
-                    Background="#1AFFCC00" BorderBrush="#FFCC00" BorderThickness="1"
-                    CornerRadius="4" Padding="12,10" Margin="22,12,22,0">
-                <Grid>
-                    <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
-                    </Grid.ColumnDefinitions>
-                    <TextBlock Grid.Column="0" Text="&#x26A0;" FontSize="18" Foreground="#FFCC00"
-                               VerticalAlignment="Center" Margin="0,0,12,0" />
-                    <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="SimHub update needed" Foreground="#FFEEBB" FontSize="12"
-                                   FontWeight="SemiBold" TextWrapping="Wrap" />
-                        <TextBlock x:Name="txtSimHubAlertDetail" Foreground="#FFEEBB" Opacity="0.7"
-                                   FontSize="11" TextWrapping="Wrap" Margin="0,2,0,0" />
-                    </StackPanel>
-                </Grid>
-            </Border>
-
             <!-- Top row: device status and about/updates side by side (50:50).
                  About is short and the status chain doesn't need full width,
                  and this keeps the update banner above the fold. -->
@@ -182,6 +161,20 @@
                          txtUpdateTitle.Text would wipe the inline hyperlink.
                          Driven entirely by UpdateUpdateBanner from
                          UpdateService snapshots. -->
+                    <!-- Shown when SimHub is older than this build supports
+                         (UpdateSimHubNotice). Same shape as the update banner
+                         below it. -->
+                    <Border x:Name="borderSimHubAlert" Visibility="Collapsed"
+                            Background="#1AFFCC00" BorderBrush="#FFCC00" BorderThickness="1"
+                            CornerRadius="4" Padding="12,8" Margin="0,2,0,10">
+                        <StackPanel>
+                            <TextBlock Text="SimHub update needed" Foreground="#FFEEBB" FontSize="12"
+                                       FontWeight="SemiBold" TextWrapping="Wrap" />
+                            <TextBlock x:Name="txtSimHubAlertDetail" Foreground="#FFEEBB" Opacity="0.7"
+                                       FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0" />
+                        </StackPanel>
+                    </Border>
+
                     <Border x:Name="borderUpdateAlert" Visibility="Collapsed"
                             Background="#1A4488CC" BorderBrush="#4488CC" BorderThickness="1"
                             CornerRadius="4" Padding="12,8" Margin="0,2,0,10">
