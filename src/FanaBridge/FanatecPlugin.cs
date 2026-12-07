@@ -950,10 +950,8 @@ namespace FanaBridge
         }
 
         /// <summary>
-        /// Builds a read-only, GitHub-ready diagnostics snapshot of current device
-        /// detection (HID interface inventory + decoded identity + raw FF 08 frame).
-        /// Called from the settings UI's "Copy Debug Info" link. Sends nothing
-        /// to the device — it only re-enumerates the bus and formats held state.
+        /// Builds the device detection report for "Copy Debug Info". With a base connected,
+        /// it sends the identity handshake without changing any device settings.
         /// </summary>
         public string BuildDiagnosticsReport()
         {
