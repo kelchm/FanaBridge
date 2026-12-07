@@ -31,7 +31,8 @@ body:
     id: fanatec-app
     attributes:
       label: Fanatec software
-      description: Closing the Fanatec App leaves FanatecService running; check Task Manager. See docs/fanatec-software.md.
+      description: Pick all that apply. Closing the Fanatec App leaves FanatecService running; check Task Manager. See [Running alongside Fanatec's software](https://github.com/kelchm/FanaBridge/blob/main/docs/fanatec-software.md).
+      multiple: true
       options:
         - FanatecService not running
         - FanatecService running, ITM off in the Fanatec App

@@ -38,7 +38,7 @@ With FanatecService closed, none of this happens.
 2. **Remove the Favourite profile** from games you drive with FanaBridge, unless you rely on the Fanatec App loading it.
 3. **Turn on ITM Recovery** on the device's Screen tab in SimHub. When FanatecService starts, a wheel is attached or a Favourite profile is applied, FanaBridge waits for it to finish and brings your ITM page back. On wheels and modules with a tuning-menu button, a Legacy page you pick yourself with that button is left alone. If something keeps switching the display away, Recovery stops after 3 tries in 30 seconds and says so in Device Status.
 
-FanaBridge also handles some of this without Recovery. It brings the ITM display back to your Starting Page whenever a game starts. When you've set ITM to stay off, it switches it off again once FanatecService has finished with a newly attached wheel.
+FanaBridge also handles some of this without Recovery. It brings the ITM display back to your Starting Page when a game starts, unless the display is in the middle of changing pages. When you've set ITM to stay off, it switches it off again once FanatecService has finished with a newly attached wheel.
 
 FanaBridge's settings page warns you under Device Status while an ITM display is in use and FanatecService or the Fanatec App is running.
 
