@@ -55,9 +55,13 @@ namespace FanaBridge.Tests.TestDoubles
         public Control? EditControlForTest { get; set; }
         public Control EditControl => EditControlForTest!;
 
+        /// <summary>Runs inside Apply, which the settings owner calls while it holds its lock.</summary>
+        public Action? DuringApply { get; set; }
+
         public bool Apply(JObject source, bool isDefault)
         {
             ApplyCount++;
+            DuringApply?.Invoke();
             if (!AcceptSettings)
                 return false;
 
