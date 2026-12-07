@@ -896,5 +896,120 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(stored with { ItmDefaultPage = (byte)second.Tag }, page.Stored);
             });
         }
+
+        [Fact]
+        public void APickInTheBasicList_OnAPageThatHasNotCaughtUp_NeverTurnsItmBackOn()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Bind(new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" }, DisplayType.Itm);
+                page.Load();
+                Assert.Equal("Itm", Page.Selected(page.Mode));
+
+                // The device is put in the Basic mode elsewhere, and the page still shows ITM.
+                var basic = new DisplaySettings { ItmEnabled = false, DisplayMode = "Speed" };
+                page.Owner.UpdateDisplay(_ => basic);
+
+                Page.Pick(page.Basic, "Gear");
+                Assert.Equal(basic with { DisplayMode = "Gear" }, page.Stored);
+
+                PumpDispatcher();
+                Assert.Equal("Basic", Page.Selected(page.Mode));
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void APickInTheBasicList_ThatNoLongerApplies_StoresNothing()
+        {
+            OnStaThread(() =>
+            {
+                var itm = new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" };
+                var page = new Page();
+                page.Bind(itm, DisplayType.Itm);
+                page.Load();
+
+                // Elsewhere the display is set to show nothing at all, where the Basic list is
+                // not in use. A mode picked on the page that still shows ITM must not bring it back.
+                var nothing = new DisplaySettings { ItmEnabled = false, DisplayMode = DisplaySettings.ModeNone };
+                page.Owner.UpdateDisplay(_ => nothing);
+                Page.Pick(page.Basic, "Gear");
+                Assert.Equal(nothing, page.Stored);
+                PumpDispatcher();
+                Assert.Equal(DisplaySettings.ModeNone, Page.Selected(page.Mode));
+
+                // "Nothing" in the list is the Legacy page's choice, which only the ITM mode
+                // has. Picked on a page that still shows ITM after the device was put in the
+                // Basic mode, it must not blank the Basic display.
+                page.Owner.UpdateDisplay(_ => itm);
+                PumpDispatcher();
+                var basic = new DisplaySettings { ItmEnabled = false, DisplayMode = "Speed" };
+                page.Owner.UpdateDisplay(_ => basic);
+                Page.Pick(page.Basic, DisplaySettings.ModeNone);
+                Assert.Equal(basic, page.Stored);
+                PumpDispatcher();
+                Assert.Equal("Basic", Page.Selected(page.Mode));
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void WhatThePageRemembers_SurvivesBeingFilledAgain()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Bind(new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" }, DisplayType.Itm);
+                page.Load();
+
+                // Legacy page off: "None" is stored, and the page remembers Speed.
+                Page.Pick(page.Basic, DisplaySettings.ModeNone);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
+
+                // Another setting is changed elsewhere, so the page is filled again.
+                page.Owner.UpdateDisplay(d => d with { ItmShowLapTotal = !d.ItmShowLapTotal });
+                PumpDispatcher();
+
+                Page.Pick(page.Mode, "Basic");
+                Assert.False(page.Stored.ItmEnabled);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
+
+                // In the Basic mode nothing stored says the Legacy page was off. The page still knows.
+                page.Owner.UpdateDisplay(d => d with { ItmShowLapTotal = !d.ItmShowLapTotal });
+                PumpDispatcher();
+
+                Page.Pick(page.Mode, "Itm");
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void ARefreshStillQueuedWhenThePageLeavesTheScreen_DoesNothing()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Bind(new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" }, DisplayType.Itm);
+                page.Load();
+
+                page.Owner.UpdateDisplay(d => d with { DisplayMode = "Gear" });
+                var stored = page.Stored;
+                page.Unload();
+                PumpDispatcher();
+
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+                Assert.Equal(stored, page.Stored);
+
+                // It catches up when it is shown again.
+                page.Load();
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+                page.Unload();
+            });
+        }
     }
 }
