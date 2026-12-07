@@ -7,7 +7,8 @@ namespace FanaBridge.Core.Tuning
     /// <summary>
     /// Manages the Fanatec tuning configuration protocol (col03, cmd class 0x03).
     /// Handles the read-modify-write cycle for encoder mode and exposes raw
-    /// tuning state reads.
+    /// tuning state reads. A read describes whichever tuning setup the base is
+    /// using, and a write goes back to that same setup.
     ///
     /// All HID I/O goes through <see cref="IDeviceTransport"/>, making the
     /// protocol logic testable without hardware.
@@ -19,13 +20,18 @@ namespace FanaBridge.Core.Tuning
         internal const byte CMD_CLASS = 0x03;
         internal const byte SUBCMD_WRITE = 0x00;
         internal const byte SUBCMD_READ = 0x02;
-        internal const byte DEVICE_ID_BMR = 0x02;
         internal const int READ_TIMEOUT_MS = 1000;
-        // Quiet-window drain before each read: absorbs a LATE response still in
-        // flight from a previous timed-out read, which would otherwise be
-        // matched as the new request's reply (responses carry no correlation id).
+        // Replies carry no correlation id, and the base also sends tuning reports
+        // nobody asked for. A read waits for the stream to stay quiet this long,
+        // drops everything received so far, and only then sends its request, so
+        // the report it takes left the base no earlier than one transit delay
+        // before the request.
         internal const int STALE_GRACE_MS = 50;
 
+        // A payload field at offset n is byte n+2 of a READ reply and byte n+3
+        // of a WRITE. Byte 2 of a reply names the setup it describes.
+        internal const int READ_SETUP_OFFSET = 2;
+        internal const int WRITE_SETUP_OFFSET = 3;
         internal const int READ_ENCODER_MODE_OFFSET = 18;
         internal const int WRITE_ENCODER_MODE_OFFSET = 19;
 
@@ -60,53 +66,65 @@ namespace FanaBridge.Core.Tuning
         public bool IsConnected => _transport.IsConnected;
 
         /// <summary>
-        /// Sets the encoder operating mode on the connected button module.
-        /// Uses a read-modify-write cycle: reads the device's current tuning
-        /// state, modifies the encoder mode byte, and writes it back.
-        ///
-        /// EXPERIMENTAL: Only the encoder mode byte is changed; all other
-        /// tuning parameters are preserved from the current device state.
+        /// Sets the encoder operating mode on the connected button module, on
+        /// the tuning setup the base is using. Reads the current tuning state,
+        /// changes only the encoder mode byte, writes it back, then reads again
+        /// to learn whether the base took it.
         /// </summary>
-        /// <returns>True if the HID writes succeeded.</returns>
-        public bool SetEncoderMode(EncoderMode mode)
+        public EncoderModeWriteResult SetEncoderMode(EncoderMode mode)
         {
+            if (!_transport.IsConnected)
+                return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConnected, null);
+
             using (_transport.BeginBatch())
             {
                 _logInfo("FanatecTuning: Setting encoder mode to " + mode
                     + " (0x" + ((byte)mode).ToString("X2") + ")");
 
-                // 1. Read current tuning state
-                var readBuf = ReadTuningState(DEVICE_ID_BMR);
-                if (readBuf == null)
+                var before = ReadTuningState();
+                if (before == null)
                 {
                     _logWarn("FanatecTuning: Cannot set encoder mode — failed to read current tuning state");
-                    return false;
+                    return new EncoderModeWriteResult(EncoderModeWriteStatus.ReadFailed, null);
                 }
 
-                _logInfo("FanatecTuning: Current tuning state read OK (byte["
-                    + READ_ENCODER_MODE_OFFSET + "]=0x"
-                    + readBuf[READ_ENCODER_MODE_OFFSET].ToString("X2") + ")");
+                _logInfo("FanatecTuning: Current tuning state read OK (setup=0x"
+                    + before[READ_SETUP_OFFSET].ToString("X2") + ", mode=0x"
+                    + before[READ_ENCODER_MODE_OFFSET].ToString("X2") + ")");
 
-                // 2. Build the WRITE buffer
-                var writeBuf = BuildWriteBuffer(readBuf);
-
-                // 3. Set the encoder mode in the WRITE buffer
+                var writeBuf = BuildWriteBuffer(before);
                 writeBuf[WRITE_ENCODER_MODE_OFFSET] = (byte)mode;
 
-                // 4. Write the buffer
-                bool ok = _transport.SendCol03(writeBuf);
-                if (!ok)
+                if (!_transport.SendCol03(writeBuf))
                 {
                     _logWarn("FanatecTuning: Failed to send tuning config report");
-                    return false;
+                    return new EncoderModeWriteResult(EncoderModeWriteStatus.SendFailed, before);
                 }
 
-                // 5. Send col01 0x06 acknowledgement burst
-                ok = SendAckBurst();
-                if (!ok)
+                bool acked = SendAckBurst();
+                if (!acked)
                     _logWarn("FanatecTuning: Ack burst failed (mode may still have been set)");
 
-                return ok;
+                // The send succeeding only means the report left the host. The
+                // read back is what says the base holds the new mode.
+                var after = ReadTuningState();
+                if (!acked)
+                    return new EncoderModeWriteResult(EncoderModeWriteStatus.SendFailed, after);
+
+                if (after == null)
+                {
+                    _logWarn("FanatecTuning: Encoder mode written, but the read back failed");
+                    return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConfirmed, null);
+                }
+
+                if (after[READ_ENCODER_MODE_OFFSET] != (byte)mode)
+                {
+                    _logWarn("FanatecTuning: Encoder mode written, but the base still reports 0x"
+                        + after[READ_ENCODER_MODE_OFFSET].ToString("X2"));
+                    return new EncoderModeWriteResult(EncoderModeWriteStatus.NotApplied, after);
+                }
+
+                return new EncoderModeWriteResult(EncoderModeWriteStatus.Applied, after);
             }
         }
 
@@ -119,7 +137,7 @@ namespace FanaBridge.Core.Tuning
         {
             using (_transport.BeginBatch())
             {
-                var readBuf = ReadTuningState(DEVICE_ID_BMR);
+                var readBuf = ReadTuningState();
                 if (readBuf == null)
                 {
                     _logWarn("FanatecTuning: ReadEncoderMode — failed to read tuning state");
@@ -136,14 +154,14 @@ namespace FanaBridge.Core.Tuning
         }
 
         /// <summary>
-        /// Returns the raw 64-byte tuning state from the button module,
-        /// or null on failure. Read-only.
+        /// Returns the raw 64-byte tuning state of the setup the base is
+        /// using, or null on failure. Read-only.
         /// </summary>
         public byte[] ReadTuningStateRaw()
         {
             using (_transport.BeginBatch())
             {
-                return ReadTuningState(DEVICE_ID_BMR);
+                return ReadTuningState();
             }
         }
 
@@ -151,7 +169,8 @@ namespace FanaBridge.Core.Tuning
 
         /// <summary>
         /// Builds a WRITE buffer from a READ response by shifting the payload
-        /// right by one byte and inserting the WRITE subcode.
+        /// right by one byte and inserting the WRITE subcode. The setup byte
+        /// moves with the payload, so the write addresses the setup it read.
         /// </summary>
         internal static byte[] BuildWriteBuffer(byte[] readBuf)
         {
@@ -167,10 +186,12 @@ namespace FanaBridge.Core.Tuning
         /// Reads the current tuning state from the device: an elicit on the
         /// tuning response stream (this controller is its single owner, so the
         /// stale-frame flush can't discard identity/ITM pushes and the response
-        /// can't be consumed by anyone else). Safe inside an outer batch
-        /// (the elicit's own batch is re-entrant).
+        /// can't be consumed by anyone else). Any tuning report is accepted,
+        /// whichever setup it names; see <see cref="STALE_GRACE_MS"/> for why
+        /// that report is current. Safe inside an outer batch (the elicit's own
+        /// batch is re-entrant).
         /// </summary>
-        private byte[] ReadTuningState(byte deviceId)
+        private byte[] ReadTuningState()
         {
             if (!_transport.IsConnected) return null;
 
@@ -193,13 +214,13 @@ namespace FanaBridge.Core.Tuning
                     (frame, len) =>
                     {
                         int s = Col03FrameClassifier.FindTuningSignature(frame, len);
-                        return s >= 0 && len > s + 2 && frame[s + 2] == deviceId;
+                        return s >= 0 && len > s + READ_SETUP_OFFSET;
                     },
                     READ_TIMEOUT_MS, buf, STALE_GRACE_MS);
 
                 if (n < 0)
                 {
-                    _logWarn("FanatecTuning: Read — no matching response within timeout");
+                    _logWarn("FanatecTuning: Read — no tuning report within timeout");
                     return null;
                 }
 

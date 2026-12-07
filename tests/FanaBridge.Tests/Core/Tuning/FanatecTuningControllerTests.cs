@@ -1,7 +1,6 @@
 using System;
-using System.Collections.Generic;
+using System.Linq;
 using FanaBridge.Tests.TestDoubles;
-using FanaBridge.Core.Transport;
 using FanaBridge.Core.Tuning;
 using Xunit;
 
@@ -9,90 +8,26 @@ namespace FanaBridge.Tests.Core.Tuning
 {
     public class FanatecTuningControllerTests
     {
-        // ── Test stub ────────────────────────────────────────────────────
-
-        private class StubTransport : IDeviceTransport
-        {
-            public bool IsConnected { get; set; } = true;
-            public int Col03MaxInputReportLength { get; set; } = 64;
-            public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
-            public int Col01MaxInputReportLength => 34;
-
-            public List<byte[]> SentCol03Reports { get; } = new List<byte[]>();
-            public List<byte[]> SentCol01Reports { get; } = new List<byte[]>();
-
-            /// <summary>
-            /// Scripted tuning responses. Each is delivered to the tuning stream
-            /// when a READ request is SENT — mirroring the device answering after
-            /// the request, so the elicit's stale-frame flush (which runs before
-            /// the send) can't clear a pre-scripted reply.
-            /// </summary>
-            public Queue<byte[]> ReadQueue { get; } = new Queue<byte[]>();
-
-            public FakeReportStream Tuning { get; } = new FakeReportStream();
-            public FakeReportStream Identity { get; } = new FakeReportStream();
-            public FakeReportStream Itm { get; } = new FakeReportStream();
-
-            public IReportStream IdentityReports => Identity;
-            public IReportStream ItmReports => Itm;
-            public IReportStream SrmReports => FakeReportStream.Empty;
-            public IReportStream TuningReports => Tuning;
-
-            public bool SendCol03(byte[] data)
-            {
-                var copy = new byte[data.Length];
-                Array.Copy(data, copy, data.Length);
-                SentCol03Reports.Add(copy);
-
-                if (data.Length > 2 &&
-                    data[0] == 0xFF &&
-                    data[1] == FanatecTuningController.CMD_CLASS &&
-                    data[2] == FanatecTuningController.SUBCMD_READ &&
-                    ReadQueue.Count > 0)
-                {
-                    Tuning.Enqueue(ReadQueue.Dequeue());
-                }
-                return true;
-            }
-
-            public bool SendCol01(byte[] data)
-            {
-                var copy = new byte[data.Length];
-                Array.Copy(data, copy, data.Length);
-                SentCol01Reports.Add(copy);
-                return true;
-            }
-
-            public IDisposable BeginBatch() => new NoOpDisposable();
-
-            private sealed class NoOpDisposable : IDisposable
-            {
-                public void Dispose() { }
-            }
-        }
-
         // ── Helpers ──────────────────────────────────────────────────────
 
-        /// <summary>
-        /// Builds a fake 64-byte tuning READ response from the BMR device
-        /// with the given encoder mode byte at offset 18.
-        /// </summary>
-        private static byte[] FakeReadResponse(byte encoderMode)
+        // Setup byte values: 0x02 and 0x82 were observed on hardware, 0x81 was
+        // reported, and the rest are the other values the same scheme allows.
+        public static TheoryData<byte> SetupBytes => new TheoryData<byte>
         {
-            var buf = new byte[64];
-            buf[0] = 0xFF;
-            buf[1] = FanatecTuningController.CMD_CLASS;
-            buf[2] = FanatecTuningController.DEVICE_ID_BMR;
-            buf[FanatecTuningController.READ_ENCODER_MODE_OFFSET] = encoderMode;
-            return buf;
-        }
+            0x01, 0x02, 0x03, 0x06, 0x81, 0x82, 0x83, 0x86,
+        };
+
+        private const byte Setup1 = 0x02;
+
+        private static FakeTuningBase BaseOn(byte setup, EncoderMode mode) =>
+            new FakeTuningBase { State = FakeTuningBase.Report(setup, (byte)mode) };
 
         // ── BuildWriteBuffer ─────────────────────────────────────────────
 
         [Fact]
         public void BuildWriteBuffer_SetsHeader()
         {
-            var readBuf = FakeReadResponse(0x01);
+            var readBuf = FakeTuningBase.Report(Setup1, 0x01);
             var writeBuf = FanatecTuningController.BuildWriteBuffer(readBuf);
 
             Assert.Equal(0xFF, writeBuf[0]);
@@ -103,15 +38,13 @@ namespace FanaBridge.Tests.Core.Tuning
         [Fact]
         public void BuildWriteBuffer_ShiftsPayload()
         {
-            var readBuf = FakeReadResponse(0x01);
-            // Put a marker at read position 2 (device ID)
-            readBuf[2] = 0xAA;
+            var readBuf = FakeTuningBase.Report(0xAA, 0x01);
             readBuf[3] = 0xBB;
 
             var writeBuf = FanatecTuningController.BuildWriteBuffer(readBuf);
 
-            // readBuf[2] should appear at writeBuf[3]
-            Assert.Equal(0xAA, writeBuf[3]);
+            // The setup byte and everything after it move one place right.
+            Assert.Equal(0xAA, writeBuf[FanatecTuningController.WRITE_SETUP_OFFSET]);
             Assert.Equal(0xBB, writeBuf[4]);
         }
 
@@ -129,7 +62,7 @@ namespace FanaBridge.Tests.Core.Tuning
         [Fact]
         public void IsConnected_DelegatesToTransport()
         {
-            var transport = new StubTransport { IsConnected = false };
+            var transport = new FakeTuningBase { IsConnected = false };
             var controller = new FanatecTuningController(transport);
             Assert.False(controller.IsConnected);
 
@@ -139,22 +72,19 @@ namespace FanaBridge.Tests.Core.Tuning
 
         // ── ReadEncoderMode ──────────────────────────────────────────────
 
-        [Fact]
-        public void ReadEncoderMode_ReturnsMode_WhenDeviceResponds()
+        [Theory]
+        [MemberData(nameof(SetupBytes))]
+        public void ReadEncoderMode_ReturnsMode_OnAnySetup(byte setup)
         {
-            var transport = new StubTransport();
-            transport.ReadQueue.Enqueue(FakeReadResponse((byte)EncoderMode.Encoder));
+            var controller = new FanatecTuningController(BaseOn(setup, EncoderMode.Constant));
 
-            var controller = new FanatecTuningController(transport);
-            var result = controller.ReadEncoderMode();
-
-            Assert.Equal(EncoderMode.Encoder, result);
+            Assert.Equal(EncoderMode.Constant, controller.ReadEncoderMode());
         }
 
         [Fact]
         public void ReadEncoderMode_ReturnsNull_WhenDisconnected()
         {
-            var transport = new StubTransport { IsConnected = false };
+            var transport = new FakeTuningBase { IsConnected = false };
             var controller = new FanatecTuningController(transport);
 
             Assert.Null(controller.ReadEncoderMode());
@@ -163,8 +93,7 @@ namespace FanaBridge.Tests.Core.Tuning
         [Fact]
         public void ReadEncoderMode_ReturnsNull_WhenUnknownByte()
         {
-            var transport = new StubTransport();
-            transport.ReadQueue.Enqueue(FakeReadResponse(0xFE)); // not a valid EncoderMode
+            var transport = new FakeTuningBase { State = FakeTuningBase.Report(Setup1, 0xFE) };
 
             string? lastWarn = null;
             var controller = new FanatecTuningController(transport, logWarn: msg => lastWarn = msg);
@@ -176,76 +105,158 @@ namespace FanaBridge.Tests.Core.Tuning
 
         // ── ReadTuningStateRaw ───────────────────────────────────────────
 
-        [Fact]
-        public void ReadTuningStateRaw_Returns64Bytes()
+        [Theory]
+        [MemberData(nameof(SetupBytes))]
+        public void ReadTuningStateRaw_ReturnsTheReport_OnAnySetup(byte setup)
         {
-            var transport = new StubTransport();
-            transport.ReadQueue.Enqueue(FakeReadResponse(0x01));
-
+            var transport = BaseOn(setup, EncoderMode.Pulse);
             var controller = new FanatecTuningController(transport);
+
             var raw = controller.ReadTuningStateRaw();
 
-            Assert.NotNull(raw);
-            Assert.Equal(64, raw.Length);
+            Assert.Equal(transport.State, raw);
+            Assert.Equal(setup, TuningReport.SetupByte(raw));
         }
 
         [Fact]
         public void ReadTuningStateRaw_ReturnsNull_WhenDisconnected()
         {
-            var transport = new StubTransport { IsConnected = false };
+            var transport = new FakeTuningBase { IsConnected = false };
             var controller = new FanatecTuningController(transport);
+
+            Assert.Null(controller.ReadTuningStateRaw());
+        }
+
+        [Fact]
+        public void ReadTuningStateRaw_ReturnsNull_WhenTheBaseDoesNotAnswer()
+        {
+            var controller = new FanatecTuningController(new FakeTuningBase());
 
             Assert.Null(controller.ReadTuningStateRaw());
         }
 
         // ── SetEncoderMode ───────────────────────────────────────────────
 
-        [Fact]
-        public void SetEncoderMode_SendsWriteAndAckBurst()
+        [Theory]
+        [MemberData(nameof(SetupBytes))]
+        public void SetEncoderMode_WritesToTheSetupItRead(byte setup)
         {
-            var transport = new StubTransport();
-            // Enqueue the read response for the read-modify-write cycle
-            transport.ReadQueue.Enqueue(FakeReadResponse((byte)EncoderMode.Encoder));
-
+            var transport = BaseOn(setup, EncoderMode.Encoder);
+            var before = (byte[])transport.State!.Clone();
             var controller = new FanatecTuningController(transport);
-            bool ok = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.True(ok);
+            var result = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            // col03: 1 read request + 1 write = 2 reports
-            Assert.Equal(2, transport.SentCol03Reports.Count);
+            Assert.Equal(EncoderModeWriteStatus.Applied, result.Status);
 
-            // The write report should have the new encoder mode
-            var writeReport = transport.SentCol03Reports[1];
-            Assert.Equal(0xFF, writeReport[0]);
-            Assert.Equal(FanatecTuningController.CMD_CLASS, writeReport[1]);
-            Assert.Equal(FanatecTuningController.SUBCMD_WRITE, writeReport[2]);
-            Assert.Equal((byte)EncoderMode.Pulse, writeReport[FanatecTuningController.WRITE_ENCODER_MODE_OFFSET]);
+            var write = Assert.Single(transport.Writes);
+            Assert.Equal(0xFF, write[0]);
+            Assert.Equal(FanatecTuningController.CMD_CLASS, write[1]);
+            Assert.Equal(FanatecTuningController.SUBCMD_WRITE, write[2]);
+            Assert.Equal(setup, write[FanatecTuningController.WRITE_SETUP_OFFSET]);
+            Assert.Equal((byte)EncoderMode.Pulse, write[FanatecTuningController.WRITE_ENCODER_MODE_OFFSET]);
 
-            // col01: ack burst = ACK_BURST_COUNT * 2 (on + off)
+            // Every other payload byte goes back as it was read.
+            var expected = FanatecTuningController.BuildWriteBuffer(before);
+            expected[FanatecTuningController.WRITE_ENCODER_MODE_OFFSET] = (byte)EncoderMode.Pulse;
+            Assert.Equal(expected, write);
+
+            // The state handed back is the read back, still on the same setup.
+            Assert.Equal(setup, TuningReport.SetupByte(result.State));
+            Assert.Equal(EncoderMode.Pulse, TuningReport.EncoderModeOf(result.State));
+        }
+
+        [Fact]
+        public void SetEncoderMode_ReadsWritesAcksThenReadsBack()
+        {
+            var transport = BaseOn(Setup1, EncoderMode.Encoder);
+            var controller = new FanatecTuningController(transport);
+
+            controller.SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(
+                new[]
+                {
+                    FanatecTuningController.SUBCMD_READ,
+                    FanatecTuningController.SUBCMD_WRITE,
+                    FanatecTuningController.SUBCMD_READ,
+                },
+                transport.SentCol03Reports.Select(r => r[2]));
             Assert.Equal(FanatecTuningController.ACK_BURST_COUNT * 2, transport.SentCol01Reports.Count);
         }
 
         [Fact]
-        public void SetEncoderMode_ReturnsFalse_WhenReadFails()
+        public void SetEncoderMode_WritesNothing_WhenTheReadFails()
         {
-            var transport = new StubTransport();
-            // Don't enqueue any read response — read will fail via timeout
+            var transport = new FakeTuningBase();
             var controller = new FanatecTuningController(transport);
-            bool ok = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.False(ok);
-            // No write should have been sent (only the read request)
-            Assert.Single(transport.SentCol03Reports);
+            var result = controller.SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(EncoderModeWriteStatus.ReadFailed, result.Status);
+            Assert.Null(result.State);
+            Assert.Empty(transport.Writes);
             Assert.Empty(transport.SentCol01Reports);
+        }
+
+        [Fact]
+        public void SetEncoderMode_SendsNothing_WhenDisconnected()
+        {
+            var transport = BaseOn(Setup1, EncoderMode.Encoder);
+            transport.IsConnected = false;
+            var controller = new FanatecTuningController(transport);
+
+            var result = controller.SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(EncoderModeWriteStatus.NotConnected, result.Status);
+            Assert.Empty(transport.SentCol03Reports);
+        }
+
+        [Fact]
+        public void SetEncoderMode_ReportsSendFailed_WhenTheWriteCannotBeSent()
+        {
+            var transport = BaseOn(Setup1, EncoderMode.Encoder);
+            transport.FailsWrites = true;
+            var controller = new FanatecTuningController(transport);
+
+            var result = controller.SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(EncoderModeWriteStatus.SendFailed, result.Status);
+            Assert.Equal(EncoderMode.Encoder, TuningReport.EncoderModeOf(result.State));
+            Assert.Empty(transport.SentCol01Reports);
+        }
+
+        [Fact]
+        public void SetEncoderMode_ReportsNotApplied_WhenTheBaseKeepsItsMode()
+        {
+            var transport = BaseOn(0x81, EncoderMode.Encoder);
+            transport.IgnoresWrites = true;
+            var controller = new FanatecTuningController(transport);
+
+            var result = controller.SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(EncoderModeWriteStatus.NotApplied, result.Status);
+            Assert.Equal(EncoderMode.Encoder, TuningReport.EncoderModeOf(result.State));
+        }
+
+        [Fact]
+        public void SetEncoderMode_ReportsNotConfirmed_WhenTheReadBackFails()
+        {
+            var transport = BaseOn(Setup1, EncoderMode.Encoder);
+            transport.ReadsAnswered = 1;
+            var controller = new FanatecTuningController(transport);
+
+            var result = controller.SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(EncoderModeWriteStatus.NotConfirmed, result.Status);
+            Assert.Null(result.State);
+            Assert.Single(transport.Writes);
         }
 
         [Fact]
         public void SetEncoderMode_AckBurst_HasCorrectPacketStructure()
         {
-            var transport = new StubTransport();
-            transport.ReadQueue.Enqueue(FakeReadResponse((byte)EncoderMode.Encoder));
-
+            var transport = BaseOn(Setup1, EncoderMode.Encoder);
             var controller = new FanatecTuningController(transport);
             controller.SetEncoderMode(EncoderMode.Pulse);
 
@@ -267,13 +278,59 @@ namespace FanaBridge.Tests.Core.Tuning
             Assert.Equal(0x00, offPacket[6]);
         }
 
+        // ── Stale and unsolicited reports ────────────────────────────────
+
+        [Fact]
+        public void ReadTuningStateRaw_DropsAReportThatArrivedBeforeTheRequest()
+        {
+            var transport = BaseOn(0x82, EncoderMode.Pulse);
+
+            // A report already waiting (a late reply, or one the base sent
+            // unasked) describes another setup and another mode.
+            transport.Tuning.Enqueue(FakeTuningBase.Report(Setup1, (byte)EncoderMode.Constant));
+
+            var controller = new FanatecTuningController(transport);
+            var raw = controller.ReadTuningStateRaw();
+
+            Assert.Equal(1, transport.Tuning.FlushCount);
+            Assert.Equal(0x82, TuningReport.SetupByte(raw));
+            Assert.Equal(EncoderMode.Pulse, TuningReport.EncoderModeOf(raw));
+        }
+
+        [Fact]
+        public void SetEncoderMode_DoesNotWriteAStaleReportBack()
+        {
+            var transport = BaseOn(0x82, EncoderMode.Encoder);
+            transport.Tuning.Enqueue(FakeTuningBase.Report(Setup1, (byte)EncoderMode.Constant));
+            var controller = new FanatecTuningController(transport);
+
+            var result = controller.SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(EncoderModeWriteStatus.Applied, result.Status);
+            Assert.Equal(0x82, Assert.Single(transport.Writes)[FanatecTuningController.WRITE_SETUP_OFFSET]);
+        }
+
+        [Fact]
+        public void SetEncoderMode_ReadsBackPastTheReportTheBasePushesAfterAWrite()
+        {
+            var transport = BaseOn(0x03, EncoderMode.Encoder);
+            transport.PushesAfterWrite = true;
+            var controller = new FanatecTuningController(transport);
+
+            var result = controller.SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(EncoderModeWriteStatus.Applied, result.Status);
+            // The pushed report was dropped and the read back answered: nothing
+            // is left waiting to be mistaken for the next read's reply.
+            Assert.Equal(0, transport.Tuning.PendingCount);
+        }
+
         // ── Family isolation (the old shared-stream steal scenarios) ─────
 
         [Fact]
         public void ReadTuningStateRaw_NeverTouchesOtherFamilies()
         {
-            var transport = new StubTransport();
-            transport.ReadQueue.Enqueue(FakeReadResponse(0x01));
+            var transport = BaseOn(Setup1, EncoderMode.Pulse);
 
             // Pending pushes on the streams the tuning controller does NOT own.
             var identityPush = new byte[64];
@@ -295,22 +352,18 @@ namespace FanaBridge.Tests.Core.Tuning
             Assert.Equal(0, transport.Itm.ReadCount);
         }
 
-        [Fact]
-        public void ReadTuningStateRaw_FlushesStaleTuningResponse()
+        // ── TuningReport ─────────────────────────────────────────────────
+
+        [Theory]
+        [InlineData(0x01, true)]
+        [InlineData(0x81, true)]
+        [InlineData(0x02, false)]
+        [InlineData(0x82, false)]
+        [InlineData(0x03, false)]
+        [InlineData(0x86, false)]
+        public void IsAutoSetup_IsValueOneWithOrWithoutTheTopBit(byte setup, bool expected)
         {
-            var transport = new StubTransport();
-
-            // A stale response sitting in the tuning stream (e.g. from an
-            // earlier aborted read) must not be returned for a new request.
-            transport.Tuning.Enqueue(FakeReadResponse(0x77));
-            transport.ReadQueue.Enqueue(FakeReadResponse(0x01));
-
-            var controller = new FanatecTuningController(transport);
-            var raw = controller.ReadTuningStateRaw();
-
-            Assert.NotNull(raw);
-            Assert.Equal(1, transport.Tuning.FlushCount);
-            Assert.Equal(0x01, raw[FanatecTuningController.READ_ENCODER_MODE_OFFSET]);
+            Assert.Equal(expected, TuningReport.IsAutoSetup(FakeTuningBase.Report(setup, 0x00)));
         }
 
         // ── Constructor ──────────────────────────────────────────────────
