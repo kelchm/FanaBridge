@@ -86,8 +86,10 @@ namespace FanaBridge.Tests.Plugin.Leds
             return new WheelCapabilities(JsonConvert.DeserializeObject<WheelProfile>(json));
         }
 
-        private static FanatecLedDriver BuildDriver(WheelCapabilities caps, IDeviceTransport transport)
-            => new FanatecLedDriver(caps, new LedEncoder(transport), new LegacyLedEncoder(transport));
+        private static FanatecLedDriver BuildDriver(
+            WheelCapabilities caps, IDeviceTransport transport, ButtonLightingSettings? lighting = null)
+            => new FanatecLedDriver(caps, new LedEncoder(transport), new LegacyLedEncoder(transport),
+                lighting == null ? null : (Func<ButtonLightingSettings>)(() => lighting));
 
         // Lights every LED white via raw/individual state, runs one frame, and
         // returns the recorded reports. Dispose() blocks until the async write
@@ -251,6 +253,54 @@ namespace FanaBridge.Tests.Plugin.Leds
             var intensity = Col03Last(t, 0x03);
             Assert.NotEqual(0, intensity[3]);       // buttonRgb 0 intensity
             Assert.NotEqual(0, intensity[3 + 12]);  // aux 0 intensity
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Clear_ShowsTheButtonLightingTheWheelPowersOnWith_WithoutSaving(bool keep)
+        {
+            // Keep: the user's colors, encoders lit to match. Off: dark, encoders
+            // off too. Either way nothing asks the wheel to save.
+            var caps = Caps(("buttonRgb", 12), ("buttonAuxIntensity", 3));
+            var lighting = ButtonLightingSettings.Default
+                .WithButtonLeds(caps.Profile, Enumerable.Repeat(Color.Red, 12).Concat(Enumerable.Repeat(Color.White, 3)).ToList())
+                .WithOnExit(keep ? ButtonLightingSettings.Keep : ButtonLightingSettings.Off);
+            var transport = new RecordingTransport();
+            var driver = BuildDriver(caps, transport, lighting);
+            var raw = new Color[caps.AllLedCount];
+            for (int i = 0; i < raw.Length; i++) raw[i] = Color.FromArgb(255, 0, 0, 255);
+            Assert.True(driver.SendLeds(new LedDeviceState(new Color[0], new Color[0], new Color[0], new Color[0], raw), forceRefresh: true));
+
+            driver.Clear();
+            driver.Dispose();
+
+            ushort red = ColorHelper.ToRgb565Premultiplied(Color.Red);
+            var colors = Col03Last(transport, 0x02);
+            Assert.Equal(keep ? (byte)(red >> 8) : 0, colors[3]);
+            Assert.Equal(keep ? (byte)red : 0, colors[4]);
+            Assert.Equal(0, colors[27]);
+
+            var intensity = Col03Last(transport, 0x03);
+            for (int i = 0; i < 12; i++) Assert.Equal(7, intensity[3 + i]);
+            for (int i = 12; i < 15; i++) Assert.Equal(keep ? 7 : 0, intensity[3 + i]);
+            Assert.Equal(0, intensity[18]);
+        }
+
+        [Fact]
+        public void Clear_WithoutButtonLighting_LeavesTheButtonsDark()
+        {
+            var caps = Caps(("buttonRgb", 12), ("buttonAuxIntensity", 3));
+            var transport = new RecordingTransport();
+            var driver = BuildDriver(caps, transport);
+
+            driver.Clear();
+            driver.Dispose();
+
+            var colors = Col03Last(transport, 0x02);
+            for (int i = 3; i < 3 + 24; i++) Assert.Equal(0, colors[i]);
+            var intensity = Col03Last(transport, 0x03);
+            for (int i = 12; i < 15; i++) Assert.Equal(0, intensity[3 + i]);
         }
 
         [Fact] // CSL P1 / WRC

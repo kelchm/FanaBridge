@@ -1,0 +1,750 @@
+{
+  "id": "probe-pswbmw-ring-model-2",
+  "title": "Probe 9: settle PSWBMW slot 14 (Case 4) and Case 12 lockout cause & duration",
+  "description": "Follow-up to probe 8 (probe-pswbmw-ring-model). Settles the two open items: (1) whether slot 14 alone lights the right (blue) encoder ring and whether a 2-report live pair from a lit ring works with red/blue; (2) whether the Case 12 drop at wait 6 is save-flag-dependent (C-save flash stall, B-save flash stall, or deferred save stall) or save-independent (wheel C processing + 1-slot RX buffer vs 2-step TX lockout), measures Tc around 4 ms, and brackets the safe post-save wait (14, 30, and conditionally 60 ms) using distinct flash values on every save. Ends by saving brightness 7 and factory colors. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed.",
+  "mode": "standalone",
+  "estimatedMinutes": 3,
+  "templates": {
+    "look-tagged": [
+      {
+        "type": "observe",
+        "id": "look",
+        "text": "Look at the PSWBMW {{when}}.",
+        "questions": [
+          {
+            "id": "encoders",
+            "prompt": "Encoder rings (3) — center is green, left is red, right is blue",
+            "answers": [
+              "Center (green) only",
+              "Left (red) only",
+              "Right (blue) only",
+              "All three bright",
+              "Two lit, one dark",
+              "All three dark"
+            ]
+          },
+          {
+            "id": "buttons",
+            "prompt": "Button lights (12)",
+            "answers": [
+              "Mixed factory colors",
+              "Solid cyan",
+              "Solid magenta",
+              "Dark"
+            ]
+          }
+        ]
+      }
+    ],
+    "reset-off": [
+      {
+        "type": "set",
+        "id": "colors",
+        "output": "raw",
+        "ch": "col03",
+        "title": "Reset: buttons black, live",
+        "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00"
+      },
+      {
+        "type": "wait",
+        "id": "gap",
+        "ms": 50
+      },
+      {
+        "type": "set",
+        "id": "levels",
+        "output": "raw",
+        "ch": "col03",
+        "title": "Reset: buttons 7, rings 0,0,0, live",
+        "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00"
+      },
+      {
+        "type": "wait",
+        "id": "settle",
+        "ms": 200
+      }
+    ],
+    "reset-green": [
+      {
+        "type": "set",
+        "id": "colors",
+        "output": "raw",
+        "ch": "col03",
+        "title": "Reset: buttons black, live",
+        "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00"
+      },
+      {
+        "type": "wait",
+        "id": "gap",
+        "ms": 50
+      },
+      {
+        "type": "set",
+        "id": "levels",
+        "output": "raw",
+        "ch": "col03",
+        "title": "Reset: buttons 7, rings 7,0,0 (center green only), live",
+        "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  00"
+      },
+      {
+        "type": "wait",
+        "id": "settle",
+        "ms": 200
+      }
+    ]
+  },
+  "steps": [
+    {
+      "type": "instruct",
+      "id": "start",
+      "text": "Leave the PSWBMW on the base, switched on.",
+      "detail": "SimHub and the Fanatec app must be closed. No power cycles are needed. Takes about 2-3 minutes."
+    },
+    {
+      "type": "readIdentity",
+      "id": "id-start",
+      "expect": {
+        "wheel": "PSWBMW"
+      }
+    },
+
+    {
+      "type": "use",
+      "template": "reset-off",
+      "prefix": "r1"
+    },
+    {
+      "type": "set",
+      "id": "slot14-solo.levels",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 1 (slot14-solo): standalone B(btn=7, r=0,0,7, save=0) with dark buttons",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 07  00"
+    },
+    {
+      "type": "use",
+      "template": "look-tagged",
+      "prefix": "slot14-solo",
+      "with": {
+        "when": "after Case 1: standalone slot 14 = 7 with buttons dark (look closely at the right blue ring)"
+      }
+    },
+
+    {
+      "type": "set",
+      "id": "slot14-pair.levels",
+      "when": {
+        "answer": "slot14-solo.look.encoders",
+        "is": "All three dark"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 1b (slot14-pair): standalone B(btn=7, r=7,7,0, save=0) to test if right ring follows slots 12-13",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 00  00"
+    },
+    {
+      "type": "observe",
+      "id": "slot14-pair.look",
+      "when": {
+        "answer": "slot14-solo.look.encoders",
+        "is": "All three dark"
+      },
+      "text": "Look at the PSWBMW after Case 1b: standalone slots 12 & 13 = 7, slot 14 = 0.",
+      "questions": [
+        {
+          "id": "encoders",
+          "prompt": "Which encoder rings are lit?",
+          "answers": [
+            "Center (green) + left (red), right dark",
+            "All three bright",
+            "Other (note which)"
+          ]
+        }
+      ]
+    },
+
+    {
+      "type": "use",
+      "template": "reset-green",
+      "prefix": "r2"
+    },
+    {
+      "type": "set",
+      "id": "cb0-lit-red.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 2 (cb0-lit-red): 2-report live pair C(CYN,0) | B(red,0) from center green ring",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  00"
+    },
+    {
+      "type": "use",
+      "template": "look-tagged",
+      "prefix": "cb0-lit-red",
+      "with": {
+        "when": "after Case 2: live cyan then live left (red) ring, back to back from center (green)"
+      }
+    },
+
+    {
+      "type": "set",
+      "id": "cb0-lit-blue.rcolors",
+      "when": {
+        "answer": "slot14-solo.look.encoders",
+        "is": "Right (blue) only"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Reset: buttons black, live",
+      "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00"
+    },
+    {
+      "type": "wait",
+      "id": "cb0-lit-blue.rgap",
+      "when": {
+        "answer": "slot14-solo.look.encoders",
+        "is": "Right (blue) only"
+      },
+      "ms": 50
+    },
+    {
+      "type": "set",
+      "id": "cb0-lit-blue.rlevels",
+      "when": {
+        "answer": "slot14-solo.look.encoders",
+        "is": "Right (blue) only"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Reset: buttons 7, rings 7,0,0 (center green only), live",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  00"
+    },
+    {
+      "type": "wait",
+      "id": "cb0-lit-blue.rsettle",
+      "when": {
+        "answer": "slot14-solo.look.encoders",
+        "is": "Right (blue) only"
+      },
+      "ms": 200
+    },
+    {
+      "type": "set",
+      "id": "cb0-lit-blue.burst",
+      "when": {
+        "answer": "slot14-solo.look.encoders",
+        "is": "Right (blue) only"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 3 (cb0-lit-blue): repeat probe 8 Case 4 — C(CYN,0) | B(blue,0) from center green",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 07  00"
+    },
+    {
+      "type": "observe",
+      "id": "cb0-lit-blue.look",
+      "when": {
+        "answer": "slot14-solo.look.encoders",
+        "is": "Right (blue) only"
+      },
+      "text": "Look closely at the right (blue) ring beside the cyan buttons after Case 3: exact repeat of probe 8 Case 4.",
+      "questions": [
+        {
+          "id": "encoders",
+          "prompt": "Encoder rings (3) — shade the cyan buttons if needed",
+          "answers": [
+            "Center (green) only",
+            "Left (red) only",
+            "Right (blue) only",
+            "All three bright",
+            "All three dark"
+          ]
+        },
+        {
+          "id": "buttons",
+          "prompt": "Button lights (12)",
+          "answers": [
+            "Solid cyan",
+            "Dark"
+          ]
+        }
+      ]
+    },
+
+    {
+      "type": "use",
+      "template": "reset-off",
+      "prefix": "r4"
+    },
+    {
+      "type": "set",
+      "id": "live4-w6.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 4 (live4-w6): all-live Case 12 — C(CYN,0) | B(red,0) | wait 6 | C(MAG,0) | B(green,0)",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  00 | wait 6 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  00"
+    },
+    {
+      "type": "use",
+      "template": "look-tagged",
+      "prefix": "live4-w6",
+      "with": {
+        "when": "after Case 4: live cyan/red, wait 6 ms, live magenta/green (tests if Case 12 needs save=1)"
+      }
+    },
+
+    {
+      "type": "set",
+      "id": "bb-w5-c.rcolors",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Reset: buttons black, live",
+      "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00"
+    },
+    {
+      "type": "wait",
+      "id": "bb-w5-c.rgap",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "ms": 50
+    },
+    {
+      "type": "set",
+      "id": "bb-w5-c.rlevels",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Reset: buttons 7, rings 0,0,0, live",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00"
+    },
+    {
+      "type": "wait",
+      "id": "bb-w5-c.rsettle",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "ms": 200
+    },
+    {
+      "type": "set",
+      "id": "bb-w5-c.burst",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 4b (bb-w5-c): B(red,0) | B(green,0) | wait 5 | C(MAG,0) (separates slow wheel C from 2-step TX lockout)",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  00 | wait 5 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00"
+    },
+    {
+      "type": "observe",
+      "id": "bb-w5-c.look",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "text": "Look at the PSWBMW after Case 4b: red ring, green ring, wait 5 ms, live magenta buttons.",
+      "questions": [
+        {
+          "id": "encoders",
+          "prompt": "Encoder rings (3)",
+          "answers": [
+            "Center (green) only",
+            "Left (red) only",
+            "All three dark"
+          ]
+        },
+        {
+          "id": "buttons",
+          "prompt": "Button lights (12)",
+          "answers": [
+            "Solid magenta",
+            "Dark"
+          ]
+        }
+      ]
+    },
+
+    {
+      "type": "set",
+      "id": "live4-w11.rcolors",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Reset: buttons black, live",
+      "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00"
+    },
+    {
+      "type": "wait",
+      "id": "live4-w11.rgap",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "ms": 50
+    },
+    {
+      "type": "set",
+      "id": "live4-w11.rlevels",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Reset: buttons 7, rings 0,0,0, live",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00"
+    },
+    {
+      "type": "wait",
+      "id": "live4-w11.rsettle",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "ms": 200
+    },
+    {
+      "type": "set",
+      "id": "live4-w11.burst",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 4c (live4-w11): C(CYN,0) | B(red,0) | wait 11 | C(MAG,0) | B(green,0) (checks live margin below 60 fps)",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  00 | wait 11 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  00"
+    },
+    {
+      "type": "observe",
+      "id": "live4-w11.look",
+      "when": {
+        "answer": "live4-w6.look.buttons",
+        "is": "Solid cyan"
+      },
+      "text": "Look at the PSWBMW after Case 4c: live cyan/red, wait 11 ms, live magenta/green.",
+      "questions": [
+        {
+          "id": "encoders",
+          "prompt": "Encoder rings (3)",
+          "answers": [
+            "Center (green) only",
+            "Left (red) only",
+            "All three dark"
+          ]
+        },
+        {
+          "id": "buttons",
+          "prompt": "Button lights (12)",
+          "answers": [
+            "Solid cyan",
+            "Solid magenta",
+            "Dark"
+          ]
+        }
+      ]
+    },
+
+    {
+      "type": "use",
+      "template": "reset-off",
+      "prefix": "r5"
+    },
+    {
+      "type": "set",
+      "id": "csave-w6.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 5 (csave-w6): C(CYN,1) | B(red,0) | wait 6 | C(MAG,0) | B(green,0) (C changes saved FAC->CYN)",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  01 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  00 | wait 6 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  00",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look-tagged",
+      "prefix": "csave-w6",
+      "with": {
+        "when": "after Case 5: saved cyan + live red, wait 6 ms, live magenta/green"
+      }
+    },
+
+    {
+      "type": "use",
+      "template": "reset-off",
+      "prefix": "r6"
+    },
+    {
+      "type": "set",
+      "id": "bsave-w6.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 6 (bsave-w6): C(CYN,0) | B(red,1) | wait 6 | C(MAG,0) | B(green,0) (B changes saved 7,7,7->0,7,0)",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  01 | wait 6 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  00",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look-tagged",
+      "prefix": "bsave-w6",
+      "with": {
+        "when": "after Case 6: live cyan + saved red, wait 6 ms, live magenta/green"
+      }
+    },
+
+    {
+      "type": "use",
+      "template": "reset-off",
+      "prefix": "r7"
+    },
+    {
+      "type": "set",
+      "id": "cb-w2-c.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 7 (cb-w2-c): 3-report live probe C(CYN,0) | B(red,0) | wait 2 | C(MAG,0) (brackets Tc around 4 ms)",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  00 | wait 2 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00"
+    },
+    {
+      "type": "use",
+      "template": "look-tagged",
+      "prefix": "cb-w2-c",
+      "with": {
+        "when": "after Case 7: live cyan/red, wait 2 ms, live magenta buttons"
+      }
+    },
+
+    {
+      "type": "use",
+      "template": "reset-off",
+      "prefix": "r8"
+    },
+    {
+      "type": "set",
+      "id": "csave-w7-c.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 8 (csave-w7-c): C(FAC,1) | wait 7 | C(MAG,0) (C changes saved CYN->FAC; separates 1-slot RX buffer from 0-slot stall)",
+      "hex": "FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  01 | wait 7 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look-tagged",
+      "prefix": "csave-w7-c",
+      "with": {
+        "when": "after Case 8: saved factory colors, wait 7 ms, live magenta (rings stay dark)"
+      }
+    },
+
+    {
+      "type": "use",
+      "template": "reset-off",
+      "prefix": "r9"
+    },
+    {
+      "type": "set",
+      "id": "save4-w14.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 9 (save4-w14): C(CYN,1) | B(green,1) | wait 14 | C(MAG,0) | B(red,0) (changes saved FAC->CYN, red->green)",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  01 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  01 | wait 14 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  00",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look-tagged",
+      "prefix": "save4-w14",
+      "with": {
+        "when": "after Case 9: save cyan/green, wait 14 ms, live magenta/red"
+      }
+    },
+
+    {
+      "type": "use",
+      "template": "reset-off",
+      "prefix": "r10"
+    },
+    {
+      "type": "set",
+      "id": "save4-w30.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 10 (save4-w30): C(FAC,1) | B(red,1) | wait 30 | C(MAG,0) | B(green,0) (changes saved CYN->FAC, green->red)",
+      "hex": "FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  01 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  01 | wait 30 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  00",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look-tagged",
+      "prefix": "save4-w30",
+      "with": {
+        "when": "after Case 10: save factory/red, wait 30 ms, live magenta/green"
+      }
+    },
+
+    {
+      "type": "set",
+      "id": "save4-w60.rcolors",
+      "when": {
+        "answer": "save4-w30.look.encoders",
+        "not": "Center (green) only"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Reset: buttons black, live",
+      "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00"
+    },
+    {
+      "type": "wait",
+      "id": "save4-w60.rgap",
+      "when": {
+        "answer": "save4-w30.look.encoders",
+        "not": "Center (green) only"
+      },
+      "ms": 50
+    },
+    {
+      "type": "set",
+      "id": "save4-w60.rlevels",
+      "when": {
+        "answer": "save4-w30.look.encoders",
+        "not": "Center (green) only"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Reset: buttons 7, rings 0,0,0, live",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00"
+    },
+    {
+      "type": "wait",
+      "id": "save4-w60.rsettle",
+      "when": {
+        "answer": "save4-w30.look.encoders",
+        "not": "Center (green) only"
+      },
+      "ms": 200
+    },
+    {
+      "type": "set",
+      "id": "save4-w60.burst",
+      "when": {
+        "answer": "save4-w30.look.encoders",
+        "not": "Center (green) only"
+      },
+      "output": "raw",
+      "ch": "col03",
+      "title": "Case 10b (save4-w60): C(CYN,1) | B(green,1) | wait 60 | C(MAG,0) | B(red,0) (if 30 ms was still too short)",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  01 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 00 00  01 | wait 60 | FF 01 02  F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F F81F  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 07 00  00",
+      "allowPersistent": true
+    },
+    {
+      "type": "observe",
+      "id": "save4-w60.look",
+      "when": {
+        "answer": "save4-w30.look.encoders",
+        "not": "Center (green) only"
+      },
+      "text": "Look at the PSWBMW after Case 10b: save cyan/green, wait 60 ms, live magenta/red.",
+      "questions": [
+        {
+          "id": "encoders",
+          "prompt": "Encoder rings (3)",
+          "answers": [
+            "Center (green) only",
+            "Left (red) only",
+            "All three dark"
+          ]
+        },
+        {
+          "id": "buttons",
+          "prompt": "Button lights (12)",
+          "answers": [
+            "Solid cyan",
+            "Solid magenta",
+            "Dark"
+          ]
+        }
+      ]
+    },
+
+    {
+      "type": "wait",
+      "id": "restore.pre",
+      "ms": 200
+    },
+    {
+      "type": "set",
+      "id": "restore.levels",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Restore: save brightness 7 on all 15 slots",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01",
+      "allowPersistent": true
+    },
+    {
+      "type": "wait",
+      "id": "restore.gap",
+      "ms": 200
+    },
+    {
+      "type": "set",
+      "id": "restore.colors",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Restore: save factory button colors",
+      "hex": "FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  01",
+      "allowPersistent": true
+    },
+    {
+      "type": "wait",
+      "id": "restore.settle",
+      "ms": 200
+    },
+    {
+      "type": "observe",
+      "id": "restore.look",
+      "text": "Look at the PSWBMW after restoring saved brightness 7 and factory colors (expected: all three bright, mixed factory colors).",
+      "questions": [
+        {
+          "id": "encoders",
+          "prompt": "Encoder rings (3)",
+          "answers": [
+            "All three bright",
+            "All three dim",
+            "Some lit, some dark",
+            "All three dark"
+          ]
+        },
+        {
+          "id": "buttons",
+          "prompt": "Button lights (12)",
+          "answers": [
+            "Mixed factory colors",
+            "Solid cyan",
+            "Solid magenta",
+            "Dark"
+          ]
+        }
+      ]
+    },
+    {
+      "type": "instruct",
+      "id": "end",
+      "text": "That's the session. Press Done to save it."
+    }
+  ]
+}

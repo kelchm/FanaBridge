@@ -1,5 +1,6 @@
 using System;
 using FanaBridge.Core.Devices.Profiles;
+using FanaBridge.Core.Leds;
 using FanaBridge.Display;
 using FanaBridge.Settings;
 using FanaBridge.Tests.TestDoubles;
@@ -214,6 +215,113 @@ namespace FanaBridge.Tests.Plugin.Settings
             settings.UpdateEncoderMode("mode-c");
 
             Assert.Equal("mode-c", (string?)settings.Capture(false, false)["encoderMode"]);
+        }
+
+        [Fact]
+        public void ButtonLighting_RoundTrips_KeepingValuesFromALaterBuild()
+        {
+            var host = new FakeLedModuleHost();
+            var settings = SettingsWith(host);
+            var stored = StoredDocument();
+            stored["buttonLighting"] = new JObject
+            {
+                ["whileRunning"] = "someFutureMode",
+                ["onExit"] = "off",
+                ["colors"] = new JArray("#FF0000", "#00FF00"),
+                ["brightness"] = new JArray(7, 2, 0),
+                ["savedToWheel"] = "PSWBMW:abc",
+            };
+
+            settings.Apply(stored, isDefault: false);
+
+            var lighting = settings.Current.ButtonLighting;
+            Assert.Same(lighting, host.AppliedButtonLighting);
+            Assert.True(lighting.ShowWhileRunning);
+            Assert.False(lighting.KeepOnExit);
+            Assert.True(JToken.DeepEquals(stored["buttonLighting"], settings.Capture(false, false)["buttonLighting"]));
+        }
+
+        [Fact]
+        public void Defaults_ResetTheButtonLighting_ButRememberWhatTheWheelHolds()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var stored = StoredDocument();
+            stored["buttonLighting"] = new JObject
+            {
+                ["whileRunning"] = "off",
+                ["onExit"] = "off",
+                ["colors"] = new JArray("#FF0000"),
+                ["brightness"] = new JArray(3),
+                ["savedToWheel"] = "PSWBMW:abc",
+            };
+            settings.Apply(stored, isDefault: false);
+
+            settings.LoadDefaults();
+
+            var lighting = settings.Current.ButtonLighting;
+            Assert.Null(lighting.Colors);
+            Assert.Null(lighting.Brightness);
+            Assert.True(lighting.ShowWhileRunning);
+            Assert.True(lighting.KeepOnExit);
+            Assert.Equal("PSWBMW:abc", lighting.SavedToWheel);
+        }
+
+        [Fact]
+        public void RecordingASave_KeepsAnEditMadeWhileItWasSent()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            settings.Apply(StoredDocument(), isDefault: false);
+
+            // The user picks new colors on the UI thread while the frame thread saves.
+            settings.UpdateButtonLighting(settings.Current.ButtonLighting.WithOnExit(ButtonLightingSettings.Off));
+            settings.RecordSavedToWheel("PSWBMW:abc");
+
+            var lighting = settings.Current.ButtonLighting;
+            Assert.False(lighting.KeepOnExit);
+            Assert.Equal("PSWBMW:abc", lighting.SavedToWheel);
+
+            settings.RecordSavedToWheel(null);
+            Assert.Null(settings.Current.ButtonLighting.SavedToWheel);
+            Assert.False(settings.Current.ButtonLighting.KeepOnExit);
+        }
+
+        [Fact]
+        public void ButtonLighting_KeepsFieldsFromALaterBuild_ThroughAnEdit_AndATemplateLeavesOutTheWheel()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var stored = StoredDocument();
+            stored["buttonLighting"] = new JObject
+            {
+                ["whileRunning"] = "always",
+                ["onExit"] = "keep",
+                ["futureField"] = new JObject { ["nested"] = 1 },
+                ["savedToWheel"] = "PSWBMW:abc",
+            };
+            settings.Apply(stored, isDefault: false);
+
+            settings.UpdateButtonLighting(settings.Current.ButtonLighting.WithOnExit(ButtonLightingSettings.Off));
+
+            var saved = (JObject)settings.Capture(false, false)["buttonLighting"]!;
+            Assert.Equal("off", (string?)saved["onExit"]);
+            Assert.Equal(1, (int?)saved["futureField"]?["nested"]);
+            Assert.Equal("PSWBMW:abc", (string?)saved["savedToWheel"]);
+
+            // Another device made from a template has its own wheel.
+            var template = (JObject)settings.Capture(true, false)["buttonLighting"]!;
+            Assert.Null(template["savedToWheel"]);
+            Assert.Equal("off", (string?)template["onExit"]);
+        }
+
+        [Fact]
+        public void Defaults_WithNothingSavedToTheWheel_WriteNoButtonLighting()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            settings.Apply(StoredDocument(), isDefault: false);
+
+            settings.LoadDefaults();
+
+            Assert.Same(ButtonLightingSettings.Default, settings.Current.ButtonLighting);
+            Assert.Null(settings.Capture(false, false)["buttonLighting"]);
         }
 
         [Fact]

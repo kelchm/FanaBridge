@@ -6,17 +6,17 @@
   "displayPanel": "oled",
   "colorFormat": "rgb555",
   "leds": [
-    { "channel": "buttonRgb", "hwIndex": 0,  "role": "button",  "label": "Top-left" },
-    { "channel": "buttonRgb", "hwIndex": 1,  "role": "encoder", "label": "Right encoder" },
-    { "channel": "buttonRgb", "hwIndex": 2,  "role": "button",  "label": "Mid-left upper" },
-    { "channel": "buttonRgb", "hwIndex": 3,  "role": "button",  "label": "Mid-left lower" },
-    { "channel": "buttonRgb", "hwIndex": 4,  "role": "button",  "label": "Bottom-left" },
-    { "channel": "buttonRgb", "hwIndex": 5,  "role": "button",  "label": "Bottom-right" },
-    { "channel": "buttonRgb", "hwIndex": 6,  "role": "button",  "label": "Mid-right lower" },
-    { "channel": "buttonRgb", "hwIndex": 7,  "role": "button",  "label": "Mid-right upper" },
-    { "channel": "buttonRgb", "hwIndex": 8,  "role": "encoder", "label": "Left encoder" },
-    { "channel": "buttonRgb", "hwIndex": 9,  "role": "button",  "label": "Top-right" },
-    { "channel": "buttonRgb", "hwIndex": 10, "role": "button",  "label": "Center" },
-    { "channel": "buttonRgb", "hwIndex": 11, "role": "encoder", "label": "Center encoder" }
+    { "channel": "buttonRgb", "hwIndex": 0,  "role": "button",  "label": "Right outer, top", "defaultColor": "#00FFFF", "editorPosition": { "x": 0.845, "y": 0.321, "size": 0.058 } },
+    { "channel": "buttonRgb", "hwIndex": 1,  "role": "encoder", "label": "Right encoder", "defaultColor": "#00FFFF", "editorPosition": { "x": 0.788, "y": 0.676, "size": 0.041, "height": 0.026 } },
+    { "channel": "buttonRgb", "hwIndex": 2,  "role": "button",  "label": "Right outer, bottom", "defaultColor": "#FF0000", "editorPosition": { "x": 0.802, "y": 0.511, "size": 0.058 } },
+    { "channel": "buttonRgb", "hwIndex": 3,  "role": "button",  "label": "Right inner, top", "defaultColor": "#FFFF00", "editorPosition": { "x": 0.723, "y": 0.356, "size": 0.058 } },
+    { "channel": "buttonRgb", "hwIndex": 4,  "role": "button",  "label": "Right inner, bottom", "defaultColor": "#00FF00", "editorPosition": { "x": 0.685, "y": 0.575, "size": 0.058 } },
+    { "channel": "buttonRgb", "hwIndex": 5,  "role": "button",  "label": "Left inner, top", "defaultColor": "#FF0000", "editorPosition": { "x": 0.272, "y": 0.356, "size": 0.058 } },
+    { "channel": "buttonRgb", "hwIndex": 6,  "role": "button",  "label": "Left inner, bottom", "defaultColor": "#00FF00", "editorPosition": { "x": 0.310, "y": 0.575, "size": 0.058 } },
+    { "channel": "buttonRgb", "hwIndex": 7,  "role": "button",  "label": "Left outer, bottom", "defaultColor": "#FF00FF", "editorPosition": { "x": 0.193, "y": 0.511, "size": 0.058 } },
+    { "channel": "buttonRgb", "hwIndex": 8,  "role": "encoder", "label": "Left encoder", "defaultColor": "#FF0000", "editorPosition": { "x": 0.208, "y": 0.676, "size": 0.041, "height": 0.026 } },
+    { "channel": "buttonRgb", "hwIndex": 9,  "role": "button",  "label": "Left outer, top", "defaultColor": "#00FFFF", "editorPosition": { "x": 0.150, "y": 0.321, "size": 0.058 } },
+    { "channel": "buttonRgb", "hwIndex": 10, "role": "button",  "label": "Center", "defaultColor": "#FFFFFF", "editorPosition": { "x": 0.498, "y": 0.560, "size": 0.058 } },
+    { "channel": "buttonRgb", "hwIndex": 11, "role": "encoder", "label": "Center encoder", "defaultColor": "#FFFF00", "editorPosition": { "x": 0.498, "y": 0.710, "size": 0.041, "height": 0.026 } }
   ]
 }

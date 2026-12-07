@@ -6,6 +6,7 @@ using FanaBridge;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Display.Session;
+using FanaBridge.Core.Leds;
 using FanaBridge.Display;
 using FanaBridge.Display.Drivers;
 using FanaBridge.Leds;
@@ -204,6 +205,7 @@ namespace FanaBridge.Devices
             _ledHost = ledHost ?? CreateLedHost(config);
             _settings = new FanatecDeviceSettings(config, _ledHost);
             _settings.Changed += OnSettingsChanged;
+            _powerOnWanted = PowerOnWanted(_settings.Current.ButtonLighting);
 
             _displayButton = new DisplayButtonFollower(
                 transport => (transport as Core.Transport.FanatecTransport)
@@ -233,8 +235,11 @@ namespace FanaBridge.Devices
             if (config.Capabilities.AllLedCount == 0)
                 return new NoLedModuleHost();
 
+            // The Base lighting section is built when the LEDs tab is, by which
+            // time this device's settings exist.
             return new FanatecLedModuleHost(
-                config, () => PluginResolver(), ResolveCurrentCapabilities);
+                config, () => PluginResolver(), ResolveCurrentCapabilities,
+                () => _panels?.CreateButtonLightingSection(_settings, _config, GetPowerOnLightingStatus));
         }
 
         /// <summary>
@@ -245,6 +250,7 @@ namespace FanaBridge.Devices
         {
             ApplySnapshotToDisplaySettings();
             _displayManager?.UpdateSettings(_displaySettings);
+            NotePowerOnLightingEdit();
         }
 
         private void ApplySnapshotToDisplaySettings()
@@ -259,6 +265,105 @@ namespace FanaBridge.Devices
             _displaySettings.ItmShowClassPosition = current.ItmShowClassPosition;
             _displaySettings.ItmDefaultPage = current.ItmDefaultPage;
             _displaySettings.ItmKeepOnDuringGame = current.ItmKeepOnDuringGame;
+        }
+
+        // ── Wheel power-on lighting ──────────────────────────────────────
+
+        // How long the lighting has to stay unchanged before it is saved, so
+        // working through the editor writes to the wheel once, not per click.
+        internal TimeSpan PowerOnLightingSaveDelay { get; set; } = TimeSpan.FromSeconds(1.5);
+
+        // After a save the wheel didn't take, how long to wait before trying again.
+        internal TimeSpan PowerOnLightingRetryDelay { get; set; } = TimeSpan.FromSeconds(10);
+
+        // What the user last asked the wheel to power on with, and when that
+        // changed. Frame thread and settings listeners both touch these.
+        private readonly object _powerOnGate = new object();
+        private string _powerOnWanted;
+        private DateTime _powerOnEditedAt = DateTime.MinValue;
+        private DateTime _powerOnFailedAt = DateTime.MinValue;
+
+        // Restarts the save delay when what the wheel should power on with
+        // changes. Recording that it was saved doesn't count.
+        private void NotePowerOnLightingEdit()
+        {
+            string wanted = PowerOnWanted(_settings.Current.ButtonLighting);
+            lock (_powerOnGate)
+            {
+                if (wanted == _powerOnWanted)
+                    return;
+                _powerOnWanted = wanted;
+                _powerOnEditedAt = DateTime.UtcNow;
+            }
+        }
+
+        private static string PowerOnWanted(ButtonLightingSettings lighting) =>
+            lighting.OnExit + "|" + string.Join(",", lighting.Colors ?? new string[0]) +
+            "|" + string.Join(",", lighting.Brightness ?? new int?[0]);
+
+        /// <summary>
+        /// Saves the button lighting the user chose as this wheel's power-on
+        /// lighting when the wheel doesn't have it yet: after the user changes
+        /// it, and once on a wheel FanaBridge has never saved it to. Runs from
+        /// the frame, so only while this device's own wheel is attached.
+        /// </summary>
+        private void SavePowerOnLightingIfNeeded(FanatecPlugin plugin, WheelCapabilities caps)
+        {
+            if (_settings.IsFaulted || !ButtonLighting.AppliesTo(caps) || plugin.Leds == null)
+                return;
+
+            var lighting = _settings.Current.ButtonLighting;
+            var colors = lighting.PowerOnColors(caps.Profile);
+            string signature = ButtonLighting.PowerOnSignature(caps, colors);
+            if (signature == lighting.SavedToWheel)
+                return;
+
+            var now = DateTime.UtcNow;
+            lock (_powerOnGate)
+            {
+                if (now - _powerOnEditedAt < PowerOnLightingSaveDelay
+                    || now - _powerOnFailedAt < PowerOnLightingRetryDelay)
+                    return;
+            }
+
+            bool ok = ButtonLighting.Save(plugin.Leds, caps, colors);
+            SimHub.Logging.Current.Info(
+                "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: saving the button lighting " +
+                "as the wheel's power-on lighting " + (ok ? "succeeded" : "was not delivered"));
+
+            // A saved report also shows live, and SimHub's next frame is
+            // skipped when it hasn't changed, so ask for it to be drawn again.
+            _ledHost.RepaintNextFrame();
+
+            // Recorded on the current settings, which the user may have changed
+            // meanwhile. A failed save may still have saved part of it, so what
+            // the wheel has is then unknown, and the next attempt saves again.
+            _settings.RecordSavedToWheel(ok ? signature : null);
+            if (!ok)
+            {
+                lock (_powerOnGate)
+                    _powerOnFailedAt = now;
+            }
+        }
+
+        /// <summary>
+        /// Whether the wheel has the power-on lighting the user chose, as far
+        /// as FanaBridge knows (it can't read the wheel back), and if not,
+        /// whether it's about to get it.
+        /// </summary>
+        internal PowerOnLightingStatus GetPowerOnLightingStatus()
+        {
+            var caps = ResolveCurrentCapabilities();
+            if (!ButtonLighting.AppliesTo(caps))
+                caps = _config.Capabilities;
+            var lighting = _settings.Current.ButtonLighting;
+            if (lighting.SavedToWheel == ButtonLighting.PowerOnSignature(caps, lighting.PowerOnColors(caps.Profile)))
+                return PowerOnLightingStatus.Saved;
+
+            // Only saved while the device is switched on and its settings are sound.
+            return IsAttached(PluginResolver(), _config) && ShouldBeRunning() && !_settings.IsFaulted
+                ? PowerOnLightingStatus.Saving
+                : PowerOnLightingStatus.WaitingForWheel;
         }
 
         // ── LED module setup ─────────────────────────────────────────────
@@ -751,7 +856,10 @@ namespace FanaBridge.Devices
             // Also skip Display() when live capabilities have no LEDs (deleted
             // profile or bare override) so output stays stopped.
             if (!_settings.IsFaulted && frameCaps.AllLedCount > 0)
+            {
                 _ledHost.Display();
+                SavePowerOnLightingIfNeeded(plugin, frameCaps);
+            }
         }
 
         /// <summary>

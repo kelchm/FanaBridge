@@ -79,6 +79,9 @@ function Assert-Fields($Object, [string]$Where, [hashtable]$Fields, [string[]]$O
                 'int'    { ($value -is [int] -or $value -is [long]) -and $value -ge 0 }
                 'bool'   { $value -is [bool] }
                 'array'  { $value -is [array] }
+                'object' { $value -is [pscustomobject] }
+                # A position on the device photo, as a fraction of its width or height.
+                'fraction' { ($value -is [double] -or $value -is [decimal] -or $value -is [int] -or $value -is [long]) -and $value -ge 0 -and $value -le 1 }
             }
         }
         if (-not $ok) {
@@ -116,7 +119,10 @@ function Format-Leds($Leds) {
             channel = '"channel": ' + (Format-String $led.channel) + ','
             hwIndex = '"hwIndex": ' + $led.hwIndex + ','
             role    = '"role": ' + (Format-String $led.role) + ','
-            label   = '"label": ' + (Format-String $led.label)
+            label   = '"label": ' + (Format-String $led.label) +
+                      $(if (Test-Field $led 'defaultColor') { ', "defaultColor": ' + (Format-String $led.defaultColor) } else { '' }) +
+                      $(if (Test-Field $led 'fixedColor') { ', "fixedColor": ' + (Format-String $led.fixedColor) } else { '' }) +
+                      $(if (Test-Field $led 'editorPosition') { ', "editorPosition": ' + (Format-Position $led.editorPosition) } else { '' })
         }
     })
     $lines = foreach ($row in $rows) {
@@ -127,6 +133,17 @@ function Format-Leds($Leds) {
         '    { ' + ($cells -join ' ') + ' ' + $row.label + ' }'
     }
     return $lines -join ",`n"
+}
+
+function Format-Position($Position) {
+    $parts = foreach ($name in 'x', 'y', 'size', 'height') {
+        if (Test-Field $Position $name) { '"' + $name + '": ' + (Format-Fraction $Position.$name) }
+    }
+    return '{ ' + ($parts -join ', ') + ' }'
+}
+
+function Format-Fraction($Value) {
+    return ([double]$Value).ToString('0.000', [Globalization.CultureInfo]::InvariantCulture)
 }
 
 function Test-Field($Object, [string]$Name) {
@@ -215,6 +232,33 @@ foreach ($file in Get-ChildItem (Join-Path $PartsDir 'modules') -Filter '*.json'
     foreach ($led in $module.leds) {
         Assert-Fields $led "$($file.FullName): an LED" @{
             channel = $Channels; hwIndex = 'int'; role = $Roles; label = 'string'
+            defaultColor = 'string'; fixedColor = 'string'; editorPosition = 'object'
+        } 'defaultColor', 'fixedColor', 'editorPosition'
+        if (Test-Field $led 'editorPosition') {
+            Assert-Fields $led.editorPosition "$($file.FullName): an LED's `"editorPosition`"" @{
+                x = 'fraction'; y = 'fraction'; size = 'fraction'; height = 'fraction'
+            } 'size', 'height'
+            # A marker needs a size to be seen.
+            foreach ($name in 'size', 'height') {
+                if ((Test-Field $led.editorPosition $name) -and $led.editorPosition.$name -le 0) {
+                    throw "$($file.FullName): an LED's `"editorPosition`" `"$name`" must be more than 0."
+                }
+            }
+        }
+        foreach ($name in 'defaultColor', 'fixedColor') {
+            if ((Test-Field $led $name) -and $led.$name -cnotmatch '^#[0-9A-Fa-f]{6}$') {
+                throw "$($file.FullName): an LED's `"$name`" must be `"#RRGGBB`"."
+            }
+        }
+        # A brightness-only LED's color can't be set, only described.
+        if ((Test-Field $led 'defaultColor') -and $led.channel -ceq 'buttonAuxIntensity') {
+            throw "$($file.FullName): a buttonAuxIntensity LED takes `"fixedColor`", not `"defaultColor`"."
+        }
+        if ((Test-Field $led 'defaultColor') -and $led.channel -cne 'buttonRgb') {
+            throw "$($file.FullName): only a buttonRgb LED takes `"defaultColor`"."
+        }
+        if ((Test-Field $led 'fixedColor') -and $led.channel -cne 'buttonAuxIntensity') {
+            throw "$($file.FullName): only a buttonAuxIntensity LED takes `"fixedColor`"."
         }
     }
     $modules[$module.code] = $module
