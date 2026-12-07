@@ -103,13 +103,30 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 
 ### USB Product IDs
 
+The USB product ID does not identify a wheelbase. Several wheelbases report the same ID, a wheelbase can report a different ID in each of its modes, and the SRM Conversion Kit, a third-party adapter that puts a Fanatec wheel on another maker's wheelbase, reports a Fanatec ID too. The wheelbase is identified by the **BaseType** byte of the [system report](protocol.md#0x08--system-report-identity).
+
+Seen on hardware:
+
+| Product ID | USB product string | Device | BaseType |
+|------------|--------------------|--------|----------|
+| `0x0004` | `FANATEC Wheel` | ClubSport DD+ Wheel Base, in a compatibility mode | not read |
+| `0x0006` | `FANATEC Podium Wheel Base DD1` | Podium Wheel Base DD1 | 6 |
+| `0x0020` | `FANATEC Wheel` | GT DD PRO Wheel Base | 9 |
+| `0x0020` | `FANATEC Wheel` | ClubSport DD+ Wheel Base, in PC mode | 12 |
+| `0x0020` | `FANATEC Wheel` | Podium Wheel Base DD | 13 |
+| `0x0020` | `FANATEC Wheel` | SRM Conversion Kit | none: it sends no system report |
+| `0x0E03` | `FANATEC CSL Elite Wheel Base` | CSL Elite Wheel Base | none: no col03 collection was present |
+| `0x0E04` | `FANATEC WHEEL(CSL E WB PS4 Comp. Mode)` | ClubSport DD+ Wheel Base, in PS4 compatibility mode | not read |
+| `0x0E07` | `FANATEC WHEEL(PS5 MODE)` | ClubSport DD+ Wheel Base, in PS5 mode | not read |
+
+The Linux [`hid-fanatecff`](https://github.com/gotzl/hid-fanatecff) driver lists `0x0006` for the Podium DD1 and `0x0E03` for the CSL Elite, as seen above, and `0x0020` for the CSL DD. It also lists these IDs, for wheelbases that have not been seen here:
+
 | Product ID | Wheelbase |
 |------------|-----------|
-| `0x0005` | CSL Elite series |
-| `0x0006` | ClubSport V2 / V2.5 |
-| `0x0020` | ClubSport DD+ |
-
-> **Note:** The complete USB PID mapping is incomplete. The table above includes confirmed values only.
+| `0x0001` | ClubSport Wheel Base V2 |
+| `0x0004` | ClubSport Wheel Base V2.5 |
+| `0x0005` | CSL Elite Wheel Base+ (PS4) |
+| `0x0007` | Podium Wheel Base DD2 |
 
 ### Base ITM Display
 
