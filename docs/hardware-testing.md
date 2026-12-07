@@ -121,7 +121,12 @@ In an FF 08 report, byte `0x18` (characters 48–49 of `hex`, counting from zero
 
 ## The hardware lab
 
-`tools/FanaBridge.HardwareLab` is a developer tool. It is built with the solution and tested in CI, but nothing in `src/` references it and it is never part of the plugin artifact.
+The hardware lab is a developer tool in two projects:
+
+- `src/FanaBridge.Lab` is the part that runs a scenario: the scenario format and its validation, the step runner and its window, the output commands and the ITM handling. It does not open the base or start a trace itself. The program it runs in, its host, does that, and says which steps it can run. A scenario that needs a step its host cannot run is listed, with the reason, and cannot be started.
+- `tools/FanaBridge.HardwareLab` is the EXE, the host described on this page. It can run every step. It adds its own connection to the base, the USB and SimHub steps, the SimHub mode, and the commands that compare and summarise sessions.
+
+Both are built with the solution and tested in CI. Nothing in the plugin references either, and neither is part of the plugin artifact.
 
 ```powershell
 dotnet build FanaBridge.sln

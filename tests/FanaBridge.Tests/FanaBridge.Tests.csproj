@@ -19,8 +19,10 @@
          Core types directly and uses its internals via InternalsVisibleTo. -->
     <ProjectReference Include="..\..\src\FanaBridge.Core\FanaBridge.Core.csproj" />
     <ProjectReference Include="..\..\src\FanaBridge.Updater\FanaBridge.Updater.csproj" />
-    <!-- The hardware lab (a dev tool, never shipped): its scenario engine,
-         output commands and trace diff are tested here against fixtures. -->
+    <!-- The hardware lab: the shared runner (scenario engine, output commands)
+         and the developer exe that hosts it (a dev tool, never shipped: its
+         rig owner and trace diff), tested here against fixtures. -->
+    <ProjectReference Include="..\..\src\FanaBridge.Lab\FanaBridge.Lab.csproj" />
     <ProjectReference Include="..\..\tools\FanaBridge.HardwareLab\FanaBridge.HardwareLab.csproj" />
   </ItemGroup>
 

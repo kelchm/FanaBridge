@@ -1,0 +1,45 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The part of the hardware lab that runs a scenario (docs/hardware-testing.md):
+       the scenario format, the step runner and its window, the output commands
+       and the ITM handling. A host shows the window and supplies the rest: the
+       connection to the base, the trace, and the steps only it can run. The
+       developer EXE (tools/FanaBridge.HardwareLab) is one host. -->
+  <PropertyGroup>
+    <TargetFramework>net48</TargetFramework>
+    <OutputType>Library</OutputType>
+    <UseWPF>true</UseWPF>
+    <RootNamespace>FanaBridge.Lab</RootNamespace>
+    <AssemblyName>FanaBridge.Lab</AssemblyName>
+    <Description>FanaBridge hardware lab runner (SimHub-free): scenario format, step runner and its window, output commands</Description>
+    <Product>FanaBridge</Product>
+    <Copyright>Copyright (c) 2026</Copyright>
+    <Nullable>enable</Nullable>
+    <GenerateAssemblyInfo>true</GenerateAssemblyInfo>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <!-- Provides .NET Framework 4.8 reference assemblies for builds without VS -->
+    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\FanaBridge.Core\FanaBridge.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Left to the host, as in Core: never copied, and no SimHub.* assemblies
+         here, by design. HidSharp is reached only through Core's transport. -->
+    <Reference Include="Newtonsoft.Json">
+      <HintPath>$(SimHubDir)Newtonsoft.Json.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="FanaBridge.Tests" />
+  </ItemGroup>
+
+</Project>
