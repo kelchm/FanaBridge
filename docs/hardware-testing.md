@@ -220,7 +220,7 @@ The outputs for `set`:
 | `display` | `text` | col01 7-segment |
 | `displayOwnership` | `host`: true or false | col01 `0x18`. If the lab took the 7-segment (`host: true`), `blank all` and the end of the session hand it back to the firmware |
 | `itm` | `page` (default 1); `values`: parameter name (as in `ItmParam`, such as `Speed`, `Lap`) or number → value | Brings ITM up through the product's lifecycle, waits for the page's push, then sends the values at the handles the firmware assigned, encoded by the type it declared |
-| `raw` | `ch`: `col01` or `col03`; `hex`; `allowPersistent` | Exactly those bytes; a col03 report is padded to 64. A report that writes a setting the base keeps (a tuning write `FF 03 00`, save `FF 03 03` or factory reset `FF 03 04`, the ITM gate `FF 05 02`, the RevStripe setting `01 F8 09 06`, a button color or intensity report with its save byte set, a button color reset `01 F8 09 0D` with its save byte set) is refused unless the step has `"allowPersistent": true` |
+| `raw` | `ch`: `col01` or `col03`; `hex`; `allowPersistent` | Exactly those bytes; a col03 report is padded to 64. Several reports split by `\|` go out back to back, and a `wait <ms>` part (up to 1000) between them waits that long. A report that writes a setting the base keeps (a tuning write `FF 03 00`, save `FF 03 03` or factory reset `FF 03 04`, the ITM gate `FF 05 02`, the RevStripe setting `01 F8 09 06`, a button color or intensity report with its save byte set, a button color reset `01 F8 09 0D` with its save byte set) is refused unless the step has `"allowPersistent": true` |
 
 The `software` actions:
 
@@ -301,6 +301,10 @@ Exit code 0 means the sessions are the same, 1 different, 2 an error, and 3 inva
 | `probe-pswbmw-led-flags-3` | Standalone | Saved colors are the power-on colors (saves cyan), and the factory color reset works. Leaves factory colors | DD+ base, PSWBMW |
 | `probe-pswbmw-led-animation` | Standalone | A live button and encoder animation with no save, a live blank, and a reload and a power cycle to show nothing was saved | DD+ base, PSWBMW |
 | `probe-pswbmw-button-lighting` | Standalone | Button lighting: a live `0D 01` shows factory colors without saving (saves cyan first so a save would show), `0D 02` reloads the saved colors, and saving factory colors survives a power cycle. Leaves factory colors | DD+ base, PSWBMW |
+| `probe-pswbmw-encoder-save` | Standalone | From everything off, FanaBridge's save sequence sent back to back leaves the encoder rings dark, and a brightness report sent later lights them; tries other orders. Leaves factory colors | DD+ base, PSWBMW |
+| `probe-pswbmw-button-report-timing` | Standalone | Whether saved reports show live, two brightness reports back to back, and brightness 3, 8 and 20 ms after colors. Leaves factory colors | DD+ base, PSWBMW |
+| `probe-pswbmw-ring-model` | Standalone | Twelve back-to-back sequences, from off, from one lit ring, from dim rings and from button brightness 0, telling apart explanations for lost brightness reports. Leaves factory colors | DD+ base, PSWBMW |
+| `probe-pswbmw-ring-model-2` | Standalone | The right encoder ring on its own, and pairs, saves and live reports 2 to 30 ms apart, to measure how long a brightness report stays at risk. Leaves factory colors | DD+ base, PSWBMW |
 | `parity-simhub` | SimHub | Cold connect, rim reseat and module hot-plug during output, a swap, a 7-segment value left showing while the wheel is pulled and another attached, Reconnect, USB restart, plugin disable and enable, an optional game exit, the wizard and the display test, SimHub exit | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
 
 The facts and parity scenarios each take about 20–25 minutes of the person's time; the probes take 5–15.

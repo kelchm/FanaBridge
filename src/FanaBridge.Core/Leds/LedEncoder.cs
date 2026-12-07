@@ -173,15 +173,9 @@ namespace FanaBridge.Core.Leds
         /// <summary>
         /// Shows the button LEDs as given and saves them as the wheel's
         /// power-on state: both reports go out with their save flag set,
-        /// whether or not they changed, then again live. For an explicit user
-        /// action only; the running frames go through <see cref="SetButtonLedState"/>.
+        /// whether or not they changed. For an explicit user action only; the
+        /// running frames go through <see cref="SetButtonLedState"/>.
         /// </summary>
-        /// <remarks>
-        /// The live resend is needed because a saved report isn't reliably
-        /// shown: after a save, a PSWBMW's encoder rings stayed dark until the
-        /// next live brightness report, which dirty tracking then skipped as
-        /// already sent.
-        /// </remarks>
         /// <param name="colors">Per-button RGB565 values, or null to leave the
         /// saved colors alone and save brightness only.</param>
         /// <param name="intensityPayload">Exactly <see cref="INTENSITY_PAYLOAD_SIZE"/> bytes.</param>
@@ -211,18 +205,6 @@ namespace FanaBridge.Core.Leds
                     if (SendButtonIntensityReport(intensityPayload, save: true))
                         _lastIntensities = (byte[])intensityPayload.Clone();
                     else
-                    {
-                        _lastIntensities = null;
-                        ok = false;
-                    }
-
-                    // Then live, so the wheel shows what was just saved.
-                    if (ok && colors != null && colors.Length > 0 && !SendButtonColorReport(colors, save: false))
-                    {
-                        _lastColors.Remove(SUBCMD_BUTTON_COLORS);
-                        ok = false;
-                    }
-                    if (ok && !SendButtonIntensityReport(intensityPayload, save: false))
                     {
                         _lastIntensities = null;
                         ok = false;

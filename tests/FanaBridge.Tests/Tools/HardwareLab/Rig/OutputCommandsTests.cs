@@ -102,9 +102,29 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
             Assert.Empty(_out.Touched);
         }
 
+        [Fact]
+        public void Raw_sends_several_reports_in_order_with_waits_between()
+        {
+            var step = Set("raw", s => { s.Ch = "col03"; s.Hex = "FF 01 03 | wait 2 | FF 01 02"; });
+            OutputCommands.Validate(step);
+            _out.Set(step);
+            Assert.Equal(new[] { "FF0103", "FF0102" }, _io.Writes.Select(w => Hex(w, 3)).ToArray());
+        }
+
+        [Fact]
+        public void Raw_checks_each_report_for_a_save()
+        {
+            // The second report saves the button brightness.
+            var hex = "FF 01 03 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01";
+            Assert.Throws<ArgumentException>(() => OutputCommands.Validate(Set("raw", s => { s.Ch = "col03"; s.Hex = hex; })));
+            OutputCommands.Validate(Set("raw", s => { s.Ch = "col03"; s.Hex = hex; s.AllowPersistent = true; }));
+        }
+
         [Theory]
         [InlineData("raw", "col01", "0102")]
         [InlineData("raw", "col02", "01")]
+        [InlineData("raw", "col03", "FF 01 03 | wait 2000")]
+        [InlineData("raw", "col03", "FF 01 03 | wait -1")]
         [InlineData("legacyRev", null, null)]
         [InlineData("display", null, null)]
         public void Bad_parameters_are_rejected(string output, string? ch, string? hex)

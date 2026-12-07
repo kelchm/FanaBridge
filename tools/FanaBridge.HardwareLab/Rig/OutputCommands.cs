@@ -103,8 +103,21 @@ namespace FanaBridge.HardwareLab.Rig
                     break;
                 case "raw":
                 {
-                    var bytes = RawReport(s);
-                    ok = s.Ch == "col01" ? _io.SendCol01(bytes) : _io.SendCol03(bytes);
+                    // Several reports, split by '|', go out back to back, or
+                    // with a "wait <ms>" part between them.
+                    ok = true;
+                    foreach (var part in (s.Hex ?? "").Split('|'))
+                    {
+                        int waitMs = RawWaitMs(part);
+                        if (waitMs >= 0)
+                        {
+                            var clock = System.Diagnostics.Stopwatch.StartNew();
+                            while (clock.Elapsed.TotalMilliseconds < waitMs) System.Threading.Thread.SpinWait(100);
+                            continue;
+                        }
+                        var bytes = RawReport(s, part);
+                        ok &= s.Ch == "col01" ? _io.SendCol01(bytes) : _io.SendCol03(bytes);
+                    }
                     break;
                 }
                 default:
@@ -249,11 +262,13 @@ namespace FanaBridge.HardwareLab.Rig
                         throw new ArgumentException("buttonAnimation needs ms, from 1000 to 120000.");
                     break;
                 case "raw":
-                    var raw = RawReport(s);
-                    string? persistent = PersistentWrite(s.Ch!, raw);
-                    if (persistent != null && s.AllowPersistent != true)
-                        throw new ArgumentException("raw " + HexUtilShort(raw) + " writes " + persistent +
-                                                    ", which outlives the session. Add \"allowPersistent\": true to send it on purpose.");
+                    foreach (var raw in RawReports(s))
+                    {
+                        string? persistent = PersistentWrite(s.Ch!, raw);
+                        if (persistent != null && s.AllowPersistent != true)
+                            throw new ArgumentException("raw " + HexUtilShort(raw) + " writes " + persistent +
+                                                        ", which outlives the session. Add \"allowPersistent\": true to send it on purpose.");
+                    }
                     break;
             }
         }
@@ -321,10 +336,24 @@ namespace FanaBridge.HardwareLab.Rig
             return new byte[] { 0x01, 0xF8, 0x13, (byte)(bits & 0xFF), (byte)(bits >> 8), 0x00, 0x00, 0x00 };
         }
 
-        internal static byte[] RawReport(Step s)
+        /// <summary>The reports in a raw step's hex: one, or several split by '|'.</summary>
+        internal static List<byte[]> RawReports(Step s) =>
+            (s.Hex ?? "").Split('|').Where(part => RawWaitMs(part) < 0).Select(hex => RawReport(s, hex)).ToList();
+
+        /// <summary>The milliseconds a "wait &lt;ms&gt;" part of a raw step waits (up to 1000), or -1 for a report.</summary>
+        private static int RawWaitMs(string part)
+        {
+            var words = part.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length != 2 || words[0] != "wait") return -1;
+            if (!int.TryParse(words[1], NumberStyles.None, CultureInfo.InvariantCulture, out int ms) || ms > 1000)
+                throw new ArgumentException("raw 'wait' takes whole milliseconds, up to 1000.");
+            return ms;
+        }
+
+        private static byte[] RawReport(Step s, string text)
         {
             if (s.Ch != "col01" && s.Ch != "col03") throw new ArgumentException("raw needs ch: col01 or col03.");
-            string hex = (s.Hex ?? "").Replace(" ", "");
+            string hex = text.Replace(" ", "");
             if (hex.Length == 0 || hex.Length % 2 != 0) throw new ArgumentException("raw needs hex with whole bytes.");
             var bytes = new byte[hex.Length / 2];
             for (int i = 0; i < bytes.Length; i++)
