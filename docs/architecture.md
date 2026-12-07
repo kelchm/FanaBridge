@@ -68,7 +68,7 @@ Every hub + button module is its own SimHub device (`Fanatec_<hub>_<module>`) wi
 - **Parent ids.** SimHub counts descriptors that share a parent id toward one instance limit. A hub + module device is its own parent and its catalog entry names it as parent, so a second add of the same hub + module is refused whichever way it is attempted. No two devices share a parent id; when they did, two hubs with the same module could not both be added.
 - **Pictures.** The card shows the module (`Fanatec_Module_<module>.png`) and each tile shows its hub (`Fanatec_<hub>.png`). A hub without a logo shows the module.
 
-This relies on SimHub behaviour that is public but not a documented contract. At registration `ModuleCatalog` checks that a device can still replace its descriptor and that the finished list is one SimHub accepts. If either check fails it logs why and lists every hub + module device on its own, as the list worked before.
+This relies on SimHub behavior that is public but not a documented contract. At registration `ModuleCatalog` checks that a device can still replace its descriptor and that the finished list is one SimHub accepts. If either check fails it logs why and lists every hub + module device on its own, as the list worked before.
 
 ## Hub profiles
 

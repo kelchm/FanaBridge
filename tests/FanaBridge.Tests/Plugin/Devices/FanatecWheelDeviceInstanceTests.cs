@@ -1283,7 +1283,9 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             inst.PowerOnLightingSaveDelay = TimeSpan.FromHours(1);
             var settings = inst.SettingsForTest;
-            settings.UpdateButtonLighting(settings.Current.ButtonLighting.WithOnExit(ButtonLightingSettings.Off));
+            var current = settings.Current.ButtonLighting;
+            settings.UpdateButtonLighting(new ButtonLightingSettings(
+                new[] { "#0000FF" }, null, current.WhileRunning, current.OnExit, current.SavedToWheel));
             inst.DataUpdate(null, ref data);
             Assert.Equal(initial, PowerOnSaves(transport));
             Assert.Equal(PowerOnLightingStatus.Saving, inst.GetPowerOnLightingStatus());
@@ -1292,6 +1294,11 @@ namespace FanaBridge.Tests.Plugin.Devices
             inst.DataUpdate(null, ref data);
             Assert.Equal(initial + 2, PowerOnSaves(transport));
             Assert.Equal(PowerOnLightingStatus.Saved, inst.GetPowerOnLightingStatus());
+
+            // The first button's new color is what was saved.
+            var savedColors = transport.Col03Sent.Last(r => r[0] == 0xFF && r[1] == 0x01 && r[2] == 0x02 && r[27] == 1);
+            ushort blue = ColorHelper.ToRgb565Premultiplied(System.Drawing.Color.FromArgb(0, 0, 255));
+            Assert.Equal(new[] { (byte)(blue >> 8), (byte)blue }, savedColors.Skip(3).Take(2));
         }
 
         [Fact]

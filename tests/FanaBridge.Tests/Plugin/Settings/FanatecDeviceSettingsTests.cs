@@ -313,6 +313,19 @@ namespace FanaBridge.Tests.Plugin.Settings
         }
 
         [Fact]
+        public void ButtonLighting_LevelOutOfRange_ReadsAsMissing()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var stored = StoredDocument();
+            stored["buttonLighting"] = JObject.Parse(
+                "{ \"whileRunning\": \"always\", \"onExit\": \"keep\", \"brightness\": [99999999999999999999, 4294967296, 3] }");
+
+            settings.Apply(stored, isDefault: false);
+
+            Assert.Equal(new int?[] { null, null, 3 }, settings.Current.ButtonLighting.Brightness);
+        }
+
+        [Fact]
         public void Defaults_WithNothingSavedToTheWheel_WriteNoButtonLighting()
         {
             var settings = SettingsWith(new FakeLedModuleHost());

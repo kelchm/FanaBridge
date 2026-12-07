@@ -18,11 +18,13 @@ Documentation specific to the FanaBridge plugin:
 
 | Document | Description |
 |----------|-------------|
-| [Architecture](architecture.md) | Layers, namespace rule, test-tree convention, and frozen names |
-| [Threading Model](threading.md) | Which threads own what, how wheelbase snapshots cross threads, and the lock hierarchy |
 | [Supported Devices](supported-devices.md) | Wheels and hub + module combos with built-in FanaBridge profiles — tested vs. unverified, and their LED/display capabilities |
+| [Displays](displays.md) | How FanaBridge drives basic 3-digit/OLED screens and ITM telemetry displays — modes, built-in logos, lifecycle, and ITM Recovery |
+| [Button Lighting](button-lighting.md) | How FanaBridge drives button and encoder LEDs outside SimHub's effects — Base lighting, exit state, power-on saves, and report pacing |
+| [Architecture](architecture.md) | Solution layers, namespace rule, test-tree convention, hub + module catalog and profiles, and frozen names |
+| [Threading Model](threading.md) | Which threads own what, how wheelbase snapshots cross threads, and the lock hierarchy |
 | [Device Settings Lifecycle](device-settings-lifecycle.md) | How a device decides what to store, why the LED editor is built up front, and the rules that keep a save from erasing settings |
-| [Hardware Testing](hardware-testing.md) | The HID trace, and the hardware lab: guided rig scenarios, standalone hardware measurements and the trace diff that compares two builds |
+| [Hardware Testing](hardware-testing.md) | The HID trace, and the hardware lab: guided rig scenarios, standalone hardware measurements, and the trace diff that compares two builds |
 
 ## Conventions
 

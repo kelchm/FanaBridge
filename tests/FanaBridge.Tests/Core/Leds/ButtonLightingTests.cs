@@ -50,6 +50,7 @@ namespace FanaBridge.Tests.Core.Leds
             Assert.True(IsColors(writes[0]));
             Assert.Equal(new[] { (byte)(red >> 8), (byte)red }, writes[0].Skip(3).Take(2));
             Assert.Equal(0, writes[0][27]);
+            Assert.True(IsBrightness(writes[1]));
             Assert.Equal(AllOn, Brightness(writes[1]));
             Assert.Equal(0, writes[1][18]);
             Assert.DoesNotContain(writes, w => w.Length == 8);
@@ -102,6 +103,7 @@ namespace FanaBridge.Tests.Core.Leds
             Assert.Equal(new[] { (byte)(red >> 8), (byte)red, (byte)(blue >> 8), (byte)blue }, writes[0].Skip(3).Take(4));
             Assert.Equal(1, writes[0][27]);
 
+            Assert.True(IsBrightness(writes[1]));
             var levels = Brightness(writes[1]);
             Assert.All(levels.Take(12), b => Assert.Equal(7, b));
             Assert.Equal(7, levels[12]);
@@ -230,9 +232,19 @@ namespace FanaBridge.Tests.Core.Leds
         [InlineData("FFFFFF")]
         [InlineData("#GGGGGG")]
         [InlineData("#FFF")]
+        [InlineData("#00000 ")]
+        [InlineData("# 00000")]
         public void DefaultColor_ThatDoesNotParse_IsWhite(string? value)
         {
             Assert.Null(ButtonLighting.ParseColor(value!));
+
+            var json = JsonConvert.SerializeObject(new
+            {
+                id = "TEST", name = "Test",
+                leds = new[] { new { channel = "buttonRgb", hwIndex = 0, role = "button", label = "b0", defaultColor = value } },
+            });
+            var profile = JsonConvert.DeserializeObject<WheelProfile>(json);
+            Assert.Equal(Color.White.ToArgb(), Assert.Single(ButtonLighting.DefaultColors(profile)).ToArgb());
         }
     }
 }

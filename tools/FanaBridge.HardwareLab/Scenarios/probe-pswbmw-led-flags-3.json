@@ -1,7 +1,7 @@
 {
   "id": "probe-pswbmw-led-flags-3",
   "title": "Probe 3: are saved button colors what the PSWBMW boots with, and does the factory reset work",
-  "description": "Positive control for the saved-color theory, and a way back to stock. Saves cyan button colors (byte 27 = 1) and power-cycles; then sends Fanatec's factory LED reset (01 F8 09 0D 01 00 00 01, the Fanatec app's 'default RGB LED color' button) and power-cycles again. Leaves the wheel on factory colors. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed. The lab stays connected through both power cycles.",
+  "description": "Positive control for the saved-color theory, and a way back to stock. Saves brightness 7 (byte 18 = 1), so the buttons can't boot dark whatever was saved before, and cyan button colors (byte 27 = 1), and power-cycles; then sends Fanatec's factory LED reset (01 F8 09 0D 01 00 00 01, the Fanatec app's 'default RGB LED color' button) and power-cycles again. Leaves the wheel on factory colors. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed. The lab stays connected through both power cycles.",
   "mode": "standalone",
   "estimatedMinutes": 5,
 
@@ -22,8 +22,9 @@
     { "type": "readIdentity", "id": "id-start", "expect": { "wheel": "PSWBMW" } },
     { "type": "use", "template": "look", "prefix": "before", "with": { "when": "before the lab sends anything" } },
 
-    { "type": "set", "id": "c.bright", "output": "raw", "ch": "col03", "title": "Brightness 7 on all 15 slots, save flag 0 (live only)",
-      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
+    { "type": "set", "id": "c.bright", "output": "raw", "ch": "col03", "allowPersistent": true,
+      "title": "Brightness 7 on all 15 slots, byte 18 = 1 (save brightness, so the boot check can show colors)",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01" },
     { "type": "set", "id": "c.save-cyan", "output": "raw", "ch": "col03", "allowPersistent": true,
       "title": "Buttons cyan, byte 27 = 1 (save colors)",
       "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  01" },

@@ -460,6 +460,20 @@
     },
 
     {
+      "type": "set",
+      "id": "baseline.save",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Baseline for Cases 5 and 6: save factory colors, then brightness 7, 30 ms apart",
+      "hex": "FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  01 | wait 30 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01",
+      "allowPersistent": true
+    },
+    {
+      "type": "wait",
+      "id": "baseline.settle",
+      "ms": 500
+    },
+    {
       "type": "use",
       "template": "reset-off",
       "prefix": "r5"
