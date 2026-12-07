@@ -28,7 +28,6 @@ namespace FanaBridge.Settings
             "displayMode", "idleDisplayMode", "idleDisplayMinutes",
             "itmEnabled", "itmShowLapTotal",
             "itmShowPositionTotal", "itmShowClassPosition", "itmDefaultPage", "itmKeepOnDuringGame",
-            "encoderMode",
         };
 
         /// <summary>Roots derived from the device's profile rather than stored input.</summary>
@@ -56,6 +55,7 @@ namespace FanaBridge.Settings
         {
             _config = config;
             _host = host;
+            PushButtonLighting();
         }
 
         /// <summary>The current typed settings. Safe to read from any thread.</summary>
@@ -113,6 +113,7 @@ namespace FanaBridge.Settings
                 _residual = BuildResidual(source, projection);
                 _current = candidate;
                 _faulted = false;
+                PushButtonLighting();
             }
 
             RaiseChanged();
@@ -157,7 +158,7 @@ namespace FanaBridge.Settings
                     result[prop.Name] = prop.Value.DeepClone();
                 }
 
-                _current.WriteTo(result);
+                _current.WriteTo(result, forTemplate);
 
                 result["wheelType"] = _config.WheelCode ?? "";
                 result["moduleType"] = _config.ModuleCode ?? "";
@@ -188,7 +189,14 @@ namespace FanaBridge.Settings
                     throw;
                 }
 
+                // The wheel still has what was last saved to it, so a reset keeps
+                // that record: otherwise the defaults would look unsaved and be
+                // written again even when the wheel already has them.
+                string savedToWheel = _current.ButtonLighting.SavedToWheel;
                 _current = FanatecSettingsSnapshot.Defaults();
+                if (savedToWheel != null)
+                    _current = _current.WithButtonLighting(_current.ButtonLighting.WithSavedToWheel(savedToWheel));
+                PushButtonLighting();
 
                 // A reset makes the module authoritative over its whole key
                 // space again, including channels it currently has no driver
@@ -230,6 +238,58 @@ namespace FanaBridge.Settings
             }
 
             RaiseChanged();
+        }
+
+        /// <summary>Replaces the button lighting settings and notifies panels.</summary>
+        public void UpdateButtonLighting(Core.Leds.ButtonLightingSettings buttonLighting)
+        {
+            if (buttonLighting == null)
+                return;
+
+            lock (_gate)
+            {
+                _current = _current.WithButtonLighting(buttonLighting);
+                PushButtonLighting();
+            }
+
+            RaiseChanged();
+        }
+
+        /// <summary>
+        /// Records what the wheel now has saved as its power-on lighting, or
+        /// null when that is unknown, on the current settings: a save runs on
+        /// the device's thread, and the user may have changed the lighting
+        /// meanwhile. The LED module doesn't use it, so isn't pushed.
+        /// </summary>
+        public void RecordSavedToWheel(string savedToWheel)
+        {
+            lock (_gate)
+            {
+                if (string.Equals(_current.ButtonLighting.SavedToWheel, savedToWheel, StringComparison.Ordinal))
+                    return;
+                _current = _current.WithButtonLighting(_current.ButtonLighting.WithSavedToWheel(savedToWheel));
+            }
+
+            RaiseChanged();
+        }
+
+        /// <summary>
+        /// Gives the LED module the colors and mode it shows while SimHub runs.
+        /// Never throws: the settings are committed either way, and the next
+        /// change pushes them again.
+        /// </summary>
+        private void PushButtonLighting()
+        {
+            try
+            {
+                _host.ApplyButtonLighting(_current.ButtonLighting);
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn(
+                    "FanatecDeviceSettings[" + _config.Capabilities.Name + "]: applying button lighting to " +
+                    "the LED module failed: " + ex.Message);
+            }
         }
 
         /// <summary>

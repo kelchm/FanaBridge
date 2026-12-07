@@ -1,0 +1,46 @@
+{
+  "id": "probe-pswbmw-led-flags-3",
+  "title": "Probe 3: are saved button colors what the PSWBMW boots with, and does the factory reset work",
+  "description": "Positive control for the saved-color theory, and a way back to stock. Saves cyan button colors (byte 27 = 1) and power-cycles; then sends Fanatec's factory LED reset (01 F8 09 0D 01 00 00 01, the Fanatec app's 'default RGB LED color' button) and power-cycles again. Leaves the wheel on factory colors. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed. The lab stays connected through both power cycles.",
+  "mode": "standalone",
+  "estimatedMinutes": 5,
+
+  "templates": {
+    "look": [
+      {
+        "type": "observe", "id": "look", "text": "Look at the PSWBMW {{when}}.",
+        "questions": [
+          { "id": "buttons", "prompt": "Button lights (12) — if lit, note the color(s)", "answers": ["Dark", "Cyan", "Lit, mixed colors", "Lit, another single color"] },
+          { "id": "encoders", "prompt": "Encoder lights (3)", "answers": ["Bright", "Dim", "Dark"] }
+        ]
+      }
+    ]
+  },
+
+  "steps": [
+    { "type": "instruct", "id": "start", "text": "Leave the PSWBMW on the base, switched on.", "detail": "SimHub and the Fanatec app must be closed." },
+    { "type": "readIdentity", "id": "id-start", "expect": { "wheel": "PSWBMW" } },
+    { "type": "use", "template": "look", "prefix": "before", "with": { "when": "before the lab sends anything" } },
+
+    { "type": "set", "id": "c.bright", "output": "raw", "ch": "col03", "title": "Brightness 7 on all 15 slots, save flag 0 (live only)",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
+    { "type": "set", "id": "c.save-cyan", "output": "raw", "ch": "col03", "allowPersistent": true,
+      "title": "Buttons cyan, byte 27 = 1 (save colors)",
+      "hex": "FF 01 02  FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0 FFE0  01" },
+    { "type": "use", "template": "look", "prefix": "c", "with": { "when": "after saving cyan button colors (expected: cyan now)" } },
+    { "type": "instruct", "id": "p1.power", "title": "Power-cycle the base", "text": "Switch the base off, count to five, and switch it back on.", "detail": "Press Done once it is back on. The lab reconnects by itself and sends nothing until after the next look." },
+    { "type": "readIdentity", "id": "id-p1", "timeoutMs": 60000, "expect": { "wheel": "PSWBMW" } },
+    { "type": "wait", "id": "p1.settle", "ms": 3000 },
+    { "type": "use", "template": "look", "prefix": "p1", "with": { "when": "at power-on, with cyan saved (cyan = boot colors are the saved colors)" } },
+
+    { "type": "set", "id": "f.factory", "output": "raw", "ch": "col01", "allowPersistent": true,
+      "title": "Fanatec factory LED reset, saved (01 F8 09 0D 01 00 00 01)",
+      "hex": "01 F8 09 0D 01 00 00 01" },
+    { "type": "use", "template": "look", "prefix": "f", "with": { "when": "after the factory LED reset (did the buttons change right away?)" } },
+    { "type": "instruct", "id": "p2.power", "title": "Power-cycle the base again", "text": "Switch the base off, count to five, and switch it back on.", "detail": "Press Done once it is back on." },
+    { "type": "readIdentity", "id": "id-p2", "timeoutMs": 60000, "expect": { "wheel": "PSWBMW" } },
+    { "type": "wait", "id": "p2.settle", "ms": 3000 },
+    { "type": "use", "template": "look", "prefix": "p2", "with": { "when": "at power-on after the factory reset" } },
+    { "type": "instruct", "id": "end", "text": "That's the session. Press Done to save it." }
+  ]
+}

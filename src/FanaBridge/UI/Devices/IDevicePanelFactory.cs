@@ -22,5 +22,12 @@ namespace FanaBridge.UI.Devices
 
         /// <summary>A bound Tuning settings panel.</summary>
         Control CreateTuningPanel(FanatecDeviceSettings settings);
+
+        /// <summary>
+        /// A bound Base lighting section for the LEDs tab. <paramref name="status"/>
+        /// feeds its saved-to-the-wheel line.
+        /// </summary>
+        Control CreateButtonLightingSection(
+            FanatecDeviceSettings settings, DeviceConfig config, Func<Leds.PowerOnLightingStatus> status);
     }
 }

@@ -1,0 +1,221 @@
+{
+  "id": "probe-pswbmw-button-report-timing",
+  "title": "Probe 7: how soon after a color report the PSWBMW takes a brightness report",
+  "description": "Probe 6 found that a brightness report sent about 1 ms after a color report is lost, so the encoder rings keep their old brightness, while one sent first, or seconds later, is shown. This checks whether saved reports are shown live, whether two brightness reports back to back both land, and how long after a color report a brightness report is taken: 3, 8 and 20 ms. Leaves the wheel saved with FanaBridge's PSWBMW factory colors at brightness 7. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed.",
+  "mode": "standalone",
+  "estimatedMinutes": 5,
+  "templates": {
+    "look": [
+      {
+        "type": "observe",
+        "id": "look",
+        "text": "Look at the PSWBMW {{when}}.",
+        "questions": [
+          {
+            "id": "encoders",
+            "prompt": "Encoder rings (3)",
+            "answers": [
+              "All bright",
+              "All dim",
+              "Some dark",
+              "All dark"
+            ]
+          },
+          {
+            "id": "buttons",
+            "prompt": "Button lights (12)",
+            "answers": [
+              "Mixed factory colors",
+              "Dark",
+              "Another color"
+            ]
+          }
+        ]
+      }
+    ],
+    "off": [
+      {
+        "type": "set",
+        "id": "colors",
+        "output": "raw",
+        "ch": "col03",
+        "title": "Buttons black, live",
+        "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00"
+      },
+      {
+        "type": "set",
+        "id": "levels",
+        "output": "raw",
+        "ch": "col03",
+        "title": "Buttons 7, rings 0, live",
+        "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "type": "instruct",
+      "id": "start",
+      "text": "Leave the PSWBMW on the base, switched on.",
+      "detail": "SimHub and the Fanatec app must be closed."
+    },
+    {
+      "type": "readIdentity",
+      "id": "id-start",
+      "expect": {
+        "wheel": "PSWBMW"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o1"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o1",
+      "with": {
+        "when": "with everything off (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "g.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Save brightness 7, then save colors, back to back (no live reports)",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01 | FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  01",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "g",
+      "with": {
+        "when": "after saving brightness, then colors"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o2"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o2",
+      "with": {
+        "when": "with everything off again (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "h.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Two brightness reports back to back: rings 0, then rings 7, live",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "h",
+      "with": {
+        "when": "after two brightness reports back to back"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o3"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o3",
+      "with": {
+        "when": "with everything off again (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "w3.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Live colors, wait 3 ms, live brightness 7",
+      "hex": "FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  00 | wait 3 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "w3",
+      "with": {
+        "when": "after colors, then brightness 3 ms later"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o4"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o4",
+      "with": {
+        "when": "with everything off again (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "w8.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Live colors, wait 8 ms, live brightness 7",
+      "hex": "FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  00 | wait 8 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "w8",
+      "with": {
+        "when": "after colors, then brightness 8 ms later"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o5"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o5",
+      "with": {
+        "when": "with everything off again (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "w20.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Live colors, wait 20 ms, live brightness 7",
+      "hex": "FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  00 | wait 20 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "w20",
+      "with": {
+        "when": "after colors, then brightness 20 ms later"
+      }
+    },
+    {
+      "type": "instruct",
+      "id": "end",
+      "text": "That's the session. Press Done to save it."
+    }
+  ]
+}

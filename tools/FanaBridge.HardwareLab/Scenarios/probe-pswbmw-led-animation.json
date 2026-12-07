@@ -1,0 +1,58 @@
+{
+  "id": "probe-pswbmw-led-animation",
+  "title": "Probe 4: does a live PSWBMW button and encoder animation work with no save flags",
+  "description": "Drives a 20 s animation at about 60 frames a second: a rainbow chase on the 12 button colors and a breathing 0-7 sweep on the three encoders, with byte 27 (colors) and byte 18 (brightness) always 0. Then blanks live, also with no save, and checks with a reload and a power cycle that the wheel's saved colors did not change. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed. Nothing in this run writes to the wheel's power-on state.",
+  "mode": "standalone",
+  "estimatedMinutes": 5,
+
+  "templates": {
+    "look": [
+      {
+        "type": "observe", "id": "look", "text": "Look at the PSWBMW {{when}}.",
+        "questions": [
+          { "id": "buttons", "prompt": "Button lights (12)", "answers": ["Dark", "Mixed factory colors", "Rainbow (the animation's last frame)", "One single color"] },
+          { "id": "encoders", "prompt": "Encoder lights (3)", "answers": ["Bright", "Dim", "Dark"] }
+        ]
+      }
+    ]
+  },
+
+  "steps": [
+    { "type": "instruct", "id": "start", "text": "Leave the PSWBMW on the base, switched on.", "detail": "SimHub and the Fanatec app must be closed." },
+    { "type": "readIdentity", "id": "id-start", "expect": { "wheel": "PSWBMW" } },
+
+    { "type": "set", "id": "r0.bright", "output": "raw", "ch": "col03", "title": "Brightness 7 on all 15 slots, save byte 0",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00" },
+    { "type": "set", "id": "r0.reload", "output": "raw", "ch": "col01", "title": "Reload the wheel's saved colors (01 F8 09 0D 02, no save)",
+      "hex": "01 F8 09 0D 02 00 00 00" },
+    { "type": "use", "template": "look", "prefix": "r0", "with": { "when": "showing its saved colors (this is the reference)" } },
+
+    { "type": "instruct", "id": "a.ready", "title": "Watch the animation", "text": "Press Done, then watch the wheel for the next 20 seconds.",
+      "detail": "The buttons should run a rainbow chase and each encoder should fade up and down, going fully dark once every 2 s. Look for stutter, freezes, or LEDs that don't follow." },
+    { "type": "set", "id": "a.run", "output": "buttonAnimation", "ms": 20000, "title": "Animation, 20 s, both save bytes 0" },
+    {
+      "type": "observe", "id": "a.look", "text": "How did the 20 s animation look?",
+      "questions": [
+        { "id": "buttons", "prompt": "Button rainbow chase", "answers": ["Smooth", "Moved, but stuttered or froze", "Didn't change"] },
+        { "id": "encoders", "prompt": "Encoder fade", "answers": ["Smooth fade, fully dark at the bottom", "Faded, but never fully dark", "Stepped or stuttered", "Didn't change"] }
+      ]
+    },
+
+    { "type": "set", "id": "b.colors", "output": "raw", "ch": "col03", "title": "Buttons black, save byte 0",
+      "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00" },
+    { "type": "set", "id": "b.levels", "output": "raw", "ch": "col03", "title": "Buttons 7, encoders 0, save byte 0",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00" },
+    { "type": "use", "template": "look", "prefix": "b", "with": { "when": "after the live blank (expected: all dark)" } },
+
+    { "type": "set", "id": "r1.reload", "output": "raw", "ch": "col01", "title": "Reload the wheel's saved colors again (no save)",
+      "hex": "01 F8 09 0D 02 00 00 00" },
+    { "type": "use", "template": "look", "prefix": "r1", "with": { "when": "after reloading its saved colors (expected: buttons as in the first look)" } },
+
+    { "type": "instruct", "id": "p.power", "title": "Power-cycle the base", "text": "Switch the base off, count to five, and switch it back on.", "detail": "Press Done once it is back on. The lab reconnects by itself and sends nothing until after the next look." },
+    { "type": "readIdentity", "id": "id-p", "timeoutMs": 60000, "expect": { "wheel": "PSWBMW" } },
+    { "type": "wait", "id": "p.settle", "ms": 3000 },
+    { "type": "use", "template": "look", "prefix": "p", "with": { "when": "at power-on (expected: buttons as in the first look, encoders bright)" } },
+
+    { "type": "instruct", "id": "end", "text": "That's the session. Press Done to save it." }
+  ]
+}

@@ -92,6 +92,9 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         [InlineData("col03", "FF0304")]
         [InlineData("col03", "FF050200")]
         [InlineData("col01", "01F8090601000000")]
+        [InlineData("col03", "FF010200000000000000000000000000000000000000000000000001")]
+        [InlineData("col03", "FF010300000000000000000000000000000001")]
+        [InlineData("col01", "01F8090D01000001")]
         public void A_raw_report_that_writes_a_persistent_setting_needs_allowPersistent(string ch, string hex)
         {
             var step = new Step { Type = StepType.Set, Id = "raw", Output = "raw", Ch = ch, Hex = hex };
@@ -112,6 +115,10 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         {
             OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF0802" });
             OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF050401" });
+            // Button LED reports with the save byte at 0, and the reload of saved colors.
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF010200000000000000000000000000000000000000000000000000" });
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF010300000000000000000000000000000000" });
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col01", Hex = "01F8090D02000000" });
         }
 
         [Fact]

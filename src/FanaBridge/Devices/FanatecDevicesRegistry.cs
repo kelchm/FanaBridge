@@ -35,7 +35,7 @@ namespace FanaBridge.Devices
         internal static readonly IDevicePanelFactory PanelFactory = new DevicePanelFactory();
 
         /// <summary>Where the release and the updater put device logos: next to the plugin DLL.</summary>
-        private static readonly string LogosDirectory = LogosDirectoryFor(
+        internal static readonly string LogosDirectory = LogosDirectoryFor(
             typeof(FanatecDevicesRegistry).Assembly.Location);
 
         /// <summary>An assembly loaded from memory has no location; fall back to the working folder.</summary>

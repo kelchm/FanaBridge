@@ -38,6 +38,8 @@
   <ItemGroup>
     <!-- Framework assembly (self-updater HTTP client); not an external dependency. -->
     <Reference Include="System.Net.Http" />
+    <!-- SimHub's dialogs report their result as a Windows Forms DialogResult. -->
+    <Reference Include="System.Windows.Forms" />
     <!-- SimHub references (from install directory) -->
     <Reference Include="GameReaderCommon">
       <HintPath>$(SimHubDir)GameReaderCommon.dll</HintPath>
@@ -61,6 +63,11 @@
     </Reference>
     <Reference Include="MahApps.Metro.IconPacks.Material">
       <HintPath>$(SimHubDir)MahApps.Metro.IconPacks.Material.dll</HintPath>
+      <Private>false</Private>
+    </Reference>
+    <!-- Xceed's ColorCanvas, the color picker SimHub's own color dialog uses. -->
+    <Reference Include="Xceed.Wpf.Toolkit">
+      <HintPath>$(SimHubDir)Xceed.Wpf.Toolkit.dll</HintPath>
       <Private>false</Private>
     </Reference>
     <Reference Include="log4net">

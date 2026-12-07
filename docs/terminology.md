@@ -57,13 +57,16 @@ RPM / shift indicator LEDs, typically a strip of 9 LEDs across the top of a whee
 Status / warning indicator LEDs. Found on select wheels and modules. See [devices](reference/devices.md#flag-leds) for the support matrix.
 
 ### Button LEDs
-Per-button backlight LEDs. Found on some wheels and modules. Use a staged commit protocol on col03 — color and intensity are sent separately, and changes only apply when a commit byte is set.
+Per-button backlight LEDs. Found on some wheels and modules. Driven on col03 by two reports, one for colors and one for intensities, each applying on its own. Each report ends in a save flag that would also make it the wheel's power-on state; FanaBridge never sets it. See [Power-on state](reference/protocol.md#power-on-state-save-flags).
+
+### Base Lighting
+What a wheel's button and encoder LEDs show when no effect lights them: the first layer of the device's LEDs tab, with SimHub's button effects drawn on top. Its **Base lighting** section, which replaces SimHub's own lighting presets, sets one color per button LED (a brightness for brightness-only encoder rings) in an editor on the device photo, starting from the profile's `defaultColor` values and full brightness for encoder rings, whose color (`fixedColor`) is fixed; whether SimHub shows them always, only during a game, or not at all; and whether the wheel keeps them or goes dark once SimHub closes. FanaBridge saves that last choice to the wheel as its power-on lighting. See [Power-on state](reference/protocol.md#power-on-state-save-flags).
 
 ### RevStripe
 A single-color LED strip (not individually-addressable) found on a small number of wheels. Controlled as a single unit with RGB333 color encoding. Uses inverted enable semantics (`0x00` = on, `0x01` = off). See [devices](reference/devices.md#revstripe) for the specific wheels.
 
 ### Encoder LEDs
-LEDs associated with rotary encoders on button modules. Controlled via the button intensity payload on col03. Part of the same staged commit mechanism as button LEDs.
+LEDs associated with rotary encoders on button modules. Controlled via the button intensity payload on col03, with no color of their own, so intensity 0 is the only way to turn them off. On the PSWBMW they always come on bright at power-on, whatever was saved.
 
 ---
 
@@ -103,8 +106,8 @@ A general-purpose, SubId-parameterized notification mechanism using col01 report
 ### System Report (Identity)
 The identity/configuration report a modern col03-capable wheelbase emits, beginning `0xFF 0x08`. It carries the wheelbase code (byte `0x02`), the attached wheel/hub code (byte `0x18`), and button-module presence (byte `0x1F`). Enabled with `FF 08 01 FF` (push-on-change) and requested once with `FF 08 02`; the base then pushes a fresh report on every attachment change. This is how FanaBridge identifies connected hardware. See [System Report (Identity)](reference/protocol.md#0x08--system-report-identity).
 
-### Staged Commit
-A protocol pattern where multiple data reports are sent without effect, then a final report with a commit flag (`0x01`) causes all pending changes to be applied atomically. Used by the col03 button LED protocol (color + intensity reports).
+### Save Flag
+The byte after a button LED report's payload (byte 27 for colors, byte 18 for intensities). `0x01` asks the wheel to keep the report as its power-on state; the report applies live either way. Earlier FanaBridge documentation called it a staged commit, which hardware testing disproved. See [Power-on state](reference/protocol.md#power-on-state-save-flags).
 
 ---
 

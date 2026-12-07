@@ -4,6 +4,7 @@ using System.Linq;
 using System.Windows.Controls;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
+using FanaBridge.Core.Leds;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 using SimHub.Plugins;
@@ -20,14 +21,17 @@ namespace FanaBridge.Leds
     {
         private readonly LedModuleSettings<FanatecLedManager> _module;
         private readonly FanatecLedManager _manager;
+        private readonly WheelCapabilities _caps;
         private bool _disposed;
 
         public FanatecLedModuleHost(
             DeviceConfig config,
             Func<FanatecPlugin> pluginResolver,
-            Func<WheelCapabilities> currentCapabilities)
+            Func<WheelCapabilities> currentCapabilities,
+            Func<Control> buttonLightingSection = null)
         {
             var caps = config.Capabilities;
+            _caps = caps;
             _manager = new FanatecLedManager(config, pluginResolver);
 
             try
@@ -50,9 +54,22 @@ namespace FanaBridge.Leds
                     // anything, since those never pass through it. The notice
                     // resolves capabilities when the tab is opened, so it reflects
                     // the wheel that is actually connected.
-                    ExtraSettingsControlFactory =
-                        _ => new UI.Devices.LedColorLimitationNotice(currentCapabilities, pluginResolver),
+                    //
+                    // Below it, on wheels with color button LEDs, the Base lighting
+                    // section takes the place of SimHub's own lighting presets.
+                    ExtraSettingsControlFactory = _ => TopOfTab(
+                        new UI.Devices.LedColorLimitationNotice(currentCapabilities, pluginResolver),
+                        ButtonLighting.AppliesTo(caps) ? buttonLightingSection?.Invoke() : null),
                 };
+
+                // The button LEDs' idle colors. No color editor, so SimHub shows
+                // none of its own lighting sections: the Base lighting section
+                // sets these through ApplyButtonLighting.
+                if (ButtonLighting.AppliesTo(caps))
+                {
+                    options.DefaultButtonsColor = ButtonLighting.DefaultColors(caps.Profile);
+                    _effectsPreview = EffectsPreview(config);
+                }
 
                 _module = new LedModuleSettings<FanatecLedManager>(options)
                 {
@@ -75,6 +92,37 @@ namespace FanaBridge.Leds
                 ", buttonAuxIntensity=" + caps.ButtonAuxIntensityCount +
                 ", total=" + caps.AllLedCount + ")");
         }
+
+        private static Control TopOfTab(Control notice, Control buttonLighting)
+        {
+            if (buttonLighting == null)
+                return notice;
+            var stack = new StackPanel();
+            stack.Children.Add(notice);
+            stack.Children.Add(buttonLighting);
+            return new ContentControl { Content = stack, Focusable = false };
+        }
+
+        /// <summary>
+        /// The base colors on the device photo, for SimHub's button effects
+        /// editor to draw its preview on. SimHub takes that from the module's
+        /// own color manager only when it has an editor, which would also bring
+        /// back SimHub's lighting sections, so this separate one stands in.
+        /// Null when the profile doesn't place the LEDs on a photo.
+        /// </summary>
+        private static DefaultColorManager EffectsPreview(DeviceConfig config)
+        {
+            var photo = UI.Devices.ButtonLightingPhoto.LoadPhoto(config);
+            if (photo == null)
+                return null;
+            var leds = ButtonLighting.ButtonLeds(config.Capabilities.Profile);
+            return new DefaultColorManager
+            {
+                ColorEditorFactory = () => new UI.Devices.ButtonColorsPhotoEditor(photo, leds),
+            };
+        }
+
+        private readonly DefaultColorManager _effectsPreview;
 
         public Control EditControl => _module.EditControl;
 
@@ -221,6 +269,46 @@ namespace FanaBridge.Leds
                     "FanatecLedModuleHost: stopping LED output failed: " + ex.Message);
             }
         }
+
+        public void ApplyButtonLighting(ButtonLightingSettings lighting)
+        {
+            if (lighting == null)
+                return;
+
+            _manager.ButtonLighting = lighting;
+            if (!ButtonLighting.AppliesTo(_caps))
+                return;
+
+            // The colors SimHub draws under its effects while no effect lights a
+            // button. Set on the active preset too: SimHub reads that once it
+            // exists, and creates it from the defaults only the first time.
+            var colors = lighting.ResolveColors(_caps.Profile);
+            SetColors(_module.ButtonsColorManager, colors);
+
+            // SimHub hands the effects editor its preview whenever it rebuilds
+            // the buttons driver, and skips one without an editor, so ours is
+            // handed over again each time the settings are applied.
+            if (_effectsPreview != null && _module.ButtonsDriver != null)
+            {
+                SetColors(_effectsPreview, colors);
+                _module.ButtonsDriver.SetTopPreviewManager(_effectsPreview);
+            }
+
+            _module.UseButtonsDefaultColors = lighting.ShowWhileRunning;
+            _module.LedModuleSettingsButtonsMode = lighting.OnlyInGame
+                ? LedModuleSettingsButtonsMode.OnWhenInGame
+                : LedModuleSettingsButtonsMode.AlwaysOn;
+        }
+
+        private static void SetColors(DefaultColorManager colorManager, System.Drawing.Color[] colors)
+        {
+            colorManager.DefaultColors = colors;
+            var preset = colorManager.ActivePreset;
+            if (preset != null)
+                preset.CurrentColor = colors.ToArray();
+        }
+
+        public void RepaintNextFrame() => (_manager.GetDriverInstance() as FanatecLedDriver)?.RepaintNextFrame();
 
         public void HotSwapIfNeeded(WheelCapabilities currentCaps) =>
             _manager.HotSwapIfNeeded(currentCaps);

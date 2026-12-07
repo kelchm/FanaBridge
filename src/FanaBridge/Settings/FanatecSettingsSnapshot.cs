@@ -1,4 +1,6 @@
-﻿using FanaBridge.Display;
+﻿using System.Linq;
+using FanaBridge.Core.Leds;
+using FanaBridge.Display;
 using Newtonsoft.Json.Linq;
 
 namespace FanaBridge.Settings
@@ -30,6 +32,9 @@ namespace FanaBridge.Settings
         /// when a tuning command is actually sent.
         /// </summary>
         public string EncoderMode { get; private set; }
+
+        /// <summary>The Base lighting section's settings. Never null.</summary>
+        public ButtonLightingSettings ButtonLighting { get; private set; } = ButtonLightingSettings.Default;
 
         public static FanatecSettingsSnapshot Defaults() => new FanatecSettingsSnapshot
         {
@@ -72,11 +77,57 @@ namespace FanaBridge.Settings
                 ItmKeepOnDuringGame =
                     (bool?)source["itmKeepOnDuringGame"] ?? DisplaySettings.DefaultItmKeepOnDuringGame,
                 EncoderMode = (string)source["encoderMode"],
+                ButtonLighting = ReadButtonLighting(source["buttonLighting"] as JObject),
             };
         }
 
+        private static ButtonLightingSettings ReadButtonLighting(JObject source)
+        {
+            if (source == null)
+                return ButtonLightingSettings.Default;
+
+            var colors = (source["colors"] as JArray)?.Select(c => c.Type == JTokenType.String ? (string)c : null).ToList();
+            var brightness = (source["brightness"] as JArray)?.Select(b => b.Type == JTokenType.Integer ? (int?)b : null).ToList();
+            return new ButtonLightingSettings(
+                colors,
+                brightness,
+                source["whileRunning"]?.Type == JTokenType.String ? (string)source["whileRunning"] : null,
+                source["onExit"]?.Type == JTokenType.String ? (string)source["onExit"] : null,
+                source["savedToWheel"]?.Type == JTokenType.String ? (string)source["savedToWheel"] : null);
+        }
+
+        // Writes the lighting into the stored object, keeping any part of it
+        // this build doesn't know. Removes the object when it holds nothing
+        // but defaults. A template leaves out what was saved to this wheel:
+        // another wheel it is applied to hasn't had it.
+        private static void WriteButtonLighting(JObject target, ButtonLightingSettings lighting, bool forTemplate)
+        {
+            var result = target["buttonLighting"] as JObject ?? new JObject();
+            result["whileRunning"] = lighting.WhileRunning;
+            result["onExit"] = lighting.OnExit;
+            SetOrRemove(result, "colors", lighting.Colors == null ? null : new JArray(lighting.Colors.Cast<object>().ToArray()));
+            SetOrRemove(result, "brightness", lighting.Brightness == null ? null : new JArray(lighting.Brightness.Cast<object>().ToArray()));
+            SetOrRemove(result, "savedToWheel", forTemplate || lighting.SavedToWheel == null ? null : new JValue(lighting.SavedToWheel));
+
+            bool onlyDefaults = result.Count == 2
+                && lighting.WhileRunning == ButtonLightingSettings.Default.WhileRunning
+                && lighting.OnExit == ButtonLightingSettings.Default.OnExit;
+            if (onlyDefaults)
+                target.Remove("buttonLighting");
+            else
+                target["buttonLighting"] = result;
+        }
+
+        private static void SetOrRemove(JObject target, string name, JToken value)
+        {
+            if (value == null)
+                target.Remove(name);
+            else
+                target[name] = value;
+        }
+
         /// <summary>Writes these values into a document being persisted.</summary>
-        public void WriteTo(JObject target)
+        public void WriteTo(JObject target, bool forTemplate = false)
         {
             target["displayMode"] = DisplayMode;
             target["idleDisplayMode"] = IdleDisplayMode;
@@ -87,6 +138,8 @@ namespace FanaBridge.Settings
             target["itmShowClassPosition"] = ItmShowClassPosition;
             target["itmDefaultPage"] = ItmDefaultPage;
             target["itmKeepOnDuringGame"] = ItmKeepOnDuringGame;
+            // All defaults stays absent, like the encoder mode below.
+            WriteButtonLighting(target, ButtonLighting, forTemplate);
 
             // Absent stays absent: writing a null would turn "never set" into a
             // stored value and change what a later build reads.
@@ -114,6 +167,7 @@ namespace FanaBridge.Settings
                 ItmDefaultPage = display.ItmDefaultPage,
                 ItmKeepOnDuringGame = display.ItmKeepOnDuringGame,
                 EncoderMode = EncoderMode,
+                ButtonLighting = ButtonLighting,
             };
 
         public FanatecSettingsSnapshot WithEncoderMode(string encoderMode) =>
@@ -129,6 +183,23 @@ namespace FanaBridge.Settings
                 ItmDefaultPage = ItmDefaultPage,
                 ItmKeepOnDuringGame = ItmKeepOnDuringGame,
                 EncoderMode = encoderMode,
+                ButtonLighting = ButtonLighting,
+            };
+
+        public FanatecSettingsSnapshot WithButtonLighting(ButtonLightingSettings buttonLighting) =>
+            new FanatecSettingsSnapshot
+            {
+                DisplayMode = DisplayMode,
+                IdleDisplayMode = IdleDisplayMode,
+                IdleDisplayMinutes = IdleDisplayMinutes,
+                ItmEnabled = ItmEnabled,
+                ItmShowLapTotal = ItmShowLapTotal,
+                ItmShowPositionTotal = ItmShowPositionTotal,
+                ItmShowClassPosition = ItmShowClassPosition,
+                ItmDefaultPage = ItmDefaultPage,
+                ItmKeepOnDuringGame = ItmKeepOnDuringGame,
+                EncoderMode = EncoderMode,
+                ButtonLighting = buttonLighting ?? ButtonLightingSettings.Default,
             };
     }
 }

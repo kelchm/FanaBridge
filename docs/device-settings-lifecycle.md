@@ -93,6 +93,8 @@ Both mechanisms are undocumented host behaviour, pinned by probe tests (`Enabled
 
 `FinalizePlugin` unpublishes the singleton first, then asks each device it was driving to blank itself while the transport is still alive. Frames are not joined, so each device carries an output gate serializing its drawing tail against `BlankOutput`; inside the gate a frame revalidates that its captured generation is still the published one. Whichever side runs first darkens the wheel, and the other finds nothing to do.
 
+"Darkens" has one exception: on a wheel with color button LEDs, stopping shows the lighting the wheel powers on with, as set in the LEDs tab's **Base lighting** section, and saves nothing. That is the base colors when **When SimHub closes** is set to keep them, otherwise dark. The device saves that lighting to the wheel separately, while it is driving, whenever it differs from what it last saved there, and only to the wheel this device is attached to.
+
 ## Known gaps
 
 A settings panel left open while SimHub applies a different document to the same device shows the previous values until it is reopened. The stored settings and the hardware are correct; only the open panel is stale.

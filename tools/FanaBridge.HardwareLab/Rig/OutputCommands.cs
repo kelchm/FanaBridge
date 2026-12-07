@@ -103,8 +103,21 @@ namespace FanaBridge.HardwareLab.Rig
                     break;
                 case "raw":
                 {
-                    var bytes = RawReport(s);
-                    ok = s.Ch == "col01" ? _io.SendCol01(bytes) : _io.SendCol03(bytes);
+                    // Several reports, split by '|', go out back to back, or
+                    // with a "wait <ms>" part between them.
+                    ok = true;
+                    foreach (var part in (s.Hex ?? "").Split('|'))
+                    {
+                        int waitMs = RawWaitMs(part);
+                        if (waitMs >= 0)
+                        {
+                            var clock = System.Diagnostics.Stopwatch.StartNew();
+                            while (clock.Elapsed.TotalMilliseconds < waitMs) System.Threading.Thread.SpinWait(100);
+                            continue;
+                        }
+                        var bytes = RawReport(s, part);
+                        ok &= s.Ch == "col01" ? _io.SendCol01(bytes) : _io.SendCol03(bytes);
+                    }
                     break;
                 }
                 default:
@@ -112,6 +125,64 @@ namespace FanaBridge.HardwareLab.Rig
             }
             if (output != "raw" && output != "displayOwnership") _touched.Add(output);
             return ok;
+        }
+
+        /// <summary>
+        /// Sends one frame of the button LED animation, <paramref name="elapsedMs"/>
+        /// into it: a rainbow chase on the 12 button colors and a breathing
+        /// 0–7 sweep on the three brightness-only slots (12–14), each a third
+        /// of a cycle apart. Both reports go out with their save byte (27 on
+        /// the color report, 18 on the brightness report) at 0, so nothing
+        /// is written to the wheel's power-on state. Written raw, not through
+        /// <see cref="LedEncoder"/>, which sets those bytes. Returns false when
+        /// a report was not delivered.
+        /// </summary>
+        public bool ButtonAnimationFrame(long elapsedMs)
+        {
+            double t = elapsedMs / 1000.0;
+            var colors = new byte[64];
+            colors[0] = 0xFF; colors[1] = 0x01; colors[2] = 0x02;
+            for (int i = 0; i < ButtonColorSlots; i++)
+            {
+                double hue = (t * 0.5 + i / (double)ButtonColorSlots) % 1.0;
+                HueToRgb(hue, out byte r, out byte g, out byte b);
+                ushort c = ColorHelper.RgbToRgb565(r, g, b);
+                colors[3 + i * 2] = (byte)(c >> 8);
+                colors[4 + i * 2] = (byte)c;
+            }
+            // colors[27], the save byte, stays 0.
+
+            var levels = new byte[64];
+            levels[0] = 0xFF; levels[1] = 0x01; levels[2] = 0x03;
+            for (int i = 0; i < ButtonColorSlots; i++) levels[3 + i] = 7;
+            for (int e = 0; e < 3; e++)
+            {
+                // Triangle wave over 2 s, so each encoder spends a moment fully off.
+                double phase = (t / 2.0 + e / 3.0) % 1.0;
+                double tri = phase < 0.5 ? phase * 2 : 2 - phase * 2;
+                levels[3 + ButtonColorSlots + e] = (byte)Math.Round(tri * 7);
+            }
+            // levels[18], the save byte, stays 0.
+
+            bool ok = _io.SendCol03(colors);
+            return _io.SendCol03(levels) && ok;
+        }
+
+        private static void HueToRgb(double hue, out byte r, out byte g, out byte b)
+        {
+            double h = hue * 6;
+            double x = 1 - Math.Abs(h % 2 - 1);
+            double rr, gg, bb;
+            switch ((int)h)
+            {
+                case 0: rr = 1; gg = x; bb = 0; break;
+                case 1: rr = x; gg = 1; bb = 0; break;
+                case 2: rr = 0; gg = 1; bb = x; break;
+                case 3: rr = 0; gg = x; bb = 1; break;
+                case 4: rr = x; gg = 0; bb = 1; break;
+                default: rr = 1; gg = 0; bb = x; break;
+            }
+            r = (byte)(rr * 255); g = (byte)(gg * 255); b = (byte)(bb * 255);
         }
 
         /// <summary>Blanks one output (not ITM, not "all"). Returns false when a report was not delivered.</summary>
@@ -186,12 +257,18 @@ namespace FanaBridge.HardwareLab.Rig
                 case "itm":
                     LabItm.Validate(s);
                     break;
+                case "buttonAnimation":
+                    if (s.Ms == null || s.Ms < 1000 || s.Ms > 120000)
+                        throw new ArgumentException("buttonAnimation needs ms, from 1000 to 120000.");
+                    break;
                 case "raw":
-                    var raw = RawReport(s);
-                    string? persistent = PersistentWrite(s.Ch!, raw);
-                    if (persistent != null && s.AllowPersistent != true)
-                        throw new ArgumentException("raw " + HexUtilShort(raw) + " writes " + persistent +
-                                                    ", which outlives the session. Add \"allowPersistent\": true to send it on purpose.");
+                    foreach (var raw in RawReports(s))
+                    {
+                        string? persistent = PersistentWrite(s.Ch!, raw);
+                        if (persistent != null && s.AllowPersistent != true)
+                            throw new ArgumentException("raw " + HexUtilShort(raw) + " writes " + persistent +
+                                                        ", which outlives the session. Add \"allowPersistent\": true to send it on purpose.");
+                    }
                     break;
             }
         }
@@ -221,7 +298,7 @@ namespace FanaBridge.HardwareLab.Rig
         {
             string hex = (color ?? "").Trim().TrimStart('#');
             if (hex.Length != 6 || !uint.TryParse(hex, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out uint rgb))
-                throw new ArgumentException("'" + color + "' is not a #RRGGBB colour.");
+                throw new ArgumentException("'" + color + "' is not a #RRGGBB color.");
             byte r = (byte)(rgb >> 16), g = (byte)(rgb >> 8), b = (byte)rgb;
             return format == "rgb555" ? ColorHelper.RgbToRgb555(r, g, b) : ColorHelper.RgbToRgb565(r, g, b);
         }
@@ -259,10 +336,24 @@ namespace FanaBridge.HardwareLab.Rig
             return new byte[] { 0x01, 0xF8, 0x13, (byte)(bits & 0xFF), (byte)(bits >> 8), 0x00, 0x00, 0x00 };
         }
 
-        internal static byte[] RawReport(Step s)
+        /// <summary>The reports in a raw step's hex: one, or several split by '|'.</summary>
+        internal static List<byte[]> RawReports(Step s) =>
+            (s.Hex ?? "").Split('|').Where(part => RawWaitMs(part) < 0).Select(hex => RawReport(s, hex)).ToList();
+
+        /// <summary>The milliseconds a "wait &lt;ms&gt;" part of a raw step waits (up to 1000), or -1 for a report.</summary>
+        private static int RawWaitMs(string part)
+        {
+            var words = part.Trim().Split(new[] { ' ' }, StringSplitOptions.RemoveEmptyEntries);
+            if (words.Length != 2 || words[0] != "wait") return -1;
+            if (!int.TryParse(words[1], NumberStyles.None, CultureInfo.InvariantCulture, out int ms) || ms > 1000)
+                throw new ArgumentException("raw 'wait' takes whole milliseconds, up to 1000.");
+            return ms;
+        }
+
+        private static byte[] RawReport(Step s, string text)
         {
             if (s.Ch != "col01" && s.Ch != "col03") throw new ArgumentException("raw needs ch: col01 or col03.");
-            string hex = (s.Hex ?? "").Replace(" ", "");
+            string hex = text.Replace(" ", "");
             if (hex.Length == 0 || hex.Length % 2 != 0) throw new ArgumentException("raw needs hex with whole bytes.");
             var bytes = new byte[hex.Length / 2];
             for (int i = 0; i < bytes.Length; i++)
@@ -294,9 +385,15 @@ namespace FanaBridge.HardwareLab.Rig
                     return b[2] == 0x00 ? "a tuning write (FF 03 00)" : b[2] == 0x03 ? "a tuning save (FF 03 03)" : "a tuning factory reset (FF 03 04)";
                 if (b[1] == 0x05 && b[2] == 0x02)
                     return "the persistent ITM gate (FF 05 02)";
+                if (b[1] == 0x01 && b[2] == 0x02 && b.Length > 27 && b[27] != 0)
+                    return "the wheel's power-on button colors (FF 01 02 with byte 27 set)";
+                if (b[1] == 0x01 && b[2] == 0x03 && b.Length > 18 && b[18] != 0)
+                    return "the wheel's power-on button brightness (FF 01 03 with byte 18 set)";
             }
             if (ch == "col01" && b.Length >= 4 && b[1] == 0xF8 && b[2] == 0x09 && b[3] == 0x06)
                 return "the RevStripe enable setting (01 F8 09 06)";
+            if (ch == "col01" && b.Length >= 8 && b[1] == 0xF8 && b[2] == 0x09 && b[3] == 0x0D && b[7] != 0)
+                return "the wheel's power-on button colors (01 F8 09 0D with the save byte set)";
             return null;
         }
     }

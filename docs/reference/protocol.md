@@ -19,6 +19,7 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
     - [0x0A — Legacy RGB Rev LEDs](#0x0a--legacy-rgb-rev-leds-per-led-3-bit-color)
     - [0x0B — Legacy Flag LEDs](#0x0b--legacy-flag-leds)
     - [0x0C — LED Brightness (Legacy RGB)](#0x0c--led-brightness-legacy-rgb)
+    - [0x0D — Button LED Colors: Reload or Factory Reset](#0x0d--button-led-colors-reload-or-factory-reset)
     - [0x01 — Extended Operations (Group)](#0x01--extended-operations-group)
       - [0x02 — 7-Segment Display Data](#0x02--7-segment-display-data)
       - [0x06 — Report Trigger / ACK](#0x06--report-trigger--ack)
@@ -32,8 +33,9 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
   - [0x01 — LED Control](#0x01--led-control)
     - [0x00 — Rev LEDs](#0x00--rev-leds)
     - [0x01 — Flag LEDs](#0x01--flag-leds)
-    - [0x02 — Button Colors (Staged)](#0x02--button-colors-staged)
-    - [0x03 — Button Intensities (Staged)](#0x03--button-intensities-staged)
+    - [0x02 — Button Colors](#0x02--button-colors)
+    - [0x03 — Button Intensities](#0x03--button-intensities)
+    - [Power-on state (save flags)](#power-on-state-save-flags)
   - [0x02 — ITM Enable](#0x02--itm-enable)
   - [0x03 — Tuning Menu](#0x03--tuning-menu)
     - [0x00 — WRITE](#0x00--write)
@@ -298,6 +300,35 @@ Sets overall brightness for the legacy RGB rev LEDs driven by [`0x0A`](#0x0a--le
 
 The brightness value goes through the same conversion the col03 intensity path applies.
 
+#### 0x0D — Button LED Colors: Reload or Factory Reset
+
+Replaces the live [button colors](#0x02--button-colors) with a set the wheel keeps itself. Fanatec's SDK sends it as `FSLedColorsDefaultSet`.
+
+```
+[ReportID, 0xF8, 0x09, 0x0D, mode, 0x00, 0x00, save]
+```
+
+| Byte | Field | Values |
+|------|-------|--------|
+| 4 | mode | `0x01` = factory colors, `0x02` = the saved power-on colors |
+| 7 | save | `0x01` = also save the result as the power-on colors |
+
+- **`01 F8 09 0D 01 00 00 01`** is the Fanatec app's "default RGB LED color" button. It restores the wheel's factory palette and saves it. The palette comes from the wheel's firmware, so the same report suits every device. On a PSWBMW the factory colors appear straight away and survive a power cycle (hardware-tested).
+- **`01 F8 09 0D 02 00 00 00`** shows the saved power-on colors without changing anything. Fanatec's app sends it to hand the button LEDs back after its LED test. It reloads colors only: brightness, including the PSWBMW's brightness-only encoder slots, stays as it was.
+
+- **`01 F8 09 0D 01 00 00 00`**, mode 1 without the save (`FSLedColorsDefaultSet` with `bSave` false), shows the factory colors live and leaves the saved ones alone. On a PSWBMW with cyan saved, it showed factory colors, a reload then showed cyan, and the wheel booted cyan (hardware-tested, lab probe 5). Saving the factory colors this way (brightness saved first, then `0D 01` with save `0x01`) made the wheel boot with factory colors even after a live dark frame.
+
+FanaBridge doesn't send `0x0D`. It handles the button LEDs outside its running frames with the color and brightness reports, as set in the **Base lighting** section of the device's LEDs tab:
+
+| When | What FanaBridge sends |
+|------|-----------------------|
+| Output stops (SimHub closes, the device is switched off) | The power-on lighting, live with save `0x00`: the base colors when **When SimHub closes** keeps them, otherwise black, with color buttons at brightness 7 and encoder rings at 0 |
+| The power-on lighting differs from what FanaBridge last saved to this wheel: on the first connect with a version that has the Base lighting section, or 1.5 s after the user last changed the base colors or **When SimHub closes** | The power-on lighting with save `0x01`, colors and brightness (7 for color buttons, each encoder ring's brightness for the encoder slots), at least 16 ms after the last brightness report (see [Pacing](#pacing-colors-after-brightness)). Only while that device's wheel is attached; a failed save is retried after 10 s |
+
+FanaBridge can't read back what the wheel has saved, so it records what it last saved in the device's settings and compares against that.
+
+Stopping saves nothing: the live power-on lighting it sends is what the wheel already has saved, so it looks the same as the next power-on.
+
 #### 0x01 — Extended Operations (Group)
 
 Subcommand `0x01` doesn't act on its own — byte[4] selects the operation:
@@ -536,7 +567,7 @@ Status/warning indicator colors. Up to 30 LEDs, one RGB565 value per LED.
 FF 01 01 [F0hi F0lo] [F1hi F1lo] ... [F5hi F5lo] 00...
 ```
 
-#### 0x02 — Button Colors (Staged)
+#### 0x02 — Button Colors
 
 Button backlight RGB colors. Up to 12 RGB565 values. Only applies to devices with RGB-capable button LEDs (currently PSWBMW, GTSWX, and the PBMR module).
 
@@ -544,35 +575,56 @@ Button backlight RGB colors. Up to 12 RGB565 values. Only applies to devices wit
 
 ```
 Byte:  [0]   [1]   [2]   [3..4]    ... [25..26]  [27]
-       0xFF  0x01  0x02  LED0_RGB  ... LED11_RGB  commit
+       0xFF  0x01  0x02  LED0_RGB  ... LED11_RGB  save
 ```
 
 | Field | Bytes | Description |
 |-------|-------|-------------|
 | LED colors | 3–26 | Up to 12 RGB565 values (big-endian) |
-| Commit | 27 | `0x01` = apply, `0x00` = stage only |
+| Save | 27 | `0x01` = also save as the power-on colors, `0x00` = live only. See [Power-on state](#power-on-state-save-flags) |
 
-#### 0x03 — Button Intensities (Staged)
+#### 0x03 — Button Intensities
 
 Per-button intensity values. 3-bit values (range 0–7).
 
 ```
 Byte:  [0]   [1]   [2]   [3]     [4]     ... [17]    [18]
-       0xFF  0x01  0x03  int_0   int_1   ... int_14  commit
+       0xFF  0x01  0x03  int_0   int_1   ... int_14  save
 ```
 
 | Field | Bytes | Description |
 |-------|-------|-------------|
 | Intensities | 3–17 | 15 intensity bytes (3-bit, range 0–7) |
-| Commit | 18 | `0x01` = apply, `0x00` = stage only |
+| Save | 18 | `0x01` = also save as the power-on brightness, `0x00` = live only. See [Power-on state](#power-on-state-save-flags) |
 
 The intensity payload has 15 slots while the color payload has 12 — the extra slots exist because intensity values are 1 byte each vs 2 bytes for RGB565 colors. On some devices, the higher-indexed intensity slots control additional lighting elements (e.g., encoder backlighting) that are intensity-only and have no corresponding color slot.
 
-**Staging behavior:** When both color and intensity need to change:
-1. Send the color report with commit = `0x00` (stage)
-2. Send the intensity report with commit = `0x01` (commit both)
+#### Power-on state (save flags)
 
-When only one has changed, send that report alone with commit = `0x01`.
+The last byte after each payload is a **save flag**, not a commit. Each report takes effect on its own as soon as it arrives, with either flag value; with the flag at `0x01` the wheel also keeps that report as what it shows at power-on. Fanatec's SDK sets byte 27 only from `FSLedColorsSave` and byte 18 only from `FSLedBrightnessSave`, and the Fanatec app saves only when the user edits colors.
+
+Hardware-tested on a PSWBMW (lab probes 1–4):
+
+- Both reports apply live with the flag at `0x00`, alone or together. A 20 s animation at about 60 frames a second, with both flags at `0x00`, ran smoothly on the buttons and on the encoder slots, and changed nothing the wheel kept.
+- An all-zero intensity payload darkens every slot live, with or without the flag.
+- Live state survives the host closing its handles; the wheel doesn't restore anything when the host goes away.
+- **At power-on the buttons show the last saved colors.** Saved black colors boot dark, saved cyan boots cyan.
+- **The encoder slots (12–14) always boot bright.** Saving 0 or 1 for them makes no difference, so a host can only switch them off while it's connected.
+
+Earlier FanaBridge versions treated these bytes as commits and set them on almost every update. A color-only change saved the colors, so SimHub's black idle frame and the black exit blank became the wheel's power-on colors, and the buttons booted dark while the encoders booted bright. FanaBridge's running frames now always send `0x00`. It sets the flag only to save the power-on lighting chosen in a device's **Base lighting** section (see [0x0D](#0x0d--button-led-colors-reload-or-factory-reset)). It saves once on the first connect after upgrading, which repairs a wheel left with saved black colors.
+
+#### Pacing: colors after brightness
+
+A brightness report can be lost if a color report follows it too closely. On a PSWBMW on a DD+ base (lab probes 6–9, `probe-pswbmw-encoder-save`, `probe-pswbmw-button-report-timing`, `probe-pswbmw-ring-model` and `probe-pswbmw-ring-model-2`):
+
+- The base forwards one button LED report to the wheel at a time. A colors and brightness pair takes between 8 and 15 ms to go through.
+- While it is busy it keeps only the newest waiting color report and the newest waiting brightness report. When it is free, a waiting color report goes first and the waiting brightness report is discarded. A lost brightness report leaves every slot, buttons and encoder rings alike, as it was.
+- So a pair sent on its own always lands, back to back or in either order, saved or live: a 60 fps animation sending colors then brightness about 1 ms apart every 16 ms ran smoothly. But colors sent before the last brightness report has gone through lose it: colors, brightness, then colors 2 ms later, or a second pair 6 ms after the first, left the brightness unchanged. A second pair 14 or 30 ms after the first landed.
+- The save flag doesn't change this. One case is unexplained: after a pair with both flags set, a live pair 7 ms later was lost entirely, colors too.
+
+This is how an earlier version of the Base lighting save left the encoder rings dark: it sent the saved pair, then the same pair live, right after a frame's pair, so each color report discarded the brightness report before it. Earlier FanaBridge versions never sent more than one pair per frame, so never hit it.
+
+FanaBridge holds a button color report until 16 ms after the last brightness report, and any button report, brightness too, until 30 ms after a save. Frames that change only colors never wait; a frame after a brightness change waits at most one frame.
 
 ### 0x02 — ITM Enable
 

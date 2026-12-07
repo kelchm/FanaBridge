@@ -45,18 +45,18 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         }
 
         [Fact]
-        public void Button_leds_stage_colours_then_commit_intensities_in_the_requested_format()
+        public void Button_leds_send_colors_then_intensities_in_the_requested_format_without_saving()
         {
             _out.Set(Set("buttonLeds", s => { s.Color = "#00FF00"; s.Count = 12; s.ColorFormat = "rgb555"; s.Intensity = 5; }));
             Assert.Equal(2, _io.Writes.Length);
             var colors = _io.Writes[0];
             Assert.Equal("FF0102", Hex(colors, 3));
             Assert.Equal("03E0", Hex(colors, 5).Substring(6));     // green in 5 bits, bit 10 clear
-            Assert.Equal(0x00, colors[27]);                        // staged
+            Assert.Equal(0x00, colors[27]);                        // no save
             var intensities = _io.Writes[1];
             Assert.Equal("FF0103", Hex(intensities, 3));
             Assert.All(intensities.Skip(3).Take(15), b => Assert.Equal(5, b));
-            Assert.Equal(0x01, intensities[18]);                   // commit
+            Assert.Equal(0x00, intensities[18]);                   // no save
         }
 
         [Fact]
@@ -102,9 +102,29 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
             Assert.Empty(_out.Touched);
         }
 
+        [Fact]
+        public void Raw_sends_several_reports_in_order_with_waits_between()
+        {
+            var step = Set("raw", s => { s.Ch = "col03"; s.Hex = "FF 01 03 | wait 2 | FF 01 02"; });
+            OutputCommands.Validate(step);
+            _out.Set(step);
+            Assert.Equal(new[] { "FF0103", "FF0102" }, _io.Writes.Select(w => Hex(w, 3)).ToArray());
+        }
+
+        [Fact]
+        public void Raw_checks_each_report_for_a_save()
+        {
+            // The second report saves the button brightness.
+            var hex = "FF 01 03 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01";
+            Assert.Throws<ArgumentException>(() => OutputCommands.Validate(Set("raw", s => { s.Ch = "col03"; s.Hex = hex; })));
+            OutputCommands.Validate(Set("raw", s => { s.Ch = "col03"; s.Hex = hex; s.AllowPersistent = true; }));
+        }
+
         [Theory]
         [InlineData("raw", "col01", "0102")]
         [InlineData("raw", "col02", "01")]
+        [InlineData("raw", "col03", "FF 01 03 | wait 2000")]
+        [InlineData("raw", "col03", "FF 01 03 | wait -1")]
         [InlineData("legacyRev", null, null)]
         [InlineData("display", null, null)]
         public void Bad_parameters_are_rejected(string output, string? ch, string? hex)

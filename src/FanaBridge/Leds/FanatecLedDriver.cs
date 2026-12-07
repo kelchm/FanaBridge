@@ -93,8 +93,13 @@ namespace FanaBridge.Leds
         // Stopwatch timestamp of the last write scheduled, frame thread only.
         private long _lastWriteTimestamp;
 
-        public FanatecLedDriver(WheelCapabilities caps, LedEncoder leds, LegacyLedEncoder legacyLeds)
+        private readonly Func<ButtonLightingSettings> _buttonLighting;
+
+        public FanatecLedDriver(
+            WheelCapabilities caps, LedEncoder leds, LegacyLedEncoder legacyLeds,
+            Func<ButtonLightingSettings> buttonLighting = null)
         {
+            _buttonLighting = buttonLighting;
             _caps = caps ?? throw new ArgumentNullException(nameof(caps));
             _leds = leds ?? throw new ArgumentNullException(nameof(leds));
             _legacyLeds = legacyLeds;
@@ -156,9 +161,16 @@ namespace FanaBridge.Leds
                     _leds.SetRevLedColors(new ushort[_caps.RevRgbCount]);
                 if (_caps.HasFlagRgb)
                     _leds.SetFlagLedColors(new ushort[_caps.FlagRgbCount]);
+                // Button LEDs show what the wheel powers on with: the user's
+                // colors, or dark. Live only; the device saves it separately.
                 if (_buttonRgbSlotCount > 0 || _caps.ButtonAuxIntensityCount > 0)
-                    _leds.SetButtonLedState(new ushort[_buttonRgbSlotCount],
-                                              new byte[LedEncoder.INTENSITY_PAYLOAD_SIZE]);
+                {
+                    var lighting = _buttonLighting?.Invoke();
+                    var colors = lighting != null && ButtonLighting.AppliesTo(_caps)
+                        ? lighting.PowerOnColors(_caps.Profile)
+                        : null;
+                    ButtonLighting.Show(_leds, _caps, colors);
+                }
                 if ((_caps.HasLegacyRevOnOff || _caps.HasLegacyRevStripe || _caps.HasLegacyRev3Bit || _caps.HasLegacyFlag3Bit) && _legacyLeds != null)
                     _legacyLeds.Clear();
             }
@@ -202,8 +214,9 @@ namespace FanaBridge.Leds
 
             // Skip unchanged frames — avoid color conversion and USB I/O
             // ...unless the last write failed, in which case resend the same
-            // state, throttled to RetryInterval.
-            if (!stateComparer.HasChanged(state) && !forceRefresh)
+            // state, throttled to RetryInterval, or a repaint was asked for.
+            bool repaint = _repaint;
+            if (!stateComparer.HasChanged(state) && !forceRefresh && !repaint)
             {
                 if (!_retryPending)
                     return true;
@@ -211,6 +224,9 @@ namespace FanaBridge.Leds
                     < (long)(RetryInterval.TotalSeconds * Stopwatch.Frequency))
                     return true;
             }
+
+            if (repaint)
+                _repaint = false;
 
             // ── Build into the current ping-pong slot ────────────────
             // The previous task (using the other slot) is guaranteed complete
@@ -360,6 +376,14 @@ namespace FanaBridge.Leds
             stateComparer.SetLastState(state);
             return true;
         }
+
+        private volatile bool _repaint;
+
+        /// <summary>
+        /// Draws the next frame even if SimHub's state is unchanged: a save
+        /// to the wheel also changed what it shows.
+        /// </summary>
+        public void RepaintNextFrame() => _repaint = true;
 
         public IPhysicalMapper GetPhysicalMapper()
         {

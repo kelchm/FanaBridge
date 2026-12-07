@@ -25,5 +25,13 @@ namespace FanaBridge.UI.Devices
             panel.Bind(settings);
             return panel;
         }
+
+        public Control CreateButtonLightingSection(
+            FanatecDeviceSettings settings, DeviceConfig config, Func<Leds.PowerOnLightingStatus> status)
+        {
+            var section = new ButtonLightingSection();
+            section.Bind(settings, config, status);
+            return section;
+        }
     }
 }

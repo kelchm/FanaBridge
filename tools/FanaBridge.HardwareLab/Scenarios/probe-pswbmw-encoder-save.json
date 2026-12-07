@@ -1,0 +1,245 @@
+{
+  "id": "probe-pswbmw-encoder-save",
+  "title": "Probe 6: why the PSWBMW's encoder rings stay dark after FanaBridge's save",
+  "description": "In SimHub, FanaBridge's save goes out within about 5 ms of the frame before it: a black frame with the rings at 0, colors with byte 27 = 1, brightness 7 with byte 18 = 1, then both again live. The rings stayed dark. Sent 16 ms apart, the same reports lit them. This sends them back to back, as FanaBridge does, then checks whether a later report brings the rings back, and tries other orders, including brightness before colors. Leaves the wheel saved with FanaBridge's PSWBMW factory colors at brightness 7. Put the PSWBMW on the base. SimHub and the Fanatec app must be closed.",
+  "mode": "standalone",
+  "estimatedMinutes": 6,
+  "templates": {
+    "look": [
+      {
+        "type": "observe",
+        "id": "look",
+        "text": "Look at the PSWBMW {{when}}.",
+        "questions": [
+          {
+            "id": "encoders",
+            "prompt": "Encoder rings (3)",
+            "answers": [
+              "All bright",
+              "All dim",
+              "Some dark",
+              "All dark"
+            ]
+          },
+          {
+            "id": "buttons",
+            "prompt": "Button lights (12)",
+            "answers": [
+              "Mixed factory colors",
+              "Dark",
+              "Another color"
+            ]
+          }
+        ]
+      }
+    ],
+    "off": [
+      {
+        "type": "set",
+        "id": "colors",
+        "output": "raw",
+        "ch": "col03",
+        "title": "Buttons black, live",
+        "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00"
+      },
+      {
+        "type": "set",
+        "id": "levels",
+        "output": "raw",
+        "ch": "col03",
+        "title": "Buttons 7, rings 0, live",
+        "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00"
+      }
+    ]
+  },
+  "steps": [
+    {
+      "type": "instruct",
+      "id": "start",
+      "text": "Leave the PSWBMW on the base, switched on.",
+      "detail": "SimHub and the Fanatec app must be closed."
+    },
+    {
+      "type": "readIdentity",
+      "id": "id-start",
+      "expect": {
+        "wheel": "PSWBMW"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o1"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o1",
+      "with": {
+        "when": "with everything off (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "a.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "FanaBridge's exact sequence, back to back: black frame with rings 0, save colors, save brightness, live colors, live brightness",
+      "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00 | FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  01 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01 | FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "a",
+      "with": {
+        "when": "after FanaBridge's sequence sent back to back"
+      }
+    },
+    {
+      "type": "wait",
+      "id": "b.settle",
+      "ms": 2000
+    },
+    {
+      "type": "set",
+      "id": "b.levels",
+      "output": "raw",
+      "ch": "col03",
+      "title": "The same brightness 7, live, seconds later",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "b",
+      "with": {
+        "when": "after the same brightness again, seconds later"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o2"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o2",
+      "with": {
+        "when": "with everything off again (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "c.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Back to back without the black frame: save colors, save brightness, live colors, live brightness",
+      "hex": "FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  01 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01 | FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "c",
+      "with": {
+        "when": "after the save sent back to back, without the black frame first"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o3"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o3",
+      "with": {
+        "when": "with everything off again (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "d.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Back to back, live first: black frame with rings 0, live colors, live brightness, save colors, save brightness",
+      "hex": "FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00 | FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00 | FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  01 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "d",
+      "with": {
+        "when": "after the live reports first, then the save, back to back"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o4"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o4",
+      "with": {
+        "when": "with everything off again (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "e.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "A frame with brightness first: live brightness 7, then live colors, back to back",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00 | FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  00"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "e",
+      "with": {
+        "when": "after brightness then colors, back to back"
+      }
+    },
+    {
+      "type": "use",
+      "template": "off",
+      "prefix": "o5"
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "o5",
+      "with": {
+        "when": "with everything off again (expected: all dark)"
+      }
+    },
+    {
+      "type": "set",
+      "id": "f.burst",
+      "output": "raw",
+      "ch": "col03",
+      "title": "Brightness before colors throughout: rings-0 frame, save brightness, live brightness, save colors, live colors, back to back",
+      "hex": "FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  00 00 00  00 | FF 01 02  0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000 0000  00 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  01 | FF 01 03  07 07 07 07 07 07 07 07 07 07 07 07  07 07 07  00 | FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  01 | FF 01 02  FFFF 07F7 001F 07E0 05DF FFE0 F800 FFFF 07E0 4228 F81F FFFF  00",
+      "allowPersistent": true
+    },
+    {
+      "type": "use",
+      "template": "look",
+      "prefix": "f",
+      "with": {
+        "when": "after the save with brightness before colors, back to back"
+      }
+    },
+    {
+      "type": "instruct",
+      "id": "end",
+      "text": "That's the session. Press Done to save it."
+    }
+  ]
+}

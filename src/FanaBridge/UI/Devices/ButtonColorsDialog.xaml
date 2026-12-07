@@ -1,0 +1,41 @@
+<ui:SHDialogContentBase x:Class="FanaBridge.UI.Devices.ButtonColorsDialog"
+                        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+                        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+                        xmlns:ui="clr-namespace:SimHub.Plugins.UI;assembly=SimHub.Plugins"
+                        xmlns:xctk="http://schemas.xceed.com/wpf/xaml/toolkit">
+    <Grid Margin="8">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="Auto" />
+            <ColumnDefinition Width="260" />
+        </Grid.ColumnDefinitions>
+
+        <!-- The wheel, one clickable LED per button light. Built in code. -->
+        <ContentControl x:Name="photoHost" Grid.Column="0" VerticalAlignment="Top" Focusable="False" />
+
+        <StackPanel Grid.Column="1" Margin="20,0,0,0">
+            <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
+                <Ellipse x:Name="selectedChip" Width="20" Height="20" Stroke="#66FFFFFF" StrokeThickness="1" Margin="0,0,10,0" />
+                <TextBlock x:Name="txtSelected" FontWeight="SemiBold" VerticalAlignment="Center" TextWrapping="Wrap" />
+            </StackPanel>
+
+            <StackPanel x:Name="colorEditor">
+                <WrapPanel x:Name="palette" Margin="0,0,0,8" />
+                <!-- The same picker SimHub's own color dialog uses. -->
+                <xctk:ColorCanvas x:Name="colorCanvas" UsingAlphaChannel="False"
+                                  Background="Transparent" BorderThickness="0"
+                                  SelectedColorChanged="ColorCanvas_SelectedColorChanged" />
+            </StackPanel>
+
+            <StackPanel x:Name="brightnessEditor" Visibility="Collapsed">
+                <Slider x:Name="sldBrightness" Minimum="0" Maximum="7" TickFrequency="1"
+                        IsSnapToTickEnabled="True" TickPlacement="BottomRight"
+                        ValueChanged="SldBrightness_ValueChanged" />
+                <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,6,0,0"
+                           Text="This ring's color is fixed. The slider sets how bright it is; all the way left is off." />
+            </StackPanel>
+
+            <TextBlock Foreground="#999999" FontSize="11" TextWrapping="Wrap" Margin="0,16,0,0"
+                       Text="Click a light on the wheel to change it. Reset puts every light back to its factory color." />
+        </StackPanel>
+    </Grid>
+</ui:SHDialogContentBase>
