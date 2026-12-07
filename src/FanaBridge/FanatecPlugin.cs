@@ -950,8 +950,9 @@ namespace FanaBridge
         }
 
         /// <summary>
-        /// Builds the device detection report for "Copy Debug Info". With a base connected,
-        /// it sends the identity handshake without changing any device settings.
+        /// Builds the device detection report for "Copy Debug Info". With a device connected, it
+        /// sends the engage handshake and the SRM kit query, holding the write lock for about a
+        /// second. It writes no tuning or saved settings.
         /// </summary>
         public string BuildDiagnosticsReport()
         {
