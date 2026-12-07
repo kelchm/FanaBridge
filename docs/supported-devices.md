@@ -22,7 +22,7 @@ These profiles have been confirmed on hardware, by the maintainer or in user rep
 
 > **ITM displays:** devices marked *ITM* show live telemetry pages on their graphical display, plus a legacy page with the classic gear/speed modes. Tested on the Podium Hub + Button Module Endurance, GT Extreme and ClubSport Formula V3; the Podium Bentley GT3's page layout is inferred and not yet tested on hardware.
 
-> **Known gaps:** the ClubSport BMW M3 GT2 V2 report covered the rev LEDs, not the display ([#9](https://github.com/kelchm/FanaBridge/issues/9)). On the ClubSport Formula V3, the ITM display can drop to the legacy page ([#111](https://github.com/kelchm/FanaBridge/issues/111), [#118](https://github.com/kelchm/FanaBridge/issues/118)) and engine mapping always shows 0 ([#118](https://github.com/kelchm/FanaBridge/issues/118)).
+> **Coverage:** the ClubSport BMW M3 GT2 V2 report covered the rev LEDs, not the display ([#9](https://github.com/kelchm/FanaBridge/issues/9)).
 
 ## Unverified
 
