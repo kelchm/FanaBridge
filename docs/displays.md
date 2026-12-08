@@ -51,6 +51,17 @@ The session reads replies on the update thread of the device that is driving a d
 
 `ItmLifecycleController` and `ItmDisplayDriver` can also be built around an `ItmEncoder` alone. That gives one display a session of its own that only sends, for a host that reads the replies and hands them over itself, as the hardware lab does.
 
+### While a hardware test has the base
+
+The plugin keeps a pause between its own output and the connection, which a [hardware test](hardware-testing.md#lending-the-base) closes for as long as it has the base. The session is the wheelbase's and is built on the wheelbase's transport, so the plugin has it send its displays' commands, and read their replies, through the pause instead (`ItmSession.SendThrough`). With no test running the pause passes everything on, and what reaches the base is the same. During a test:
+
+- **Nothing is sent.** A display's command is refused by the pause like any other send of FanaBridge's, and recorded in the test's trace as refused. To the session it is a declined write.
+- **Nothing is read.** A display reads its replies through the pause, which hands over none while it is closed, so no display reads, routes or acts on a reply, whichever thread asks. The replies are the test's: its rig reads them off the connection (`FanatecWheelbase.DrainItmReports`), and what it reads is handed to the rig and to no display. The wheelbase's discard at a wheel change empties the connection's queue as it always does.
+- **The displays are stood down.** At hand-over each device stops its display as it does at shutdown, sending the gate-on it is owed through the session. The plugin then stands down any display still on the session (`ItmSession.StandDown`) and discards the replies waiting, and does both again at hand-back. Standing down stops each display as its own `Stop` does, and also has every display forget the time of its last page set. So after a test no display has a queued command, a window, a push it is waiting for, or a page set to keep its distance from: each starts from cold on its device's next frame, as after a fresh connection.
+- **A gate-on still owed is kept**, and nothing else. One the wheel did not take at hand-over stays owed for that display. A device SimHub removes during the test leaves its gate-on with the plugin; it stays recorded in the session for that display, and the plugin pays it through the session, so it is sent once whoever gets to it first.
+
+The lab's own ITM lifecycle is one built around an `ItmEncoder` alone: a session of its own, which sends through the lab's gate guard and reads nothing. Between hand-over and hand-back it is the only one of the two that sends, and the replies it acts on are the ones the rig reads off the connection.
+
 ### Lifecycle and sync
 
 The firmware's col03 subscription push is the protocol's only acknowledgment. FanaBridge never caches a page-to-handle table: it adopts handle bindings and declared data types from each push, identifies pages by matching their subscribed parameter set against `ItmDeviceCatalog`, and suspends all `ValueUpdate` and `ParamDefs` sends whenever a page switch, push accumulation window (50 ms), unsubscribe grace window (100 ms), or recovery rung is open.
