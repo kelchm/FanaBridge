@@ -15,7 +15,10 @@ namespace FanaBridge.ArtifactSmoke
     /// checks what the merge can break but the unit suite (which runs against
     /// the separate development assemblies) cannot see: the plugin entry type,
     /// the embedded wheel profiles, the WPF resource keys, and WPF construction
-    /// of the plugin's controls. Exit code is the number of failed checks.
+    /// of the plugin's controls. It also checks the SimHub assemblies it is run
+    /// with for the Control Mapper members the plugin looks up by name, which
+    /// neither the build nor the unit suite touches. Exit code is the number of
+    /// failed checks.
     ///
     /// Usage: FanaBridge.ArtifactSmoke.exe &lt;merged FanaBridge.dll&gt; [SimHub dir]
     /// </summary>
@@ -57,6 +60,7 @@ namespace FanaBridge.ArtifactSmoke
             if (_plugin != null)
             {
                 Check("Plugin entry type", CheckPluginEntry);
+                Check("Control Mapper members", CheckControlMapperMembers);
                 Check("Built-in wheel profiles", CheckProfiles);
                 Check("WPF resource keys", CheckWpfResources);
                 Check("WPF construction: SettingsControl", ConstructSettingsControl);
@@ -150,6 +154,27 @@ namespace FanaBridge.ArtifactSmoke
 
             Activator.CreateInstance(plugin);
             return "implements IPlugin, constructs";
+        }
+
+        // The plugin owns the list of names and the lookups (ControlMapperMembers),
+        // so this runs the bridge's own lookups against the SimHub under test.
+        private static string CheckControlMapperMembers()
+        {
+            Type members = RequireType("FanaBridge.ControlMapper.ControlMapperMembers");
+            Type pluginManager = Type.GetType("SimHub.Plugins.PluginManager, SimHub.Plugins", throwOnError: true)!;
+            MethodInfo check = members.GetMethod("Check", BindingFlags.NonPublic | BindingFlags.Static,
+                                   null, new[] { typeof(Type) }, null)
+                               ?? throw new SmokeFailure(members.FullName + ".Check(Type) is missing; this check calls it by name");
+
+            object report = check.Invoke(null, new object[] { pluginManager })!;
+            var missing = ((IEnumerable)Get(report, "Missing")!).Cast<string>().ToList();
+            int looked = ((IEnumerable)Get(report, "Checked")!).Cast<string>().Distinct().Count();
+            if (looked == 0)
+                throw new SmokeFailure(members.FullName + ".Check looked for nothing");
+            if (missing.Count > 0)
+                throw new SmokeFailure("this SimHub build does not have what the Control Mapper integration looks up: " +
+                                       string.Join("; ", missing));
+            return looked + " members found in " + pluginManager.Assembly.GetName().Name;
         }
 
         private static string CheckProfiles()
