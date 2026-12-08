@@ -72,8 +72,10 @@ namespace FanaBridge.UI.Settings
                 string modeTag = null;
                 byte[] rawDump = null;
 
+                // Reading asks the wheel, and a hardware test has the base to itself.
+                bool heldForTest = plugin?.HardwareTestActive == true;
                 var tuning = plugin?.Tuning;
-                if (tuning != null && tuning.IsConnected)
+                if (tuning != null && tuning.IsConnected && !heldForTest)
                 {
                     rawDump = tuning.ReadTuningStateRaw();
                     if (rawDump != null)
@@ -107,6 +109,8 @@ namespace FanaBridge.UI.Settings
                 // Update debug dump
                 if (rawDump != null)
                     txtTuningDump.Text = FormatHexDump(rawDump);
+                else if (heldForTest)
+                    txtTuningDump.Text = "(a hardware test is running — refresh when it has finished)";
                 else
                     txtTuningDump.Text = "(read failed — device not connected?)";
             }
@@ -151,8 +155,15 @@ namespace FanaBridge.UI.Settings
             // Send to hardware immediately
             try
             {
-                var tuning = FanatecPlugin.Instance?.Tuning;
-                if (tuning != null && tuning.IsConnected)
+                var plugin = FanatecPlugin.Instance;
+                var tuning = plugin?.Tuning;
+                if (plugin?.HardwareTestActive == true)
+                {
+                    // Stored above; the wheel gets it the next time it is set here.
+                    SimHub.Logging.Current.Warn(
+                        "TuningSettingsPanel: Encoder mode not sent — a hardware test is running");
+                }
+                else if (tuning != null && tuning.IsConnected)
                 {
                     EncoderMode mode;
                     if (Enum.TryParse(modeTag, true, out mode))

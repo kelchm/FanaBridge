@@ -25,6 +25,7 @@ Documentation specific to the FanaBridge plugin:
 | [Architecture](architecture.md) | Solution layers, namespace rule, test-tree convention, hub + module catalog and profiles, and frozen names |
 | [Threading Model](threading.md) | Which threads own what, how wheelbase snapshots cross threads, and the lock hierarchy |
 | [Device Settings Lifecycle](device-settings-lifecycle.md) | How a device decides what to store, why the LED editor is built up front, and the rules that keep a save from erasing settings |
+| [Running a Hardware Test](hardware-test.md) | For testers: how to run a hardware test from FanaBridge's settings page and send the result |
 | [Hardware Testing](hardware-testing.md) | The HID trace, and the hardware lab: guided rig scenarios, standalone hardware measurements, and the trace diff that compares two builds |
 
 ## Conventions

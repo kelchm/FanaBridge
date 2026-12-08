@@ -118,6 +118,13 @@ namespace FanaBridge.Devices
 
         internal ItmDisplayDriver ItmDisplayForTest => _itmDisplay;
 
+        /// <summary>
+        /// For tests: runs in <see cref="End"/> once it has looked for a
+        /// hardware test and before it sends anything, so a test can have one
+        /// start in between.
+        /// </summary>
+        internal Action EndLookedForALoanForTest { get; set; }
+
         // ITM status snapshot for the Device Status panel / diagnostics. Composed on the
         // DataUpdate thread (the only thread that mutates the lifecycle) and read from the
         // UI's DispatcherTimer — a volatile string hand-off instead of cross-thread reads
@@ -570,32 +577,54 @@ namespace FanaBridge.Devices
 
             bool isConnected = switchedOn && transportConnected && IsAttached(snap, _config);
 
+            // A hardware test has the base (docs/hardware-testing.md).
+            bool lentToTest = currentPlugin != null && currentPlugin.HardwareTestActive;
+
             // The LEDs tab badge: hidden while nothing can drive the device;
             // connected state pushed because the module only refreshes its own
             // copy while driving output — exactly when it can't notice a loss.
             _ledHost.SetStatus(
                 canDrive: switchedOn && currentPlugin != null,
-                connected: isConnected);
+                connected: isConnected && !lentToTest);
 
-            // Edge recorded before acting, so a throwing teardown can't re-arm it.
-            bool lostConnection = _wasConnected && !isConnected;
-            _wasConnected = isConnected;
+            // The plugin stopped and blanked this device when it lent the base,
+            // and nothing here may send until it is handed back: not a frame,
+            // and not the stop a lost connection would run. Output restarts by
+            // itself on the first frame afterwards, as it does after a reconnect.
+            if (lentToTest)
+                return;
 
-            if (lostConnection)
+            // The stop a lost connection runs is serialized by the output gate,
+            // as a frame's drawing is, so a hardware test's hand-over (which
+            // takes the gate to stop each device) never finds one half-way
+            // through stopping itself.
+            lock (_outputGate)
             {
-                SimHub.Logging.Current.Info(
-                    "FanatecWheelDeviceInstance[" + _config.Capabilities.Name +
-                    "]: " + (switchedOn ? "Lost connection" : "Switched off"));
+                // Lent since the top of the frame: the hand-over stops this
+                // device, or already has. The edge is left for it.
+                if (currentPlugin != null && currentPlugin.HardwareTestActive)
+                    return;
 
-                try
+                // Edge recorded before acting, so a throwing teardown can't re-arm it.
+                bool lostConnection = _wasConnected && !isConnected;
+                _wasConnected = isConnected;
+
+                if (lostConnection)
                 {
-                    // A live transport that no longer has this wheel on it is the one
-                    // loss where ITM must not be switched back on.
-                    StopDrivingHardware(restoreItm: !transportConnected || IsAttached(snap, _config));
-                }
-                catch (Exception ex)
-                {
-                    LogCleanupFailure("stopping output on disconnect", ex);
+                    SimHub.Logging.Current.Info(
+                        "FanatecWheelDeviceInstance[" + _config.Capabilities.Name +
+                        "]: " + (switchedOn ? "Lost connection" : "Switched off"));
+
+                    try
+                    {
+                        // A live transport that no longer has this wheel on it is the one
+                        // loss where ITM must not be switched back on.
+                        StopDrivingHardware(restoreItm: !transportConnected || IsAttached(snap, _config));
+                    }
+                    catch (Exception ex)
+                    {
+                        LogCleanupFailure("stopping output on disconnect", ex);
+                    }
                 }
             }
 
@@ -607,6 +636,12 @@ namespace FanaBridge.Devices
                 // Unpublished since the top of the frame: whoever unpublished it
                 // blanks the wheel, and this frame must not relight it.
                 if (!ReferenceEquals(PluginResolver(), currentPlugin))
+                    return;
+
+                // Lent to a hardware test since the top of the frame: the
+                // hand-over has stopped this device, or is waiting on this gate
+                // to, and either way this frame must not draw.
+                if (currentPlugin.HardwareTestActive)
                     return;
 
                 DriveHardware(currentPlugin, wheelbase, snap, ref data);
@@ -912,6 +947,21 @@ namespace FanaBridge.Devices
         }
 
         /// <summary>
+        /// Returns once no frame of this device is in the middle of its
+        /// hardware work: a frame drawing, or stopping the device because its
+        /// wheel went, finishes first. For a hardware test's hand-over, which
+        /// sets <see cref="FanatecPlugin.HardwareTestActive"/> beforehand, so
+        /// no frame starts that work again afterwards.
+        /// </summary>
+        /// <returns>False when a frame was still at it after <paramref name="timeoutMs"/>.</returns>
+        internal bool WaitForFrameInFlight(int timeoutMs)
+        {
+            if (!System.Threading.Monitor.TryEnter(_outputGate, Math.Max(0, timeoutMs))) return false;
+            System.Threading.Monitor.Exit(_outputGate);
+            return true;
+        }
+
+        /// <summary>
         /// Drives the 7-segment / basic OLED display (the legacy page on ITM wheels).
         /// Mode "None" and idle screens are decided inside <see cref="FanatecDisplayDriver"/>
         /// so in-game "None" combined with an idle built-in screen works seamlessly.
@@ -963,23 +1013,66 @@ namespace FanaBridge.Devices
             try { PluginResolver()?.UnregisterDeviceInstance(this); }
             catch (Exception ex) { LogCleanupFailure("unregistering the device", ex); }
 
-            // When nothing is ours on the display (mode "None" in game, or already
-            // blanked & released), the exit blank would stomp whatever another app has.
-            if (DisplayNeedsExitBlank)
+            // What this sends is ordered by the output gate, as a frame's
+            // drawing and BlankOutput are, and is not sent at all while a
+            // hardware test has the base: the hand-over stopped and blanked
+            // this device, and the wheel is the test's until it is handed back.
+            lock (_outputGate)
             {
-                try { _displayManager.Clear(); }
-                catch (Exception ex) { LogCleanupFailure("clearing the display", ex); }
-            }
+                FanatecPlugin lender = HardwareTestLender();
+                bool lentToTest = lender != null;
+                EndLookedForALoanForTest?.Invoke();
 
-            // Tried again here in case the wheel declined it when output stopped.
-            try
-            {
-                if (ItmSwitchIsStillOurs())
-                    _itmDisplay?.RestoreItmIfOwed();
-                _itmDisplay?.Stop();
-                _displayButton.Stop();
+                // The ITM gate-on this device owes cannot be sent while the
+                // test has the base, and after this nothing of the device is
+                // left to send it. The plugin that lent the base takes the
+                // debt and pays it. If the loan has ended since the look
+                // above, the debt is not taken and the gate-on is sent from
+                // here after all.
+                if (lentToTest)
+                {
+                    try
+                    {
+                        if (ItmGateOnIsOwed() && !HandItmGateOnTo(lender))
+                            lentToTest = false;
+                    }
+                    catch (Exception ex) { LogCleanupFailure("handing over the ITM gate-on", ex); }
+                }
+
+                // When nothing is ours on the display (mode "None" in game, or already
+                // blanked & released), the exit blank would stomp whatever another app has.
+                if (!lentToTest && DisplayNeedsExitBlank)
+                {
+                    try { _displayManager.Clear(); }
+                    catch (Exception ex) { LogCleanupFailure("clearing the display", ex); }
+                }
+
+                // Tried again here in case the wheel declined it when output stopped.
+                try
+                {
+                    if (!lentToTest && ItmSwitchIsStillOurs())
+                    {
+                        _itmDisplay?.RestoreItmIfOwed();
+
+                        // A hardware test can have taken the base since the
+                        // look above. Its pause then refused that gate-on,
+                        // and its hand-over neither waited for nor blanked a
+                        // device that was already unregistered. The plugin
+                        // that lent the base takes the debt, as it would
+                        // have had the loan been seen. If that loan is over
+                        // already, the gate-on is sent from here after all.
+                        if (ItmGateOnIsOwed())
+                        {
+                            lender = HardwareTestLender();
+                            if (lender != null && !HandItmGateOnTo(lender))
+                                _itmDisplay?.RestoreItmIfOwed();
+                        }
+                    }
+                    _itmDisplay?.Stop();
+                    _displayButton.Stop();
+                }
+                catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
             }
-            catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
 
             _settings.Changed -= OnSettingsChanged;
 
@@ -990,6 +1083,39 @@ namespace FanaBridge.Devices
             PropertyChanged = null;
 
             _ledHost.Dispose();
+        }
+
+        // The plugin generation that has lent the base to a hardware test, or
+        // null. Asked of the bound one first: End must get through its
+        // cleanup even when the current generation cannot be resolved.
+        private FanatecPlugin HardwareTestLender()
+        {
+            if (_boundPlugin?.HardwareTestActive == true) return _boundPlugin;
+            try
+            {
+                var current = PluginResolver();
+                if (current?.HardwareTestActive == true) return current;
+            }
+            catch (Exception ex) { LogCleanupFailure("checking for a hardware test", ex); }
+            return null;
+        }
+
+        // True while this device has ITM switched off on a wheel that is
+        // still the one fitted.
+        private bool ItmGateOnIsOwed()
+        {
+            var display = _itmDisplay;
+            return display != null && display.ItmRestoreOwed && ItmSwitchIsStillOurs();
+        }
+
+        // Leaves the ITM gate-on this device owes with the plugin that lent
+        // the base. False when the base is not lent (any more).
+        private bool HandItmGateOnTo(FanatecPlugin lender)
+        {
+            // Asked again when the debt is paid: by then the hand-over's own
+            // blank may have sent the gate-on, or the wheel may have gone.
+            var display = _itmDisplay;
+            return lender.TakeItmRestoreDebt(() => display.ItmRestoreOwed && ItmSwitchIsStillOurs());
         }
 
         private void LogCleanupFailure(string what, Exception ex)

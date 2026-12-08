@@ -301,6 +301,33 @@ namespace FanaBridge.UI.Settings
             // normally finishes long before this page is first opened, so render
             // the current snapshot immediately.
             UpdateUpdateBanner();
+
+            // What a hardware test left to say when it had no window to say
+            // it in: said here, now and as it comes in.
+            FanaBridge.HardwareTest.HardwareTestNotices.Added += OnHardwareTestNotice;
+            OnHardwareTestNotice();
+        }
+
+        // Any thread. Shown once this page's own thread is free, so nothing
+        // that raises it is held up behind a dialog.
+        private void OnHardwareTestNotice()
+        {
+            try { Dispatcher.BeginInvoke(new Action(ShowHardwareTestNotices)); }
+            catch (InvalidOperationException) { /* the dispatcher has shut down */ }
+        }
+
+        private void ShowHardwareTestNotices()
+        {
+            // Not loaded: they wait for the next time this page is.
+            if (!IsLoaded) return;
+            foreach (var notice in FanaBridge.HardwareTest.HardwareTestNotices.Take())
+            {
+                var owner = Window.GetWindow(this);
+                if (owner != null)
+                    MessageBox.Show(owner, notice.Message, notice.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                else
+                    MessageBox.Show(notice.Message, notice.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -311,6 +338,7 @@ namespace FanaBridge.UI.Settings
             _itmStatusTimer?.Stop();
             Plugin.StateChanged -= OnPluginStateChanged;
             Plugin.UpdateStateChanged -= OnUpdateStateChanged;
+            FanaBridge.HardwareTest.HardwareTestNotices.Added -= OnHardwareTestNotice;
         }
 
         private System.Windows.Threading.DispatcherTimer _itmStatusTimer;
@@ -1050,6 +1078,35 @@ namespace FanaBridge.UI.Settings
             }
         }
 
+        // Opens the hardware test window (docs/hardware-testing.md). It is
+        // modal: nothing else on this page can be used until it is closed.
+        private void BtnHardwareTest_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Plugin?.ShowHardwareTest(Window.GetWindow(this));
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: the hardware test window failed: " + ex);
+                // Without this the link would seem to do nothing at all.
+                MessageBox.Show(
+                    HardwareTestWindowFailed,
+                    "Hardware test", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+            UpdateStatus();
+            // A test the window ended without a word may have left something to say.
+            ShowHardwareTestNotices();
+        }
+
+        // What went wrong is in the log, in a developer's words. A test that
+        // was running has been told to stop; it can still be finishing with
+        // the wheel base, so nothing is said of the wheel being back.
+        internal const string HardwareTestWindowFailed =
+            "The hardware test window could not be opened, or closed because of an error. " +
+            "If a test was running, it has been stopped, and FanaBridge takes your wheel back once the test has finished with the wheel base.\n\n" +
+            "The details are in SimHub's log. If it keeps happening, please open a GitHub issue and say what you did.";
+
         private const string CopyLinkLabel = "Copy Debug Info";
         private DispatcherTimer _copyFlashTimer;
 
@@ -1105,6 +1162,8 @@ namespace FanaBridge.UI.Settings
         private void BtnCreateProfile_Click(object sender, RoutedEventArgs e)
         {
             var plugin = Plugin;
+            if (HeldForHardwareTest())
+                return;
             if (plugin == null || !plugin.IsDeviceConnected)
             {
                 MessageBox.Show(
@@ -1425,9 +1484,23 @@ namespace FanaBridge.UI.Settings
             return Math.Max(SCROLL_SPEED_MIN, Math.Min(SCROLL_SPEED_MAX, ms));
         }
 
+        // While a hardware test has the base, nothing on this page may send to
+        // it. The test's window is modal, so these are not normally reachable;
+        // the checks hold whatever is.
+        private bool HeldForHardwareTest()
+        {
+            if (Plugin?.HardwareTestActive != true)
+                return false;
+            MessageBox.Show(
+                "A hardware test is running, and it needs the wheel base to itself. Try again when it has finished.",
+                "Hardware test running", MessageBoxButton.OK, MessageBoxImage.Information);
+            return true;
+        }
+
         private void BtnSendDisplay_Click(object sender, RoutedEventArgs e)
         {
             if (Plugin == null || !Plugin.IsDeviceConnected) return;
+            if (HeldForHardwareTest()) return;
 
             StopScroll();
 
@@ -1460,14 +1533,14 @@ namespace FanaBridge.UI.Settings
         private void BtnStopScroll_Click(object sender, RoutedEventArgs e)
         {
             StopScroll();
-            if (Plugin != null && Plugin.IsDeviceConnected)
+            if (Plugin != null && Plugin.IsDeviceConnected && !Plugin.HardwareTestActive)
                 Plugin.Display.ClearDisplay();
         }
 
         private void BtnClearDisplay_Click(object sender, RoutedEventArgs e)
         {
             StopScroll();
-            if (Plugin == null || !Plugin.IsDeviceConnected) return;
+            if (Plugin == null || !Plugin.IsDeviceConnected || Plugin.HardwareTestActive) return;
             Plugin.Display.ClearDisplay();
         }
 
@@ -1498,7 +1571,8 @@ namespace FanaBridge.UI.Settings
         private void ScrollTick(object sender, System.Timers.ElapsedEventArgs e)
         {
             var frames = _scrollFrames;
-            if (Plugin == null || !Plugin.IsDeviceConnected || frames == null)
+            // A hardware test taking the base ends a scroll that was running.
+            if (Plugin == null || !Plugin.IsDeviceConnected || Plugin.HardwareTestActive || frames == null)
             {
                 Dispatcher.BeginInvoke(new Action(StopScroll));
                 return;

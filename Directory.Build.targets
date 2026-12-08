@@ -2,8 +2,9 @@
 
   <!-- ── Local dev install ─────────────────────────────────────────────
        Installs the single merged plugin DLL (see the MergePlugin target in
-       the plugin csproj — FanaBridge.Core is folded in at install/package
-       time, so end users and dev installs alike see one FanaBridge.dll).
+       the plugin csproj — FanaBridge.Core, FanaBridge.Updater and
+       FanaBridge.Lab are folded in at install/package time, so end users and
+       dev installs alike see one FanaBridge.dll).
        Opt-in:
 
          dotnet build -p:InstallToSimHub=true
@@ -16,7 +17,7 @@
     <!-- Clean up satellites left by an earlier multi-DLL dev install; the
          merged plugin no longer references them, so a stale copy is inert but
          confusing. -->
-    <Delete Files="$(SimHubDir)FanaBridge.Core.dll;$(SimHubDir)FanaBridge.Updater.dll" ContinueOnError="true" />
+    <Delete Files="$(SimHubDir)FanaBridge.Core.dll;$(SimHubDir)FanaBridge.Updater.dll;$(SimHubDir)FanaBridge.Lab.dll" ContinueOnError="true" />
     <Message Importance="high" Text="Installed $(TargetFileName) (merged) → $(SimHubDir)" />
   </Target>
 
