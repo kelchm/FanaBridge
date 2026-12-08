@@ -113,18 +113,46 @@ namespace FanaBridge.Lab.Engine
         /// would be sent with the other's files in it. A name whose zip is
         /// already there is passed over too, so the zip of one session is
         /// never replaced by another's.
+        ///
+        /// The name is claimed in one step, so two programs (or two windows
+        /// of one) that look for the same name at the same moment cannot both
+        /// get it: making a folder succeeds whether or not it was already
+        /// there, so an empty folder is made under a name nobody else has and
+        /// renamed to the one wanted, which fails when that name is taken.
         /// </summary>
-        internal static string NewDirectory(string root, string name)
+        internal static string NewDirectory(string root, string name) => NewDirectory(root, name, null);
+
+        /// <summary>As <see cref="NewDirectory(string, string)"/>, with a call made between looking for a free name and claiming it (tests).</summary>
+        internal static string NewDirectory(string root, string name, Action<string>? beforeClaim)
         {
             System.IO.Directory.CreateDirectory(root);
-            for (int n = 1; n < 1000; n++)
+            string staging = Path.Combine(root, ".claim-" + Guid.NewGuid().ToString("N"));
+            System.IO.Directory.CreateDirectory(staging);
+            try
             {
-                string candidate = Path.Combine(root, n == 1 ? name : name + "-" + n.ToString(CultureInfo.InvariantCulture));
-                if (System.IO.Directory.Exists(candidate) || File.Exists(candidate) || File.Exists(SessionArchive.PathFor(candidate)))
-                    continue;
-                System.IO.Directory.CreateDirectory(candidate);
-                return candidate;
+                for (int n = 1; n < 1000; n++)
+                {
+                    string candidate = Path.Combine(root, n == 1 ? name : name + "-" + n.ToString(CultureInfo.InvariantCulture));
+                    if (System.IO.Directory.Exists(candidate) || File.Exists(candidate) || File.Exists(SessionArchive.PathFor(candidate)))
+                        continue;
+                    beforeClaim?.Invoke(candidate);
+                    try
+                    {
+                        System.IO.Directory.Move(staging, candidate);
+                    }
+                    catch (IOException) when (System.IO.Directory.Exists(candidate) || File.Exists(candidate))
+                    {
+                        continue;   // taken since the look: by someone doing the same
+                    }
+                    return candidate;
+                }
             }
+            catch
+            {
+                try { System.IO.Directory.Delete(staging); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+                throw;
+            }
+            try { System.IO.Directory.Delete(staging); } catch (IOException) { } catch (UnauthorizedAccessException) { }
             throw new IOException("No free folder name for the session under " + root + ".");
         }
 
