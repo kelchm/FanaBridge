@@ -183,7 +183,11 @@ namespace FanaBridge.Tests.Lab.Rig
 
             // As a settings window saving a profile raises it: on its own
             // thread, while the hardware thread is between ticks of the step.
-            await Task.Run(() => rig.OnWheelChanged());
+            // A thread of its own: a pool task could land on the very thread
+            // that last ticked the rig.
+            var elsewhere = new Thread(() => rig.OnWheelChanged());
+            elsewhere.Start();
+            elsewhere.Join();
 
             Assert.Equal(before, io.Sent());   // nothing sent from that thread
             Assert.True(rig.Gate.GatedOff);
