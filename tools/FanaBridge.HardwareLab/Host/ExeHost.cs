@@ -199,11 +199,11 @@ namespace FanaBridge.HardwareLab.Host
         }
 
         private const string GateLeftOffText =
-            "The lab switched ITM off on the base and could not switch it back on, because the base could not be reached when the session ended.\n\n" +
+            "The lab switched ITM off on the base and did not get it switched back on before the session ended: the base could not be reached, or did not take the command.\n\n" +
             "ITM stays off, even after the base is switched off and on, until something switches it on again: FanaBridge does when it next drives an ITM display, and so does the ITM switch in the Fanatec app.";
 
         private const string StillStoppingText =
-            "A step was still running on the base when the session ended. When it finishes, the lab blanks what it lit, hands the display back and turns ITM back on if it had turned it off.\n\n" +
+            "A step was still running on the base when the session ended. When it finishes, the lab blanks what it lit, hands the display back and turns ITM back on if it had turned it off. If the base cannot be reached by then, ITM stays off until FanaBridge or the ITM switch in the Fanatec app turns it on.\n\n" +
             "The lab keeps running until that is done, for up to half a minute, even if this window is closed. Wait a few seconds before starting another session.";
     }
 }
