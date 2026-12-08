@@ -1,0 +1,484 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Threading;
+using System.Threading.Tasks;
+using FanaBridge.Core.Devices;
+using FanaBridge.Core.Display.Protocol;
+using FanaBridge.Lab.Engine;
+using FanaBridge.Lab.Hosting;
+using FanaBridge.Lab.Scenarios;
+
+namespace FanaBridge.Lab.Rig
+{
+    /// <summary>
+    /// Turns a scenario's steps into sends on a connection it is lent. It does
+    /// not open, watch or close the connection: the host that owns the
+    /// <see cref="FanatecWheelbase"/> attaches it and calls <see cref="Tick"/>
+    /// from the one thread that does hardware work, as the plugin's update
+    /// thread does. Each tick runs the ITM lifecycle and one queued job at a
+    /// time. Every report goes through FanaBridge.Core's transport, so the HID
+    /// trace records it like the plugin's.
+    ///
+    /// A session ends in two parts. <see cref="CloseToWork"/> can be called
+    /// from any thread and does not wait: it refuses new steps and settles
+    /// the ones outstanding. <see cref="RunExitRules"/> is the owner's to
+    /// call, on the hardware thread, once it has stopped ticking and before it
+    /// closes or takes back the connection: it leaves the base as the lab
+    /// should.
+    ///
+    /// Steps are queued from any thread. Everything else here belongs to the
+    /// hardware thread, except <see cref="CloseToWork"/>.
+    /// </summary>
+    public sealed class LabRig
+    {
+        private readonly Action<string> _log;
+        private readonly Stopwatch _clock = Stopwatch.StartNew();
+
+        // Guards the queue, _closed and taking a job as the current one, so
+        // closing from another thread can never miss a job on its way from
+        // the queue to the hardware thread.
+        private readonly object _sync = new object();
+        private readonly Queue<RigJob> _jobs = new Queue<RigJob>();
+        private bool _closed;
+        private RigJob? _current;
+
+        private FanatecWheelbase? _wheelbase;
+        private OutputCommands? _outputs;
+        private LabItm? _itm;
+        private ItmGateGuard? _gate;
+        private int _wheelChanged;
+        private int _hardwareThread;
+        private volatile bool _exited;
+
+        public LabRig(Action<string> log)
+        {
+            _log = log ?? (_ => { });
+        }
+
+        /// <summary>Tests: what the lab's ITM traffic goes through.</summary>
+        internal ItmGateGuard? Gate => _gate;
+
+        /// <summary>
+        /// Lends the rig a connection. The owner keeps it: it connects,
+        /// reconnects and closes it, and the rig only sends through it. Call
+        /// once, on the hardware thread, before the first <see cref="Tick"/>.
+        /// Steps queued before this wait for it.
+        /// </summary>
+        public void Attach(FanatecWheelbase wheelbase)
+        {
+            if (_wheelbase != null) throw new InvalidOperationException("The rig already has a connection.");
+            if (_exited) throw new InvalidOperationException("The rig has finished.");
+            _wheelbase = wheelbase ?? throw new ArgumentNullException(nameof(wheelbase));
+            Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
+            _wheelbase.WheelChanged += OnWheelChanged;
+            _outputs = new OutputCommands(_wheelbase.Transport);
+            _gate = new ItmGateGuard(_wheelbase.Transport);
+            _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
+        }
+
+        public Task<StepResult> SetAsync(Step step, CancellationToken ct)
+        {
+            if (step.Output == "itm") return Enqueue(new ItmJob(step), ct, 8000);
+            if (step.Output == "buttonAnimation") return Enqueue(new AnimationJob(step.Ms ?? 0), ct, (step.Ms ?? 0) + 5000);
+            return Enqueue(new OnceJob(r => r.DoSet(step)), ct, 8000);
+        }
+
+        public Task<StepResult> BlankAsync(string output, CancellationToken ct) =>
+            Enqueue(new OnceJob(r => r.DoBlank(output)), ct, 3000);
+
+        public Task<StepResult> ReadIdentityAsync(Step step, CancellationToken ct) =>
+            Enqueue(new IdentityJob(step), ct, step.TimeoutMs ?? 15000);
+
+        /// <summary>
+        /// Queues work of the host's own, to run on the hardware thread in turn
+        /// with the scenario's steps: closing or reopening a connection it
+        /// owns, for one. <paramref name="tick"/> is given whether the base is
+        /// connected, and returns a result when done or null to be called
+        /// again next tick.
+        /// </summary>
+        public Task<StepResult> RunAsync(Func<bool, StepResult?> tick, CancellationToken ct, int timeoutMs) =>
+            Enqueue(new HostJob(tick ?? throw new ArgumentNullException(nameof(tick))), ct, timeoutMs);
+
+        /// <summary>
+        /// A wheel change, on whatever thread the connection raises it: the
+        /// lab goes idle on ITM, and turns a gate it left off back on. Raised
+        /// on the hardware thread, which is where an owner servicing its own
+        /// connection raises it, that happens at once, ahead of whatever the
+        /// connection sends next. Raised on any other thread, this only
+        /// records it, and the next <see cref="Tick"/> acts on it before
+        /// anything else.
+        /// </summary>
+        internal void OnWheelChanged()
+        {
+            var wb = _wheelbase;
+            if (wb != null && !_exited && Volatile.Read(ref _hardwareThread) == Environment.CurrentManagedThreadId)
+                ReleaseItm(wb.IsConnected);
+            else
+                Interlocked.Exchange(ref _wheelChanged, 1);
+        }
+
+        /// <summary>
+        /// The owner's connection monitor saw the base go. Nothing can be sent
+        /// any more, so this only stops the ITM lifecycle.
+        /// </summary>
+        public void ConnectionLost() => _itm?.Stop();
+
+        private Task<StepResult> Enqueue(RigJob job, CancellationToken ct, int timeoutMs)
+        {
+            job.TimeoutMs = timeoutMs;
+            // Cancellation is hooked up before the hardware thread can see the
+            // job, so one whose token is already cancelled is never run.
+            ct.Register(() => job.Tcs.TrySetCanceled());
+            lock (_sync)
+            {
+                if (_closed || job.Tcs.Task.IsCompleted)
+                {
+                    job.Tcs.TrySetCanceled();
+                    return job.Tcs.Task;
+                }
+                _jobs.Enqueue(job);
+            }
+            return job.Tcs.Task;
+        }
+
+        /// <summary>
+        /// Closes the rig to work, from any thread, without waiting for the
+        /// hardware thread. From here on a step that is queued completes at
+        /// once as cancelled, and the step in progress and every step still
+        /// queued are cancelled too, so nothing is left waiting on a rig that
+        /// will not run it. A step the hardware thread is in the middle of
+        /// still runs to its end there; only its result is dropped.
+        ///
+        /// This sends nothing. Leaving the base tidy is
+        /// <see cref="RunExitRules"/>, which the connection's owner calls.
+        /// </summary>
+        public void CloseToWork()
+        {
+            lock (_sync)
+            {
+                _closed = true;
+                while (_jobs.Count > 0) _jobs.Dequeue().Tcs.TrySetCanceled();
+                _current?.Tcs.TrySetCanceled();
+            }
+        }
+
+        // ── Hardware thread ──────────────────────────────────────────────
+
+        /// <summary>
+        /// One pass of the hardware thread, after the owner has serviced its
+        /// connection. <paramref name="connected"/> is the owner's word on
+        /// whether the base can be reached this tick. Does nothing once
+        /// <see cref="RunExitRules"/> has run.
+        /// </summary>
+        public void Tick(bool connected)
+        {
+            if (_exited) return;
+            var wb = _wheelbase ?? throw new InvalidOperationException("The rig has no connection yet.");
+            Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
+            try
+            {
+                Work(wb, connected);
+            }
+            catch (Exception ex)
+            {
+                _log("Rig tick failed: " + ex.Message);
+                FailCurrent(ex.Message);
+            }
+        }
+
+        private void Work(FanatecWheelbase wb, bool connected)
+        {
+            if (Interlocked.Exchange(ref _wheelChanged, 0) != 0)
+                ReleaseItm(connected && wb.IsConnected);
+
+            if (connected)
+            {
+                wb.DrainItmReports(r => _itm!.OnReport(r));
+                _itm!.Tick();
+            }
+
+            if (_current == null)
+            {
+                lock (_sync)
+                {
+                    if (_jobs.Count > 0)
+                    {
+                        _current = _jobs.Dequeue();
+                        _current.StartedMs = _clock.ElapsedMilliseconds;
+                    }
+                }
+            }
+            if (_current == null) return;
+
+            if (_current.Tcs.Task.IsCompleted)
+            {
+                // Cancelled from the runner (abort, redo) or by closing the
+                // rig to work: undo what it started.
+                if (_current.Begun) _current.Abandon(this, connected);
+                _current = null;
+                return;
+            }
+            var result = _current.Tick(this, connected);
+            _current.Begun = true;
+            if (result == null && _clock.ElapsedMilliseconds - _current.StartedMs > _current.TimeoutMs)
+            {
+                result = _current.TimedOut(this, connected);
+                _current.Abandon(this, connected);
+            }
+            if (result != null)
+            {
+                _current.Tcs.TrySetResult(result);
+                _current = null;
+            }
+        }
+
+        /// <summary>
+        /// Fails the step in progress, so the runner is not left waiting. For
+        /// an owner whose own part of the tick (servicing the connection)
+        /// threw before it could call <see cref="Tick"/>.
+        /// </summary>
+        public void FailCurrent(string error)
+        {
+            _current?.Tcs.TrySetResult(StepResult.Failure(error));
+            _current = null;
+        }
+
+        /// <summary>
+        /// The exit rules: what the lab owes the base when a session ends,
+        /// however it ended. Blanks what the lab lit, hands the 7-segment back
+        /// to the firmware, and turns ITM back on if the lab left it gated
+        /// off. The gate is kept by the device, so a gate-on that is missed
+        /// here stays missed. Then lets go of the connection.
+        ///
+        /// The connection's owner calls this on the hardware thread, after
+        /// its last <see cref="Tick"/> and before it closes or takes back the
+        /// connection, with nothing of its own sent in between. Calling it
+        /// again does nothing, and so does calling it for a rig that was never
+        /// attached. It also closes the rig to work, in case the session has
+        /// not.
+        /// </summary>
+        public void RunExitRules()
+        {
+            CloseToWork();
+            if (_exited) return;
+            _exited = true;
+            var wb = _wheelbase;
+            if (wb == null) return;   // never attached: nothing was sent
+
+            try
+            {
+                bool connected = wb.IsConnected;
+                try
+                {
+                    if (connected) DoBlank("all");
+                }
+                catch (Exception ex)
+                {
+                    _log("Blanking on exit failed: " + ex.Message);
+                }
+                ReleaseItm(connected);
+            }
+            finally
+            {
+                wb.WheelChanged -= OnWheelChanged;
+            }
+        }
+
+        /// <summary>
+        /// Stops the ITM lifecycle so no recovery rung keeps running, and when
+        /// the lab left the gate off (an interrupted gate cycle), turns it back
+        /// on. An owner about to close the connection calls this first, while
+        /// the gate-on can still be sent.
+        /// </summary>
+        public void ReleaseItm(bool connected)
+        {
+            _itm?.Stop();
+            if (!connected || _gate == null || !_gate.GatedOff) return;
+            _log("ITM was left gated off by an interrupted gate cycle; sending gate-on (FF 05 02 01).");
+            try
+            {
+                if (!new ItmEncoder(_gate).SetItmMode(true))
+                    _log("Gate-on was not delivered; ITM may stay gated off until FanaBridge or the Fanatec app turns it on.");
+            }
+            catch (Exception ex)
+            {
+                _log("Gate-on failed: " + ex.Message);
+            }
+        }
+
+        /// <summary>The connection line for the runner's header: what is connected and what is attached to it.</summary>
+        public static LabStatus Describe(FanatecWheelbase wb, bool connected)
+        {
+            if (!connected) return new LabStatus("Not connected" + (string.IsNullOrEmpty(wb.LastConnectError) ? "" : ": " + wb.LastConnectError), ok: false);
+            string attach = IdentityReading.TryDecode(wb.LastRawReport, out var id) ? id.Attachment : "identifying…";
+            return new LabStatus((wb.ProductName ?? "Fanatec base") + " · " + attach, ok: true);
+        }
+
+        private StepResult DoSet(Step step)
+        {
+            if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
+            bool ok = _outputs!.Set(step);
+            return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
+        }
+
+        private StepResult DoBlank(string output)
+        {
+            if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
+            bool ok = true;
+            if (output == "all")
+            {
+                foreach (var o in new List<string>(_outputs!.Touched))
+                    ok &= _outputs.Blank(o);
+                if (_itm!.Active) ok &= _itm.Reset();
+            }
+            else if (output == "itm")
+                ok = _itm!.Reset();
+            else
+                ok = _outputs!.Blank(output);
+            if (output == "all") ok &= _outputs!.ReleaseDisplay();
+            return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
+        }
+
+        // ── Jobs: multi-tick operations run on the hardware thread ───────
+
+        private abstract class RigJob
+        {
+            public readonly TaskCompletionSource<StepResult> Tcs =
+                new TaskCompletionSource<StepResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+            public int TimeoutMs;
+            public long StartedMs;
+            public bool Begun;
+
+            /// <summary>Called when the job times out or is cancelled after it started.</summary>
+            public virtual void Abandon(LabRig rig, bool connected) { }
+
+            /// <summary>Returns a result when done, or null to be called again next tick.</summary>
+            public abstract StepResult? Tick(LabRig rig, bool connected);
+
+            public virtual StepResult TimedOut(LabRig rig, bool connected) =>
+                StepResult.Failure(connected ? "Timed out." : "Timed out waiting for the base to connect.");
+        }
+
+        private sealed class OnceJob : RigJob
+        {
+            private readonly Func<LabRig, StepResult> _run;
+            public OnceJob(Func<LabRig, StepResult> run) { _run = run; }
+            public override StepResult? Tick(LabRig rig, bool connected) => _run(rig);
+        }
+
+        /// <summary>Work the host queued with <see cref="RunAsync"/>.</summary>
+        private sealed class HostJob : RigJob
+        {
+            private readonly Func<bool, StepResult?> _tick;
+            public HostJob(Func<bool, StepResult?> tick) { _tick = tick; }
+            public override StepResult? Tick(LabRig rig, bool connected) => _tick(connected);
+        }
+
+        /// <summary>
+        /// Sends a button LED animation frame every rig tick (about 60 a second)
+        /// for the step's duration, with the save bytes at 0. Leaves the last
+        /// frame showing; a later step blanks it.
+        /// </summary>
+        private sealed class AnimationJob : RigJob
+        {
+            private readonly int _ms;
+            private long _startMs = -1;
+            private int _frames, _failed;
+
+            public AnimationJob(int ms) { _ms = ms; }
+
+            public override StepResult? Tick(LabRig rig, bool connected)
+            {
+                if (!connected) return StepResult.Failure("The base is not connected.");
+                long now = rig._clock.ElapsedMilliseconds;
+                if (_startMs < 0) _startMs = now;
+                long elapsed = now - _startMs;
+                if (!rig._outputs!.ButtonAnimationFrame(elapsed)) _failed++;
+                _frames++;
+                if (elapsed < _ms) return null;
+                string summary = _frames + " frames in " + elapsed + " ms, " + _failed + " not fully delivered";
+                return _failed == 0 ? StepResult.Success(summary) : StepResult.Failure(summary);
+            }
+        }
+
+        private sealed class ItmJob : RigJob
+        {
+            private readonly Step _step;
+            private bool _begun;
+            public ItmJob(Step step) { _step = step; }
+
+            public override StepResult? Tick(LabRig rig, bool connected)
+            {
+                if (!connected) return null;
+                var itm = rig._itm!;
+                if (!_begun)
+                {
+                    _begun = true;
+                    itm.Begin(_step);
+                    return null;
+                }
+                if (itm.Pending) return null;
+                return itm.NotOnPage.Count == 0
+                    ? StepResult.Success(itm.Describe())
+                    : StepResult.Success(itm.Describe() + "; not on this page: " + string.Join(", ", itm.NotOnPage),
+                        ("notOnPage", string.Join(",", itm.NotOnPage)));
+            }
+
+            public override StepResult TimedOut(LabRig rig, bool connected) =>
+                StepResult.Failure("ITM did not confirm the page: " + rig._itm!.Describe());
+
+            // A lifecycle left running would keep climbing its recovery ladder,
+            // gate cycles included, through the steps that follow.
+            public override void Abandon(LabRig rig, bool connected) => rig.ReleaseItm(connected);
+        }
+
+        /// <summary>
+        /// Waits for a connection, asks the base for one system report and waits
+        /// for a reading newer than the one held before asking.
+        /// </summary>
+        private sealed class IdentityJob : RigJob
+        {
+            private const int RetriggerMs = 1000;
+            private readonly Step _step;
+            private byte[]? _before;
+            private long _triggeredMs = -1;
+
+            public IdentityJob(Step step) { _step = step; }
+
+            public override StepResult? Tick(LabRig rig, bool connected)
+            {
+                if (!connected) return null;
+                var wb = rig._wheelbase!;
+                long now = rig._clock.ElapsedMilliseconds;
+                if (_triggeredMs < 0 || now - _triggeredMs > RetriggerMs)
+                {
+                    _before = wb.LastRawReport;
+                    var trigger = new byte[64];
+                    trigger[0] = 0xFF; trigger[1] = 0x08; trigger[2] = 0x02;
+                    wb.Transport.SendCol03(trigger);
+                    _triggeredMs = now;
+                    return null;
+                }
+
+                var raw = wb.LastRawReport;
+                if (raw == null || ReferenceEquals(raw, _before)) return null;
+                if (!IdentityReading.TryDecode(raw, out var id)) return null;
+
+                var fields = new (string, object?)[]
+                {
+                    ("wheel", id.Wheel), ("module", id.Module), ("baseType", "0x" + id.BaseType.ToString("X2")),
+                    ("hex", BitConverter.ToString(raw).Replace("-", "")),
+                };
+                var expect = _step.Expect;
+                if (expect != null && (!Matches(expect.Wheel, id.Wheel) || !Matches(expect.Module, id.Module)))
+                    return StepResult.Failure("Expected " + expect + ", but the base reports " + id.Attachment + ".",
+                        "found " + id.Attachment, fields);
+                return StepResult.Success("found " + id.Attachment, fields);
+            }
+
+            private static bool Matches(string? expected, string actual) =>
+                expected == null || string.Equals(expected, actual, StringComparison.OrdinalIgnoreCase);
+        }
+    }
+}

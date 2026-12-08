@@ -1,7 +1,7 @@
 using System;
 using FanaBridge.Core.Transport;
 
-namespace FanaBridge.HardwareLab.Rig
+namespace FanaBridge.Lab.Rig
 {
     /// <summary>
     /// Passes the lab's ITM traffic through and remembers the ITM gate. The

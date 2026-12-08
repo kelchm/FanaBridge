@@ -5,10 +5,10 @@ using System.Linq;
 using Newtonsoft.Json;
 using Newtonsoft.Json.Linq;
 
-namespace FanaBridge.HardwareLab.Scenarios
+namespace FanaBridge.Lab.Scenarios
 {
     /// <summary>Where a scenario's output comes from.</summary>
-    internal enum ScenarioMode
+    public enum ScenarioMode
     {
         /// <summary>SimHub is closed; the lab opens the base and drives outputs itself.</summary>
         Standalone,
@@ -17,7 +17,7 @@ namespace FanaBridge.HardwareLab.Scenarios
         SimHub,
     }
 
-    internal enum StepType
+    public enum StepType
     {
         Instruct,
         Observe,
@@ -33,7 +33,7 @@ namespace FanaBridge.HardwareLab.Scenarios
     /// <c>{"answer": "base.leds", "is": "Yes"}</c> or <c>{"answer": "base.leds", "not": "Yes"}</c>,
     /// where <c>answer</c> is "stepId.questionId".
     /// </summary>
-    internal sealed class Condition
+    public sealed class Condition
     {
         public string Answer { get; set; } = "";
         public string? Is { get; set; }
@@ -44,7 +44,7 @@ namespace FanaBridge.HardwareLab.Scenarios
     }
 
     /// <summary>One question on an observe step.</summary>
-    internal sealed class Question
+    public sealed class Question
     {
         public string Id { get; set; } = "";
         public Condition? When { get; set; }
@@ -61,7 +61,7 @@ namespace FanaBridge.HardwareLab.Scenarios
     }
 
     /// <summary>What a readIdentity step expects to find attached.</summary>
-    internal sealed class IdentityExpectation
+    public sealed class IdentityExpectation
     {
         /// <summary>Wheel or hub code (PSWBMW, PHUB), "none" for nothing attached, or null for any.</summary>
         public string? Wheel { get; set; }
@@ -78,7 +78,7 @@ namespace FanaBridge.HardwareLab.Scenarios
     /// fields that apply depend on <see cref="Type"/> and are checked by
     /// <see cref="Scenario.Validate"/>.
     /// </summary>
-    internal sealed class Step
+    public sealed class Step
     {
         public StepType Type { get; set; }
         public string Id { get; set; } = "";
@@ -151,7 +151,7 @@ namespace FanaBridge.HardwareLab.Scenarios
     }
 
     /// <summary>A scenario: an ordered list of steps loaded from a JSON data file.</summary>
-    internal sealed class Scenario
+    public sealed class Scenario
     {
         public string Id { get; set; } = "";
         public string Title { get; set; } = "";
@@ -164,17 +164,26 @@ namespace FanaBridge.HardwareLab.Scenarios
         [JsonIgnore]
         public string? SourcePath { get; set; }
 
-        public static readonly string[] SetOutputs =
-            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "displayOwnership", "itm", "raw", "buttonAnimation" };
+        /// <summary>
+        /// The JSON it was parsed from. A scenario that came from text, not a
+        /// file, is saved into the session folder from this.
+        /// </summary>
+        [JsonIgnore]
+        public string? SourceText { get; private set; }
 
-        public static readonly string[] BlankOutputs =
-            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "itm", "all" };
+        // The names validation accepts. Read-only, so no caller can change
+        // what every later scenario is checked against.
+        public static IReadOnlyList<string> SetOutputs { get; } = Array.AsReadOnly(new[]
+            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "displayOwnership", "itm", "raw", "buttonAnimation" });
 
-        public static readonly string[] StandaloneActions =
-            { "usbRestart", "usbDisable", "usbEnable", "labDisconnect", "labReconnect" };
+        public static IReadOnlyList<string> BlankOutputs { get; } = Array.AsReadOnly(new[]
+            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "itm", "all" });
 
-        public static readonly string[] SimHubActions =
-            { "usbRestart", "usbDisable", "usbEnable", "startSimHub", "stopSimHub", "restartSimHub" };
+        public static IReadOnlyList<string> StandaloneActions { get; } = Array.AsReadOnly(new[]
+            { "usbRestart", "usbDisable", "usbEnable", "labDisconnect", "labReconnect" });
+
+        public static IReadOnlyList<string> SimHubActions { get; } = Array.AsReadOnly(new[]
+            { "usbRestart", "usbDisable", "usbEnable", "startSimHub", "stopSimHub", "restartSimHub" });
 
         private const int MaxTemplateDepth = 5;
 
@@ -245,6 +254,7 @@ namespace FanaBridge.HardwareLab.Scenarios
 
             errors.AddRange(scenario.Validate());
             if (errors.Count > 0) throw new ScenarioException(errors);
+            scenario.SourceText = json;
             return scenario;
         }
 
@@ -419,7 +429,7 @@ namespace FanaBridge.HardwareLab.Scenarios
         }
     }
 
-    internal sealed class ScenarioException : Exception
+    public sealed class ScenarioException : Exception
     {
         public ScenarioException(IEnumerable<string> errors)
             : base(string.Join(Environment.NewLine, errors))

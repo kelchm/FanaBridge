@@ -12,7 +12,7 @@ Three source projects, layered by dependency:
 | **FanaBridge** (plugin) | SimHub / WPF shell: plugin entrypoint, device registry, Control Mapper bridge, settings, UI, display drivers. References Core and Updater. |
 | **FanaBridge.Updater** | Isolated self-updater (release feed, download, file swap). References neither Core nor the plugin — audit boundary for code that rewrites files next to SimHub. |
 
-One developer tool sits outside the shipped layers: **`tools/FanaBridge.HardwareLab`**, the hardware lab ([Hardware Testing](hardware-testing.md)). It references Core only, nothing in `src/` references it, and it is never merged into the plugin.
+The hardware lab ([Hardware Testing](hardware-testing.md)) sits outside the shipped layers, in two projects. **`src/FanaBridge.Lab`** is the part that runs a scenario: the scenario format, the step runner and its window, and the output commands. It references Core only, and no SimHub assembly. **`tools/FanaBridge.HardwareLab`** is the developer EXE that hosts it, and references both. Nothing in the plugin references either, and neither is merged into the plugin.
 
 **Reference rules:** Core and Updater must not reference SimHub assemblies or each other. The plugin may reference both. Packaging uses **ILRepack** to merge Core + Updater into the shipped **`FanaBridge.dll`** (development builds keep separate assemblies for layering). The unit suite runs against the separate assemblies, so CI also runs `tests/FanaBridge.ArtifactSmoke` against the merged DLL before packaging; it loads the artifact by reflection in its own process and checks the plugin entry type, the built-in profiles, the BAML keys and WPF construction of the plugin's controls.
 
@@ -27,6 +27,7 @@ namespace = project namespace root + relative folder path
 | `src/FanaBridge.Core` | `FanaBridge.Core` |
 | `src/FanaBridge` | `FanaBridge` |
 | `src/FanaBridge.Updater` | `FanaBridge.Updater` |
+| `src/FanaBridge.Lab` | `FanaBridge.Lab` |
 | `tests/FanaBridge.Tests` | `FanaBridge.Tests` |
 | `tests/FanaBridge.ArtifactSmoke` | `FanaBridge.ArtifactSmoke` |
 | `tools/FanaBridge.HardwareLab` | `FanaBridge.HardwareLab` |
@@ -53,7 +54,8 @@ FanaBridge runs on threads it does not create: SimHub's shared plugin update thr
 - `Core/` → `FanaBridge.Tests.Core…`
 - `Plugin/` → `FanaBridge.Tests.Plugin…`
 - `Updater/` → `FanaBridge.Tests.Updater…`
-- `Tools/HardwareLab/` → `FanaBridge.Tests.Tools.HardwareLab…` (the hardware lab's engine, output commands and trace diff)
+- `Lab/` → `FanaBridge.Tests.Lab…` (the hardware lab's runner: scenarios, step runner, output commands, and what it asks of a host)
+- `Tools/HardwareLab/` → `FanaBridge.Tests.Tools.HardwareLab…` (the hardware lab's EXE: its host, its own connection to the base, and the trace diff)
 - `Contracts/` → repo-wide / external-contract tests (XAML layout, SimHub enum snapshot)
 
 Domain-local fakes live next to their domain; multi-domain doubles live under `TestDoubles/`. A third layout exception lives in the test tree: the Control Mapper reflection shim (see `tests/FanaBridge.Tests/README.md` for conventions and details).

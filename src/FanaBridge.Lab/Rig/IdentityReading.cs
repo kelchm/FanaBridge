@@ -1,12 +1,12 @@
 using FanaBridge.Core.Devices.Identity;
 
-namespace FanaBridge.HardwareLab.Traces
+namespace FanaBridge.Lab.Rig
 {
     /// <summary>
     /// A decoded FF 08 system report: what the base says is attached.
     /// Offsets follow docs/reference/protocol.md (relative to the leading FF).
     /// </summary>
-    internal readonly struct IdentityReading
+    public readonly struct IdentityReading
     {
         public IdentityReading(byte baseType, byte wire, byte module)
         {

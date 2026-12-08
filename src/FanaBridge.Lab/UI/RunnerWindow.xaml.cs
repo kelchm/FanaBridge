@@ -9,21 +9,25 @@ using System.Windows.Controls.Primitives;
 using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
-using FanaBridge.HardwareLab.Engine;
-using FanaBridge.HardwareLab.Rig;
-using FanaBridge.HardwareLab.Scenarios;
-using FanaBridge.HardwareLab.Traces;
+using FanaBridge.Lab.Engine;
+using FanaBridge.Lab.Hosting;
+using FanaBridge.Lab.Scenarios;
 
-namespace FanaBridge.HardwareLab.UI
+namespace FanaBridge.Lab.UI
 {
     /// <summary>
     /// The runner the person at the rig sees: one step at a time in large
     /// text, one key per action. All logic lives in <see cref="ScenarioRunner"/>;
     /// this window only shows its state and forwards keys and clicks.
+    ///
+    /// Any program can show it: what differs between programs comes from the
+    /// <see cref="ILabHost"/>. A session ends, and the base is left tidy, when
+    /// the scenario finishes, is aborted, or the window closes, so nothing here
+    /// waits for the program itself to exit.
     /// </summary>
-    public partial class MainWindow : Window
+    public partial class RunnerWindow : Window
     {
-        private readonly LabOptions _options;
+        private readonly ILabHost _host;
         private readonly DispatcherTimer _statusTimer;
         private LabSession? _session;
         private readonly List<QuestionView> _questions = new List<QuestionView>();
@@ -31,15 +35,15 @@ namespace FanaBridge.HardwareLab.UI
         private readonly Stopwatch _stepWatch = new Stopwatch();
         private string _renderKey = "";
 
-        internal MainWindow(LabOptions options)
+        /// <param name="host">The program showing the runner.</param>
+        /// <param name="label">What to put in the build-under-test box to begin with.</param>
+        public RunnerWindow(ILabHost host, string label = "")
         {
-            _options = options;
+            _host = host ?? throw new ArgumentNullException(nameof(host));
             InitializeComponent();
-            LabelBox.Text = options.Label;
+            LabelBox.Text = label;
             LoadScenarios();
-            EnvironmentText.Text =
-                (SoftwareActions.IsElevated ? "Running as administrator." : "Not elevated: a USB restart will ask Windows for permission.") +
-                "  Sessions go to " + options.Output + ".";
+            EnvironmentText.Text = _host.StartNotice;
             _statusTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (s, e) => UpdateStatus(), Dispatcher);
             Loaded += (s, e) => ScenarioList.Focus();
         }
@@ -50,7 +54,7 @@ namespace FanaBridge.HardwareLab.UI
 
         private sealed class ScenarioItem
         {
-            public string Path { get; set; } = "";
+            /// <summary>The scenario, when it loaded and this host can run it. Null rows cannot be started.</summary>
             public Scenario? Scenario { get; set; }
             public string Title { get; set; } = "";
             public string Description { get; set; } = "";
@@ -61,40 +65,43 @@ namespace FanaBridge.HardwareLab.UI
 
         private void LoadScenarios()
         {
-            var files = _options.ScenarioPath != null
-                ? new[] { _options.ScenarioPath }
-                : Directory.Exists(Program.ScenarioDirectory)
-                    ? Directory.GetFiles(Program.ScenarioDirectory, "*.json").OrderBy(f => f).ToArray()
-                    : new string[0];
-
             var items = new List<ScenarioItem>();
-            foreach (var f in files)
+            foreach (var entry in _host.Scenarios())
             {
-                try
+                var s = entry.Scenario;
+                if (s == null)
                 {
-                    var s = Scenario.Load(f);
-                    int human = s.Steps.Count(x => x.IsHuman);
+                    items.Add(new ScenarioItem { Title = entry.Name, Badge = "invalid", Problem = entry.Problem ?? "" });
+                    continue;
+                }
+
+                // Valid, but in a mode this host does not offer or with a step
+                // it cannot run: listed, so it is clear why it is not on offer,
+                // and not startable.
+                var missing = _host.Capabilities.Missing(s);
+                if (missing.Count > 0)
+                {
                     items.Add(new ScenarioItem
                     {
-                        Path = f, Scenario = s, Title = s.Title, Description = s.Description ?? "",
-                        Badge = (s.Mode == ScenarioMode.SimHub ? "SimHub" : "Standalone") +
-                                (s.EstimatedMinutes != null ? " · ~" + s.EstimatedMinutes + " min" : "") +
-                                " · " + human + " of " + s.Steps.Count + " steps for you",
+                        Title = s.Title, Description = s.Description ?? "", Badge = "not available here",
+                        Problem = string.Join("\n", missing.Take(5)),
                     });
+                    continue;
                 }
-                catch (Exception ex)
+
+                int human = s.Steps.Count(x => x.IsHuman);
+                items.Add(new ScenarioItem
                 {
-                    items.Add(new ScenarioItem
-                    {
-                        Path = f, Title = System.IO.Path.GetFileName(f), Badge = "invalid",
-                        Problem = ex is ScenarioException se ? string.Join("\n", se.Errors.Take(5)) : ex.Message,
-                    });
-                }
+                    Scenario = s, Title = s.Title, Description = s.Description ?? "",
+                    Badge = (s.Mode == ScenarioMode.SimHub ? "SimHub" : "Standalone") +
+                            (s.EstimatedMinutes != null ? " · ~" + s.EstimatedMinutes + " min" : "") +
+                            " · " + human + " of " + s.Steps.Count + " steps for you",
+                });
             }
             ScenarioList.ItemsSource = items;
             ScenarioList.SelectedIndex = items.FindIndex(i => i.Scenario != null);
             if (items.Count == 0)
-                EnvironmentText.Text = "No scenarios found in " + Program.ScenarioDirectory + ".";
+                EnvironmentText.Text = _host.NoScenariosNotice;
         }
 
         private void ScenarioList_MouseDoubleClick(object sender, MouseButtonEventArgs e) => StartSelected();
@@ -105,17 +112,17 @@ namespace FanaBridge.HardwareLab.UI
             if (!(ScenarioList.SelectedItem is ScenarioItem item) || item.Scenario == null) return;
             var scenario = item.Scenario;
 
-            if (scenario.Mode == ScenarioMode.Standalone && Process.GetProcessesByName("SimHubWPF").Length > 0)
+            var wait = _host.BeforeStart(scenario);
+            if (wait != null)
             {
-                MessageBox.Show(this, "SimHub is running. Standalone scenarios open the base themselves, and two programs writing to it would spoil the measurement.\n\nClose SimHub, then press Start again.",
-                    "Close SimHub first", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show(this, wait.Message, wait.Title, MessageBoxButton.OK, MessageBoxImage.Information);
                 return;
             }
 
-            _options.Label = LabelBox.Text.Trim();
+            string label = LabelBox.Text.Trim();
             try
             {
-                _session = LabSession.Start(scenario, _options, Log);
+                _session = LabSession.Start(scenario, _host, label, Log);
             }
             catch (Exception ex)
             {
@@ -123,7 +130,7 @@ namespace FanaBridge.HardwareLab.UI
                 return;
             }
 
-            ScenarioTitle.Text = scenario.Title + (_options.Label.Length > 0 ? " · " + _options.Label : "");
+            ScenarioTitle.Text = scenario.Title + (label.Length > 0 ? " · " + label : "");
             StartPanel.Visibility = Visibility.Collapsed;
             RunPanel.Visibility = Visibility.Visible;
             _session.Runner.Changed += () => Dispatcher.BeginInvoke(new Action(Render));
@@ -228,18 +235,9 @@ namespace FanaBridge.HardwareLab.UI
         {
             var runner = Runner;
             if (runner == null) return;
-            if (_session?.Rig != null)
-            {
-                string status = _session.Rig.Status;
-                RigText.Text = status;
-                bool ok = !status.StartsWith("Not", StringComparison.Ordinal) && !status.StartsWith("Lab", StringComparison.Ordinal) && !status.StartsWith("Could", StringComparison.Ordinal);
-                RigDot.Fill = (Brush)FindResource(ok ? "Good" : "Warn");
-            }
-            else
-            {
-                RigText.Text = "SimHub mode: the lab does not open the base";
-                RigDot.Fill = (Brush)FindResource("Muted");
-            }
+            var status = _session!.Host.Status;
+            RigText.Text = status.Text;
+            RigDot.Fill = (Brush)FindResource(status.Ok == null ? "Muted" : status.Ok.Value ? "Good" : "Warn");
 
             var step = runner.Current;
             if (step?.Type == StepType.Wait && runner.State == RunnerState.Working && step.Ms != null)
@@ -469,7 +467,7 @@ namespace FanaBridge.HardwareLab.UI
             _session = null;
             if (session == null) return;
             session.Dispose();   // closes the rig and the trace, so the files are complete
-            ShowRestoreProblem(session);
+            ShowProblem(session);
 
             RunPanel.Visibility = Visibility.Collapsed;
             DonePanel.Visibility = Visibility.Visible;
@@ -478,7 +476,7 @@ namespace FanaBridge.HardwareLab.UI
             DonePath.Tag = session.Directory;
             try
             {
-                SummaryText.Text = SessionSummary.ToText(TraceSet.Load(session.Directory));
+                SummaryText.Text = _host.Summarize(session.Directory);
             }
             catch (Exception ex)
             {
@@ -512,14 +510,16 @@ namespace FanaBridge.HardwareLab.UI
                 var session = _session;
                 _session = null;
                 session?.Dispose();
-                if (session != null) ShowRestoreProblem(session);
+                if (session != null) ShowProblem(session);
             }
+            // The timer would otherwise keep a closed window alive in a program that carries on.
+            _statusTimer.Stop();
         }
 
-        private static void ShowRestoreProblem(LabSession session)
+        private static void ShowProblem(LabSession session)
         {
-            if (session.RestoreProblem != null)
-                MessageBox.Show(session.RestoreProblem, "The base is still disabled", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (session.Problem != null)
+                MessageBox.Show(session.Problem.Message, session.Problem.Title, MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 }
