@@ -77,8 +77,11 @@ namespace FanaBridge.ControlMapper
             => variantHelper.GetField(VariantProviders, NonPublicInstance);
 
         internal static MethodInfo UpdateControllerListMethod(Type remapperWorker)
-            => remapperWorker.GetMethod(UpdateControllerList,
+        {
+            MethodInfo method = remapperWorker.GetMethod(UpdateControllerList,
                 PublicInstance | BindingFlags.NonPublic, null, Type.EmptyTypes, null);
+            return method != null && !method.IsGenericMethodDefinition ? method : null;
+        }
 
         internal static FieldInfo PluginSettingsField(Type plugin)
             => plugin.GetField(PluginSettings, PublicInstance);
@@ -142,45 +145,51 @@ namespace FanaBridge.ControlMapper
 
         private static void Check(Type pluginManager, Type plugin, Report report)
         {
-            report.Require(GetPlugin, GetPluginMethod(pluginManager),
+            MethodInfo getPlugin = report.Require(GetPlugin, GetPluginMethod(pluginManager),
                 "method " + pluginManager.FullName + "." + GetPlugin + "<T>() (public, no parameters)");
+            if (getPlugin != null && !Closes(getPlugin, plugin))
+                report.Fail("method " + pluginManager.FullName + "." + GetPlugin + "<T>() no longer accepts "
+                    + plugin.FullName + " as T");
 
-            FieldInfo worker = report.Require(RemapperWorker, RemapperWorkerField(plugin),
+            FieldInfo workerField = report.Require(RemapperWorker, RemapperWorkerField(plugin),
                 "field " + plugin.FullName + "." + RemapperWorker + " (non-public)");
+            Type worker = workerField == null ? null
+                : Holder(report, workerField.FieldType, plugin.FullName + "." + RemapperWorker);
             if (worker != null)
             {
-                Type workerType = worker.FieldType;
-                report.Require(UpdateControllerList, UpdateControllerListMethod(workerType),
-                    "method " + workerType.FullName + "." + UpdateControllerList + "() (no parameters)");
+                report.Require(UpdateControllerList, UpdateControllerListMethod(worker),
+                    "method " + worker.FullName + "." + UpdateControllerList + "() (no parameters)");
 
-                FieldInfo helper = report.Require(VariantHelper, VariantHelperField(workerType),
-                    "field " + workerType.FullName + "." + VariantHelper + " (non-public)");
+                FieldInfo helperField = report.Require(VariantHelper, VariantHelperField(worker),
+                    "field " + worker.FullName + "." + VariantHelper + " (non-public)");
+                Type helper = helperField == null ? null
+                    : Holder(report, helperField.FieldType, worker.FullName + "." + VariantHelper);
                 FieldInfo providers = helper == null ? null : report.Require(
-                    VariantProviders, VariantProvidersField(helper.FieldType),
-                    "field " + helper.FieldType.FullName + "." + VariantProviders + " (non-public)");
-                // The bridge swaps in a List<IVariantProvider> and reads the field back as an IList.
-                if (providers != null
-                    && !(providers.FieldType.IsAssignableFrom(typeof(List<IVariantProvider>))
-                         && typeof(IList).IsAssignableFrom(providers.FieldType)))
-                    report.Fail("field " + helper.FieldType.FullName + "." + VariantProviders
+                    VariantProviders, VariantProvidersField(helper),
+                    "field " + helper.FullName + "." + VariantProviders + " (non-public)");
+                // The bridge stores a List<IVariantProvider> in it.
+                if (providers != null && !providers.FieldType.IsAssignableFrom(typeof(List<IVariantProvider>)))
+                    report.Fail("field " + helper.FullName + "." + VariantProviders
                         + " is declared as " + providers.FieldType + ", which cannot hold a List<IVariantProvider>");
             }
 
             FieldInfo settingsField = report.Require(PluginSettings, PluginSettingsField(plugin),
                 "field " + plugin.FullName + "." + PluginSettings + " (public)");
-            if (settingsField == null) return;
-            Type settings = settingsField.FieldType;
+            Type settings = settingsField == null ? null
+                : Holder(report, settingsField.FieldType, plugin.FullName + "." + PluginSettings);
+            if (settings == null) return;
 
             RequireProperty(report, settings, RecognizeIndividualWheels, typeof(bool));
+            // Of a live controller the bridge reads only the ids.
             Type available = RequireElements(report, settings, AvailableControllers);
+            if (available != null) CheckIds(report, available);
             Type source = RequireElements(report, settings, ControllerMappings);
-            if (available != null) CheckDescription(report, available);
             if (source == null) return;
 
-            Type description = RequireProperty(report, source, ControllerDescription, null);
-            if (description != null && description != available) CheckDescription(report, description);
+            Type description = RequireHolder(report, source, ControllerDescription);
+            if (description != null) CheckDescription(report, description);
 
-            Type state = RequireProperty(report, source, ControllerState, null);
+            Type state = RequireHolder(report, source, ControllerState);
             if (state != null)
             {
                 report.Require(IsConnected + "/" + Available,
@@ -188,7 +197,7 @@ namespace FanaBridge.ControlMapper
                     "property " + state.FullName + "." + IsConnected + " or ." + Available + " (bool)");
             }
 
-            Type mapping = RequireProperty(report, source, ControllerMapping, null);
+            Type mapping = RequireHolder(report, source, ControllerMapping);
             if (mapping != null)
             {
                 foreach (string inputs in new[] { Buttons, Axis })
@@ -199,53 +208,93 @@ namespace FanaBridge.ControlMapper
             }
         }
 
-        private static void CheckDescription(Report report, Type description)
+        private static void CheckIds(Report report, Type description)
         {
             RequireProperty(report, description, VendorId, typeof(int));
             RequireProperty(report, description, ProductId, typeof(int));
+        }
+
+        private static void CheckDescription(Report report, Type description)
+        {
+            CheckIds(report, description);
             RequireProperty(report, description, ControllerName, typeof(string));
             RequireProperty(report, description, Variant, typeof(string));
-            RequireProperty(report, description, CustomName, typeof(string));
-            PropertyInfo customName = Property(description, CustomName);
+            PropertyInfo customName = RequireProperty(report, description, CustomName, typeof(string));
             if (customName != null && !customName.CanWrite)
                 report.Fail("property " + description.FullName + "." + CustomName + " cannot be written");
         }
 
-        /// <summary>A public property of <paramref name="type"/> (any type when null);
-        /// returns its declared type.</summary>
-        private static Type RequireProperty(Report report, Type owner, string name, Type type)
+        /// <summary>A public property that can be read, of <paramref name="type"/> when one
+        /// is given. Reports it and returns null otherwise.</summary>
+        private static PropertyInfo RequireProperty(Report report, Type owner, string name, Type type)
         {
-            PropertyInfo property = Property(owner, name);
             string description = "property " + owner.FullName + "." + name
                 + (type == null ? "" : " (" + type.Name + ")");
-            if (property != null && type != null && property.PropertyType != type)
+            PropertyInfo property = null;
+            string problem = null;
+            try { property = Property(owner, name); }
+            catch (AmbiguousMatchException) { problem = ", now declared more than once"; }
+
+            if (property != null)
             {
-                report.Require<PropertyInfo>(name, null,
-                    description + ", now declared as " + property.PropertyType);
-                return null;
+                if (property.GetGetMethod() == null || property.GetIndexParameters().Length != 0)
+                    problem = ", which can no longer be read as a plain property";
+                else if (type != null && property.PropertyType != type)
+                    problem = ", now declared as " + property.PropertyType;
             }
-            return report.Require(name, property, description)?.PropertyType;
+            return report.Require(name, problem == null ? property : null, description + problem);
+        }
+
+        /// <summary>A property whose value the bridge reads members from; returns its type.</summary>
+        private static Type RequireHolder(Report report, Type owner, string name)
+        {
+            PropertyInfo property = RequireProperty(report, owner, name, null);
+            return property == null ? null : Holder(report, property.PropertyType, owner.FullName + "." + name);
+        }
+
+        /// <summary>
+        /// The bridge reads members off the object a member holds, and the check can only
+        /// see the declared type. An interface or <c>object</c> says nothing about what
+        /// that object will be, so it is reported instead of passed.
+        /// </summary>
+        private static Type Holder(Report report, Type declared, string member)
+        {
+            if (!declared.IsInterface && declared != typeof(object)) return declared;
+            report.Fail(member + " is declared as " + declared
+                + ", so the members of what it holds cannot be checked without a running SimHub");
+            return null;
+        }
+
+        private static bool Closes(MethodInfo openGeneric, Type argument)
+        {
+            try { return openGeneric.MakeGenericMethod(argument) != null; }
+            catch (ArgumentException) { return false; }
         }
 
         /// <summary>A public collection property; returns the declared type of its elements.</summary>
         private static Type RequireElements(Report report, Type owner, string name)
         {
-            Type collection = RequireProperty(report, owner, name, null);
+            Type collection = RequireProperty(report, owner, name, null)?.PropertyType;
             if (collection == null) return null;
             Type element = new[] { collection }.Concat(collection.GetInterfaces())
                 .Where(i => i.IsGenericType && i.GetGenericTypeDefinition() == typeof(IEnumerable<>))
                 .Select(i => i.GetGenericArguments()[0])
                 .FirstOrDefault();
             if (element == null)
+            {
                 report.Fail("property " + owner.FullName + "." + name + " is declared as " + collection
                     + ", which does not say what its elements are, so their members cannot be checked");
-            return element;
+                return null;
+            }
+            return Holder(report, element, "an element of " + owner.FullName + "." + name);
         }
 
         private static PropertyInfo BoolProperty(Type owner, string name)
         {
             PropertyInfo property = Property(owner, name);
-            return property != null && property.PropertyType == typeof(bool) ? property : null;
+            return property != null && property.PropertyType == typeof(bool) && property.GetGetMethod() != null
+                ? property
+                : null;
         }
     }
 }
