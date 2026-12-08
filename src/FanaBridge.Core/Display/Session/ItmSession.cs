@@ -38,9 +38,15 @@ namespace FanaBridge.Core.Display.Session
     ///   same id are briefly on the session, the departing wheel's and the arriving wheel's.
     ///   The replies are the arriving wheel's, so the departing display is handed none, and
     ///   its own pass reads nothing, until its device stops it.
+    /// - Its owner can put something between the displays and the connection
+    ///   (<see cref="SendThrough"/>): what holds the owner's other output then holds the
+    ///   displays' commands and their replies too. And when the connection's ITM channel is
+    ///   someone else's for a while, the owner stands the displays down
+    ///   (<see cref="StandDown"/>), so each starts again from cold afterwards.
     ///
     /// <b>Threading.</b> The session is a monitor: one lock (<see cref="Sync"/>), entered by
-    /// each device's update thread for its ITM work, and by whichever thread stops a device.
+    /// each device's update thread for its ITM work, by whichever thread stops a device, and
+    /// by an owner standing the displays down.
     /// Every send happens under it, so two devices never share the encoder's buffer
     /// mid-report, and one device's frame of ITM work is never split by another's. It sits
     /// below a device's output gate and above the transport: nothing that holds the
@@ -51,9 +57,16 @@ namespace FanaBridge.Core.Display.Session
     public sealed class ItmSession
     {
         private readonly object _lock = new object();
-        private readonly ItmEncoder _encoder;
-        // Where replies are read from; null when the caller hands them to its display itself.
+        // Sends through _output. Replaced, under the lock, when the output is.
+        private ItmEncoder _encoder;
+        // The connection's own transport: where a host reads the replies for a display it
+        // feeds itself, and what DiscardReplies empties. Null when the caller hands replies
+        // to its display itself.
         private readonly IDeviceTransport _transport;
+        // What the displays on the session send through and read their replies through: the
+        // connection's transport, unless the owner has put something in front of it
+        // (SendThrough). Null when the session only sends, through an encoder it was given.
+        private IDeviceTransport _output;
         private readonly Func<bool> _repliesWithheld;
         private Func<long> _now;
 
@@ -66,6 +79,7 @@ namespace FanaBridge.Core.Display.Session
         public ItmSession(IDeviceTransport transport, Func<bool> repliesWithheld = null, Func<long> nowMs = null)
         {
             _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+            _output = transport;
             _encoder = new ItmEncoder(transport);
             _repliesWithheld = repliesWithheld;
             _now = nowMs ?? DefaultClock();
@@ -88,6 +102,33 @@ namespace FanaBridge.Core.Display.Session
         {
             var sw = System.Diagnostics.Stopwatch.StartNew();
             return () => sw.ElapsedMilliseconds;
+        }
+
+        /// <summary>
+        /// Has the displays on the session send, and read their replies, through
+        /// <paramref name="output"/> in place of the connection's transport. For an owner that
+        /// puts something between its own output and the connection, such as a pause that holds
+        /// everything it sends while the connection is lent to someone else: the session's
+        /// traffic is then held with the rest. A command the output declines is treated as any
+        /// declined write is (kept, and tried again when its display is next pumped), and a
+        /// reply the output does not hand over is not read, routed or acted on.
+        ///
+        /// What stays on the connection's transport, whatever the output is doing: the replies
+        /// a host reads for a display it feeds itself (<see cref="ReadReplies(Action{byte[], long})"/>),
+        /// and <see cref="DiscardReplies"/>.
+        ///
+        /// Call it once, before any display is on the session.
+        /// </summary>
+        public void SendThrough(IDeviceTransport output)
+        {
+            if (output == null) throw new ArgumentNullException(nameof(output));
+            if (_transport == null)
+                throw new InvalidOperationException("This session only sends, through the encoder it was given.");
+            lock (_lock)
+            {
+                _output = output;
+                _encoder = new ItmEncoder(output);
+            }
         }
 
         /// <summary>
@@ -161,7 +202,11 @@ namespace FanaBridge.Core.Display.Session
             // When the last PageSet for this display was accepted (its spacing floor). A new
             // display has none. Kept while the display is stopped, as its controller always
             // kept it: one that stops and starts again within the spacing still waits.
-            internal long LastPageSetMs = -1_000_000_000;
+            internal long LastPageSetMs = NoPageSet;
+            // Which stretch of the session LastPageSetMs was recorded in (see StandDown): a
+            // page set from before the displays were stood down is not one to keep a
+            // distance from.
+            internal int Era;
             // Until when Fanatec's background service may still be resetting this display
             // (0 = no window), and what opened that window. The wheelbase connecting, a wheel
             // being attached and the service starting are each noticed by a display on its
@@ -176,6 +221,12 @@ namespace FanaBridge.Core.Display.Session
                 DeviceId = deviceId;
             }
         }
+
+        // "No page set yet": far enough back that no spacing is ever waited out against it.
+        private const long NoPageSet = -1_000_000_000;
+
+        // Counts the times the displays have been stood down (StandDown).
+        private int _era;
 
         // The displays now on the session, in the order they joined. The order decides who is
         // handed the replies for a display id that more than one of them has (see Superseded).
@@ -243,6 +294,31 @@ namespace FanaBridge.Core.Display.Session
             return false;
         }
 
+        /// <summary>
+        /// Stands every display down. Each one on the session is stopped, as by its own
+        /// <see cref="ItmLifecycleController.Stop"/>: nothing is sent, what it had queued is
+        /// dropped, its window is closed, what it was waiting for is forgotten, and it is off
+        /// the session. And no display, on the session or stopped earlier, keeps its distance
+        /// from a page set it sent before this.
+        ///
+        /// For the owner, when the connection's ITM channel passes to someone else for a
+        /// while and when it comes back: nothing a display knew about its display still
+        /// holds, so each starts again from cold, as on a fresh connection, the next time its
+        /// device drives it. The one thing kept is a gate-on a display is still owed: only a
+        /// gate-on sent for that display settles it. Safe from any thread that does not hold
+        /// the transport's write lock.
+        /// </summary>
+        public void StandDown()
+        {
+            lock (_lock)
+            {
+                _era++;
+                // Stop takes each display off the session, so the list is walked from its end.
+                for (int i = _present.Count - 1; i >= 0; i--)
+                    _present[i].Display.Stop();
+            }
+        }
+
         // ── What a display asks for ──────────────────────────────────────
 
         /// <summary>
@@ -303,6 +379,12 @@ namespace FanaBridge.Core.Display.Session
         /// </summary>
         internal void Pump(Seat seat, long now)
         {
+            if (seat.Era != _era)
+            {
+                // Stood down since its last page set: that one is not kept a distance from.
+                seat.Era = _era;
+                seat.LastPageSetMs = NoPageSet;
+            }
             var queue = seat.Queue;
             while (queue.Count > 0)
             {
@@ -449,7 +531,7 @@ namespace FanaBridge.Core.Display.Session
             Join(asking);
             if (Superseded(asking))
                 return;
-            ReadEach(_route);
+            ReadEach(_route, _output);
         }
 
         // Routing by display id: a report can carry entries for more than one display, and
@@ -471,7 +553,9 @@ namespace FanaBridge.Core.Display.Session
         /// Reads what the firmware has sent since the last pass and hands each report, whole,
         /// to <paramref name="handler"/> with when it was read off the device (on
         /// <see cref="ReportClock"/>). For a host that feeds a display itself; a display that
-        /// is on the session gets its replies from the session.
+        /// is on the session gets its replies from the session. Read from the connection's
+        /// transport, not through what the displays send through (<see cref="SendThrough"/>),
+        /// and handed to <paramref name="handler"/> alone: no display on the session sees them.
         /// </summary>
         public void ReadReplies(Action<byte[], long> handler)
         {
@@ -484,15 +568,17 @@ namespace FanaBridge.Core.Display.Session
                     var copy = new byte[length];
                     Array.Copy(report, copy, length);
                     handler(copy, readAtMs);
-                });
+                }, _transport);
             }
         }
 
         /// <summary>
         /// Drops every reply read off the device and not yet handed on. The explicit step for
         /// a wheel change: what the wheel that has gone had pushed must not be taken as the new
-        /// wheel's answer. Safe from any thread, and does not enter the session: the replies
-        /// wait in the transport's queue until a pass reads them, so emptying that is all of it.
+        /// wheel's answer, and for when the channel changes hands. Safe from any thread, and
+        /// does not enter the session: the replies wait in the transport's queue until a pass
+        /// reads them, so emptying that is all of it. It is the connection's queue that is
+        /// emptied, whatever the displays send through (<see cref="SendThrough"/>).
         /// </summary>
         public void DiscardReplies()
         {
@@ -501,20 +587,20 @@ namespace FanaBridge.Core.Display.Session
 
         private delegate void ReplyHandler(byte[] report, int length, long readAtMs);
 
-        // One bounded, non-blocking pass over the transport's ITM replies, oldest first.
-        private void ReadEach(ReplyHandler handler)
+        // One bounded, non-blocking pass over the ITM replies waiting in a transport, oldest first.
+        private void ReadEach(ReplyHandler handler, IDeviceTransport from)
         {
-            if (_transport == null)
+            if (from == null)
                 return;
             // See the wheelbase, which supplies this: replies behind an SRM converter have
             // never been read, and are not until the host model says what is there.
             if (_repliesWithheld != null && _repliesWithheld())
                 return;
 
-            var stream = _transport.ItmReports;
+            var stream = from.ItmReports;
             if (stream == null)
                 return;
-            int bufLen = _transport.Col03MaxInputReportLength;
+            int bufLen = from.Col03MaxInputReportLength;
             if (bufLen < 64) bufLen = 64;
             if (_replyBuf == null || _replyBuf.Length < bufLen)
                 _replyBuf = new byte[bufLen];
