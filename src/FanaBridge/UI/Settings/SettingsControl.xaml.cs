@@ -1050,6 +1050,21 @@ namespace FanaBridge.UI.Settings
             }
         }
 
+        // Opens the hardware test window (docs/hardware-testing.md). It is
+        // modal: nothing else on this page can be used until it is closed.
+        private void BtnHardwareTest_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Plugin?.ShowHardwareTest(Window.GetWindow(this));
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: the hardware test window failed: " + ex);
+            }
+            UpdateStatus();
+        }
+
         private const string CopyLinkLabel = "Copy Debug Info";
         private DispatcherTimer _copyFlashTimer;
 
