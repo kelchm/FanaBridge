@@ -40,9 +40,6 @@ namespace FanaBridge.Lab.Hosting
         /// <summary>The caption of the dialog that says a session could not start.</summary>
         public string DialogCaption { get; set; } = "Hardware Lab";
 
-        /// <summary>What goes in front of the reason a session could not start.</summary>
-        public string CouldNotStart { get; set; } = "The session could not start: ";
-
         /// <summary>The button that stops a run early.</summary>
         public string StopButton { get; set; } = "Abort";
 
@@ -84,11 +81,33 @@ namespace FanaBridge.Lab.Hosting
 
         /// <summary>
         /// What the person is told when an automated step fails: given the
-        /// kind of failure and the runner's own message, which was written
-        /// for a developer. A host for anyone else says what happened in its
-        /// reader's words, and what to do next.
+        /// step, the kind of failure and the runner's own message, which was
+        /// written for a developer. A host for anyone else says what happened
+        /// in its reader's words, and what to do next.
         /// </summary>
-        public Func<StepFailureKind, string, string> FailureText { get; set; } = (kind, error) => error;
+        public Func<Step, StepFailureKind, string, string> FailureText { get; set; } = (step, kind, error) => error;
+
+        /// <summary>
+        /// Whether a failed step may be skipped. The developer EXE leaves
+        /// that to the developer. A host whose scenarios ask about the
+        /// effect of the step before would have its reader answer about
+        /// something that never happened, and offers Retry alone.
+        /// </summary>
+        public Func<Step, bool> CanSkip { get; set; } = step => true;
+
+        /// <summary>
+        /// What the person is told when a session could not start, given what
+        /// was thrown. The default is the developer EXE's: the exception's
+        /// own message. A <see cref="LabRefusal"/> carries words that were
+        /// written for the person.
+        /// </summary>
+        public Func<Exception, string> StartFailure { get; set; } = ex => "The session could not start: " + ex.Message;
+
+        /// <summary>Shown under the list while the host gets ready for the first step.</summary>
+        public string GettingReady { get; set; } = "Getting ready…";
+
+        /// <summary>The button that gives up a start the host has not finished getting ready for.</summary>
+        public string CancelStartButton { get; set; } = "Cancel";
 
         /// <summary>
         /// True to show, under a step that has ended, what the runner found
@@ -140,8 +159,14 @@ namespace FanaBridge.Lab.Hosting
         /// <summary>Shown beside the zip button while the session's files are not yet closed.</summary>
         public string ZipNotYet { get; set; } = "The session is still finishing; the zip can be saved when it has.";
 
-        /// <summary>What goes in front of the reason a zip could not be written.</summary>
-        public string ZipFailed { get; set; } = "The zip could not be written: ";
+        /// <summary>What the person is told when a zip could not be written, given what was thrown.</summary>
+        public Func<Exception, string> ZipFailed { get; set; } = ex => "The zip could not be written: " + ex.Message;
+
+        /// <summary>
+        /// Added to the line that says where the zip was saved, when it was
+        /// saved and could then not be shown in Explorer.
+        /// </summary>
+        public string ZipNotShown { get; set; } = "It could not be shown in Explorer; it is next to the session folder.";
 
         /// <summary>
         /// True when <see cref="ILabHost.Summarize"/> returns sentences for a

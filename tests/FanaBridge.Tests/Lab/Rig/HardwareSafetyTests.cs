@@ -345,64 +345,146 @@ namespace FanaBridge.Tests.Lab.Rig
             Assert.Contains(said, line => line.Contains("could not be reached"));
         }
 
-        // The hardware thread can be inside the very send that turns the
-        // gate off when the owner seals the rig. The owner counts it, and its
-        // gate-on goes out behind it on the connection's write lock.
+        // The hardware thread can have been let in with a gate-off and not
+        // yet have reached the connection when the owner seals the rig: it
+        // is stopped here before the connection's write lock, where nothing
+        // but the guard itself orders the two. The owner's wait runs out. It
+        // must not send its gate-on now, since the gate-off would land after
+        // it and leave ITM off with the guard saying it is on.
         [Fact]
-        public void A_gate_off_still_on_its_way_when_the_rig_is_sealed_is_turned_back_on_behind_it()
+        public void A_gate_off_let_in_and_not_yet_written_when_the_seal_gives_up_is_not_overtaken_by_a_gate_on()
+        {
+            var io = new SlowTransport();
+            var guard = new ItmGateGuard(io);
+            var hardware = new Thread(() => guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+            hardware.Start();
+            Assert.True(io.Arrived.Wait(TimeSpan.FromSeconds(10)));
+
+            Assert.Equal(SealOutcome.WriteStuck, guard.Seal(waitMs: 50));
+            Assert.False(guard.SendGateOnAfterSeal());
+            Assert.Empty(io.Sent());
+            // Not said to be on while the gate-off can still land.
+            Assert.True(guard.GatedOff);
+            Assert.True(guard.IsSealed);
+
+            io.Finish.Set();
+            hardware.Join();
+
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+            Assert.True(guard.GatedOff);
+            // Sealed all the same: nothing more goes through, the gate-on included.
+            Assert.False(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x01)));
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+        }
+
+        // With time to wait, the seal waits for the report that was let in,
+        // and the owner's gate-on goes out behind it.
+        [Fact]
+        public void A_seal_that_outwaits_a_gate_off_being_written_turns_the_gate_back_on_behind_it()
         {
             var io = new SlowTransport();
             var guard = new ItmGateGuard(io);
             using (var settled = new ManualResetEventSlim())
             {
-                bool owed = false, paid = false;
+                var outcome = SealOutcome.NothingOwed;
+                bool paid = false;
                 var hardware = new Thread(() => guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
                 hardware.Start();
-                Assert.True(io.Sending.Wait(TimeSpan.FromSeconds(10)));
+                Assert.True(io.Arrived.Wait(TimeSpan.FromSeconds(10)));
 
                 var owner = new Thread(() =>
                 {
-                    owed = guard.Seal(waitMs: 50);
-                    paid = owed && guard.SendGateOnAfterSeal();
+                    outcome = guard.Seal(waitMs: 10000);
+                    paid = outcome == SealOutcome.GateOwed && guard.SendGateOnAfterSeal();
                     settled.Set();
                 });
                 owner.Start();
-                Assert.False(settled.Wait(300), "the gate-on went out ahead of the gate-off it answers");
+                Assert.False(settled.Wait(300), "the seal did not wait for the report that had been let in");
+                Assert.Empty(io.Sent());
 
                 io.Finish.Set();
                 Assert.True(settled.Wait(TimeSpan.FromSeconds(10)));
                 hardware.Join();
                 owner.Join();
 
-                Assert.True(owed);
+                Assert.Equal(SealOutcome.GateOwed, outcome);
                 Assert.True(paid);
-                Assert.Equal(new[] { "FF050200", "FF050201" }, io.Landed.ToArray());
+                Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());
                 Assert.False(guard.GatedOff);
                 Assert.False(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
             }
         }
 
-        // A transport with a write lock, whose first send stays in flight until released.
-        private sealed class SlowTransport : IDeviceTransport
+        // The same through the rig, as an owner uses it: a wait that runs
+        // out settles nothing and says so, and the gate is still the rig's
+        // to report as off.
+        [Fact]
+        public void An_owner_whose_wait_runs_out_on_a_report_being_written_sends_nothing_and_says_what_that_means()
+        {
+            var io = new SlowTransport();
+            var said = new List<string>();
+            var rig = new LabRig(line => { lock (said) said.Add(line); });
+            rig.Attach(new FanatecWheelbase(io, new NoBus(), () => 0));
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            var hardware = new Thread(() => rig.Tick(connected: true));
+            hardware.Start();
+            Assert.True(io.Arrived.Wait(TimeSpan.FromSeconds(10)));
+
+            Assert.Equal(GateSettlement.WriteStuck, rig.SealAndSettleGate(waitMs: 50));
+
+            Assert.Empty(io.Sent());
+            Assert.True(rig.GateLeftOff);
+            lock (said) Assert.Contains(said, line => line.Contains("still being written") && line.Contains("no gate-on was sent"));
+
+            io.Finish.Set();
+            hardware.Join();
+            Assert.True(off.IsCanceled);   // closed to work: the step's result was dropped
+            // The hardware thread's exit rules reach nothing through a sealed rig.
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+            Assert.True(rig.GateLeftOff);
+
+            // An owner that asks again once the report has landed can still settle it.
+            Assert.Equal(GateSettlement.TurnedBackOn, rig.SealAndSettleGate(waitMs: 0));
+            Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());
+            Assert.False(rig.GateLeftOff);
+        }
+
+        // A connection with a write lock, as the real one has. Its first send
+        // is stopped before it takes that lock, until released: where a
+        // report is once the guard has let it in and before the connection
+        // has it.
+        private sealed class SlowTransport : IConnectableTransport
         {
             private readonly object _writeLock = new object();
             private int _sends;
-            public readonly ManualResetEventSlim Sending = new ManualResetEventSlim();
+            private readonly List<string> _landed = new List<string>();
+            public readonly ManualResetEventSlim Arrived = new ManualResetEventSlim();
             public readonly ManualResetEventSlim Finish = new ManualResetEventSlim();
-            public readonly List<string> Landed = new List<string>();
 
+            /// <summary>What has been written, in order.</summary>
+            public string[] Sent()
+            {
+                lock (_landed) return _landed.ToArray();
+            }
+
+            public bool Connect(int productId) => true;
+            public void Disconnect() { }
+            public void Dispose() { }
             public bool IsConnected => true;
+            public bool IsDevicePresent => true;
+            public FanatecTransport.TransportConnectStatus LastConnectStatus => FanatecTransport.TransportConnectStatus.Connected;
 
             public bool SendCol03(byte[] data)
             {
+                if (Interlocked.Increment(ref _sends) == 1)
+                {
+                    Arrived.Set();
+                    Finish.Wait(TimeSpan.FromSeconds(10));
+                }
                 lock (_writeLock)
                 {
-                    if (Interlocked.Increment(ref _sends) == 1)
-                    {
-                        Sending.Set();
-                        Finish.Wait(TimeSpan.FromSeconds(10));
-                    }
-                    Landed.Add(BitConverter.ToString(data, 0, 4).Replace("-", ""));
+                    lock (_landed) _landed.Add(BitConverter.ToString(data, 0, 4).Replace("-", ""));
                     return true;
                 }
             }
@@ -417,6 +499,43 @@ namespace FanaBridge.Tests.Lab.Rig
             public int Col01MaxInputReportLength => 34;
             public IDisposable BeginBatch() => new NoOp();
             private sealed class NoOp : IDisposable { public void Dispose() { } }
+        }
+
+        // ── Why the base could not be sent to ────────────────────────────
+
+        // An owner that can say why its connection is not on the session's
+        // base is asked when a step comes to send, and the step carries that
+        // answer: the reason it failed for, not how things stand later.
+        [Fact]
+        public async Task A_step_that_cannot_reach_the_base_carries_the_reason_it_failed_for()
+        {
+            var io = new RigTransport();
+            StepFailureKind? problem = null;
+            var rig = new LabRig(_ => { });
+            rig.Attach(new FanatecWheelbase(io, new NoBus(), () => 0), () => problem);
+
+            problem = StepFailureKind.AnotherBase;
+            var show = rig.SetAsync(new Step { Type = StepType.Set, Id = "t", Output = "display", Text = "ABC" }, CancellationToken.None);
+            rig.Tick(connected: true);
+            var another = await show;
+            problem = null;   // its own base is back by the time anyone reads the result
+
+            Assert.False(another.Ok);
+            Assert.Equal(StepFailureKind.AnotherBase, another.Kind);
+            Assert.Contains("not connected", another.Error);
+
+            problem = StepFailureKind.BaseNotIdentified;
+            var blank = rig.BlankAsync("all", CancellationToken.None);
+            rig.Tick(connected: true);
+            Assert.Equal(StepFailureKind.BaseNotIdentified, (await blank).Kind);
+
+            // Not connected at all is the connection's own word, whatever the owner says.
+            problem = null;
+            io.Connected = false;
+            var gone = rig.SetAsync(new Step { Type = StepType.Set, Id = "u", Output = "display", Text = "ABC" }, CancellationToken.None);
+            rig.Tick(connected: false);
+            Assert.Equal(StepFailureKind.BaseNotConnected, (await gone).Kind);
+            Assert.Empty(io.Sent());
         }
 
         // ── A connection that comes back as a different base ─────────────
