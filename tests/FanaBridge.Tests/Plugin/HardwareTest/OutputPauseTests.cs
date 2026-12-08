@@ -173,6 +173,24 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.True(bench.Plugin.Display.DisplayText("123"));
         }
 
+        // A start the test refuses before anything was blanked has changed
+        // nothing of FanaBridge's. An ITM reply the base had already sent is
+        // still the answer one of its displays is waiting for.
+        [Fact]
+        public void A_hand_over_refused_before_the_blank_leaves_fanabridges_itm_replies_where_they_were()
+        {
+            var bench = Bench.WithHub("PHUB", "PBME");
+            bench.Wire.Itm.Enqueue(new byte[64].With(0xFF, 0x05, 0x01));
+
+            Assert.Throws<InvalidOperationException>(
+                () => bench.Plugin.LendToHardwareTest(() => throw new InvalidOperationException("the test could not start recording")));
+
+            int seen = 0;
+            bench.ServiceConnection();
+            bench.Wheelbase.DrainItmReports(_ => seen++);
+            Assert.Equal(1, seen);
+        }
+
         [Fact]
         public void A_listener_that_throws_does_not_leave_the_base_half_lent()
         {
@@ -317,6 +335,44 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             // And once only.
             bench.Plugin.TakeBackFromHardwareTest();
             Assert.DoesNotContain(GateOn, bench.Wire.Since(afterHandOver));
+        }
+
+        // SimHub can also remove a device a moment before the hand-over.
+        // The device's stop has looked and found the base not lent, and the
+        // test takes the base before the stop sends its gate-on. That send
+        // is refused, and the hand-over neither waits for nor blanks a
+        // device that is already unregistered. The stop leaves the gate-on
+        // with the plugin after all.
+        [Fact]
+        public void A_device_whose_stop_is_overtaken_by_the_hand_over_still_gets_its_itm_gate_on_sent()
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+            int mark = bench.Wire.Count;
+
+            int loans = 0;
+            device.EndLookedForALoanForTest = () =>
+            {
+                loans++;
+                bench.Plugin.LendToHardwareTest();
+            };
+            device.End();
+
+            Assert.Equal(1, loans);
+            Assert.True(bench.Plugin.HardwareTestActive);
+            // Not from the device: the base was lent by the time it sent.
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(mark));
+            int afterStop = bench.Wire.Count;
+
+            bench.Plugin.TakeBackFromHardwareTest();
+            Assert.Single(bench.Wire.Since(afterStop), r => r == GateOn);
+            int afterHandBack = bench.Wire.Count;
+
+            // And once only.
+            bench.Plugin.LendToHardwareTest();
+            bench.Plugin.TakeBackFromHardwareTest();
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(afterHandBack));
         }
 
         // A device removed later in the test can still owe the gate-on, when

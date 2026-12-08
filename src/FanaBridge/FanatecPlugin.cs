@@ -347,6 +347,10 @@ namespace FanaBridge
         internal HandOver LendToHardwareTest(Action onceQuiet = null, Action onFailure = null)
         {
             var result = new HandOver();
+            // Whether the hand-over got as far as stopping FanaBridge's own
+            // displays. Until then nothing of theirs has changed, and a
+            // hand-over that fails leaves them going as they were.
+            bool displaysLetGo = false;
             // First, so a device frame that has not yet started does nothing.
             lock (_loanLock) _hardwareTestActive = true;
             try
@@ -377,6 +381,7 @@ namespace FanaBridge
                 // Blanked last, through the pause, by this thread alone: no
                 // write that was in flight when the base was lent can land
                 // after its device was blanked.
+                displaysLetGo = true;
                 using (var pass = _output?.LetThisThreadThroughCounting())
                 {
                     if (_wheelbase?.IsConnected == true)
@@ -411,7 +416,7 @@ namespace FanaBridge
                 {
                     SimHub.Logging.Current.Warn("FanaBridge: undoing a hardware test's hand-over: " + ex.Message);
                 }
-                UndoLoan();
+                UndoLoan(discardItmReplies: displaysLetGo);
                 throw;
             }
             NotifyStateChanged();
@@ -426,19 +431,25 @@ namespace FanaBridge
         /// </summary>
         internal void TakeBackFromHardwareTest()
         {
-            UndoLoan();
+            UndoLoan(discardItmReplies: true);
             NotifyStateChanged();
         }
 
         // The hand-back, and what a failed hand-over falls back to. No step
         // of it may stop the ones after it: the pause has to be lifted and
         // the flag cleared whatever else goes wrong.
-        private void UndoLoan()
+        private void UndoLoan(bool discardItmReplies)
         {
             try
             {
-                // Replies to the test's ITM traffic are not for FanaBridge's driver.
-                _wheelbase?.DiscardItmReports();
+                // Replies to the test's ITM traffic are not for FanaBridge's
+                // driver, and nor are replies to a display the hand-over
+                // stopped. A hand-over that failed before it stopped any
+                // display keeps them: they answer displays that are still
+                // waiting, and one that lost its answer would go through a
+                // recovery for nothing.
+                if (discardItmReplies)
+                    _wheelbase?.DiscardItmReports();
 
                 // What the encoders remember sending is no longer what the wheel shows.
                 _leds?.ForceDirty();
