@@ -73,6 +73,12 @@ namespace FanaBridge.HardwareLab.Host
         /// <summary>The runner's own words: they were written for this program.</summary>
         public LabWording Wording { get; } = new LabWording();
 
+        /// <summary>
+        /// Never: a developer may run a scenario on a base it was not written
+        /// for, to see what happens. The list shows which bases it is for.
+        /// </summary>
+        public string? WhyNotNow(Scenario scenario) => null;
+
         public LabNotice? BeforeStart(Scenario scenario)
         {
             if (scenario.Mode == ScenarioMode.Standalone && Process.GetProcessesByName("SimHubWPF").Length > 0)

@@ -35,6 +35,17 @@ namespace FanaBridge.Lab.Hosting
         LabWording Wording { get; }
 
         /// <summary>
+        /// Why a scenario this host is able to run cannot be started as
+        /// things stand, in words for the person, or null when it can: the
+        /// base that is connected is not one the scenario is for, say (see
+        /// <see cref="Scenario.Wheelbases"/>). Such a scenario is listed with
+        /// the reason and cannot be started. Asked whenever the list is shown
+        /// or refreshed, and again at Start. A host that leaves the choice to
+        /// the person returns null.
+        /// </summary>
+        string? WhyNotNow(Scenario scenario);
+
+        /// <summary>
         /// Asked when the person presses Start. Returns null to go ahead, or
         /// what to tell them instead (something to close or connect first).
         /// </summary>

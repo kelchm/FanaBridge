@@ -149,6 +149,7 @@
                 <TextBlock Text="{Binding Title}" FontSize="22" FontWeight="SemiBold" Foreground="{StaticResource Text}" TextWrapping="Wrap" />
               </DockPanel>
               <TextBlock Text="{Binding Description}" FontSize="16" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" />
+              <TextBlock Text="{Binding Requirement}" FontSize="15" Foreground="{StaticResource Muted}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="{Binding RequirementVisibility}" />
               <TextBlock Text="{Binding Problem}" FontSize="15" Foreground="{StaticResource Bad}" TextWrapping="Wrap" Margin="0,6,0,0" Visibility="{Binding ProblemVisibility}" />
             </StackPanel>
           </DataTemplate>

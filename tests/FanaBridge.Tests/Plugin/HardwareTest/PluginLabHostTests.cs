@@ -72,7 +72,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
         private PluginLabHost Host(Bench bench, string json)
         {
-            var host = new PluginLabHost(bench.Plugin, _root, () => new[] { ScenarioEntry.FromText("probe.json", json) });
+            var host = new PluginLabHost(bench.Plugin, _root, () => new[] { ScenarioEntry.FromText("probe.json", json) }, anyBase: false);
             bench.Plugin.UseHardwareTestHostForTest(host);
             return host;
         }
@@ -139,6 +139,123 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
             Assert.NotEmpty(host.Capabilities.Missing(Scenario.Load(Path.Combine(scenarios, "parity-simhub.json"))));
             Assert.NotEmpty(host.Capabilities.Missing(Scenario.Load(Path.Combine(scenarios, "facts-2-usb-and-power.json"))));
+        }
+
+        // ── Which wheel base a test is for ───────────────────────────────
+
+        private const string ForPodium =
+            "{\"id\":\"probe\",\"title\":\"A probe\",\"mode\":\"standalone\",\"wheelbases\":[\"PDD1\",\"PDD2\"],\"steps\":[" +
+            "{\"type\":\"instruct\",\"id\":\"first\",\"text\":\"Go\"}]}";
+
+        [Fact]
+        public void A_test_for_other_wheel_bases_is_refused_with_the_reason_in_plain_words()
+        {
+            var bench = Bench.WithWheel(Gt3);   // a ClubSport DD+
+            var host = Host(bench, ForPodium);
+            var scenario = host.Scenarios()[0].Scenario!;
+
+            string? why = host.WhyNotNow(scenario);
+
+            Assert.Equal("This test is for a Podium DD1 or Podium DD2. The wheel base connected is a ClubSport DD+.", why);
+            // Refused again at Start, whatever the list showed, and before anything is lent.
+            var refused = Assert.Throws<InvalidOperationException>(() => Start(host));
+            Assert.Equal(why, refused.Message);
+            Assert.False(bench.Plugin.HardwareTestActive);
+        }
+
+        [Fact]
+        public async Task A_test_for_the_connected_wheel_base_runs()
+        {
+            var bench = Bench.WithWheel(Gt3, "PDD2");
+            var host = Host(bench, ForPodium);
+            Assert.Null(host.WhyNotNow(host.Scenarios()[0].Scenario!));
+
+            using (var session = Start(host))
+            {
+                await session.Runner.StartAsync();
+                Assert.Equal(RunnerState.AwaitingHuman, session.Runner.State);
+            }
+        }
+
+        [Fact]
+        public void With_no_wheel_base_connected_a_test_for_some_bases_says_what_to_do()
+        {
+            var bench = Bench.WithWheel(Gt3, "PDD1");
+            var host = Host(bench, ForPodium);
+            bench.Wire.Connected = false;
+
+            string? why = host.WhyNotNow(host.Scenarios()[0].Scenario!);
+
+            Assert.StartsWith("This test is for a Podium DD1 or Podium DD2. No wheel base is connected", why);
+        }
+
+        [Fact]
+        public void A_test_that_names_no_wheel_base_runs_on_any()
+        {
+            var host = Host(Bench.WithWheel(Gt3), WaitThenShow);
+            Assert.Null(host.WhyNotNow(host.Scenarios()[0].Scenario!));
+        }
+
+        // The maintainer's way to try a scenario's flow on a base it is not
+        // for: an environment variable, set before SimHub starts.
+        [Fact]
+        public async Task The_override_lets_a_test_run_on_another_base_and_the_trace_says_it_did()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = new PluginLabHost(bench.Plugin, _root, () => new[] { ScenarioEntry.FromText("probe.json", ForPodium) }, anyBase: true);
+            bench.Plugin.UseHardwareTestHostForTest(host);
+            Assert.Null(host.WhyNotNow(host.Scenarios()[0].Scenario!));
+
+            string directory;
+            using (var session = Start(host))
+            {
+                directory = session.Directory;
+                await session.Runner.StartAsync();
+            }
+            Until(() => !bench.Plugin.HardwareTestActive, "the base was not handed back");
+
+            Assert.True((bool?)Trace(directory)[0]["onAnotherBase"]);
+        }
+
+        [Fact]
+        public void The_override_is_off_unless_the_variable_says_so_when_the_host_is_built()
+        {
+            Assert.Equal("FANABRIDGE_HARDWARE_TEST_ANY_BASE", PluginLabHost.AnyBaseVariable);
+            var bench = Bench.WithWheel(Gt3);
+            PluginLabHost Built() => new PluginLabHost(bench.Plugin, _root, () => new[] { ScenarioEntry.FromText("probe.json", ForPodium) });
+
+            string? before = Environment.GetEnvironmentVariable(PluginLabHost.AnyBaseVariable);
+            try
+            {
+                Environment.SetEnvironmentVariable(PluginLabHost.AnyBaseVariable, null);
+                var refusing = Built();
+                Assert.NotNull(refusing.WhyNotNow(refusing.Scenarios()[0].Scenario!));
+
+                Environment.SetEnvironmentVariable(PluginLabHost.AnyBaseVariable, "0");
+                Assert.NotNull(Built().WhyNotNow(refusing.Scenarios()[0].Scenario!));
+
+                Environment.SetEnvironmentVariable(PluginLabHost.AnyBaseVariable, "1");
+                Assert.Null(Built().WhyNotNow(refusing.Scenarios()[0].Scenario!));
+                // Set after SimHub started, it changes nothing for a host already built.
+                Assert.NotNull(refusing.WhyNotNow(refusing.Scenarios()[0].Scenario!));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(PluginLabHost.AnyBaseVariable, before);
+            }
+        }
+
+        [Fact]
+        public void The_podium_dd_test_is_for_a_podium_dd1_or_dd2_and_nothing_else()
+        {
+            var scenario = BundledScenarios.Load().Single(e => e.Name == "probe-podium-dd-base-display.json").Scenario!;
+
+            Assert.Equal(new[] { "PDD1", "PDD1_PS4", "PDD2" }, scenario.Wheelbases);
+            var host = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root, anyBase: false);
+            Assert.Equal(
+                "This test is for a Podium DD1, Podium DD1 (PS4) or Podium DD2. The wheel base connected is a ClubSport DD+.",
+                host.WhyNotNow(scenario));
+            Assert.Null(new PluginLabHost(Bench.WithWheel(Gt3, "PDD1_PS4").Plugin, _root, anyBase: false).WhyNotNow(scenario));
         }
 
         [Fact]

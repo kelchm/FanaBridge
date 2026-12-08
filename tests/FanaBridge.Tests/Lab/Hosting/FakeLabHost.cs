@@ -37,6 +37,10 @@ namespace FanaBridge.Tests.Lab.Hosting
         public string NoScenariosNotice => "no scenarios";
         public LabWording Wording { get; set; } = new LabWording();
         public LabNotice? BeforeStart(Scenario scenario) => null;
+
+        /// <summary>What <see cref="WhyNotNow"/> answers; nothing by default.</summary>
+        public Func<Scenario, string?> NotNow { get; set; } = _ => null;
+        public string? WhyNotNow(Scenario scenario) => NotNow(scenario);
         public string Summarize(string sessionDirectory) => "";
 
         public ILabHostSession Open(LabSessionInfo session, Action<string> log)

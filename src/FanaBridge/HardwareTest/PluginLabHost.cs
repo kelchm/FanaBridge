@@ -35,8 +35,17 @@ namespace FanaBridge.HardwareTest
         /// <summary>Written in place of a trace file when the session was recorded into a trace that was already running.</summary>
         internal const string TraceNoteFile = "trace-location.txt";
 
+        /// <summary>
+        /// Set to 1 before SimHub starts to let a test run on a wheel base it
+        /// is not for (see <see cref="Scenario.Wheelbases"/>). For the
+        /// maintainer, to try a scenario's flow on other hardware; it is not
+        /// in anything a tester reads. Docs: docs/hardware-testing.md.
+        /// </summary>
+        internal const string AnyBaseVariable = "FANABRIDGE_HARDWARE_TEST_ANY_BASE";
+
         private readonly FanatecPlugin _plugin;
         private readonly Func<IReadOnlyList<ScenarioEntry>> _scenarios;
+        private readonly bool _anyBase;
         private readonly object _sync = new object();
         private PluginLabSession? _session;   // the last one opened; it may be over
         private RunnerWindow? _window;
@@ -45,12 +54,61 @@ namespace FanaBridge.HardwareTest
         /// <param name="plugin">The plugin whose connection sessions borrow.</param>
         /// <param name="sessionRoot">Tests: where session folders go.</param>
         /// <param name="scenarios">Tests: the scenarios to offer in place of the bundled ones.</param>
+        /// <param name="anyBase">Tests: whether a test may run on a base it is not for, in place of what <see cref="AnyBaseVariable"/> says.</param>
         public PluginLabHost(FanatecPlugin plugin, string? sessionRoot = null,
-            Func<IReadOnlyList<ScenarioEntry>>? scenarios = null)
+            Func<IReadOnlyList<ScenarioEntry>>? scenarios = null, bool? anyBase = null)
         {
             _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
             SessionRoot = sessionRoot ?? DefaultSessionRoot;
             _scenarios = scenarios ?? BundledScenarios.Load;
+            _anyBase = anyBase ?? AnyBaseFromEnvironment();
+        }
+
+        // Read once, when the host is built: the variable is the process's
+        // own, set before SimHub started.
+        private static bool AnyBaseFromEnvironment()
+        {
+            try
+            {
+                string? value = Environment.GetEnvironmentVariable(AnyBaseVariable);
+                return value != null && (value.Trim() == "1" || value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase));
+            }
+            catch (System.Security.SecurityException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>
+        /// A test is refused on a wheel base it is not for. It can switch off
+        /// something the base keeps, and its questions are about hardware
+        /// another base does not have, so on anything else its answers are
+        /// noise and its risk is for nothing.
+        /// </summary>
+        public string? WhyNotNow(Scenario scenario)
+        {
+            if (scenario.Wheelbases == null || _anyBase) return null;
+            string forWhich = "This test is for " + scenario.DescribeWheelbases() + ".";
+
+            var wheelbase = _plugin.Wheelbase;
+            var snap = wheelbase?.Snapshot;
+            if (snap == null || !snap.Connected || !_plugin.BaseReachable)
+                return forWhich + " No wheel base is connected: switch yours on and check its USB cable.";
+            if (snap.BaseCode == null)
+                return forWhich + (snap.HasIdentity
+                    ? " FanaBridge does not recognise the wheel base that is connected."
+                    : " FanaBridge has not yet been told by the wheel base which model it is.");
+            if (scenario.IsFor(snap.BaseCode)) return null;
+            return forWhich + " The wheel base connected is a " +
+                   (FanaBridge.Core.Devices.Identity.FanatecIdentity.FriendlyBase(snap.BaseCode) ?? snap.BaseCode) + ".";
+        }
+
+        /// <summary>True when this session runs on a base the scenario is not for, because <see cref="AnyBaseVariable"/> allows it.</summary>
+        internal bool RunsOnAnotherBase(Scenario scenario)
+        {
+            if (!_anyBase || scenario.Wheelbases == null) return false;
+            var snap = _plugin.Wheelbase?.Snapshot;
+            return snap == null || !scenario.IsFor(snap.BaseCode);
         }
 
         /// <summary>
@@ -140,7 +198,7 @@ namespace FanaBridge.HardwareTest
                 // output is not paused twice over.
                 if (_session != null && !_session.Ended)
                     throw new InvalidOperationException("The last test is still finishing a step on the wheel base. Wait a few seconds, then start again.");
-                var opened = new PluginLabSession(_plugin, session, log);
+                var opened = new PluginLabSession(_plugin, session, log, RunsOnAnotherBase(session.Scenario));
                 _session = opened;
                 opened.Start();
                 return opened;
@@ -270,7 +328,11 @@ namespace FanaBridge.HardwareTest
         private volatile LabStatus _status = new LabStatus("Starting…", ok: null);
         private int _disposed;
 
-        public PluginLabSession(FanatecPlugin plugin, LabSessionInfo info, Action<string> log)
+        /// <param name="plugin">The plugin whose connection the session borrows.</param>
+        /// <param name="info">What the runner hands over: the scenario and its folder.</param>
+        /// <param name="log">Where the session's own remarks go.</param>
+        /// <param name="onAnotherBase">The scenario is not for the connected base and was let run all the same; the trace says so.</param>
+        public PluginLabSession(FanatecPlugin plugin, LabSessionInfo info, Action<string> log, bool onAnotherBase = false)
         {
             _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
             _info = info ?? throw new ArgumentNullException(nameof(info));
@@ -282,6 +344,10 @@ namespace FanaBridge.HardwareTest
                 new KeyValuePair<string, object?>("labHost", "plugin"),
                 new KeyValuePair<string, object?>("plugin", BuildIdentity.Full),
             };
+            // Whoever reads the result has to know its answers are not about
+            // the hardware the scenario was written for.
+            if (onAnotherBase)
+                header.Add(new KeyValuePair<string, object?>("onAnotherBase", true));
 
             // A tester has no trace running, so the session starts one in its
             // own folder. A developer may have FANABRIDGE_TRACE set: there is

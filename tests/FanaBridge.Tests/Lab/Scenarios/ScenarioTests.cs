@@ -35,6 +35,52 @@ namespace FanaBridge.Tests.Lab.Scenarios
             Assert.Equal("PSWBMW", s.Steps[5].Expect!.Wheel);
         }
 
+        // ── Which wheel bases a scenario is for ──────────────────────────
+
+        private static Scenario For(string wheelbases) =>
+            Scenario.Parse("{\"id\":\"t\",\"title\":\"T\",\"mode\":\"standalone\",\"wheelbases\":" + wheelbases +
+                           ",\"steps\":[{\"type\":\"instruct\",\"text\":\"Go\"}]}");
+
+        [Fact]
+        public void A_scenario_can_name_the_wheel_bases_it_is_for()
+        {
+            var s = For("[\"PDD1\",\"PDD1_PS4\",\"PDD2\"]");
+
+            Assert.Equal(new[] { "PDD1", "PDD1_PS4", "PDD2" }, s.Wheelbases);
+            Assert.True(s.IsFor("PDD2"));
+            Assert.False(s.IsFor("CSDDPlus"));
+            Assert.False(s.IsFor(null));   // a base that has not said what it is
+            Assert.Equal("a Podium DD1, Podium DD1 (PS4) or Podium DD2", s.DescribeWheelbases());
+            Assert.Equal("a ClubSport DD+", For("[\"CSDDPlus\"]").DescribeWheelbases());
+        }
+
+        [Fact]
+        public void A_scenario_that_names_none_is_for_any_base()
+        {
+            var s = Parse(@"[{""type"":""instruct"",""text"":""Go""}]");
+
+            Assert.Null(s.Wheelbases);
+            Assert.True(s.IsFor("CSDDPlus"));
+            Assert.True(s.IsFor(null));
+            Assert.Null(s.DescribeWheelbases());
+        }
+
+        [Fact]
+        public void The_wheel_bases_a_scenario_names_are_checked_like_the_rest_of_it()
+        {
+            var unknown = Assert.Throws<ScenarioException>(() => For("[\"PDD1\",\"Podium DD2\"]"));
+            Assert.Contains(unknown.Errors, e => e.Contains("'Podium DD2' is not a wheel base code") && e.Contains("PDD2"));
+
+            var empty = Assert.Throws<ScenarioException>(() => For("[]"));
+            Assert.Contains(empty.Errors, e => e.Contains("at least one wheel base"));
+
+            var twice = Assert.Throws<ScenarioException>(() => For("[\"PDD1\",\"PDD1\"]"));
+            Assert.Contains(twice.Errors, e => e.Contains("more than once"));
+
+            // Codes are the identity layer's, letter for letter.
+            Assert.Throws<ScenarioException>(() => For("[\"pdd1\"]"));
+        }
+
         [Fact]
         public void Templates_expand_with_a_prefix_and_substituted_text()
         {
