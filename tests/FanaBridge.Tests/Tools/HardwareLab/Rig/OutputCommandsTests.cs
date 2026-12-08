@@ -136,6 +136,47 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         }
 
         [Fact]
+        public void Rumble_sets_both_motor_levels_on_col01_and_blanking_stops_them()
+        {
+            Assert.True(_out.Set(Set("rumble", s => s.Levels = new List<int> { 255, 64 })));
+            Assert.Equal("01F8090103FF4000", Hex(_io.Writes[0], 8));
+            Assert.Contains("rumble", _out.Touched);
+
+            Assert.True(_out.Blank("rumble"));
+            Assert.Equal("01F8090103000000", Hex(_io.Writes[1], 8));
+            Assert.DoesNotContain("rumble", _out.Touched);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData(new[] { 255 })]
+        [InlineData(new[] { 255, 255, 255 })]
+        [InlineData(new[] { 256, 0 })]
+        [InlineData(new[] { 0, -1 })]
+        public void Rumble_needs_two_levels_from_0_to_255(int[]? levels)
+        {
+            var step = Set("rumble", s => s.Levels = levels?.ToList());
+            Assert.Throws<ArgumentException>(() => OutputCommands.Validate(step));
+        }
+
+        [Fact]
+        public void A_raw_report_that_starts_a_motor_is_stopped_by_blank_all()
+        {
+            _out.Set(Set("raw", s => { s.Ch = "col01"; s.Hex = "01 F8 09 01 03 00 00 FF"; }));
+            Assert.Equal(new[] { "rumble" }, _out.Touched.ToArray());
+
+            foreach (var o in _out.Touched.ToList()) _out.Blank(o);
+            Assert.Equal("01F8090103000000", Hex(_io.Writes.Last(), 8));
+        }
+
+        [Fact]
+        public void A_raw_stop_report_leaves_nothing_to_blank()
+        {
+            _out.Set(Set("raw", s => { s.Ch = "col01"; s.Hex = "01 F8 09 01 03 00 00 00"; }));
+            Assert.Empty(_out.Touched);
+        }
+
+        [Fact]
         public void The_button_animation_is_blanked_with_the_button_leds()
         {
             _out.ButtonAnimationFrame(0);

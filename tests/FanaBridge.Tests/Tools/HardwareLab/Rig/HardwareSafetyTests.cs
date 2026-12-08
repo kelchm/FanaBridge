@@ -182,9 +182,40 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
             Assert.DoesNotContain("FF050201", io.Log);
         }
 
+        [Fact]
+        public void A_motor_left_running_behind_closed_handles_is_stopped_on_the_way_out()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new OneBase(), () => 0));
+            Assert.True(rig.DoSet(new Step { Type = StepType.Set, Id = "on", Output = "rumble", Levels = new List<int> { 255, 255 } }).Ok);
+            Assert.True(rig.DisconnectNow().Ok);
+
+            rig.Cleanup();
+
+            Assert.True(io.Log.LastIndexOf("01F80901") > io.Log.LastIndexOf("disconnect"), "no stop was sent after the handles closed");
+        }
+
+        [Fact]
+        public void Closed_handles_stay_closed_on_the_way_out_when_no_motor_was_started()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new OneBase(), () => 0));
+            Assert.True(rig.DisconnectNow().Ok);
+
+            rig.Cleanup();
+
+            Assert.Equal("disconnect", io.Log.Last());
+        }
+
         private sealed class NoBus : IHidBusEnumerator
         {
             public IReadOnlyList<HidDeviceInfo> GetDevices(ushort vendorId) => Array.Empty<HidDeviceInfo>();
+        }
+
+        private sealed class OneBase : IHidBusEnumerator
+        {
+            public IReadOnlyList<HidDeviceInfo> GetDevices(ushort vendorId) =>
+                new[] { new HidDeviceInfo(0x0020, 64, 64, "Base") };
         }
 
         /// <summary>A connected transport that logs each send (its first four bytes) and each disconnect, in order.</summary>
