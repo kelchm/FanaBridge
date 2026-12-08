@@ -946,9 +946,12 @@ namespace FanaBridge.Devices
         /// sets <see cref="FanatecPlugin.HardwareTestActive"/> beforehand, so
         /// no frame starts that work again afterwards.
         /// </summary>
-        internal void WaitForFrameInFlight()
+        /// <returns>False when a frame was still at it after <paramref name="timeoutMs"/>.</returns>
+        internal bool WaitForFrameInFlight(int timeoutMs)
         {
-            lock (_outputGate) { }
+            if (!System.Threading.Monitor.TryEnter(_outputGate, Math.Max(0, timeoutMs))) return false;
+            System.Threading.Monitor.Exit(_outputGate);
+            return true;
         }
 
         /// <summary>
@@ -1012,9 +1015,35 @@ namespace FanaBridge.Devices
                 // The generation this device's drivers send through. Asked
                 // of the bound one first: End must get through its cleanup
                 // even when the current generation cannot be resolved.
-                bool lentToTest = _boundPlugin?.HardwareTestActive == true;
-                try { lentToTest |= PluginResolver()?.HardwareTestActive == true; }
+                FanatecPlugin lender = _boundPlugin?.HardwareTestActive == true ? _boundPlugin : null;
+                try
+                {
+                    var current = PluginResolver();
+                    if (lender == null && current?.HardwareTestActive == true) lender = current;
+                }
                 catch (Exception ex) { LogCleanupFailure("checking for a hardware test", ex); }
+                bool lentToTest = lender != null;
+
+                // The ITM gate-on this device owes cannot be sent while the
+                // test has the base, and after this nothing of the device is
+                // left to send it. The plugin that lent the base takes the
+                // debt and pays it. If the loan has ended since the look
+                // above, the debt is not taken and the gate-on is sent from
+                // here after all.
+                if (lentToTest)
+                {
+                    try
+                    {
+                        // Asked again when the debt is paid: by then the
+                        // hand-over's own blank may have sent the gate-on, or
+                        // the wheel may have gone.
+                        var display = _itmDisplay;
+                        if (display != null && display.ItmRestoreOwed && ItmSwitchIsStillOurs()
+                            && !lender.TakeItmRestoreDebt(() => display.ItmRestoreOwed && ItmSwitchIsStillOurs()))
+                            lentToTest = false;
+                    }
+                    catch (Exception ex) { LogCleanupFailure("handing over the ITM gate-on", ex); }
+                }
 
                 // When nothing is ours on the display (mode "None" in game, or already
                 // blanked & released), the exit blank would stomp whatever another app has.

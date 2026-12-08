@@ -194,6 +194,122 @@ namespace FanaBridge
         public bool HardwareTestActive => _hardwareTestActive;
         private volatile bool _hardwareTestActive;
 
+        /// <summary>What a hand-over to a hardware test came to (<see cref="LendToHardwareTest"/>).</summary>
+        internal sealed class HandOver
+        {
+            /// <summary>False when no base was connected, so there was nothing to blank.</summary>
+            public bool Blanked { get; internal set; }
+
+            /// <summary>How many reports the blank sent.</summary>
+            public int BlankReports { get; internal set; }
+
+            /// <summary>How many of them the connection did not take.</summary>
+            public int BlankReportsNotDelivered { get; internal set; }
+
+            /// <summary>How many devices threw while they were being blanked.</summary>
+            public int BlankErrors { get; internal set; }
+
+            /// <summary>True when the blank was sent and all of it arrived, or there was nothing to blank.</summary>
+            public bool Clean => BlankReportsNotDelivered == 0 && BlankErrors == 0;
+        }
+
+        /// <summary>
+        /// How long a hand-over waits, in all, for a device frame or a send
+        /// of FanaBridge's own that is in progress to finish. When it runs
+        /// out the hand-over fails and is undone: a frame or a batch that
+        /// will not end must not hold a test's start for ever.
+        /// </summary>
+        internal int HandOverWaitMs { get; set; } = 5000;
+
+        /// <summary>Test hook: runs on the hand-over's thread once the base is marked as lent, before anything else.</summary>
+        internal Action HandOverBegunForTest { get; set; }
+
+        // Orders the end of a loan against a device handing over a debt
+        // (TakeItmRestoreDebt), so a debt is either taken while the base is
+        // lent and paid at hand-back, or refused. Never held while a device's
+        // output gate is being waited for.
+        private readonly object _loanLock = new object();
+
+        // ITM gate-ons that devices owed and could not send because the base
+        // was lent: each with the device's own check that the switch is
+        // still its to turn. Under _loanLock.
+        private readonly List<Func<bool>> _itmRestoreDebts = new List<Func<bool>>();
+
+        /// <summary>
+        /// For a device that owes ITM its gate-on and may not send it because
+        /// a hardware test has the base: SimHub removed the device during the
+        /// test, or while the base was being handed over. The plugin takes
+        /// the debt and pays it: in the hand-over's blank when that is still
+        /// to come, otherwise when the base is handed back, before any of
+        /// FanaBridge's own output resumes, and at teardown.
+        /// </summary>
+        /// <param name="switchIsStillTheirs">
+        /// The device's own check, made again when the debt is paid: false
+        /// when the wheel whose ITM it switched off is no longer the one
+        /// fitted, and the gate-on is then not sent.
+        /// </param>
+        /// <returns>
+        /// False when the base is not lent (any more): the debt was not
+        /// taken, and the device sends its gate-on itself, as it would
+        /// outside a test.
+        /// </returns>
+        internal bool TakeItmRestoreDebt(Func<bool> switchIsStillTheirs)
+        {
+            if (switchIsStillTheirs == null) throw new ArgumentNullException(nameof(switchIsStillTheirs));
+            lock (_loanLock)
+            {
+                if (!_hardwareTestActive) return false;
+                _itmRestoreDebts.Add(switchIsStillTheirs);
+                return true;
+            }
+        }
+
+        // Sends the gate-on devices handed over, if any is still owed. The
+        // caller makes sure the send can pass: the output is not paused, or
+        // this thread is let through the pause. A gate-on that is not
+        // delivered stays owed.
+        private void PayItmRestoreDebts()
+        {
+            Func<bool>[] debts;
+            lock (_loanLock)
+            {
+                if (_itmRestoreDebts.Count == 0) return;
+                debts = _itmRestoreDebts.ToArray();
+            }
+
+            bool owed = false;
+            foreach (var stillTheirs in debts)
+            {
+                try { owed |= stillTheirs(); }
+                catch (Exception ex)
+                {
+                    SimHub.Logging.Current.Warn("FanaBridge: checking an ITM gate-on a removed device left: " + ex.Message);
+                }
+            }
+
+            bool settled = !owed;
+            if (owed)
+            {
+                try
+                {
+                    var wheelbase = _wheelbase;
+                    settled = wheelbase != null && wheelbase.IsConnected && _itm != null && _itm.SetItmMode(true);
+                }
+                catch (Exception ex)
+                {
+                    SimHub.Logging.Current.Warn("FanaBridge: switching ITM back on for a removed device: " + ex.Message);
+                }
+                SimHub.Logging.Current.Info(settled
+                    ? "FanaBridge: a device removed while a hardware test had the wheel base owed ITM its gate-on; it has been sent."
+                    : "FanaBridge: a device removed while a hardware test had the wheel base owed ITM its gate-on, and it could not be sent yet.");
+            }
+            if (!settled) return;
+            lock (_loanLock)
+            {
+                foreach (var debt in debts) _itmRestoreDebts.Remove(debt);
+            }
+        }
+
         /// <summary>
         /// Hands the base to a hardware test. Returns once nothing of
         /// FanaBridge's is being sent or can be, with its devices left the way
@@ -208,47 +324,73 @@ namespace FanaBridge
         /// and only then are the devices blanked, by this thread, which the
         /// pause lets through for that and nothing else.
         ///
-        /// If any of it fails the loan is undone before the exception leaves:
-        /// FanaBridge is never left paused by a hand-over that did not happen.
+        /// The waits for a frame or a send in progress are bounded
+        /// (<see cref="HandOverWaitMs"/>). If any of it fails the loan is
+        /// undone before the exception leaves: FanaBridge is never left
+        /// paused by a hand-over that did not happen.
         /// </summary>
         /// <param name="onceQuiet">
         /// Called once nothing of FanaBridge's own can reach the base any
         /// more, and before the devices are blanked: where a test starts
         /// recording, so its record can hold the blank but no frame that was
-        /// drawn from a game.
+        /// drawn from a game, and where it can still refuse the base without
+        /// anything having been sent.
         /// </param>
         /// <param name="onFailure">
         /// Called when the hand-over fails, before FanaBridge's output is let
         /// go again: where a test stops recording, for the same reason.
         /// </param>
-        internal void LendToHardwareTest(Action onceQuiet = null, Action onFailure = null)
+        /// <returns>What the blank came to.</returns>
+        /// <exception cref="TimeoutException">A frame or a send of FanaBridge's own did not finish in time.</exception>
+        internal HandOver LendToHardwareTest(Action onceQuiet = null, Action onFailure = null)
         {
+            var result = new HandOver();
             // First, so a device frame that has not yet started does nothing.
-            _hardwareTestActive = true;
+            lock (_loanLock) _hardwareTestActive = true;
             try
             {
+                HandOverBegunForTest?.Invoke();
+                var waited = System.Diagnostics.Stopwatch.StartNew();
+                int Left() => (int)Math.Max(0, HandOverWaitMs - waited.ElapsedMilliseconds);
+
                 var devices = DeviceInstancesSnapshot();
 
                 // A frame already drawing, or already stopping its device
                 // because its wheel went, finishes what it is sending. Each
                 // checks the flag under its output gate, so none starts again.
                 foreach (var device in devices)
-                    device.WaitForFrameInFlight();
+                {
+                    if (!device.WaitForFrameInFlight(Left()))
+                        throw new TimeoutException("A device was still sending a frame to the wheel base.");
+                }
 
                 // Whatever else is still on its way (an LED write on a pool
                 // thread, a display test tick, a tuning read) finishes or is
                 // refused here, and everything after it is refused.
-                _output?.Pause();
+                if (_output != null && !_output.Pause(Left()))
+                    throw new TimeoutException("Something of FanaBridge's own was still being sent to the wheel base.");
 
                 onceQuiet?.Invoke();
 
                 // Blanked last, through the pause, by this thread alone: no
                 // write that was in flight when the base was lent can land
                 // after its device was blanked.
-                using (_output?.LetThisThreadThrough())
+                using (var pass = _output?.LetThisThreadThroughCounting())
                 {
                     if (_wheelbase?.IsConnected == true)
-                        BlankOwnOutput(devices);
+                    {
+                        result.Blanked = true;
+                        result.BlankErrors = BlankOwnOutput(devices);
+                        // A device SimHub removed since the base was marked
+                        // as lent could not send the ITM gate-on it owed, and
+                        // is not among the ones just blanked.
+                        PayItmRestoreDebts();
+                    }
+                    if (pass != null)
+                    {
+                        result.BlankReports = pass.Sent;
+                        result.BlankReportsNotDelivered = pass.NotDelivered;
+                    }
                 }
 
                 // A display test left showing was blanked with the rest, so it is
@@ -271,6 +413,7 @@ namespace FanaBridge
                 throw;
             }
             NotifyStateChanged();
+            return result;
         }
 
         /// <summary>
@@ -305,9 +448,42 @@ namespace FanaBridge
             }
             finally
             {
-                try { _output?.Resume(); }
-                finally { _hardwareTestActive = false; }
+                // The end of the loan and the last of the debts are one step
+                // as far as a device being removed is concerned: it either
+                // hands its gate-on over in time to be paid here, ahead of
+                // anything FanaBridge sends of its own, or finds the base no
+                // longer lent and sends it itself.
+                lock (_loanLock)
+                {
+                    try { PayItmRestoreDebtsThroughThePause(); }
+                    catch (Exception ex)
+                    {
+                        SimHub.Logging.Current.Warn("FanaBridge: paying an ITM gate-on at hand-back: " + ex.Message);
+                    }
+                    finally
+                    {
+                        try { _output?.Resume(); }
+                        finally { _hardwareTestActive = false; }
+                    }
+                }
             }
+        }
+
+        // The debts, paid while FanaBridge's output is still paused: this
+        // thread is let through for it, unless it already is.
+        private void PayItmRestoreDebtsThroughThePause()
+        {
+            lock (_loanLock)
+            {
+                if (_itmRestoreDebts.Count == 0) return;
+            }
+            if (_output == null || !_output.IsPaused)
+            {
+                PayItmRestoreDebts();
+                return;
+            }
+            using (_output.LetThisThreadThrough())
+                PayItmRestoreDebts();
         }
 
         // A subscriber that throws must not undo a hand-over or a hand-back
@@ -1098,6 +1274,15 @@ namespace FanaBridge
                 SimHub.Logging.Current.Warn("FanaBridge: ending the hardware test on finalize: " + ex.Message);
             }
 
+            // A device that was removed while the test had the base may have
+            // left an ITM gate-on with the plugin. The connection is about to
+            // be closed, so this is the last moment it can be sent.
+            try { PayItmRestoreDebtsThroughThePause(); }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: paying an ITM gate-on on finalize: " + ex.Message);
+            }
+
             if (_connectionMonitor?.IsConnected == true)
                 BlankOwnOutput();
 
@@ -1121,13 +1306,16 @@ namespace FanaBridge
                 return new List<FanatecWheelDeviceInstance>(_deviceInstances);
         }
 
-        private void BlankOwnOutput(List<FanatecWheelDeviceInstance> instances)
+        // Returns how many parts of it threw.
+        private int BlankOwnOutput(List<FanatecWheelDeviceInstance> instances)
         {
+            int errors = 0;
             foreach (var inst in instances)
             {
                 try { inst.BlankOutput(); }
                 catch (Exception ex)
                 {
+                    errors++;
                     SimHub.Logging.Current.Warn(
                         $"FanaBridge: blanking a device: {ex.Message}");
                 }
@@ -1143,8 +1331,10 @@ namespace FanaBridge
             }
             catch (Exception ex)
             {
+                errors++;
                 SimHub.Logging.Current.Warn($"FanaBridge: Cleanup error: {ex.Message}");
             }
+            return errors;
         }
 
         /// <summary>

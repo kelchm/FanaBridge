@@ -267,6 +267,262 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Equal(refused, output.Refused);
         }
 
+        // ── The ITM gate-on a removed device owed ────────────────────────
+
+        private const string GateOff = "col03 FF050200";
+        private const string GateOn = "col03 FF050201";
+
+        // A hub with an ITM display, no game running, and the display set to
+        // go blank without one: FanaBridge has switched ITM off on the wheel,
+        // and owes it the gate-on when it stops driving it.
+        private static FanaBridge.Devices.FanatecWheelDeviceInstance ItmSwitchedOffUntilAGame(Bench bench)
+        {
+            var device = bench.Device("PHUB", "PBME", new FakeLedModuleHost());
+            device.SettingsForTest.UpdateDisplay(d => d with { ItmEnabled = true, IdleDisplayMode = "Blank" });
+            var idle = new GameReaderCommon.GameData();
+            for (int i = 0; i < 3; i++) device.DataUpdate(null, ref idle);
+            Assert.True(device.ItmDisplayForTest.ItmRestoreOwed, "the device does not owe ITM a gate-on");
+            Assert.Contains(GateOff, bench.Wire.Since(0));
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(0));
+            return device;
+        }
+
+        // SimHub can remove a device in the middle of the hand-over: after
+        // the base is marked as lent, so the device may send nothing, and
+        // before the hand-over has listed the devices it is going to blank,
+        // so nobody blanks it either. The gate-on it owed is not lost.
+        [Fact]
+        public void A_device_removed_while_the_base_is_being_handed_over_still_gets_its_itm_gate_on_sent()
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+            int mark = bench.Wire.Count;
+
+            int removals = 0;
+            bench.Plugin.HandOverBegunForTest = () =>
+            {
+                removals++;
+                device.End();
+                // Not from the device: the base is lent, and it may send nothing.
+                Assert.Empty(bench.Wire.Since(mark));
+            };
+            bench.Plugin.LendToHardwareTest();
+
+            Assert.Equal(1, removals);
+            // Paid by the hand-over, with its blank: the last thing of FanaBridge's before the test.
+            Assert.Single(bench.Wire.Since(mark), r => r == GateOn);
+            int afterHandOver = bench.Wire.Count;
+
+            // And once only.
+            bench.Plugin.TakeBackFromHardwareTest();
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(afterHandOver));
+        }
+
+        // A device removed later in the test can still owe the gate-on, when
+        // the wheel declined it during the hand-over. It is paid as the base
+        // is handed back, ahead of anything else FanaBridge sends.
+        [Fact]
+        public void A_device_removed_during_a_test_has_its_itm_gate_on_sent_as_the_base_is_handed_back()
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+
+            // The wheel declines the gate-on the hand-over's blank sends.
+            bench.Wire.Decline = report => report.Hex.StartsWith("FF050201", StringComparison.Ordinal);
+            bench.Plugin.LendToHardwareTest();
+            bench.Wire.Decline = null;
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(0));
+            Assert.True(device.ItmDisplayForTest.ItmRestoreOwed);
+
+            int mark = bench.Wire.Count;
+            device.End();
+            Assert.Empty(bench.Wire.Since(mark));
+
+            bench.Plugin.TakeBackFromHardwareTest();
+
+            Assert.Equal(new[] { GateOn }, bench.Wire.Since(mark));
+            Assert.False(bench.Plugin.HardwareTestActive);
+        }
+
+        // The plugin can be torn down with the test still holding the base.
+        // The debt is paid then, while the connection is still open.
+        [Fact]
+        public void A_removed_devices_itm_gate_on_is_sent_at_teardown_when_the_base_was_never_handed_back()
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+            bench.Wire.Decline = report => report.Hex.StartsWith("FF050201", StringComparison.Ordinal);
+            bench.Plugin.LendToHardwareTest();
+            bench.Wire.Decline = null;
+            device.End();
+            int mark = bench.Wire.Count;
+
+            bench.Plugin.FinalizePlugin();
+
+            Assert.Contains(GateOn, bench.Wire.Since(mark));
+        }
+
+        // The gate-on is for the wheel the device switched ITM off on. If
+        // that wheel has gone by the time the debt can be paid, the switch
+        // there is another wheel's, and it is not sent.
+        [Fact]
+        public void A_removed_devices_itm_gate_on_is_not_sent_once_its_wheel_has_gone()
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+            bench.Wire.Decline = report => report.Hex.StartsWith("FF050201", StringComparison.Ordinal);
+            bench.Plugin.LendToHardwareTest();
+            bench.Wire.Decline = null;
+            device.End();
+
+            bench.Attach(Bench.Ff08(FanaBridge.Core.Devices.Identity.FanatecDeviceTables.Wheels.First(kv => kv.Value == Gt3).Key));
+            int mark = bench.Wire.Count;
+            bench.Plugin.TakeBackFromHardwareTest();
+
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(mark));
+        }
+
+        // A device removed just after the base went back finds it no longer
+        // lent, and sends its gate-on itself, as it does outside a test.
+        [Fact]
+        public void A_device_removed_after_the_base_is_back_sends_its_own_itm_gate_on()
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+            Assert.False(bench.Plugin.TakeItmRestoreDebt(() => true));   // not lent: nothing is taken
+            int mark = bench.Wire.Count;
+
+            device.End();
+
+            Assert.Contains(GateOn, bench.Wire.Since(mark));
+        }
+
+        private static IDisposable NoPersistedSettings()
+        {
+            FanaBridge.Settings.PersistedPluginSettings.SettingsPathResolver =
+                () => System.IO.Path.Combine(System.IO.Path.GetTempPath(), "fanabridge-no-settings-" + Guid.NewGuid() + ".json");
+            return new RestoreSettingsPath();
+        }
+
+        private sealed class RestoreSettingsPath : IDisposable
+        {
+            public void Dispose() =>
+                FanaBridge.Settings.PersistedPluginSettings.SettingsPathResolver = FanaBridge.Settings.PersistedPluginSettings.DefaultSettingsPath;
+        }
+
+        // ── A hand-over that cannot get the base ─────────────────────────
+
+        // A device frame that will not end must not hold a test's start for
+        // ever. The wait is bounded; when it runs out the start fails, and
+        // nothing is left paused.
+        [Fact]
+        public void A_frame_that_does_not_end_fails_the_hand_over_in_bounded_time_and_leaves_nothing_paused()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            bench.Plugin.HandOverWaitMs = 200;
+
+            using (var drawing = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                int frameThread = 0;
+                bench.Wire.BeforeSend = report =>
+                {
+                    if (Environment.CurrentManagedThreadId != Volatile.Read(ref frameThread)) return;
+                    drawing.Set();
+                    release.Wait(Wait);
+                };
+                var frame = new Thread(() =>
+                {
+                    Volatile.Write(ref frameThread, Environment.CurrentManagedThreadId);
+                    Bench.Frame(device, "4");
+                });
+                frame.Start();
+                Assert.True(drawing.Wait(Wait));
+                int quiet = 0;
+
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.Throws<TimeoutException>(() => bench.Plugin.LendToHardwareTest(() => quiet++));
+
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "the hand-over waited " + watch.Elapsed);
+                Assert.Equal(0, quiet);   // it never got as far as blanking
+                Assert.False(bench.Plugin.HardwareTestActive);
+                release.Set();
+                frame.Join();
+                bench.Wire.BeforeSend = null;
+            }
+
+            // FanaBridge carries on: the next frame draws, and the settings page can send.
+            int mark = bench.Wire.Count;
+            Bench.Frame(device, "5");
+            Assert.NotEmpty(Bench.Segments(bench.Wire.Sent().Skip(mark)));
+            Assert.True(bench.Plugin.Display.DisplayText("123"));
+        }
+
+        // The same for a send of FanaBridge's own that is not a frame: a
+        // batch that holds the output and does not end.
+        [Fact]
+        public void A_batch_that_does_not_end_fails_the_hand_over_in_bounded_time_and_leaves_nothing_paused()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            bench.Plugin.HandOverWaitMs = 200;
+
+            using (var held = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                var batch = new Thread(() =>
+                {
+                    using (bench.Plugin.Transport.BeginBatch())
+                    {
+                        held.Set();
+                        release.Wait(Wait);
+                    }
+                });
+                batch.Start();
+                Assert.True(held.Wait(Wait));
+
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.Throws<TimeoutException>(() => bench.Plugin.LendToHardwareTest());
+
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "the hand-over waited " + watch.Elapsed);
+                Assert.False(bench.Plugin.HardwareTestActive);
+                release.Set();
+                batch.Join();
+            }
+            Assert.True(bench.Plugin.Display.DisplayText("123"));
+        }
+
+        // What the hand-over's blank came to is the caller's to know: a test
+        // that started with something still showing did not start clean.
+        [Fact]
+        public void The_hand_over_says_whether_its_blank_reached_the_base()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            var clean = bench.Plugin.LendToHardwareTest();
+            Assert.True(clean.Blanked);
+            Assert.True(clean.BlankReports > 0);
+            Assert.True(clean.Clean);
+            bench.Plugin.TakeBackFromHardwareTest();
+
+            Bench.Frame(device, "4");
+            bench.Wire.Decline = report => true;
+            var failed = bench.Plugin.LendToHardwareTest();
+            bench.Wire.Decline = null;
+
+            Assert.True(failed.Blanked);
+            Assert.False(failed.Clean);
+            Assert.Equal(failed.BlankReports, failed.BlankReportsNotDelivered);
+            bench.Plugin.TakeBackFromHardwareTest();
+        }
+
         // The settings page's display test, the profile wizard, the Tuning
         // tab, the button lighting save and an LED write still on a pool
         // thread all send through these shared encoders.
