@@ -121,7 +121,37 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Equal("col01", (string?)line["ch"]);
             Assert.Equal("refused", (string?)line["result"]);
             Assert.Equal(PausableTransport.RefusedReason, (string?)line["error"]);
-            Assert.StartsWith("01F8090102", (string?)line["hex"]);
+            // The bytes that say which command it was, and none of what it carried:
+            // a refused frame can hold what a game or a person put on a display.
+            Assert.Equal("01F809", (string?)line["hex"]);
+        }
+
+        [Fact]
+        public void One_thread_can_be_let_through_the_pause_and_only_that_thread()
+        {
+            var wire = new WireLog();
+            var output = new PausableTransport(wire);
+            output.Pause();
+
+            bool other = true;
+            using (output.LetThisThreadThrough())
+            {
+                Assert.True(output.SendCol03(Col03(1)));
+                using (output.BeginBatch())
+                    Assert.True(output.SendCol01(Col01(2)));
+                var thread = new Thread(() => other = output.SendCol03(Col03(3)));
+                thread.Start();
+                thread.Join();
+                // Only one thread at a time, so nobody else's send can ride along.
+                Assert.Throws<InvalidOperationException>(() => output.LetThisThreadThrough());
+            }
+
+            Assert.False(other);
+            Assert.Equal(2, wire.Count);
+            Assert.Equal(1, wire.Batches);
+            // The pass is over: this thread is refused again.
+            Assert.False(output.SendCol03(Col03(4)));
+            Assert.Equal(2, wire.Count);
         }
     }
 

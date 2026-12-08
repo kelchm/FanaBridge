@@ -940,6 +940,18 @@ namespace FanaBridge.Devices
         }
 
         /// <summary>
+        /// Returns once no frame of this device is in the middle of its
+        /// hardware work: a frame drawing, or stopping the device because its
+        /// wheel went, finishes first. For a hardware test's hand-over, which
+        /// sets <see cref="FanatecPlugin.HardwareTestActive"/> beforehand, so
+        /// no frame starts that work again afterwards.
+        /// </summary>
+        internal void WaitForFrameInFlight()
+        {
+            lock (_outputGate) { }
+        }
+
+        /// <summary>
         /// Drives the 7-segment / basic OLED display (the legacy page on ITM wheels).
         /// Mode "None" and idle screens are decided inside <see cref="FanatecDisplayDriver"/>
         /// so in-game "None" combined with an idle built-in screen works seamlessly.
@@ -991,23 +1003,37 @@ namespace FanaBridge.Devices
             try { PluginResolver()?.UnregisterDeviceInstance(this); }
             catch (Exception ex) { LogCleanupFailure("unregistering the device", ex); }
 
-            // When nothing is ours on the display (mode "None" in game, or already
-            // blanked & released), the exit blank would stomp whatever another app has.
-            if (DisplayNeedsExitBlank)
+            // What this sends is ordered by the output gate, as a frame's
+            // drawing and BlankOutput are, and is not sent at all while a
+            // hardware test has the base: the hand-over stopped and blanked
+            // this device, and the wheel is the test's until it is handed back.
+            lock (_outputGate)
             {
-                try { _displayManager.Clear(); }
-                catch (Exception ex) { LogCleanupFailure("clearing the display", ex); }
-            }
+                // The generation this device's drivers send through. Asked
+                // of the bound one first: End must get through its cleanup
+                // even when the current generation cannot be resolved.
+                bool lentToTest = _boundPlugin?.HardwareTestActive == true;
+                try { lentToTest |= PluginResolver()?.HardwareTestActive == true; }
+                catch (Exception ex) { LogCleanupFailure("checking for a hardware test", ex); }
 
-            // Tried again here in case the wheel declined it when output stopped.
-            try
-            {
-                if (ItmSwitchIsStillOurs())
-                    _itmDisplay?.RestoreItmIfOwed();
-                _itmDisplay?.Stop();
-                _displayButton.Stop();
+                // When nothing is ours on the display (mode "None" in game, or already
+                // blanked & released), the exit blank would stomp whatever another app has.
+                if (!lentToTest && DisplayNeedsExitBlank)
+                {
+                    try { _displayManager.Clear(); }
+                    catch (Exception ex) { LogCleanupFailure("clearing the display", ex); }
+                }
+
+                // Tried again here in case the wheel declined it when output stopped.
+                try
+                {
+                    if (!lentToTest && ItmSwitchIsStillOurs())
+                        _itmDisplay?.RestoreItmIfOwed();
+                    _itmDisplay?.Stop();
+                    _displayButton.Stop();
+                }
+                catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
             }
-            catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
 
             _settings.Changed -= OnSettingsChanged;
 
