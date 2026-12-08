@@ -265,7 +265,7 @@ namespace FanaBridge.ControlMapper
         /// stamped for the wheel in <paramref name="snap"/> — its short name
         /// (<c>caps.ShortName</c> / <c>caps.Name</c>) or the composed friendly name. This
         /// is how the Control Mapper stamp recognises a name stamped before FanaBridge
-        /// recorded its stamps; once a name is recorded for the variant, the record
+        /// recorded its stamps; once anything is recorded for the variant, the record
         /// decides instead (see <see cref="ControlMapperBridge.StampFriendlyNames()"/>).
         /// </summary>
         internal static bool IsFanaBridgeDefaultName(WheelbaseSnapshot snap, string candidate)

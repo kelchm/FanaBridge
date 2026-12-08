@@ -41,11 +41,11 @@ namespace FanaBridge.Settings
             set => _profileOverrides = CaseInsensitive(value);
         }
 
-        private volatile Dictionary<string, string> _profileOverrides = CaseInsensitive(null);
+        private volatile Dictionary<string, string> _profileOverrides = CaseInsensitive<string>(null);
 
-        private static Dictionary<string, string> CaseInsensitive(IDictionary<string, string> source)
+        private static Dictionary<string, T> CaseInsensitive<T>(IDictionary<string, T> source)
         {
-            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var result = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
             if (source != null)
                 foreach (var kv in source)
                     if (kv.Key != null)
@@ -75,38 +75,39 @@ namespace FanaBridge.Settings
         public bool EnableControlMapperIntegration { get; set; } = true;
 
         /// <summary>
-        /// The display name FanaBridge last stamped in Control Mapper, by variant id.
-        /// A Control Mapper name equal to it is FanaBridge's to refresh; any other
+        /// What FanaBridge last stamped as a display name in Control Mapper, by variant
+        /// id. A Control Mapper name equal to it is FanaBridge's to refresh; any other
         /// name is the user's. See <see cref="ControlMapper.ControlMapperBridge"/>.
         /// </summary>
         /// <remarks>
         /// Written on the plugin update thread and serialized on others, so the map
         /// is replaced on every change and never mutated once published.
         /// </remarks>
-        public Dictionary<string, string> ControlMapperStampedNames
+        public Dictionary<string, ControlMapperStamp> ControlMapperStamps
         {
-            get => _controlMapperStampedNames;
-            set => _controlMapperStampedNames = CaseInsensitive(value);
+            get => _controlMapperStamps;
+            set => _controlMapperStamps = CaseInsensitive(value);
         }
 
-        private volatile Dictionary<string, string> _controlMapperStampedNames = CaseInsensitive(null);
+        private volatile Dictionary<string, ControlMapperStamp> _controlMapperStamps =
+            CaseInsensitive<ControlMapperStamp>(null);
 
-        /// <summary>The name last stamped for <paramref name="variant"/>, or null if none is recorded.</summary>
-        internal string GetControlMapperStampedName(string variant)
+        /// <summary>The last stamp for <paramref name="variant"/>, or null if its
+        /// Control Mapper entries were never looked at.</summary>
+        internal ControlMapperStamp GetControlMapperStamp(string variant)
         {
             if (string.IsNullOrEmpty(variant)) return null;
-            return _controlMapperStampedNames.TryGetValue(variant, out var name) && !string.IsNullOrEmpty(name)
-                ? name
-                : null;
+            return _controlMapperStamps.TryGetValue(variant, out var stamp) ? stamp : null;
         }
 
-        /// <summary>Records <paramref name="name"/> as the name last stamped for <paramref name="variant"/>.</summary>
-        internal void SetControlMapperStampedName(string variant, string name)
+        /// <summary>Records the last stamp for <paramref name="variant"/>; a null
+        /// <paramref name="name"/> records that its names are the user's.</summary>
+        internal void SetControlMapperStamp(string variant, string name, bool fromDevice)
         {
-            if (string.IsNullOrEmpty(variant) || string.IsNullOrEmpty(name)) return;
-            var next = CaseInsensitive(_controlMapperStampedNames);
-            next[variant] = name;
-            _controlMapperStampedNames = next;
+            if (string.IsNullOrEmpty(variant)) return;
+            var next = CaseInsensitive(_controlMapperStamps);
+            next[variant] = new ControlMapperStamp { Name = name, FromDevice = fromDevice };
+            _controlMapperStamps = next;
         }
 
         // ---- Updates ----
@@ -118,5 +119,21 @@ namespace FanaBridge.Settings
         /// the settings UI works regardless.
         /// </summary>
         public bool EnableUpdateCheck { get; set; } = true;
+    }
+
+    /// <summary>One Control Mapper stamp. Not changed once stored.</summary>
+    public sealed class ControlMapperStamp
+    {
+        /// <summary>The name stamped, or null when the variant's names are the user's.</summary>
+        public string Name { get; set; }
+
+        /// <summary>
+        /// Whether the name was a SimHub device's, as opposed to the fallback computed
+        /// from the profile. The fallback never replaces a device's name, because the
+        /// device's name is briefly unavailable while the identity settles.
+        /// </summary>
+        public bool FromDevice { get; set; }
+
+        internal bool IsUsers => string.IsNullOrEmpty(Name);
     }
 }

@@ -43,38 +43,42 @@ namespace FanaBridge.Tests.Plugin.Settings
         }
 
         [Fact]
-        public void ControlMapperStampedNames_RoundTripThroughJson()
+        public void ControlMapperStamps_RoundTripThroughJson()
         {
             var settings = new FanatecPluginSettings();
-            settings.SetControlMapperStampedName("FS_WHEEL_SWTYPE_PSWBMW", "My rim");
+            settings.SetControlMapperStamp("FS_WHEEL_SWTYPE_PSWBMW", "My rim", fromDevice: true);
+            settings.SetControlMapperStamp("FS_WHEEL_SWTYPE_PHUB", null, fromDevice: false);
 
             var reloaded = JsonConvert.DeserializeObject<FanatecPluginSettings>(
-                JsonConvert.SerializeObject(settings));
+                JsonConvert.SerializeObject(settings))!;
 
-            Assert.Equal("My rim", reloaded!.GetControlMapperStampedName("fs_wheel_swtype_pswbmw"));
+            var stamp = reloaded.GetControlMapperStamp("fs_wheel_swtype_pswbmw")!;
+            Assert.Equal("My rim", stamp.Name);
+            Assert.True(stamp.FromDevice);
+            Assert.True(reloaded.GetControlMapperStamp("FS_WHEEL_SWTYPE_PHUB")!.IsUsers);
         }
 
         [Fact]
-        public void ControlMapperStampedNames_MissingFromOlderSettingsFile_IsEmpty()
+        public void ControlMapperStamps_MissingFromOlderSettingsFile_IsEmpty()
         {
             var settings = JsonConvert.DeserializeObject<FanatecPluginSettings>(
                 "{ \"EnableControlMapperIntegration\": true }");
 
-            Assert.Empty(settings!.ControlMapperStampedNames);
-            Assert.Null(settings.GetControlMapperStampedName("FS_WHEEL_SWTYPE_PSWBMW"));
+            Assert.Empty(settings!.ControlMapperStamps);
+            Assert.Null(settings.GetControlMapperStamp("FS_WHEEL_SWTYPE_PSWBMW"));
         }
 
         [Fact]
-        public void SetControlMapperStampedName_ReplacesTheMap_SoASaveInProgressSeesAStableOne()
+        public void SetControlMapperStamp_ReplacesTheMap_SoASaveInProgressSeesAStableOne()
         {
             var settings = new FanatecPluginSettings();
-            settings.SetControlMapperStampedName("A", "one");
-            Dictionary<string, string> published = settings.ControlMapperStampedNames;
+            settings.SetControlMapperStamp("A", "one", fromDevice: true);
+            Dictionary<string, ControlMapperStamp> published = settings.ControlMapperStamps;
 
-            settings.SetControlMapperStampedName("B", "two");
+            settings.SetControlMapperStamp("B", "two", fromDevice: true);
 
             Assert.Single(published);
-            Assert.Equal(2, settings.ControlMapperStampedNames.Count);
+            Assert.Equal(2, settings.ControlMapperStamps.Count);
         }
     }
 }

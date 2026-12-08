@@ -126,7 +126,15 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         public int VendorID { get; set; }
         public int ProductId { get; set; }
         public string? ControllerName { get; set; }
-        public string? CustomName { get; set; }
+        public string? CustomName
+        {
+            get => _customName;
+            set { _customName = value; OnCustomNameSet?.Invoke(); }
+        }
+        private string? _customName;
+        /// <summary>Invoked after CustomName is written, to model Control Mapper's
+        /// list changing under the bridge mid-pass.</summary>
+        public System.Action? OnCustomNameSet;
         public string? Variant { get; set; }
     }
 

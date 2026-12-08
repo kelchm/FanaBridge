@@ -717,6 +717,15 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             return (bridge, mapping);
         }
 
+        private static FakeControllerDescription AddBmwMapping(FakeControllerDescription beside, string? customName)
+            => new FakeControllerDescription
+            {
+                VendorID = beside.VendorID,
+                ProductId = beside.ProductId,
+                Variant = beside.Variant,
+                CustomName = customName,
+            };
+
         [Fact]
         public void StampFriendlyNames_DeviceRenamedTwice_NameFollowsBothRenames()
         {
@@ -730,7 +739,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             bridge.StampFriendlyNames(snap, deviceName: "Y", settings);
 
             Assert.Equal("Y", mapping.CustomName);
-            Assert.Equal("Y", settings.ControlMapperStampedNames[BmwVariant]);
+            Assert.Equal("Y", settings.GetControlMapperStamp(BmwVariant)!.Name);
         }
 
         [Fact]
@@ -765,7 +774,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         }
 
         [Fact]
-        public void StampFriendlyNames_UserTypedName_IsNeverOverwrittenOrRecorded()
+        public void StampFriendlyNames_UserTypedName_IsNeverOverwritten_AndRecordedAsTheUsers()
         {
             var (bridge, mapping) = NewBmwMapping(customName: "My GT3 Rim");
             var settings = new FanatecPluginSettings();
@@ -774,7 +783,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Y", settings);
 
             Assert.Equal("My GT3 Rim", mapping.CustomName);
-            Assert.Empty(settings.ControlMapperStampedNames);
+            Assert.True(settings.GetControlMapperStamp(BmwVariant)!.IsUsers);
         }
 
         [Fact]
@@ -800,7 +809,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "X", settings);
 
             Assert.Equal("X", mapping.CustomName);
-            Assert.Equal("X", settings.ControlMapperStampedNames[BmwVariant]);
+            Assert.Equal("X", settings.GetControlMapperStamp(BmwVariant)!.Name);
         }
 
         [Fact]
@@ -811,7 +820,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             var settings = new FanatecPluginSettings();
 
             bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "X", settings);
-            Assert.Equal("X", settings.ControlMapperStampedNames[BmwVariant]);
+            Assert.Equal("X", settings.GetControlMapperStamp(BmwVariant)!.Name);
 
             bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Y", settings);
 
@@ -830,6 +839,146 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Y", settings);
 
             Assert.Equal("Podium BMW M4 GT3", mapping.CustomName);
+        }
+
+        // The device's name is unavailable for a moment while the identity settles
+        // and before a device registers; the fallback name must not act on that.
+
+        [Fact]
+        public void StampFriendlyNames_DeviceNameBrieflyUnavailable_RenamedDeviceStampIsLeftAlone()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: null);
+            var settings = new FanatecPluginSettings();
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "My Rig BMW", settings);
+
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: null, settings);
+
+            Assert.Equal("My Rig BMW", mapping.CustomName);
+            Assert.Equal("My Rig BMW", settings.GetControlMapperStamp(BmwVariant)!.Name);
+
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "My Rig BMW 2", settings);
+            Assert.Equal("My Rig BMW 2", mapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_DeviceNameBrieflyUnavailable_ShortNameTheUserTypedIsNotTakenOver()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: null);
+            var settings = new FanatecPluginSettings();
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "My Rig BMW", settings);
+
+            // The user prefers the short name here, which is also the fallback name.
+            mapping.CustomName = "BMW M4 GT3";
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: null, settings);
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "My Rig BMW", settings);
+
+            Assert.Equal("BMW M4 GT3", mapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_DeviceNameUnavailableAtStartup_DefaultNamedDeviceKeepsFollowing()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: null);
+            var settings = new FanatecPluginSettings();
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "BMW M4 GT3", settings);
+
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: null, settings);
+            Assert.True(settings.GetControlMapperStamp(BmwVariant)!.FromDevice);
+
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Renamed", settings);
+            Assert.Equal("Renamed", mapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_DeviceAddedLater_ReplacesTheFallbackStamp()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: null);
+            var settings = new FanatecPluginSettings();
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: null, settings);
+            Assert.Equal("BMW M4 GT3", mapping.CustomName);
+
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "My Rig BMW", settings);
+
+            Assert.Equal("My Rig BMW", mapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_UserTookOver_AnEarlierStampTypedLaterIsLeftAlone()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: null);
+            var settings = new FanatecPluginSettings();
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "X", settings);
+
+            mapping.CustomName = "User Custom";
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Y", settings);
+            mapping.CustomName = "X";
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Y", settings);
+
+            Assert.Equal("X", mapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_UserClearsTheirName_IsStampedAgain()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: "My GT3 Rim");
+            var settings = new FanatecPluginSettings();
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "X", settings);
+
+            mapping.CustomName = "";
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "X", settings);
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Y", settings);
+
+            Assert.Equal("Y", mapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_TwoMappings_OnlyTheStampedOneFollows()
+        {
+            var (bridge, pm, _, _) = NewSetup();
+            Assert.True(bridge.EnsureRegistered(pm));
+            var cm = (IFakeControlMapper)pm.Plugin!;
+            var ours = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId, ProductId = 0x0020, Variant = BmwVariant,
+            };
+            var theirs = AddBmwMapping(ours, customName: "My GT3 Rim");
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = ours });
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = theirs });
+            var settings = new FanatecPluginSettings();
+
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "X", settings);
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Y", settings);
+
+            Assert.Equal("Y", ours.CustomName);
+            Assert.Equal("My GT3 Rim", theirs.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_ListChangesMidPass_TheNameAlreadyWrittenIsStillRecorded()
+        {
+            var (bridge, pm, _, _) = NewSetup();
+            Assert.True(bridge.EnsureRegistered(pm));
+            var cm = (IFakeControlMapper)pm.Plugin!;
+            var first = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId, ProductId = 0x0020, Variant = BmwVariant,
+            };
+            cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping { ControllerDescription = first });
+            var settings = new FanatecPluginSettings();
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "X", settings);
+
+            // Control Mapper adds a mapping while the bridge is walking the list.
+            first.OnCustomNameSet = () =>
+            {
+                first.OnCustomNameSet = null;
+                cm.Settings.ControllerMappings.Add(new FakeControllerSourceMapping());
+            };
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Y", settings);
+            Assert.Equal("Y", first.CustomName);
+
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: "Z", settings);
+
+            Assert.Equal("Z", first.CustomName);
         }
 
         [Fact]
