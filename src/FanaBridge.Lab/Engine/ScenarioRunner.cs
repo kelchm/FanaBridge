@@ -37,7 +37,10 @@ namespace FanaBridge.Lab.Engine
         /// <summary>The step did not finish in its time, with the base connected.</summary>
         TimedOut,
 
-        /// <summary>The step spent its time waiting for the base to connect.</summary>
+        /// <summary>
+        /// The step ran out of time with the base not connected: it never
+        /// had the base, or lost it part-way, which can be after it had sent.
+        /// </summary>
         TimedOutWaitingForBase,
 
         /// <summary>An ITM step was cut short: the wheel changed or the base went away.</summary>
