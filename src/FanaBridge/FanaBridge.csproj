@@ -19,19 +19,22 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <!-- The SimHub-free device stack (HID transport, protocol, profiles) and
-         the self-updater. Private=true (default) so both DLLs land in this
-         project's bin, where MergePlugin folds them into the single merged
-         FanaBridge.dll that packaging and the install target ship. -->
+    <!-- The SimHub-free device stack (HID transport, protocol, profiles), the
+         self-updater, and the hardware lab's runner, which the plugin hosts
+         so a tester can run a scenario (HardwareTest\). Private=true (default)
+         so all three DLLs land in this project's bin, where MergePlugin folds
+         them into the single merged FanaBridge.dll that packaging and the
+         install target ship. -->
     <ProjectReference Include="..\FanaBridge.Core\FanaBridge.Core.csproj" />
     <ProjectReference Include="..\FanaBridge.Updater\FanaBridge.Updater.csproj" />
+    <ProjectReference Include="..\FanaBridge.Lab\FanaBridge.Lab.csproj" />
   </ItemGroup>
 
   <ItemGroup>
     <!-- Provides .NET Framework 4.8 reference assemblies for builds without VS -->
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <!-- Package-time merge tool (see the MergePlugin target): end users get a
-         single FanaBridge.dll; the two-assembly split exists for development. -->
+         single FanaBridge.dll; the split into assemblies exists for development. -->
     <PackageReference Include="ILRepack" Version="2.0.45" PrivateAssets="all" GeneratePathProperty="true" />
   </ItemGroup>
 
@@ -102,6 +105,19 @@
     <Resource Include="Resources\Images\plugin-icon.png" />
   </ItemGroup>
 
+  <!-- ── Hardware test scenarios ─────────────────────────────────────
+       The scenarios a tester can run from the settings page (see
+       HardwareTest\BundledScenarios.cs). These, and no others: a scenario can
+       send raw reports to the base, so each one here has been reviewed for
+       running on someone else's hardware. Embedded from the developer lab's
+       own files, so there is one copy of each. The rest of that folder is for
+       the maintainer's rig, and some of it saves settings to a wheel. -->
+  <ItemGroup>
+    <EmbeddedResource Include="..\..\tools\FanaBridge.HardwareLab\Scenarios\probe-podium-dd-base-display.json"
+                      LogicalName="FanaBridge.HardwareTest.Scenarios.%(Filename)%(Extension)"
+                      Link="HardwareTest\Scenarios\%(Filename)%(Extension)" />
+  </ItemGroup>
+
   <!-- ── Device logo processing ──────────────────────────────────────
        Automatically runs process-device-logos.ps1 when source images
        are newer than processed output. Skips if ImageMagick isn't
@@ -122,19 +138,23 @@
 
   <!-- ── Single-DLL packaging ──────────────────────────────────────────
        End users install exactly one FanaBridge.dll, as before the project
-       split — the satellite assemblies (Core, Updater) exist for development
-       (compiler-enforced layering), and ILRepack folds them into the plugin
-       at package/install time. Output goes to bin\<cfg>\merged\ so the
+       split — the satellite assemblies (Core, Updater, Lab) exist for
+       development (compiler-enforced layering), and ILRepack folds them into
+       the plugin at package/install time. Lab has a WPF window of its own:
+       ILRepack moves its compiled XAML into the plugin's resources under
+       fanabridge.lab/ and repoints the window at it, which the merged-artifact
+       check (tests\FanaBridge.ArtifactSmoke) proves by constructing the
+       window from the merged DLL. Output goes to bin\<cfg>\merged\ so the
        normal multi-assembly build outputs (which the test project consumes)
        are never touched. Runs when packaging (-p:MergePlugin=true) or
        installing (-p:InstallToSimHub=true). -->
   <Target Name="MergePlugin" AfterTargets="Build"
           Condition="'$(MergePlugin)' == 'true' or '$(InstallToSimHub)' == 'true'"
-          Inputs="$(TargetPath);$(TargetDir)FanaBridge.Core.dll;$(TargetDir)FanaBridge.Updater.dll"
+          Inputs="$(TargetPath);$(TargetDir)FanaBridge.Core.dll;$(TargetDir)FanaBridge.Updater.dll;$(TargetDir)FanaBridge.Lab.dll"
           Outputs="$(TargetDir)merged\$(TargetFileName)">
     <MakeDir Directories="$(TargetDir)merged" />
-    <Exec Command="&quot;$(PkgILRepack)\tools\ILRepack.exe&quot; /out:&quot;$(TargetDir)merged\$(TargetFileName)&quot; /lib:&quot;$(SimHubDir)\&quot; /targetplatform:v4 &quot;$(TargetPath)&quot; &quot;$(TargetDir)FanaBridge.Core.dll&quot; &quot;$(TargetDir)FanaBridge.Updater.dll&quot;" />
-    <Message Importance="high" Text="Merged FanaBridge.Core + FanaBridge.Updater into $(TargetDir)merged\$(TargetFileName)" />
+    <Exec Command="&quot;$(PkgILRepack)\tools\ILRepack.exe&quot; /out:&quot;$(TargetDir)merged\$(TargetFileName)&quot; /lib:&quot;$(SimHubDir)\&quot; /targetplatform:v4 &quot;$(TargetPath)&quot; &quot;$(TargetDir)FanaBridge.Core.dll&quot; &quot;$(TargetDir)FanaBridge.Updater.dll&quot; &quot;$(TargetDir)FanaBridge.Lab.dll&quot;" />
+    <Message Importance="high" Text="Merged FanaBridge.Core + FanaBridge.Updater + FanaBridge.Lab into $(TargetDir)merged\$(TargetFileName)" />
   </Target>
 
   <!-- ── Local dev install (device logos) ──────────────────────────────
