@@ -19,8 +19,12 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
     /// order, with the thread that sent it. What a test reads to say what
     /// reached the base and when.
     /// </summary>
-    internal sealed class WireLog : IConnectableTransport
+    internal sealed class WireLog : IConnectableTransport, IDeviceLocation
     {
+        /// <summary>Where the base is plugged in. Change it for a different base turning up on the connection.</summary>
+        public volatile string? Path = @"\\?\hid#vid_0eb7&pid_0020&mi_00&col03#port-1";
+        public string DevicePath => Connected ? Path! : null!;
+
         public sealed class Report
         {
             public string Channel = "";

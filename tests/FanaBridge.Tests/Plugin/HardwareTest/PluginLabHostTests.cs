@@ -61,6 +61,15 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             "{\"type\":\"set\",\"id\":\"show\",\"output\":\"display\",\"text\":\"ABC\"}," +
             "{\"type\":\"instruct\",\"id\":\"end\",\"text\":\"Finish\"}]}";
 
+        // Switches ITM off, waits for the person, then shows text: a step
+        // that can be held in flight after the gate-off.
+        private const string GateOffThenShow =
+            "{\"id\":\"probe\",\"title\":\"A probe\",\"mode\":\"standalone\",\"steps\":[" +
+            "{\"type\":\"set\",\"id\":\"gate\",\"output\":\"raw\",\"ch\":\"col03\",\"hex\":\"FF 05 02 00\",\"allowPersistent\":true}," +
+            "{\"type\":\"instruct\",\"id\":\"first\",\"text\":\"Go\"}," +
+            "{\"type\":\"set\",\"id\":\"show\",\"output\":\"display\",\"text\":\"ABC\"}," +
+            "{\"type\":\"instruct\",\"id\":\"end\",\"text\":\"Finish\"}]}";
+
         private PluginLabHost Host(Bench bench, string json)
         {
             var host = new PluginLabHost(bench.Plugin, _root, () => new[] { ScenarioEntry.FromText("probe.json", json) });
@@ -369,6 +378,108 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.True(bench.Plugin.HardwareTestActive);
         }
 
+        // The wait for the rig thread can run out with ITM still switched
+        // off: the gate is kept by the base, and the connection is about to
+        // be closed. Teardown pays that debt itself, and the rig thread, when
+        // its step ends, can send nothing more.
+        [Fact]
+        public async Task Teardown_with_the_rig_thread_stuck_after_a_gate_off_switches_itm_back_on_itself_once()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            var hosted = Hosted(session);
+            hosted.TeardownTimeoutMs = 200;
+            await session.Runner.StartAsync();
+            Assert.Equal(RunnerState.AwaitingHuman, session.Runner.State);
+            Assert.Equal(GateOff, bench.Wire.Since(0).Last());
+
+            using (var sending = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                bench.Wire.BeforeSend = _ =>
+                {
+                    if (Environment.CurrentManagedThreadId != hosted.RigThreadId) return;
+                    sending.Set();
+                    release.Wait(Wait);
+                };
+                var step = session.Runner.DoneAsync();   // the set step: its send hangs
+                Assert.True(sending.Wait(Wait));
+                int mark = bench.Wire.Count;
+
+                Assert.False(host.EndForTeardown());
+
+                // The gate-on, from the thread that is tearing down, while the connection is open.
+                var settled = bench.Wire.Sent().Skip(mark).ToArray();
+                Assert.Equal(new[] { GateOn }, bench.Wire.Since(mark));
+                Assert.Equal(Environment.CurrentManagedThreadId, settled[0].Thread);
+                Assert.False(hosted.Rig.GateLeftOff);
+                Assert.False(hosted.Ended);
+
+                // The step ends. Its report was already on its way; the exit
+                // rules behind it reach nothing, and the gate-on is not sent again.
+                release.Set();
+                Until(() => hosted.Ended, "the rig thread never finished");
+                bench.Wire.BeforeSend = null;
+                await step;
+
+                var after = bench.Wire.Sent().Skip(mark + 1).ToArray();
+                Assert.True(after.Length <= 1, "the rig sent after it was sealed: " + string.Join(", ", after.Select(r => r.ToString())));
+                Assert.DoesNotContain(GateOn, bench.Wire.Since(mark + 1));
+                Assert.Single(bench.Wire.Since(0), r => r == GateOn);
+            }
+        }
+
+        [Fact]
+        public async Task Plugin_teardown_with_the_rig_thread_stuck_does_not_close_the_connection_with_itm_off()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            var hosted = Hosted(session);
+            hosted.TeardownTimeoutMs = 200;
+            await session.Runner.StartAsync();
+
+            using (var sending = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                bench.Wire.BeforeSend = _ =>
+                {
+                    if (Environment.CurrentManagedThreadId != hosted.RigThreadId) return;
+                    sending.Set();
+                    release.Wait(Wait);
+                };
+                var step = session.Runner.DoneAsync();
+                Assert.True(sending.Wait(Wait));
+
+                bench.Plugin.FinalizePlugin();
+
+                // A closed transport records nothing, so this is what the base saw last.
+                Assert.False(bench.Wire.Connected);
+                Assert.Equal(GateOn, bench.Wire.Since(0).Last());
+
+                release.Set();
+                Until(() => hosted.Ended, "the rig thread never finished");
+                bench.Wire.BeforeSend = null;
+                await step;
+                Assert.Equal(GateOn, bench.Wire.Since(0).Last());
+            }
+        }
+
+        [Fact]
+        public async Task Teardown_after_the_exit_rules_paid_the_gate_does_not_send_it_again()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            await session.Runner.StartAsync();
+
+            Assert.True(host.EndForTeardown());
+
+            Assert.Single(bench.Wire.Since(0), r => r == GateOn);
+            Assert.Equal(Hosted(session).RigThreadId, bench.Wire.Sent().Last().Thread);
+        }
+
         [Fact]
         public async Task A_session_closed_in_the_middle_of_a_step_keeps_fanabridge_paused_until_the_step_ends()
         {
@@ -461,6 +572,102 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             }
 
             Until(() => !bench.Plugin.HardwareTestActive, "the base was not handed back");
+        }
+
+        // ── A different base on the connection ───────────────────────────
+
+        // The plugin's connection reconnects to whatever Fanatec base it
+        // finds. A session that switched ITM off on one base must not carry
+        // on, or send its gate-on, to another.
+        [Fact]
+        public async Task A_different_base_turning_up_mid_session_is_sent_nothing_and_the_person_is_told_itm_was_left_off()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            var hosted = Hosted(session);
+            await session.Runner.StartAsync();
+            Assert.Equal(RunnerState.AwaitingHuman, session.Runner.State);
+            Until(() => session.Host.Status.Ok == true, "the session never saw the base");
+            Assert.True(hosted.Rig.GateLeftOff);
+
+            // The base is unplugged and another of the same model is plugged in elsewhere.
+            bench.Wire.Path = @"\\?\hid#vid_0eb7&pid_0020&mi_00&col03#port-2";
+            Until(() => session.Host.Status.Ok == false, "the session never noticed the base had changed");
+            Assert.Contains("different wheel base", session.Host.Status.Text);
+            Assert.False(hosted.OnTheBaseItStartedOn());
+            int mark = bench.Wire.Count;
+
+            await session.Runner.DoneAsync();   // the set step
+            Assert.Equal(RunnerState.Failed, session.Runner.State);
+            Assert.Contains("not connected", session.Runner.LastError);
+
+            session.Runner.Abort();
+            session.Dispose();
+            Until(() => !bench.Plugin.HardwareTestActive, "the base was not handed back");
+
+            // Nothing of the session's went to the other base: no step, no blank, no gate-on.
+            Assert.Empty(bench.Wire.Since(mark));
+            Assert.NotNull(session.Problem);
+            Assert.Equal("ITM was left switched off", session.Problem!.Title);
+        }
+
+        [Fact]
+        public async Task The_sessions_own_base_coming_back_lets_it_finish_and_tidy_up()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            await session.Runner.StartAsync();
+            Until(() => session.Host.Status.Ok == true, "the session never saw the base");
+            string home = bench.Wire.Path!;
+
+            bench.Wire.Path = @"\\?\hid#vid_0eb7&pid_0020&mi_00&col03#port-2";
+            Until(() => session.Host.Status.Ok == false, "the session never noticed the base had changed");
+            bench.Wire.Path = home;
+            Until(() => session.Host.Status.Ok == true, "the session never saw its base come back");
+
+            session.Runner.Abort();
+            session.Dispose();
+
+            Assert.Equal(GateOn, bench.Wire.Since(0).Last());
+            Assert.Null(session.Problem);
+        }
+
+        [Fact]
+        public async Task Teardown_does_not_send_the_gate_on_to_a_different_base()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            await session.Runner.StartAsync();
+            Until(() => session.Host.Status.Ok == true, "the session never saw the base");
+
+            bench.Wire.Path = @"\\?\hid#vid_0eb7&pid_0020&mi_00&col03#port-2";
+            Until(() => session.Host.Status.Ok == false, "the session never noticed the base had changed");
+            int mark = bench.Wire.Count;
+
+            host.EndForTeardown();
+
+            Assert.Empty(bench.Wire.Since(mark));
+            Assert.True(Hosted(session).Rig.GateLeftOff);
+        }
+
+        [Fact]
+        public void A_base_is_the_same_one_by_product_place_and_type_and_what_was_unknown_at_the_start_is_learned()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var identity = BaseIdentity.Of(bench.Wheelbase);
+            Assert.True(identity.IsStill(bench.Wheelbase));
+
+            bench.Wire.Path = "elsewhere";
+            Assert.False(identity.IsStill(bench.Wheelbase));
+            bench.Wire.Path = @"\\?\hid#vid_0eb7&pid_0020&mi_00&col03#port-1";
+            Assert.True(identity.IsStill(bench.Wheelbase));
+
+            // Gone is not "a different base", but nothing can be sent to it either.
+            bench.Wire.Connected = false;
+            Assert.False(identity.IsStill(bench.Wheelbase));
         }
 
         // ── A trace that was already running ─────────────────────────────

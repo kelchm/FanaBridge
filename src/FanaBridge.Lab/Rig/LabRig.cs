@@ -30,6 +30,19 @@ namespace FanaBridge.Lab.Rig
     /// Steps are queued from any thread. Everything else here belongs to the
     /// hardware thread, except <see cref="CloseToWork"/>.
     /// </summary>
+    /// <summary>What became of the ITM gate when an owner sealed the rig (<see cref="LabRig.SealAndSettleGate"/>).</summary>
+    public enum GateSettlement
+    {
+        /// <summary>The lab had not left the gate off.</summary>
+        NothingOwed,
+
+        /// <summary>The lab had left the gate off, and the gate-on was delivered.</summary>
+        TurnedBackOn,
+
+        /// <summary>The lab had left the gate off, and the gate-on could not be delivered.</summary>
+        LeftOff,
+    }
+
     public sealed class LabRig
     {
         private readonly Action<string> _log;
@@ -46,7 +59,10 @@ namespace FanaBridge.Lab.Rig
         private FanatecWheelbase? _wheelbase;
         private OutputCommands? _outputs;
         private LabItm? _itm;
-        private ItmGateGuard? _gate;
+        private volatile ItmGateGuard? _gate;
+        private Func<bool>? _stillThisBase;
+        private bool _sealed;                    // under _sync
+        private GateSettlement? _settlement;     // under _sync
         private int _wheelChanged;
         private int _hardwareThread;
         private volatile bool _exited;
@@ -65,19 +81,42 @@ namespace FanaBridge.Lab.Rig
         /// once, on the hardware thread, before the first <see cref="Tick"/>.
         /// Steps queued before this wait for it.
         /// </summary>
-        public void Attach(FanatecWheelbase wheelbase)
+        /// <param name="wheelbase">The connection.</param>
+        /// <param name="stillThisBase">
+        /// For an owner whose connection can come back as a different base
+        /// (it reconnects by itself to whatever Fanatec base it finds): asked
+        /// whenever the rig is about to send, and false while the base on the
+        /// connection is not the one the session started on. The rig then
+        /// treats the base as gone: steps fail as they do with nothing
+        /// connected, and nothing, the exit rules included, is sent to a base
+        /// the session did not set up. Null when the connection can only ever
+        /// be the one base.
+        /// </param>
+        public void Attach(FanatecWheelbase wheelbase, Func<bool>? stillThisBase = null)
         {
             if (_wheelbase != null) throw new InvalidOperationException("The rig already has a connection.");
             if (_exited) throw new InvalidOperationException("The rig has finished.");
             _wheelbase = wheelbase ?? throw new ArgumentNullException(nameof(wheelbase));
+            _stillThisBase = stillThisBase;
             Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
             _wheelbase.WheelChanged += OnWheelChanged;
             // Everything the lab sends goes through the gate guard, raw steps
-            // included, so a gate-off from any of it is undone when the session ends.
-            _gate = new ItmGateGuard(_wheelbase.Transport);
-            _outputs = new OutputCommands(_gate.ForOutputs());
-            _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
+            // included, so a gate-off from any of it is undone when the session
+            // ends, and so the owner can stop all of it in one place.
+            var gate = new ItmGateGuard(_wheelbase.Transport, stillThisBase);
+            lock (_sync)
+            {
+                // Sealed before it had a connection: it gets one that sends nothing.
+                if (_sealed) gate.Seal(0);
+                _gate = gate;
+            }
+            _outputs = new OutputCommands(gate.ForOutputs());
+            _itm = new LabItm(new ItmEncoder(gate), () => _clock.ElapsedMilliseconds, _log);
         }
+
+        // Whether the base can be sent to: connected, and still the one the
+        // session is for.
+        private bool Reachable(FanatecWheelbase wb) => wb.IsConnected && (_stillThisBase == null || _stillThisBase());
 
         public Task<StepResult> SetAsync(Step step, CancellationToken ct)
         {
@@ -115,7 +154,7 @@ namespace FanaBridge.Lab.Rig
         {
             var wb = _wheelbase;
             if (wb != null && !_exited && Volatile.Read(ref _hardwareThread) == Environment.CurrentManagedThreadId)
-                ReleaseItm(wb.IsConnected);
+                ReleaseItm(Reachable(wb));
             else
                 Interlocked.Exchange(ref _wheelChanged, 1);
         }
@@ -180,7 +219,7 @@ namespace FanaBridge.Lab.Rig
             Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
             try
             {
-                Work(wb, connected);
+                Work(wb, connected && (_stillThisBase == null || _stillThisBase()));
             }
             catch (Exception ex)
             {
@@ -192,7 +231,7 @@ namespace FanaBridge.Lab.Rig
         private void Work(FanatecWheelbase wb, bool connected)
         {
             if (Interlocked.Exchange(ref _wheelChanged, 0) != 0)
-                ReleaseItm(connected && wb.IsConnected);
+                ReleaseItm(connected && Reachable(wb));
 
             if (connected)
             {
@@ -249,7 +288,8 @@ namespace FanaBridge.Lab.Rig
             // What the step had started must not carry on behind a failed
             // step: an ITM lifecycle would keep climbing its recovery ladder.
             if (!job.Begun) return;
-            try { job.Abandon(this, _wheelbase?.IsConnected ?? false); }
+            var wb = _wheelbase;
+            try { job.Abandon(this, wb != null && Reachable(wb)); }
             catch (Exception ex) { _log("Stopping the failed step's work failed: " + ex.Message); }
         }
 
@@ -277,7 +317,7 @@ namespace FanaBridge.Lab.Rig
 
             try
             {
-                bool connected = wb.IsConnected;
+                bool connected = Reachable(wb);
                 try
                 {
                     if (connected) DoBlank("all");
@@ -300,7 +340,58 @@ namespace FanaBridge.Lab.Rig
         /// declined the report. The gate is persistent, so the host tells the
         /// person.
         /// </summary>
-        public bool GateLeftOff => _gate != null && _gate.GatedOff;
+        public bool GateLeftOff
+        {
+            get
+            {
+                var gate = _gate;
+                return gate != null && gate.GatedOff;
+            }
+        }
+
+        /// <summary>
+        /// For an owner that has to close the connection now and cannot wait
+        /// any longer for the hardware thread, which may still be in a step.
+        /// Call it from the thread that will close the connection, before it
+        /// does.
+        ///
+        /// It seals the rig: from here on nothing more is sent through it, by
+        /// any thread, so a step still running and the exit rules that follow
+        /// it reach nothing. Then it settles the one debt that outlives the
+        /// connection. If the lab turned the ITM gate off and no gate-on has
+        /// been delivered since, this sends the gate-on itself, once, on the
+        /// calling thread. A sealed rig cannot send it again.
+        ///
+        /// What the lab lit is not blanked here: that is lost with the
+        /// connection, and a power cycle clears it. The gate is not.
+        /// </summary>
+        /// <param name="waitMs">How long a report already on its way is given to finish, so that what it did to the gate is known.</param>
+        public GateSettlement SealAndSettleGate(int waitMs = 250)
+        {
+            CloseToWork();
+            ItmGateGuard? gate;
+            lock (_sync)
+            {
+                _sealed = true;
+                if (_settlement != null) return _settlement.Value;
+                gate = _gate;
+            }
+
+            var settlement = GateSettlement.NothingOwed;
+            // Never attached: nothing was sent, so nothing is owed.
+            if (gate != null && gate.Seal(waitMs))
+            {
+                bool ok = false;
+                try { ok = gate.SendGateOnAfterSeal(); }
+                catch (Exception ex) { _log("Gate-on failed: " + ex.Message); }
+                settlement = ok ? GateSettlement.TurnedBackOn : GateSettlement.LeftOff;
+                _log(ok
+                    ? "The session was still in a step when the connection had to be closed, and had left ITM gated off; gate-on (FF 05 02 01) was sent in its place."
+                    : "The session was still in a step when the connection had to be closed, and had left ITM gated off. The base could not be reached to turn it back on. It stays off until FanaBridge or the Fanatec app turns it on.");
+            }
+            lock (_sync) _settlement = _settlement ?? settlement;
+            return settlement;
+        }
 
         /// <summary>
         /// For an owner about to close the connection itself while the session
@@ -323,20 +414,21 @@ namespace FanaBridge.Lab.Rig
         private void ReleaseItm(bool connected, bool lastChance)
         {
             _itm?.Stop();
-            if (_gate == null || !_gate.GatedOff) return;
-            if (_gate.HeldOff && !lastChance) return;
+            var gate = _gate;
+            if (gate == null || !gate.GatedOff) return;
+            if (gate.HeldOff && !lastChance) return;
             if (!connected)
             {
                 if (lastChance)
                     _log("ITM is gated off and the base cannot be reached to turn it back on. It stays off until FanaBridge or the Fanatec app turns it on.");
                 return;
             }
-            _log(_gate.HeldOff
+            _log(gate.HeldOff
                 ? "A raw step left ITM gated off; sending gate-on (FF 05 02 01)."
                 : "ITM was left gated off by an interrupted gate cycle; sending gate-on (FF 05 02 01).");
             try
             {
-                if (!new ItmEncoder(_gate).SetItmMode(true))
+                if (!new ItmEncoder(gate).SetItmMode(true))
                     _log("Gate-on was not delivered; ITM may stay gated off until FanaBridge or the Fanatec app turns it on.");
             }
             catch (Exception ex)
@@ -355,14 +447,14 @@ namespace FanaBridge.Lab.Rig
 
         private StepResult DoSet(Step step)
         {
-            if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
+            if (_wheelbase == null || !Reachable(_wheelbase)) return StepResult.Failure("The base is not connected.");
             bool ok = _outputs!.Set(step);
             return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
         }
 
         private StepResult DoBlank(string output)
         {
-            if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
+            if (_wheelbase == null || !Reachable(_wheelbase)) return StepResult.Failure("The base is not connected.");
             bool ok = true;
             if (output == "all")
             {
@@ -496,7 +588,8 @@ namespace FanaBridge.Lab.Rig
                     _before = wb.LastRawReport;
                     var trigger = new byte[64];
                     trigger[0] = 0xFF; trigger[1] = 0x08; trigger[2] = 0x02;
-                    wb.Transport.SendCol03(trigger);
+                    // Through the guard, as everything the rig sends is.
+                    rig._gate!.SendCol03(trigger);
                     _triggeredMs = now;
                     return null;
                 }

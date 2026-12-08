@@ -146,6 +146,14 @@ namespace FanaBridge.Core.Devices
         /// <summary>The USB product ID of the connected wheelbase, or 0 if not connected.</summary>
         public int ConnectedProductId => _snapshot.ProductId;
 
+        /// <summary>
+        /// Where on this PC the connected base is plugged in, as the operating
+        /// system names it, or null when disconnected or when the transport
+        /// cannot say. For telling one connection's base from another's; it is
+        /// never logged or recorded.
+        /// </summary>
+        public string DevicePath => (_transport as IDeviceLocation)?.DevicePath;
+
         /// <summary>Product name from the HID descriptor of the connected device.</summary>
         public string ProductName => _snapshot.ProductName;
 

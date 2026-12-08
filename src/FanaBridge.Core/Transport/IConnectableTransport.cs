@@ -25,4 +25,20 @@ namespace FanaBridge.Core.Transport
         /// <summary>Categorised outcome of the most recent <see cref="Connect"/> attempt.</summary>
         FanatecTransport.TransportConnectStatus LastConnectStatus { get; }
     }
+
+    /// <summary>
+    /// A transport that can say where on this PC its device is plugged in.
+    /// Optional: a transport without it is taken to have no location to give.
+    /// </summary>
+    internal interface IDeviceLocation
+    {
+        /// <summary>
+        /// The operating system's path of the connected device's control
+        /// interface, or null while disconnected. It names the device's
+        /// place on this PC, so two bases of the same model on different
+        /// ports have different paths. For telling one connection's device
+        /// from another's, in memory: it is never logged or recorded.
+        /// </summary>
+        string DevicePath { get; }
+    }
 }
