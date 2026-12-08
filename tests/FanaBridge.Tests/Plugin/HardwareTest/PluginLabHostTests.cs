@@ -782,6 +782,71 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Equal(Hosted(session).RigThreadId, bench.Wire.Sent().Last().Thread);
         }
 
+        // A test that ended by itself with ITM off told the person so, and
+        // FanaBridge has had the base back since. What ITM is set to by the
+        // time SimHub exits is no longer that test's to change.
+        [Fact]
+        public async Task Teardown_long_after_a_test_ended_does_not_send_that_tests_gate_on()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            await session.Runner.StartAsync();
+            bench.Wire.Connected = false;
+            Until(() => session.Host.Status.Ok == false, "the session never noticed the base had gone");
+            session.Runner.Abort();
+            session.Dispose();
+            Until(() => Hosted(session).Ended, "the rig thread never finished");
+            Assert.Equal("ITM was left switched off", session.Problem!.Title);
+
+            bench.Wire.Connected = true;
+            int mark = bench.Wire.Count;
+            Assert.True(host.EndForTeardown());
+
+            Assert.Empty(bench.Wire.Since(mark));
+        }
+
+        // A test stopped in the middle of a step says only that it is still
+        // finishing. If that step then ends with ITM off, the finished
+        // screen, which follows the session, is where the person is told.
+        [Fact]
+        public async Task A_test_that_ends_late_with_itm_off_says_so_on_the_finished_screen()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            var hosted = Hosted(session);
+            hosted.StopTimeoutMs = 200;
+            await session.Runner.StartAsync();
+
+            using (var sending = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                bench.Wire.BeforeSend = _ =>
+                {
+                    if (Environment.CurrentManagedThreadId != hosted.RigThreadId) return;
+                    sending.Set();
+                    release.Wait(Wait);
+                };
+                var step = session.Runner.DoneAsync();
+                Assert.True(sending.Wait(Wait));
+                session.Runner.Abort();
+                session.Dispose();
+                Assert.Equal("The test is still finishing", session.Problem!.Title);
+                Assert.False(hosted.FilesClosed);
+                Assert.DoesNotContain("ITM was left switched off", host.Summarize(session.Directory));
+
+                bench.Wire.Connected = false;   // the base goes before the step ends
+                release.Set();
+                Until(() => hosted.Ended, "the rig thread never finished");
+                bench.Wire.BeforeSend = null;
+                await step;
+            }
+
+            Assert.True(hosted.FilesClosed);
+            Assert.StartsWith("ITM was left switched off. " + PluginLabHost.GateLeftOff, host.Summarize(session.Directory));
+        }
+
         [Fact]
         public async Task A_session_closed_in_the_middle_of_a_step_keeps_fanabridge_paused_until_the_step_ends()
         {

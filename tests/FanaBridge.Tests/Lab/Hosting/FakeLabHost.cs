@@ -32,7 +32,14 @@ namespace FanaBridge.Tests.Lab.Hosting
         public LabCapabilities Capabilities { get; }
         public string SessionRoot { get; }
         public List<ScenarioEntry> Listed { get; } = new List<ScenarioEntry>();
-        public IReadOnlyList<ScenarioEntry> Scenarios() => Listed;
+        /// <summary>Runs each time the runner asks for the scenarios.</summary>
+        public Action? OnScenarios { get; set; }
+
+        public IReadOnlyList<ScenarioEntry> Scenarios()
+        {
+            OnScenarios?.Invoke();
+            return Listed;
+        }
         public string StartNotice => "start notice";
         public string NoScenariosNotice => "no scenarios";
         public LabWording Wording { get; set; } = new LabWording();
