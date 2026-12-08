@@ -15,8 +15,9 @@ namespace FanaBridge.Tests.Core.Display.Session
     /// <see cref="ItmSession"/>: the part of driving an ITM display that belongs to the
     /// connection. The lifecycle suite (<see cref="ItmLifecycleControllerTests"/>) pins what a
     /// display sends, through the one-display constructor; these pin that a display on a
-    /// connection's session sends the same, and what the session adds: one reader of the
-    /// firmware's replies, routed by display id, and one lock.
+    /// connection's session sends the same, that what one display has asked for is never
+    /// sent for another, and what the session adds: one reader of the firmware's replies,
+    /// routed by display id, and one lock.
     /// </summary>
     public class ItmSessionTests
     {
@@ -32,6 +33,8 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             public FakeReportStream Itm { get; } = new FakeReportStream();
             public List<string> Trace { get; } = new List<string>();
+            // Every write by name, in order: "page 3:2" is a page set for display 3 to page 2.
+            public List<string> Commands { get; } = new List<string>();
             public List<byte[]> Accepted { get; } = new List<byte[]>();
             public Func<byte[], bool>? Decide { get; set; }
 
@@ -40,6 +43,7 @@ namespace FanaBridge.Tests.Core.Display.Session
                 var copy = (byte[])data.Clone();
                 bool ok = Decide?.Invoke(copy) ?? true;
                 Trace.Add(_now() + (ok ? " " : " declined ") + BitConverter.ToString(copy, 0, 8));
+                Commands.Add(Name(copy) + (ok ? "" : " (declined)"));
                 if (ok) Accepted.Add(copy);
                 return ok;
             }
@@ -64,6 +68,14 @@ namespace FanaBridge.Tests.Core.Display.Session
         private static bool IsPageSet(byte[] r) => r[1] == 0x05 && r[2] == 0x04;
         private static bool IsReset(byte[] r) => r[1] == 0x05 && r[2] == 0x05 && r[3] == 0x01;
         private static bool IsValueUpdate(byte[] r) => r[1] == 0x05 && r[2] == 0x01;
+
+        private static string Name(byte[] r) =>
+            IsGateOn(r) ? "gate-on"
+            : IsGateOff(r) ? "gate-off"
+            : IsEnable(r) ? "enable"
+            : IsReset(r) ? "reset"
+            : IsPageSet(r) ? "page " + r[3] + ":" + r[4]
+            : BitConverter.ToString(r, 0, 4);
 
         // ── Push builders ────────────────────────────────────────────────
 
@@ -541,30 +553,259 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.True(r.C.SubscriptionCount > 0);
         }
 
+        // ── What the session keeps apart for each display ────────────────
+
+        // Two displays on one connection's session: the wheel's (id 3, starting on page 2)
+        // and another (id 4, starting on page 1), so a page set shows whose it is.
+        private sealed class Pair
+        {
+            public readonly Clock Clock = new Clock();
+            public readonly Wire Wire;
+            public readonly ItmSession Session;
+            public readonly ItmLifecycleController First;
+            public readonly ItmLifecycleController Second;
+
+            public Pair()
+            {
+                Wire = new Wire(Clock.Now);
+                Session = new ItmSession(Wire, null, Clock.Now);
+                First = new ItmLifecycleController(Session, 3) { DefaultPage = 2 };
+                Second = new ItmLifecycleController(Session, 4) { DefaultPage = 1 };
+            }
+
+            // What one call puts on the wire.
+            public string[] Sent(Action call)
+            {
+                int before = Wire.Commands.Count;
+                call();
+                return Wire.Commands.Skip(before).ToArray();
+            }
+
+            // Starts the first display with FF 02 02 declined: its bring-up stops after the
+            // gate-off, with the enable, the page set and the gate-on still queued.
+            public void StartFirst_StuckAfterItsGateOff()
+            {
+                Wire.Decide = f => !IsEnable(f);
+                First.Start();
+                Assert.Equal(new[] { "reset", "gate-off", "enable (declined)" }, Sent(() => First.Tick(true)));
+                Wire.Decide = null;
+            }
+        }
+
+        private static readonly string[] FirstsBringUp = { "reset", "gate-off", "enable", "page 3:2", "gate-on" };
+        private static readonly string[] FirstsRest = { "enable", "page 3:2", "gate-on" };
+        private static readonly string[] SecondsBringUp = { "reset", "gate-off", "enable", "page 4:1", "gate-on" };
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ADisplaysCommands_GoOutOnlyOnItsOwnTick_WhicheverIsUpdatedFirst(bool secondFirst)
+        {
+            var p = new Pair();
+            p.StartFirst_StuckAfterItsGateOff();
+            p.Second.Start();
+
+            if (secondFirst)
+            {
+                // The second display's tick sends its own bring-up, whole, and nothing of
+                // the three commands the first still has queued.
+                Assert.Equal(SecondsBringUp, p.Sent(() => p.Second.Tick(true)));
+                Assert.Equal(ItmLifecycleState.AwaitPush, p.Second.State);
+                Assert.Equal(ItmLifecycleState.BringUp, p.First.State);
+                Assert.Equal(FirstsRest, p.Sent(() => p.First.Tick(true)));
+            }
+            else
+            {
+                Assert.Equal(FirstsRest, p.Sent(() => p.First.Tick(true)));
+                Assert.Equal(ItmLifecycleState.AwaitPush, p.First.State);
+                Assert.Equal(SecondsBringUp, p.Sent(() => p.Second.Tick(true)));
+            }
+
+            Assert.Equal(ItmLifecycleState.AwaitPush, p.First.State);
+            Assert.Equal(ItmLifecycleState.AwaitPush, p.Second.State);
+            Assert.Empty(p.Sent(() => { p.First.Tick(true); p.Second.Tick(true); }));
+        }
+
+        [Fact]
+        public void ADisplayThatStops_TakesItsQueuedCommandsWithIt()
+        {
+            var p = new Pair();
+            p.StartFirst_StuckAfterItsGateOff();
+            p.Second.Start();
+
+            // The device stops its display with three commands still queued. Nobody sends
+            // them: not the other display's tick, and not its own once it has stopped.
+            Assert.Empty(p.Sent(p.First.Stop));
+            Assert.Equal(SecondsBringUp, p.Sent(() => p.Second.Tick(true)));
+            Assert.Empty(p.Sent(() => p.First.Tick(true)));
+
+            // Started again, it sends one whole bring-up and nothing left over from before.
+            p.First.Start();
+            Assert.Equal(FirstsBringUp, p.Sent(() => p.First.Tick(true)));
+        }
+
+        [Fact]
+        public void ADisplayDroppingWhatItWasDoing_DropsOnlyItsOwnQueuedCommands()
+        {
+            var p = new Pair();
+            p.StartFirst_StuckAfterItsGateOff();
+            p.Wire.Decide = f => !IsEnable(f);
+            p.Second.Start();
+            Assert.Equal(new[] { "reset", "gate-off", "enable (declined)" }, p.Sent(() => p.Second.Tick(true)));
+            p.Wire.Decide = null;
+
+            // Told off, the first display drops its three and sends the gate-off alone. The
+            // second display's three are still there for its own tick.
+            p.First.SetUserEnabled(false);
+            Assert.Equal(new[] { "gate-off" }, p.Sent(() => p.First.Tick(false)));
+            Assert.Equal(new[] { "enable", "page 4:1", "gate-on" }, p.Sent(() => p.Second.Tick(true)));
+
+            // A wheel change starts the second display over: one whole bring-up, with nothing
+            // of the first's mixed in. Its page set waits out its own last one.
+            p.Clock.T = 100;
+            p.Second.OnWheelChanged();
+            Assert.Equal(SecondsBringUp, p.Sent(() => p.Second.Tick(true)));
+            Assert.Empty(p.Sent(() => p.First.Tick(false)));
+        }
+
+        [Fact]
+        public void AnotherDisplaysGateOn_DoesNotSettleWhatADisplayStillOnTheSessionIsOwed()
+        {
+            // A wheel swap seen first by the arriving wheel's device: the departing device
+            // has not been stopped yet, is gated off, and has its own gate-on still queued.
+            var p = new Pair();
+            p.StartFirst_StuckAfterItsGateOff();
+            Assert.True(p.First.ItmRestoreOwed);
+
+            p.Second.Start();
+            Assert.Equal(SecondsBringUp, p.Sent(() => p.Second.Tick(true)));
+            Assert.False(p.Second.ItmRestoreOwed);
+            Assert.True(p.First.ItmRestoreOwed);         // that gate-on was the second's own
+
+            // Stopped, it is still owed, and stopping sends nothing.
+            Assert.Empty(p.Sent(p.First.Stop));
+            Assert.True(p.First.ItmRestoreOwed);
+            Assert.Empty(p.Sent(() => p.Second.Tick(true)));
+            Assert.True(p.First.ItmRestoreOwed);
+
+            // Paid only by a gate-on sent for it, once.
+            Assert.Equal(new[] { "gate-on" }, p.Sent(() => Assert.True(p.First.RestoreItmIfOwed())));
+            Assert.False(p.First.ItmRestoreOwed);
+            Assert.Empty(p.Sent(() => Assert.False(p.First.RestoreItmIfOwed())));
+        }
+
+        [Fact]
+        public void ADisplayThatJoins_KeepsNoDistanceFromAnothersPageSet()
+        {
+            var p = new Pair();
+            p.First.Start();
+            Assert.Equal(FirstsBringUp, p.Sent(() => p.First.Tick(true)));     // its page set goes at 0
+
+            // 10 ms later a second display joins. Its page set has none of its own to keep
+            // its distance from, so its bring-up goes out whole, as a new controller's did.
+            p.Clock.T = 10;
+            p.Second.Start();
+            Assert.Equal(SecondsBringUp, p.Sent(() => p.Second.Tick(true)));
+            Assert.Equal(new[] { "0", "10" },
+                p.Wire.Trace.Where(l => l.Contains("FF-05-04")).Select(l => l.Split(' ')[0]).ToArray());
+        }
+
+        [Fact]
+        public void EachDisplay_KeepsItsDistanceFromItsOwnLastPageSet()
+        {
+            var p = new Pair();
+            p.First.Start();
+            p.First.Tick(true);                          // the first's page set at 0
+            p.Clock.T = 60;
+            p.Second.Start();
+            p.Second.Tick(true);                         // the second's at 60
+
+            // The first starts over at 70: its page set waits until 100, 100 ms after its
+            // own last one, although the second's went only 40 ms before that.
+            p.Clock.T = 70;
+            p.First.OnWheelChanged();
+            Assert.Equal(new[] { "reset", "gate-off", "enable" }, p.Sent(() => p.First.Tick(true)));
+            p.Clock.T = 90;
+            Assert.Empty(p.Sent(() => p.First.Tick(true)));
+            p.Clock.T = 100;
+            Assert.Equal(new[] { "page 3:2", "gate-on" }, p.Sent(() => p.First.Tick(true)));
+
+            // The second starts over at 110: it waits until 160 for its own, although the
+            // first's went at 100.
+            p.Clock.T = 110;
+            p.Second.OnWheelChanged();
+            Assert.Equal(new[] { "reset", "gate-off", "enable" }, p.Sent(() => p.Second.Tick(true)));
+            p.Clock.T = 150;
+            Assert.Empty(p.Sent(() => p.Second.Tick(true)));
+            p.Clock.T = 160;
+            Assert.Equal(new[] { "page 4:1", "gate-on" }, p.Sent(() => p.Second.Tick(true)));
+        }
+
+        [Fact]
+        public void ADriverReplacedWithinThePageSetSpacing_SendsItsWholeBringUpAtOnce()
+        {
+            // A profile override that retargets the display id stops the old driver and
+            // builds a new one on the same connection, here 10 ms after a page set.
+            var p = new Pair();
+            p.First.Start();
+            p.First.Tick(true);                          // page set at 0
+            p.First.Stop();
+
+            p.Clock.T = 10;
+            var replacement = new ItmLifecycleController(p.Session, 1) { DefaultPage = 2 };
+            replacement.Start();
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 1:2", "gate-on" },
+                p.Sent(() => replacement.Tick(true)));
+            p.Clock.T = 100;
+            Assert.Empty(p.Sent(() => replacement.Tick(true)));
+        }
+
+        [Fact]
+        public void ADisplayThatStopsAndStartsAgain_StillKeepsItsDistanceFromItsOwnLastPageSet()
+        {
+            // The same driver reconnecting within the spacing, as it always has: a display's
+            // distance from its own last page set outlasts a stop.
+            var p = new Pair();
+            p.First.Start();
+            p.First.Tick(true);                          // page set at 0
+            p.First.Stop();
+
+            p.Clock.T = 10;
+            p.First.Start();
+            Assert.Equal(new[] { "reset", "gate-off", "enable" }, p.Sent(() => p.First.Tick(true)));
+            p.Clock.T = 90;
+            Assert.Empty(p.Sent(() => p.First.Tick(true)));
+            p.Clock.T = 100;
+            Assert.Equal(new[] { "page 3:2", "gate-on" }, p.Sent(() => p.First.Tick(true)));
+        }
+
         // ── What the session shares between displays ─────────────────────
 
         [Fact]
-        public void PageSets_KeepTheirDistance_WhicheverDisplayTheyAreFor()
+        public void ADisplayThatJoins_WaitsOutItsOwnWindow_AndLeavesAnothersOffAgainTimeAlone()
         {
-            var clock = new Clock();
-            var wire = new Wire(clock.Now);
-            var session = new ItmSession(wire, null, clock.Now);
-            var first = new ItmLifecycleController(session, 3);
-            var second = new ItmLifecycleController(session, 4);
+            // The window after Fanatec's service greets the connection is the session's. A
+            // display that joins opens its own as it joins, which ends no sooner than one
+            // already open: it goes off again when a display alone would, and the display
+            // that was there goes off again when it was going to.
+            var p = new Pair();
+            p.First.VendorServiceAgeMs = () => long.MaxValue;
+            int window = p.First.SettleWindowMs;
 
-            first.Start();
-            first.Tick(true);                            // its page set goes at 0
-            clock.T = 10;
-            second.Start();
-            second.Tick(true);                           // too soon after the first one
-            Assert.Single(wire.Accepted, IsPageSet);
+            p.First.SetUserEnabled(false);               // off at 0, and again at the window's end
+            Assert.Equal(new[] { "gate-off" }, p.Sent(() => p.First.Tick(false)));
 
-            clock.T = 90;
-            second.Tick(true);
-            Assert.Single(wire.Accepted, IsPageSet);
-            clock.T = 100;
-            second.Tick(true);
-            Assert.Equal(new byte[] { 3, 4 }, wire.Accepted.Where(IsPageSet).Select(f => f[3]).ToArray());
+            p.Clock.T = 5_000;
+            p.Second.SetUserEnabled(false);              // joins 5 s in
+            Assert.Equal(new[] { "gate-off" }, p.Sent(() => p.Second.Tick(false)));
+
+            var offAgain = new List<string>();
+            for (p.Clock.T = 5_010; p.Clock.T <= 5_000 + window + 100; p.Clock.T += 10)
+            {
+                if (p.Sent(() => p.First.Tick(false)).Length > 0) offAgain.Add("first at " + p.Clock.T);
+                if (p.Sent(() => p.Second.Tick(false)).Length > 0) offAgain.Add("second at " + p.Clock.T);
+            }
+            Assert.Equal(new[] { "first at " + window, "second at " + (5_000 + window) }, offAgain);
         }
 
         [Fact]

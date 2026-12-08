@@ -11,15 +11,21 @@ namespace FanaBridge.Core.Display.Session
     /// display id or because every display on the connection shares their effect.
     ///
     /// - It is the only place ITM commands are sent from. The ITM gate (<c>FF 05 02</c>), the
-    ///   display reset (<c>FF 05 05</c>) and <c>FF 02 02</c> carry no display id, and a page set
-    ///   has to keep its distance from the one before it whichever display that was for. A
-    ///   display (<see cref="ItmLifecycleController"/>) asks for a cold start, a page set, a
-    ///   gate cycle, a field reset, or to be off; the commands queue here and go out in order,
-    ///   each kept until the transport accepts it.
+    ///   display reset (<c>FF 05 05</c>) and <c>FF 02 02</c> carry no display id. A display
+    ///   (<see cref="ItmLifecycleController"/>) asks for a cold start, a page set, a gate
+    ///   cycle, a field reset, or to be off; the commands queue here and go out in order, each
+    ///   kept until the transport accepts it.
+    /// - What a display has asked for is kept for that display alone (its <see cref="Seat"/>):
+    ///   its queued commands, the distance its page sets keep from each other, and what it is
+    ///   owed at exit. A display's commands go out only when that display is pumped, so
+    ///   nothing one display queued is ever sent on behalf of another, whichever is updated
+    ///   first. A display that stops takes its queued commands with it, and one that joins
+    ///   starts with none and with no page set to keep its distance from.
     /// - It keeps what is owed at exit. The gate setting persists on the wheel, so a gate-off
-    ///   that was not the user's own choice is owed a gate-on before leaving. The debt is kept
-    ///   per display: a device whose wheel has been taken off keeps its own until that wheel is
-    ///   back, as it always has.
+    ///   that was not the user's own choice is owed a gate-on before leaving. Only a gate
+    ///   command sent for a display changes what that display is owed: a device whose wheel
+    ///   has been taken off keeps its own debt until that wheel is back, as it always has,
+    ///   whatever the next wheel's bring-up sends.
     /// - It times the windows in which Fanatec's background service may still be resetting the
     ///   display. What a display does once a window has passed (bring a page back, or go off
     ///   again) stays with the display.
@@ -28,11 +34,12 @@ namespace FanaBridge.Core.Display.Session
     ///
     /// <b>Threading.</b> The session is a monitor: one lock (<see cref="Sync"/>), entered by
     /// each device's update thread for its ITM work, and by whichever thread stops a device.
-    /// Every send happens under it, so two devices never interleave their commands or share
-    /// the encoder's buffer mid-report. It sits below a device's output gate and above the
-    /// transport: nothing that holds the transport's write lock calls in here. The plugin
-    /// update thread never enters it; <see cref="DiscardReplies"/>, the one call made from
-    /// there, takes only the reply queue's own lock.
+    /// Every send happens under it, so two devices never share the encoder's buffer
+    /// mid-report, and one device's frame of ITM work is never split by another's. It sits
+    /// below a device's output gate and above the transport: nothing that holds the
+    /// transport's write lock calls in here. The plugin update thread never enters it;
+    /// <see cref="DiscardReplies"/>, the one call made from there, takes only the reply
+    /// queue's own lock.
     /// </summary>
     public sealed class ItmSession
     {
@@ -94,8 +101,9 @@ namespace FanaBridge.Core.Display.Session
 
         // ── Tunables (ms). Session settings: every display on the session shares them. ──
 
-        /// <summary>Minimum spacing between PageSet commands (firmware reconfiguration time),
-        /// whichever display they are for.</summary>
+        /// <summary>Minimum spacing between one display's PageSet commands (firmware
+        /// reconfiguration time). The length is a setting of the session; each display keeps
+        /// its distance from its own last page set only.</summary>
         public int PageSetSpacingMs { get; set; } = 100;
 
         /// <summary>How long after the wheelbase connects, a wheel is attached, or Fanatec's
@@ -113,9 +121,8 @@ namespace FanaBridge.Core.Display.Session
 
         internal enum Cmd { GateOn, GateOff, Enable, PageSet, Reset }
 
-        private sealed class Step
+        internal sealed class Step
         {
-            public Seat Seat;
             public Cmd Cmd;
             public byte Page;   // PageSet only
         }
@@ -139,6 +146,15 @@ namespace FanaBridge.Core.Display.Session
             internal bool GatedOff;
             // When to gate off again, once the window has passed (0 = not to).
             internal long OffAgainAt;
+            // The commands this display has asked for and that are still to go out, oldest
+            // first. Each is sent in order and removed only when the transport accepts it (a
+            // declined write is retried on this display's next pump). A PageSet also waits
+            // out PageSetSpacingMs. Emptied when the display stops.
+            internal readonly List<Step> Queue = new List<Step>();
+            // When the last PageSet for this display was accepted (its spacing floor). A new
+            // display has none. Kept while the display is stopped, as its controller always
+            // kept it: one that stops and starts again within the spacing still waits.
+            internal long LastPageSetMs = -1_000_000_000;
 
             internal Seat(ItmLifecycleController display, byte deviceId)
             {
@@ -149,12 +165,6 @@ namespace FanaBridge.Core.Display.Session
 
         // The displays now on the session, in the order they came.
         private readonly List<Seat> _present = new List<Seat>();
-
-        // The commands waiting to go out, oldest first. Each is sent in order and removed only
-        // when the transport accepts it (a declined write is retried on the next pump). A
-        // PageSet also waits out PageSetSpacingMs.
-        private readonly List<Step> _queue = new List<Step>();
-        private long _lastPageSetMs = -1_000_000_000;   // last accepted PageSet (spacing floor)
 
         // Until when Fanatec's background service may still be resetting the display, and why.
         private long _settleUntil;
@@ -181,8 +191,9 @@ namespace FanaBridge.Core.Display.Session
         }
 
         /// <summary>
-        /// The display has stopped: what it had queued is dropped and it gets no more replies.
-        /// With no display left, the window is closed. What it is owed at exit stays.
+        /// The display has stopped: what it had queued is dropped, never to be sent, and it
+        /// gets no more replies. With no display left, the window is closed. What it is owed
+        /// at exit stays, and so does its distance from its own last page set.
         /// </summary>
         internal void Leave(Seat seat)
         {
@@ -238,47 +249,38 @@ namespace FanaBridge.Core.Display.Session
         }
 
         /// <summary>Drops what the display has queued and not yet sent.</summary>
-        internal void Abandon(Seat seat)
-        {
-            for (int i = _queue.Count - 1; i >= 0; i--)
-                if (ReferenceEquals(_queue[i].Seat, seat))
-                    _queue.RemoveAt(i);
-        }
+        internal void Abandon(Seat seat) => seat.Queue.Clear();
 
         /// <summary>Whether any command the display asked for is still waiting to go out.</summary>
-        internal bool Busy(Seat seat)
-        {
-            for (int i = 0; i < _queue.Count; i++)
-                if (ReferenceEquals(_queue[i].Seat, seat))
-                    return true;
-            return false;
-        }
+        internal bool Busy(Seat seat) => seat.Queue.Count > 0;
 
-        private void Enqueue(Seat seat, Cmd cmd, byte page = 0)
+        private static void Enqueue(Seat seat, Cmd cmd, byte page = 0)
         {
-            _queue.Add(new Step { Seat = seat, Cmd = cmd, Page = page });
+            seat.Queue.Add(new Step { Cmd = cmd, Page = page });
         }
 
         /// <summary>
-        /// Sends what is queued, in order, until the queue is empty, a write is declined, or a
-        /// page set has to wait for its distance from the last one. The only place a queued
-        /// command is sent from.
+        /// Sends what this display has queued, in order, until nothing of its is left, a write
+        /// is declined, or a page set has to wait for its distance from this display's last
+        /// one. The only place a queued command is sent from, and only ever this display's:
+        /// what another display has queued waits for that display's own pump.
         /// </summary>
-        internal void Pump(long now)
+        internal void Pump(Seat seat, long now)
         {
-            while (_queue.Count > 0)
+            var queue = seat.Queue;
+            while (queue.Count > 0)
             {
-                var step = _queue[0];
+                var step = queue[0];
                 bool ok;
                 switch (step.Cmd)
                 {
                     case Cmd.GateOn:
                         ok = _encoder.SetItmMode(true);
-                        if (ok) step.Seat.GatedOff = false;
+                        if (ok) seat.GatedOff = false;
                         break;
                     case Cmd.GateOff:
                         ok = _encoder.SetItmMode(false);
-                        if (ok) step.Seat.GatedOff = true;
+                        if (ok) seat.GatedOff = true;
                         break;
                     case Cmd.Enable:
                         ok = _encoder.EnableItm();
@@ -287,18 +289,18 @@ namespace FanaBridge.Core.Display.Session
                         ok = _encoder.ResetDisplay();   // FF 05 05 01 — clear cached field values
                         break;
                     default:   // PageSet
-                        if (now - _lastPageSetMs < PageSetSpacingMs)
+                        if (now - seat.LastPageSetMs < PageSetSpacingMs)
                             return;   // spacing floor — resume on the next pump
-                        ok = _encoder.SetPage(step.Seat.DeviceId, step.Page);
+                        ok = _encoder.SetPage(seat.DeviceId, step.Page);
                         if (ok)
-                            _lastPageSetMs = now;
+                            seat.LastPageSetMs = now;
                         break;
                 }
                 if (!ok)
                     return;   // declined — retry this step on the next pump
                 // Still the head unless the queue was dropped while it was being sent.
-                if (_queue.Count > 0 && ReferenceEquals(_queue[0], step))
-                    _queue.RemoveAt(0);
+                if (queue.Count > 0 && ReferenceEquals(queue[0], step))
+                    queue.RemoveAt(0);
             }
         }
 

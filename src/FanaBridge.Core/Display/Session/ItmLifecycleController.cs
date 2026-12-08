@@ -80,11 +80,12 @@ namespace FanaBridge.Core.Display.Session
     /// This class is the per-display part: which page is wanted, the subscriptions the firmware
     /// has pushed, the push it is waiting for, and the retries when a page change isn't
     /// confirmed. What belongs to the connection is in <see cref="ItmSession"/>: the gate and
-    /// the gate-on owed at exit, the display reset, <c>FF 02 02</c>, the command queue with its
-    /// page-set spacing, the timing of the service's windows, and reading the firmware's replies.
+    /// the gate-on owed at exit, the display reset, <c>FF 02 02</c>, the one place a command is
+    /// sent from, the timing of the service's windows, and reading the firmware's replies.
     /// A display sends nothing itself. It says whether it is wanted, and asks its session for a
     /// cold start, a page set, a gate cycle, a field reset, or to be off; the session queues
-    /// the commands and sends each until the transport accepts it.
+    /// the commands for this display, apart from any other display's, and sends each when this
+    /// display is ticked, until the transport accepts it.
     ///
     /// It is a pure state machine: the session's clock, no HID reads, no threads of its own. It
     /// consumes parsed pushes (<see cref="OnPush"/>), telemetry-liveness edges
@@ -123,8 +124,9 @@ namespace FanaBridge.Core.Display.Session
         /// of the time, and mid-switch values can land on re-bound handles.</summary>
         public int SwitchQuietMs { get; set; } = 50;
 
-        /// <summary>Minimum spacing between PageSet commands (firmware reconfiguration time).
-        /// A setting of the session: every display on it shares it.</summary>
+        /// <summary>Minimum spacing between this display's PageSet commands (firmware
+        /// reconfiguration time). The length is a setting of the session, shared by every
+        /// display on it; each display keeps its distance from its own last page set.</summary>
         public int PageSetSpacingMs
         {
             get => _session.PageSetSpacingMs;
@@ -951,9 +953,10 @@ namespace FanaBridge.Core.Display.Session
                 EnterRecovery(_targetPage, Rung.GateCycle);
             }
 
-            // The session sends what is queued. Once the last of this display's commands has
-            // been accepted, its expectation is armed and a deferred judgment runs.
-            _session.Pump(now);
+            // The session sends what this display has queued, and nothing of any other
+            // display's. Once the last of its commands has been accepted, its expectation is
+            // armed and a deferred judgment runs.
+            _session.Pump(_seat, now);
             if (!_session.Busy(_seat))
                 AfterDrain(now);
 

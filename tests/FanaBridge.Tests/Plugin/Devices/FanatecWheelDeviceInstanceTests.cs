@@ -56,6 +56,8 @@ namespace FanaBridge.Tests.Plugin.Devices
             public List<byte[]> Col03Sent { get; } = new List<byte[]>();
             public bool AcceptCol01 = true;
             public bool AcceptCol03 = true;
+            // When set, decides each col03 write by its bytes instead of AcceptCol03.
+            public Func<byte[], bool>? DecideCol03;
             public bool Connect(int productId) { Connected = true; return true; }
             public void Disconnect() => Connected = false;
             public void Dispose() => Disconnect();
@@ -68,7 +70,7 @@ namespace FanaBridge.Tests.Plugin.Devices
                 var copy = new byte[data.Length];
                 Array.Copy(data, copy, data.Length);
                 Col03Sent.Add(copy);
-                return AcceptCol03;
+                return DecideCol03?.Invoke(copy) ?? AcceptCol03;
             }
             public bool SendCol01(byte[] data)
             {
@@ -2888,6 +2890,154 @@ namespace FanaBridge.Tests.Plugin.Devices
             clock.T += 50;
             inst.DataUpdate(null, ref data);   // accumulation window closes → Synced
             Assert.Contains("Synced", inst.ItmStatusDescription);
+        }
+
+        // ── Two device instances, or two drivers, on one connection's ITM session ──
+
+        // The ITM commands in a col03 trace, by name: "page 3:2" is a page set for display 3
+        // to page 2. Value and LED traffic is left out.
+        private static string[] ItmCommands(FakeTransport t) =>
+            t.Col03Sent.Where(r => r[0] == 0xFF && (r[1] == 0x02 || (r[1] == 0x05 && r[2] != 0x01)))
+                .Select(r =>
+                    r[1] == 0x02 ? "enable"
+                    : r[2] == 0x02 ? (r[3] == 1 ? "gate-on" : "gate-off")
+                    : r[2] == 0x04 ? "page " + r[3] + ":" + r[4]
+                    : r[2] == 0x05 ? "reset"
+                    : BitConverter.ToString(r, 0, 4))
+                .ToArray();
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void WheelSwap_TheArrivingWheelIsSentOnlyItsOwnBringUp_WhicheverDeviceUpdatesFirst(
+            bool arrivingFirst)
+        {
+            using var noSettings = NoPersistedSettings();
+            var transport = new FakeTransport();
+            var clock = new Clock();
+            using var wheelbase = new FanatecWheelbase(transport, new FakeBus(), clock.Now);
+            Assert.True(wheelbase.AutoConnect());
+
+            void Attach(string wheel)
+            {
+                transport.Identity.Enqueue(Ff08(0x0C, WheelWire(wheel)));
+                clock.T += 10;
+                wheelbase.UpdateIdentity();
+                clock.T += 250;
+                Assert.True(wheelbase.UpdateIdentity());
+            }
+
+            Attach("GTSWX");
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
+            var departing = InstanceWithHost("GTSWX", new FakeLedModuleHost());
+            var arriving = InstanceWithHost("CSSWFORMV3", new FakeLedModuleHost());
+            departing.PluginResolver = () => plugin;
+            arriving.PluginResolver = () => plugin;
+            departing.SetSettings(new JObject
+            {
+                ["wheelType"] = "GTSWX", ["itmEnabled"] = true, ["itmDefaultPage"] = 2,
+            }, isDefault: false);
+            arriving.SetSettings(new JObject
+            {
+                ["wheelType"] = "CSSWFORMV3", ["itmEnabled"] = true, ["itmDefaultPage"] = 1,
+            }, isDefault: false);
+
+            // The GT Extreme's bring-up stops after its gate-off, FF 02 02 declined: its
+            // enable, page set and gate-on are still queued, and it is owed a gate-on.
+            var data = RunningData("2");
+            transport.DecideCol03 = r => !(r[0] == 0xFF && r[1] == 0x02 && r[2] == 0x02);
+            departing.DataUpdate(null, ref data);
+            Assert.Equal(new[] { "reset", "gate-off", "enable" }, ItmCommands(transport));
+            Assert.True(departing.ItmDisplayForTest!.ItmRestoreOwed);
+
+            // The wheel is swapped for a Formula V3.
+            Attach("CSSWFORMV3");
+            transport.DecideCol03 = null;
+            transport.Col03Sent.Clear();
+            long swappedAt = clock.T;
+
+            string[] ownBringUp = { "reset", "gate-off", "enable", "page 3:1", "gate-on" };
+            if (arrivingFirst)
+            {
+                // The Formula V3's device updates before the GT Extreme's has been stopped.
+                // It is sent its own bring-up, whole and at once, and none of the three
+                // commands the GT Extreme's device still has queued.
+                arriving.DataUpdate(null, ref data);
+                Assert.Equal(ownBringUp, ItmCommands(transport));
+                Assert.True(departing.ItmDisplayForTest.ItmRestoreOwed);
+
+                // The GT Extreme's device then stops, sending nothing: the wheel on the base
+                // is not its own. What it was owed is not paid by the Formula V3's gate-on.
+                departing.DataUpdate(null, ref data);
+                Assert.Equal(ownBringUp, ItmCommands(transport));
+            }
+            else
+            {
+                departing.DataUpdate(null, ref data);
+                Assert.Empty(ItmCommands(transport));
+                arriving.DataUpdate(null, ref data);
+                Assert.Equal(ownBringUp, ItmCommands(transport));
+            }
+            Assert.Equal(swappedAt, clock.T);
+            Assert.Equal(FanaBridge.Core.Display.Session.ItmLifecycleState.AwaitPush,
+                arriving.ItmDisplayForTest!.Lifecycle.State);
+            Assert.True(departing.ItmDisplayForTest.ItmRestoreOwed);
+
+            // Nothing was held back for the page-set spacing, and nothing more follows.
+            clock.T += 100;
+            arriving.DataUpdate(null, ref data);
+            departing.DataUpdate(null, ref data);
+            Assert.Equal(ownBringUp, ItmCommands(transport));
+            Assert.True(departing.ItmDisplayForTest.ItmRestoreOwed);
+        }
+
+        [Fact]
+        public void ProfileOverrideRetargetingTheDisplay_WithinThePageSetSpacing_BringsTheNewDriverUpAtOnce()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            profiles.WriteJson("gtswx-other-display.json",
+                "{ \"schemaVersion\": 2, \"id\": \"GTSWX_OTHER_DISPLAY\", \"name\": \"GTSWX other display\", " +
+                "\"match\": { \"wheelType\": \"GTSWX\" }, \"display\": \"itm\", \"itmDeviceId\": 4, \"leds\": [] }");
+            profiles.Reload();
+
+            var profile = WheelProfileStore.FindByWheelType("GTSWX");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) },
+                null, new FakeLedModuleHost());
+            var clock = new Clock();
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "GTSWX", ["itmEnabled"] = true, ["itmDefaultPage"] = 1,
+            }, isDefault: false);
+
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 3:1", "gate-on" }, ItmCommands(transport));
+            var first = inst.ItmDisplayForTest;
+
+            // 10 ms after that page set, an override points the wheel at a profile with
+            // another display id. The driver is replaced, and the new one's bring-up goes
+            // out whole in the same frame: its page set has no earlier one of its own.
+            clock.T = 10;
+            wheelbase.SetProfileOverrides(new Dictionary<string, string> { { "GTSWX", "GTSWX_OTHER_DISPLAY" } });
+            wheelbase.RefreshCapabilities();
+            transport.Col03Sent.Clear();
+            inst.DataUpdate(null, ref data);
+            Assert.NotSame(first, inst.ItmDisplayForTest);
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 4:1", "gate-on" }, ItmCommands(transport));
+
+            clock.T = 100;
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 4:1", "gate-on" }, ItmCommands(transport));
         }
 
         [Fact]
