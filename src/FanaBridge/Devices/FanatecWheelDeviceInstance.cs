@@ -570,12 +570,22 @@ namespace FanaBridge.Devices
 
             bool isConnected = switchedOn && transportConnected && IsAttached(snap, _config);
 
+            // A hardware test has the base (docs/hardware-testing.md).
+            bool lentToTest = currentPlugin != null && currentPlugin.HardwareTestActive;
+
             // The LEDs tab badge: hidden while nothing can drive the device;
             // connected state pushed because the module only refreshes its own
             // copy while driving output — exactly when it can't notice a loss.
             _ledHost.SetStatus(
                 canDrive: switchedOn && currentPlugin != null,
-                connected: isConnected);
+                connected: isConnected && !lentToTest);
+
+            // The plugin stopped and blanked this device when it lent the base,
+            // and nothing here may send until it is handed back: not a frame,
+            // and not the stop a lost connection would run. Output restarts by
+            // itself on the first frame afterwards, as it does after a reconnect.
+            if (lentToTest)
+                return;
 
             // Edge recorded before acting, so a throwing teardown can't re-arm it.
             bool lostConnection = _wasConnected && !isConnected;
@@ -607,6 +617,12 @@ namespace FanaBridge.Devices
                 // Unpublished since the top of the frame: whoever unpublished it
                 // blanks the wheel, and this frame must not relight it.
                 if (!ReferenceEquals(PluginResolver(), currentPlugin))
+                    return;
+
+                // Lent to a hardware test since the top of the frame: the
+                // hand-over has stopped this device, or is waiting on this gate
+                // to, and either way this frame must not draw.
+                if (currentPlugin.HardwareTestActive)
                     return;
 
                 DriveHardware(currentPlugin, wheelbase, snap, ref data);

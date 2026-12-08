@@ -13,6 +13,7 @@ using FanaBridge.Core.Transport;
 using FanaBridge.Core.Tuning;
 using FanaBridge.Devices;
 using FanaBridge.Diagnostics;
+using FanaBridge.HardwareTest;
 using FanaBridge.Settings;
 using FanaBridge.UI.Settings;
 using FanaBridge.Updater;
@@ -76,6 +77,9 @@ namespace FanaBridge
         private bool _coreInitialized;
 
         private volatile FanatecWheelbase _wheelbase;
+        // What FanaBridge's own output is sent through: the wheelbase's
+        // transport, behind a pause a hardware test closes while it has the base.
+        private PausableTransport _output;
         private ConnectionMonitor _connectionMonitor;
         private FanatecTuningController _tuning;
         private LedEncoder _leds;
@@ -177,6 +181,72 @@ namespace FanaBridge
         }
         private volatile bool _displayTestActive;
 
+        /// <summary>
+        /// True while the base is lent to a hardware test (see
+        /// docs/hardware-testing.md): from just before FanaBridge's devices are
+        /// stopped for it until the test's last report has been sent. While it
+        /// is set, nothing of FanaBridge's own may send to the base. Device
+        /// instances, the ITM page actions and the settings UI check it, and
+        /// <see cref="PausableTransport"/> refuses whatever does not. Set and
+        /// cleared by the hand-over and hand-back below, on the test's own
+        /// thread; read from every thread, hence volatile.
+        /// </summary>
+        public bool HardwareTestActive => _hardwareTestActive;
+        private volatile bool _hardwareTestActive;
+
+        /// <summary>
+        /// Hands the base to a hardware test. FanaBridge's devices leave the
+        /// hardware the way they do when the plugin shuts down: outputs
+        /// blanked, ITM let go with any gate-on that is owed. Returns once
+        /// nothing of FanaBridge's is being sent or can be: the caller's first
+        /// report is the next thing on the wire. The connection itself stays
+        /// the plugin's, serviced on its update thread as always.
+        /// </summary>
+        internal void LendToHardwareTest()
+        {
+            // First, so a device frame that has not yet started does nothing.
+            // A frame already drawing finishes under its output gate, which
+            // the blank below waits for.
+            _hardwareTestActive = true;
+            if (_wheelbase?.IsConnected == true)
+                BlankOwnOutput();
+
+            // A display test left showing was blanked with the rest, so it is
+            // over: afterwards the display is the device's to draw again.
+            _displayTestActive = false;
+
+            // Whatever is still on its way (an LED write on a pool thread, a
+            // display test tick, a tuning read) finishes or is refused here.
+            _output?.Pause();
+
+            // ITM replies read before now answer FanaBridge's ITM traffic, not
+            // the test's.
+            _wheelbase?.DrainItmReports(DiscardItmReport);
+            StateChanged?.Invoke();
+        }
+
+        /// <summary>
+        /// Takes the base back after a hardware test's last report. Each
+        /// device starts again on its next frame as it does after a
+        /// reconnect: LEDs repainted in full, the display redrawn, ITM brought
+        /// up from cold.
+        /// </summary>
+        internal void TakeBackFromHardwareTest()
+        {
+            // Replies to the test's ITM traffic are not for FanaBridge's driver.
+            _wheelbase?.DrainItmReports(DiscardItmReport);
+
+            // What the encoders remember sending is no longer what the wheel shows.
+            _leds?.ForceDirty();
+            _legacyLeds?.ForceDirty();
+
+            _output?.Resume();
+            _hardwareTestActive = false;
+            StateChanged?.Invoke();
+        }
+
+        private static readonly Action<byte[]> DiscardItmReport = _ => { };
+
         /// <summary>Whether the Fanatec device is currently connected (for UI binding).</summary>
         public bool IsDeviceConnected => _connectionMonitor?.IsConnected == true;
 
@@ -266,13 +336,14 @@ namespace FanaBridge
         internal void InstallWheelbaseForTest(FanatecWheelbase wheelbase, bool withDisplayEncoder = false)
         {
             _wheelbase = wheelbase;
+            _output = wheelbase == null ? null : new PausableTransport(wheelbase.Transport);
             if (wheelbase != null)
                 wheelbase.WheelChanged += () => StateChanged?.Invoke();
             // Real init builds the encoders in InitializeCore. Display tests opt in
             // to an encoder wired to the (fake) transport; everything else leaves it
             // null so the no-encoder guards keep being exercised.
             if (withDisplayEncoder && wheelbase != null)
-                _display = new DisplayEncoder(wheelbase.Transport);
+                _display = new DisplayEncoder(_output);
         }
 
         /// <summary>
@@ -282,11 +353,10 @@ namespace FanaBridge
         /// </summary>
         internal void InstallEncodersForTest()
         {
-            var wb = _wheelbase;
-            if (wb == null) return;
-            _leds = new LedEncoder(wb.Transport);
-            _legacyLeds = new LegacyLedEncoder(wb.Transport);
-            _itm = new ItmEncoder(wb.Transport);
+            if (_wheelbase == null) return;
+            _leds = new LedEncoder(_output);
+            _legacyLeds = new LegacyLedEncoder(_output);
+            _itm = new ItmEncoder(_output);
         }
 
         /// <summary>Called by each <see cref="FanatecWheelDeviceInstance"/> so the
@@ -476,7 +546,7 @@ namespace FanaBridge
         private void DispatchItmAction(Action<FanatecWheelDeviceInstance> action)
         {
             var wheelbase = _wheelbase;
-            if (WizardActive || wheelbase == null || !wheelbase.IsConnected)
+            if (WizardActive || HardwareTestActive || wheelbase == null || !wheelbase.IsConnected)
                 return;
 
             FanatecWheelDeviceInstance[] snapshot;
@@ -532,8 +602,12 @@ namespace FanaBridge
         // architecture direction note (Connection / IIdentitySource / Device).
         public FanatecWheelbase Wheelbase => _wheelbase;
 
-        /// <summary>Shared HID transport — used by DeviceInstance wrappers for hardware I/O.</summary>
-        public IDeviceTransport Transport => _wheelbase?.Transport;
+        /// <summary>
+        /// Shared HID transport for FanaBridge's own output — the one the
+        /// encoders below are built on. Sends through it are refused while a
+        /// hardware test has the base (<see cref="HardwareTestActive"/>).
+        /// </summary>
+        public IDeviceTransport Transport => _output;
 
         /// <summary>Shared LED encoder (col03) — used by DeviceInstance LED drivers and wizard.</summary>
         public LedEncoder Leds => _leds;
@@ -656,7 +730,11 @@ namespace FanaBridge
             // report through it (no SimHub.FanatecManaged.dll). Encoders share
             // that same transport for hardware I/O.
             _wheelbase = new FanatecWheelbase();
-            var transport = _wheelbase.Transport;
+            // Everything FanaBridge sends of its own goes through the pause.
+            // Only the wheelbase's upkeep of its connection, the diagnostics
+            // probe and a hardware test use the wheelbase's transport itself.
+            _output = new PausableTransport(_wheelbase.Transport);
+            var transport = _output;
             _leds = new LedEncoder(transport);
             _legacyLeds = new LegacyLedEncoder(transport);
             _display = new DisplayEncoder(transport);
@@ -901,42 +979,48 @@ namespace FanaBridge
             catch (Exception ex) { SimHub.Logging.Current.Debug("FanaBridge: CM retire on finalize: " + ex.Message); }
 
             if (_connectionMonitor?.IsConnected == true)
+                BlankOwnOutput();
+
+            _wheelbase?.Dispose();
+        }
+
+        /// <summary>
+        /// Darkens whatever FanaBridge was driving, while the transport is
+        /// still alive: what disabling the plugin leaves on the wheel, and what
+        /// a hardware test starts from. Each device's output gate serializes
+        /// this against any frame still in flight; see
+        /// docs/device-settings-lifecycle.md.
+        /// </summary>
+        private void BlankOwnOutput()
+        {
+            // Copied out of the lock so no device work runs while holding the
+            // instance list.
+            List<FanatecWheelDeviceInstance> instances;
+            lock (_deviceInstancesLock)
+                instances = new List<FanatecWheelDeviceInstance>(_deviceInstances);
+
+            foreach (var inst in instances)
             {
-                // Darken whatever we were driving while the transport is still
-                // alive, so disabling FanaBridge leaves the wheel the way
-                // switching the device off does. Each device's output gate
-                // serializes this against any frame still in flight; see
-                // docs/device-settings-lifecycle.md. Copied out of the lock so
-                // no device work runs while holding the instance list.
-                List<FanatecWheelDeviceInstance> instances;
-                lock (_deviceInstancesLock)
-                    instances = new List<FanatecWheelDeviceInstance>(_deviceInstances);
-
-                foreach (var inst in instances)
-                {
-                    try { inst.BlankOutput(); }
-                    catch (Exception ex)
-                    {
-                        SimHub.Logging.Current.Warn(
-                            $"FanaBridge: blanking a device on finalize: {ex.Message}");
-                    }
-                }
-
-                try
-                {
-                    // Only blank what we wrote: if no display report was ever sent
-                    // (every device on mode "None"), the display isn't ours and the
-                    // exit blank would stomp another application's content.
-                    if (_display.HasWritten)
-                        _display.ClearDisplay();
-                }
+                try { inst.BlankOutput(); }
                 catch (Exception ex)
                 {
-                    SimHub.Logging.Current.Warn($"FanaBridge: Cleanup error: {ex.Message}");
+                    SimHub.Logging.Current.Warn(
+                        $"FanaBridge: blanking a device: {ex.Message}");
                 }
             }
 
-            _wheelbase?.Dispose();
+            try
+            {
+                // Only blank what we wrote: if no display report was ever sent
+                // (every device on mode "None"), the display isn't ours and the
+                // exit blank would stomp another application's content.
+                if (_display != null && _display.HasWritten)
+                    _display.ClearDisplay();
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn($"FanaBridge: Cleanup error: {ex.Message}");
+            }
         }
 
         /// <summary>
@@ -995,9 +1079,14 @@ namespace FanaBridge
                     + "  Co-driver: " + (ItmCoDriverWarning ?? "none detected (Fanatec app/service not running)");
             }
 
+            // The probe sends to the device, which a hardware test has to itself.
+            string probeHeld = HardwareTestActive
+                ? "a hardware test is running; copy the debug info again when it has finished"
+                : null;
+
             var report = DiagnosticsReport.Build(
                 wheelbase, snap, lastRawReport, isConnected, GetStatusDetail(isConnected),
-                BuildIdentity.Full, controlMapperSection, itmSection);
+                BuildIdentity.Full, controlMapperSection, itmSection, probeHeld);
 
             return report;
         }

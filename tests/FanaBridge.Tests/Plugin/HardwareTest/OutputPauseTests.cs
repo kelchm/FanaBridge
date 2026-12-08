@@ -1,0 +1,234 @@
+using System;
+using System.Linq;
+using System.Threading;
+using FanaBridge.Core.Display.Protocol;
+using FanaBridge.Core.Tuning;
+using FanaBridge.Diagnostics;
+using FanaBridge.Tests.TestDoubles;
+using Xunit;
+
+namespace FanaBridge.Tests.Plugin.HardwareTest
+{
+    /// <summary>
+    /// While the base is lent to a hardware test, nothing of FanaBridge's own
+    /// reaches it. One test per writer: the device frames (display, ITM, LEDs),
+    /// the shared encoders that the settings page, the wizard, the tuning tab
+    /// and SimHub's LED editor send through, the ITM page actions, and the
+    /// debug report's probe.
+    /// </summary>
+    public class OutputPauseTests
+    {
+        private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+
+        // CSLSWGT3 has a 7-segment display and no LEDs, so its frames put
+        // display reports on col01 and nothing else.
+        private const string Gt3 = "CSLSWGT3";
+
+        [Fact]
+        public void Lending_blanks_the_devices_as_plugin_shutdown_does_and_taking_back_repaints()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            string gear = Bench.Segments(bench.Wire.Sent()).Last();
+            Assert.NotEqual(Bench.BlankSegments, gear);
+
+            // What shutting the plugin down sends for this device, on a second bench.
+            var reference = Bench.WithWheel(Gt3);
+            var referenceDevice = reference.Device(Gt3);
+            Bench.Frame(referenceDevice, "3");
+            int before = reference.Wire.Count;
+            referenceDevice.BlankOutput();
+            var shutdown = reference.Wire.Since(before, bytes: 8);
+
+            int mark = bench.Wire.Count;
+            bench.Plugin.LendToHardwareTest();
+            Assert.True(bench.Plugin.HardwareTestActive);
+            Assert.Equal(shutdown, bench.Wire.Since(mark, bytes: 8).Take(shutdown.Length).ToArray());
+            Assert.Equal(Bench.BlankSegments, Bench.Segments(bench.Wire.Sent()).Last());
+
+            // Lent: frames come and go, the gear changes, and nothing is sent.
+            mark = bench.Wire.Count;
+            Bench.Frame(device, "4");
+            Bench.Frame(device, "5");
+            Assert.Empty(bench.Wire.Since(mark));
+
+            bench.Plugin.TakeBackFromHardwareTest();
+            Assert.False(bench.Plugin.HardwareTestActive);
+            // The same gear as before the test is drawn again: nothing is assumed to still be showing.
+            Bench.Frame(device, "3");
+            Assert.Equal(gear, Bench.Segments(bench.Wire.Sent().Skip(mark)).Last());
+        }
+
+        [Fact]
+        public void A_device_whose_wheel_goes_while_lent_does_not_send_its_stop()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            bench.Plugin.LendToHardwareTest();
+            int mark = bench.Wire.Count;
+
+            // The wheel comes off: outside a test this frame would blank the device.
+            bench.Attach(Bench.Ff08(0x00));
+            Bench.Frame(device, "3");
+
+            Assert.Empty(bench.Wire.Since(mark));
+        }
+
+        [Fact]
+        public void An_itm_device_stops_and_leaves_the_firmwares_replies_for_the_test()
+        {
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = bench.Device("PHUB", "PBME", new FakeLedModuleHost());
+            for (int i = 0; i < 5; i++) Bench.Frame(device);
+            Assert.Contains(bench.Wire.Sent(), r => r.Channel == "col03" && r.Hex.StartsWith("FF05", StringComparison.Ordinal));
+
+            bench.Plugin.LendToHardwareTest();
+            int mark = bench.Wire.Count;
+
+            // The firmware pushes an ITM report during the test. FanaBridge's
+            // device must not take it: the test reads it.
+            bench.Wire.Itm.Enqueue(new byte[64].With(0xFF, 0x05, 0x01));
+            bench.ServiceConnection();
+            for (int i = 0; i < 5; i++) Bench.Frame(device);
+            bench.Plugin.RequestItmNextPage();
+            bench.Plugin.RequestItmPage(ItmPage.LapTimes);
+
+            Assert.Empty(bench.Wire.Since(mark));
+            int forTheTest = 0;
+            bench.Wheelbase.DrainItmReports(_ => forTheTest++);
+            Assert.Equal(1, forTheTest);
+        }
+
+        [Fact]
+        public void Replies_to_fanabridges_own_itm_traffic_do_not_reach_the_test_and_the_tests_do_not_reach_fanabridge()
+        {
+            var bench = Bench.WithHub("PHUB", "PBME");
+
+            // Read off the wire before the hand-over, not yet taken by a device.
+            bench.Wire.Itm.Enqueue(new byte[64].With(0xFF, 0x05, 0x01));
+            bench.ServiceConnection();
+            bench.Plugin.LendToHardwareTest();
+            int seen = 0;
+            bench.Wheelbase.DrainItmReports(_ => seen++);
+            Assert.Equal(0, seen);
+
+            // Pushed in answer to the test, never read by it.
+            bench.Wire.Itm.Enqueue(new byte[64].With(0xFF, 0x05, 0x02));
+            bench.ServiceConnection();
+            bench.Plugin.TakeBackFromHardwareTest();
+            bench.Wheelbase.DrainItmReports(_ => seen++);
+            Assert.Equal(0, seen);
+        }
+
+        // The settings page's display test, the profile wizard, the Tuning
+        // tab, the button lighting save and an LED write still on a pool
+        // thread all send through these shared encoders.
+        [Fact]
+        public void The_shared_encoders_send_nothing_while_lent()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var plugin = bench.Plugin;
+            var tuning = new FanatecTuningController(plugin.Transport, _ => { }, _ => { });
+            plugin.LendToHardwareTest();
+            int mark = bench.Wire.Count;
+
+            Assert.False(plugin.Display.DisplayText("123"));
+            Assert.False(plugin.Display.ClearDisplay());
+            Assert.False(plugin.Leds.SetRevLedColors(new ushort[9]));
+            Assert.False(plugin.Leds.SetButtonLedState(new ushort[12], new byte[15]));
+            Assert.False(plugin.LegacyLeds.SetLegacyRevOnOff(new bool[9]));
+            Assert.False(plugin.Itm.SetItmMode(true));
+            Assert.Null(tuning.ReadTuningStateRaw());
+            Assert.False(tuning.SetEncoderMode(EncoderMode.Encoder));
+
+            Assert.Empty(bench.Wire.Since(mark));
+
+            plugin.TakeBackFromHardwareTest();
+            Assert.True(plugin.Display.DisplayText("123"));
+            Assert.True(plugin.Leds.SetRevLedColors(new ushort[9]));
+        }
+
+        [Fact]
+        public void A_display_test_showing_when_the_base_is_lent_is_blanked_and_over()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            bench.Plugin.DisplayTestActive = true;
+            Assert.True(bench.Plugin.Display.DisplayText("123"));
+
+            bench.Plugin.LendToHardwareTest();
+
+            Assert.Equal(Bench.BlankSegments, Bench.Segments(bench.Wire.Sent()).Last());
+            Assert.False(bench.Plugin.DisplayTestActive);
+        }
+
+        [Fact]
+        public void The_debug_reports_probe_is_left_out_while_lent()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            bench.Plugin.LendToHardwareTest();
+            int mark = bench.Wire.Count;
+
+            string fromPlugin = bench.Plugin.BuildDiagnosticsReport();
+            // With the connection up, the probe is the part of the report that sends.
+            string connected = DiagnosticsReport.Build(
+                bench.Wheelbase, bench.Wheelbase.Snapshot, bench.Wheelbase.LastRawReport,
+                connected: true, statusDetail: null, buildInfo: "test", probeHeld: "a hardware test is running");
+
+            Assert.Contains("not run: a hardware test is running", fromPlugin);
+            Assert.Contains("not run: a hardware test is running", connected);
+            Assert.Empty(bench.Wire.Since(mark));
+        }
+
+        // The frame's output gate is what orders a frame already drawing
+        // against the hand-over: the hand-over waits for it, blanks after it,
+        // and nothing of that device's follows.
+        [Fact]
+        public void A_frame_already_drawing_finishes_before_the_hand_over_and_nothing_follows_it()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+
+            using (var drawing = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            using (var lent = new ManualResetEventSlim())
+            {
+                int frameThread = 0;
+                bench.Wire.BeforeSend = report =>
+                {
+                    if (Environment.CurrentManagedThreadId != Volatile.Read(ref frameThread)) return;
+                    drawing.Set();
+                    release.Wait(Wait);
+                };
+                var frame = new Thread(() =>
+                {
+                    Volatile.Write(ref frameThread, Environment.CurrentManagedThreadId);
+                    Bench.Frame(device, "4");
+                    Bench.Frame(device, "5");   // starts after the base was lent
+                });
+                frame.Start();
+                Assert.True(drawing.Wait(Wait));
+
+                var lender = new Thread(() => { bench.Plugin.LendToHardwareTest(); lent.Set(); });
+                lender.Start();
+                Assert.False(lent.Wait(200), "the hand-over returned while a frame was still drawing");
+
+                release.Set();
+                Assert.True(lent.Wait(Wait));
+                frame.Join();
+                lender.Join();
+                bench.Wire.BeforeSend = null;
+
+                var sent = bench.Wire.Sent();
+                var segments = Bench.Segments(sent);
+                Assert.Equal(Bench.BlankSegments, segments.Last());
+                // Gear 4 was drawn before the blank; gear 5 never was.
+                int lastFromFrame = Array.FindLastIndex(sent, r => r.Thread == frameThread);
+                int blank = Array.FindLastIndex(sent, r => r.Hex.StartsWith("01F8090102000000", StringComparison.Ordinal));
+                Assert.True(lastFromFrame < blank, "a report from the frame followed the hand-over's blank");
+            }
+        }
+    }
+}
