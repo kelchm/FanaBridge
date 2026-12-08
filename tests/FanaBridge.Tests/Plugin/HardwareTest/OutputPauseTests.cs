@@ -181,6 +181,56 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Empty(bench.Wire.Since(mark));
         }
 
+        // A frame can be stopping its device (the wheel has just come off) at
+        // the moment the base is lent. The hand-over waits for that stop too,
+        // so its tail cannot land after the test's first report.
+        [Fact]
+        public void A_frame_already_stopping_its_device_finishes_before_the_hand_over()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            bench.Attach(Bench.Ff08(0x00));   // the wheel comes off: the next frame blanks the device
+
+            using (var stopping = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            using (var lent = new ManualResetEventSlim())
+            {
+                int frameThread = 0, sentWhenLent = -1;
+                bench.Wire.BeforeSend = report =>
+                {
+                    if (Environment.CurrentManagedThreadId != Volatile.Read(ref frameThread)) return;
+                    stopping.Set();
+                    release.Wait(Wait);
+                };
+                var frame = new Thread(() =>
+                {
+                    Volatile.Write(ref frameThread, Environment.CurrentManagedThreadId);
+                    Bench.Frame(device, "3");
+                });
+                frame.Start();
+                Assert.True(stopping.Wait(Wait), "the frame never started blanking the device");
+
+                var lender = new Thread(() =>
+                {
+                    bench.Plugin.LendToHardwareTest();
+                    Volatile.Write(ref sentWhenLent, bench.Wire.Count);
+                    lent.Set();
+                });
+                lender.Start();
+                Assert.False(lent.Wait(200), "the hand-over returned while a device was still stopping itself");
+
+                release.Set();
+                Assert.True(lent.Wait(Wait));
+                frame.Join();
+                lender.Join();
+                bench.Wire.BeforeSend = null;
+
+                Assert.Equal(Bench.BlankSegments, Bench.Segments(bench.Wire.Sent()).Last());
+                Assert.Equal(Volatile.Read(ref sentWhenLent), bench.Wire.Count);
+            }
+        }
+
         // The frame's output gate is what orders a frame already drawing
         // against the hand-over: the hand-over waits for it, blanks after it,
         // and nothing of that device's follows.

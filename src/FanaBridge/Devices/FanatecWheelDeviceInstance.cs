@@ -587,25 +587,37 @@ namespace FanaBridge.Devices
             if (lentToTest)
                 return;
 
-            // Edge recorded before acting, so a throwing teardown can't re-arm it.
-            bool lostConnection = _wasConnected && !isConnected;
-            _wasConnected = isConnected;
-
-            if (lostConnection)
+            // The stop a lost connection runs is serialized by the output gate,
+            // as a frame's drawing is, so a hardware test's hand-over (which
+            // takes the gate to stop each device) never finds one half-way
+            // through stopping itself.
+            lock (_outputGate)
             {
-                SimHub.Logging.Current.Info(
-                    "FanatecWheelDeviceInstance[" + _config.Capabilities.Name +
-                    "]: " + (switchedOn ? "Lost connection" : "Switched off"));
+                // Lent since the top of the frame: the hand-over stops this
+                // device, or already has. The edge is left for it.
+                if (currentPlugin != null && currentPlugin.HardwareTestActive)
+                    return;
 
-                try
+                // Edge recorded before acting, so a throwing teardown can't re-arm it.
+                bool lostConnection = _wasConnected && !isConnected;
+                _wasConnected = isConnected;
+
+                if (lostConnection)
                 {
-                    // A live transport that no longer has this wheel on it is the one
-                    // loss where ITM must not be switched back on.
-                    StopDrivingHardware(restoreItm: !transportConnected || IsAttached(snap, _config));
-                }
-                catch (Exception ex)
-                {
-                    LogCleanupFailure("stopping output on disconnect", ex);
+                    SimHub.Logging.Current.Info(
+                        "FanatecWheelDeviceInstance[" + _config.Capabilities.Name +
+                        "]: " + (switchedOn ? "Lost connection" : "Switched off"));
+
+                    try
+                    {
+                        // A live transport that no longer has this wheel on it is the one
+                        // loss where ITM must not be switched back on.
+                        StopDrivingHardware(restoreItm: !transportConnected || IsAttached(snap, _config));
+                    }
+                    catch (Exception ex)
+                    {
+                        LogCleanupFailure("stopping output on disconnect", ex);
+                    }
                 }
             }
 
