@@ -166,12 +166,16 @@
         <TextBlock x:Name="LabelPrompt" FontSize="18" VerticalAlignment="Center" Margin="0,0,12,0" />
         <TextBox x:Name="LabelBox" Grid.Column="1" VerticalContentAlignment="Center" />
         <TextBlock x:Name="EnvironmentText" Grid.Column="2" FontSize="14" Foreground="{StaticResource Muted}" TextWrapping="Wrap" VerticalAlignment="Center" Margin="20,0" />
-        <Button x:Name="StartButton" Grid.Column="3" Style="{StaticResource PrimaryButton}" Margin="0" Click="StartButton_Click">
-          <StackPanel Orientation="Horizontal">
-            <TextBlock Text="Start" />
-            <Border Style="{StaticResource Key}" Background="#3A6FD8"><TextBlock Text="Enter" FontSize="14" /></Border>
-          </StackPanel>
-        </Button>
+        <StackPanel Grid.Column="3" Orientation="Horizontal">
+          <!-- Shown while the host gets ready for the first step: the one way to give up a start that has not happened yet. -->
+          <Button x:Name="CancelStartButton" Style="{StaticResource LabButton}" Margin="0,0,12,0" Click="CancelStart_Click" Visibility="Collapsed" />
+          <Button x:Name="StartButton" Style="{StaticResource PrimaryButton}" Margin="0" Click="StartButton_Click">
+            <StackPanel Orientation="Horizontal">
+              <TextBlock Text="Start" />
+              <Border Style="{StaticResource Key}" Background="#3A6FD8"><TextBlock Text="Enter" FontSize="14" /></Border>
+            </StackPanel>
+          </Button>
+        </StackPanel>
       </Grid>
     </Grid>
 
@@ -213,7 +217,7 @@
                 <Button Style="{StaticResource LabButton}" Click="Retry_Click">
                   <StackPanel Orientation="Horizontal"><TextBlock Text="Retry" /><Border Style="{StaticResource Key}"><TextBlock Text="R" FontSize="14" /></Border></StackPanel>
                 </Button>
-                <Button Style="{StaticResource LabButton}" Click="Skip_Click">
+                <Button x:Name="SkipButton" Style="{StaticResource LabButton}" Click="Skip_Click">
                   <StackPanel Orientation="Horizontal"><TextBlock Text="Skip" /><Border Style="{StaticResource Key}"><TextBlock Text="S" FontSize="14" /></Border></StackPanel>
                 </Button>
               </StackPanel>

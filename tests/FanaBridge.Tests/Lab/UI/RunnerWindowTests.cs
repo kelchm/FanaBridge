@@ -200,11 +200,10 @@ namespace FanaBridge.Tests.Lab.UI
             });
         }
 
-        // The person closing the window is asked first. Any other close must
-        // not be: there may be nobody to answer, and the base has to be left
-        // tidy before whoever is closing the window carries on.
+        // A host that is going away has nobody to ask, and ends the session
+        // with the one call that asks nothing.
         [Fact]
-        public void A_close_the_person_did_not_ask_for_ends_the_session_without_a_question()
+        public void Ending_without_asking_ends_the_session_without_a_question()
         {
             string root = Path.Combine(Path.GetTempPath(), "fanabridge-lab-test-" + Guid.NewGuid().ToString("N"));
             try
@@ -310,6 +309,96 @@ namespace FanaBridge.Tests.Lab.UI
             }));
         }
 
+        // While the host gets ready the window says so, Start cannot be
+        // pressed again, and the start can be given up: the session is ended
+        // at once, and nothing is said of a start that failed when the host's
+        // getting ready comes to an end later.
+        [Fact]
+        public void While_the_host_gets_ready_the_window_says_so_and_the_start_can_be_given_up()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var ready = new TaskCompletionSource<bool>();
+                var host = new FakeLabHost(root)
+                {
+                    Ready = ready.Task,
+                    Wording = new LabWording { GettingReady = "Getting the wheel base ready…", CancelStartButton = "Give up" },
+                };
+                var told = new List<string>();
+                var window = Started(host, told);
+                var start = (Button)window.FindName("StartButton");
+                var cancel = (Button)window.FindName("CancelStartButton");
+                var list = (ListBox)window.FindName("ScenarioList");
+
+                Assert.False(start.IsEnabled);
+                Assert.False(list.IsEnabled);
+                Assert.Equal(Visibility.Visible, cancel.Visibility);
+                Assert.Equal("Give up", cancel.Content);
+                Assert.Equal("Getting the wheel base ready…", Text(window, "EnvironmentText"));
+                Assert.Equal(new[] { "open" }, host.Events.ToArray());
+
+                Sta.Do(() => cancel.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+
+                Assert.Equal(new[] { "open", "dispose" }, host.Events.ToArray());
+                Assert.True(start.IsEnabled);
+                Assert.True(list.IsEnabled);
+                Assert.Equal(Visibility.Collapsed, cancel.Visibility);
+                Assert.Equal("start notice", Text(window, "EnvironmentText"));
+                Assert.Equal(Visibility.Visible, Shown(window, "StartPanel"));
+
+                // The host's getting ready ends later, one way or the other: nothing more is said or started.
+                ready.SetException(new InvalidOperationException("the wheel base could not be handed over"));
+                Sta.Pump(() => false, TimeSpan.FromMilliseconds(200));
+                Assert.Empty(told);
+                Assert.Equal(new[] { "open", "dispose" }, host.Events.ToArray());
+
+                // And another can be started.
+                host.Ready = Task.CompletedTask;
+                Sta.Do(() => start.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Sta.Pump(() => host.Events.Contains("step.start"));
+                Assert.Equal(Visibility.Visible, Shown(window, "RunPanel"));
+                window.EndWithoutAsking();
+            }));
+        }
+
+        // What the host left to say when a start is given up (that it is
+        // still letting go of the base, say) is said then.
+        [Fact]
+        public void Giving_a_start_up_says_what_the_host_left_to_say()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root)
+                {
+                    Ready = new TaskCompletionSource<bool>().Task,
+                    ProblemOnDispose = new LabNotice("Still finishing", "The test is still finishing."),
+                };
+                var told = new List<string>();
+                var window = Started(host, told);
+
+                Sta.Do(() => ((Button)window.FindName("CancelStartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+
+                Assert.Equal("The test is still finishing.", Assert.Single(told));
+                window.EndWithoutAsking();
+            }));
+        }
+
+        // A host that is ready at once (the developer EXE) never shows any of it.
+        [Fact]
+        public void A_host_that_is_ready_at_once_shows_no_getting_ready()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root);
+                var window = Started(host, new List<string>());
+
+                Assert.Equal(Visibility.Collapsed, ((Button)window.FindName("CancelStartButton")).Visibility);
+                Assert.True(((Button)window.FindName("StartButton")).IsEnabled);
+                Assert.Equal(Visibility.Visible, Shown(window, "RunPanel"));
+                window.EndWithoutAsking();
+            }));
+        }
+
         // ── A host's own words for steps and failures ────────────────────
 
         private const string OneSoftwareStep =
@@ -329,7 +418,7 @@ namespace FanaBridge.Tests.Lab.UI
                     if (hostHasWords)
                         host.Wording = new LabWording
                         {
-                            FailureText = (kind, error) => kind == StepFailureKind.NotDelivered ? "The wheel base did not take a command. Press R." : error,
+                            FailureText = (step, kind, error) => kind == StepFailureKind.NotDelivered ? "The wheel base did not take a command. Press R." : error,
                             StepKind = type => "A STEP",
                             StepProgress = step => "Working…",
                             ShowStepResults = false,
@@ -350,13 +439,45 @@ namespace FanaBridge.Tests.Lab.UI
             }));
         }
 
+        // A host can say a failed step is not to be skipped: the Skip button
+        // goes, and the S key does nothing. Without that word, Skip is there
+        // as it always was.
+        [Fact]
+        public void A_step_the_host_says_cannot_be_skipped_offers_retry_alone()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                foreach (bool skippable in new[] { true, false })
+                {
+                    var host = new FakeLabHost(root, "labDisconnect") { Action = _ => StepResult.Failure("it failed") };
+                    if (!skippable) host.Wording = new LabWording { CanSkip = step => false };
+                    host.Listed.Add(ScenarioEntry.FromText("ok.json", OneSoftwareStep));
+                    var window = new RunnerWindow(host) { TellForTest = (text, caption, error) => { } };
+                    Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                    Sta.Pump(() => Text(window, "ErrorText").Length > 0);
+                    var skip = (Button)window.FindName("SkipButton");
+
+                    Assert.Equal(skippable ? Visibility.Visible : Visibility.Collapsed, skip.Visibility);
+
+                    // The click is what the S key does too.
+                    Sta.Do(() => skip.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                    Sta.Pump(() => host.Events.Contains("step.skip"), TimeSpan.FromMilliseconds(skippable ? 10000 : 200));
+
+                    Assert.Equal(skippable, host.Events.Contains("step.skip"));
+                    window.EndWithoutAsking();
+                }
+            }));
+        }
+
         // ── Closing ──────────────────────────────────────────────────────
 
-        // The person's own close is answered with a question. It is asked
-        // after the Closing event has returned, so the window is not left
-        // "closing" behind a dialog.
+        // Every close of a window with a session running is answered with the
+        // question, whoever closed it and however: a plain Close() here, with
+        // nothing to say the person asked for it. It is asked after the
+        // Closing event has returned, so the window is not left "closing"
+        // behind a dialog.
         [Fact]
-        public void The_person_closing_the_window_is_asked_and_no_keeps_the_session_running()
+        public void Closing_the_window_over_a_session_asks_first_and_no_keeps_the_session_running()
         {
             InTempRoot(root => OnStaThread(() =>
             {
@@ -365,7 +486,6 @@ namespace FanaBridge.Tests.Lab.UI
                 int asked = 0;
                 window.AskForTest = (text, caption) => { asked++; return false; };
 
-                window.NoteCloseCommandForTest();
                 window.Close();
                 Assert.Equal(0, asked);                 // not from inside Closing
                 Sta.Pump(() => asked > 0);
@@ -375,7 +495,6 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.DoesNotContain("dispose", host.Events);
 
                 window.AskForTest = (text, caption) => true;
-                window.NoteCloseCommandForTest();
                 window.Close();
                 Sta.Pump(() => window.IsClosedForTest);
 
@@ -402,7 +521,6 @@ namespace FanaBridge.Tests.Lab.UI
                     return false;                // and the person says no
                 };
 
-                window.NoteCloseCommandForTest();
                 window.Close();
                 Sta.Pump(() => window.IsClosedForTest);
 
@@ -430,6 +548,48 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.True(window.IsClosedForTest);
                 Assert.Single(host.Events, e => e == "dispose");
                 Assert.Single(host.Events, e => e == "session.abort");
+            }));
+        }
+
+        // What the session left for the person to put right is shown when the
+        // window is closed over it, whoever closed the window: a plain
+        // Close() used to end the session and say nothing.
+        [Fact]
+        public void Closing_the_window_over_a_session_shows_what_the_session_left_to_say()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root) { ProblemOnDispose = new LabNotice("Still disabled", "The base is still disabled.") };
+                var told = new List<string>();
+                var window = Started(host, told);
+                window.AskForTest = (text, caption) => true;
+
+                window.Close();
+                Sta.Pump(() => window.IsClosedForTest);
+
+                Assert.True(window.IsClosedForTest);
+                Assert.Equal("The base is still disabled.", Assert.Single(told));
+            }));
+        }
+
+        // Ending without asking shows no dialog either: what the session left
+        // to say goes to the host that asked for it, and is not lost.
+        [Fact]
+        public void Ending_without_asking_shows_no_dialog_and_hands_what_was_left_to_say_to_the_host()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root) { ProblemOnDispose = new LabNotice("ITM was left switched off", "ITM is off.") };
+                var told = new List<string>();
+                var handed = new List<LabNotice>();
+                var window = Started(host, told);
+                window.ProblemNotTold = handed.Add;
+
+                window.EndWithoutAsking();
+
+                Assert.Empty(told);
+                Assert.Equal("ITM is off.", Assert.Single(handed).Message);
+                Assert.True(window.IsClosedForTest);
             }));
         }
 
@@ -476,6 +636,96 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.Equal("", ((TextBlock)window.FindName("ZipText")).Text);
                 window.EndWithoutAsking();
             }));
+        }
+
+        // Saving the zip and showing it in Explorer are two things. A zip
+        // that was saved is said to be saved, with where it is, when only
+        // Explorer failed; "could not be saved" is for one that was not.
+        [Fact]
+        public void A_zip_that_was_saved_is_said_to_be_saved_even_when_explorer_cannot_show_it()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root)
+                {
+                    Wording = new LabWording { ZipButton = "Save as a zip", ZipNotShown = "It is next to the results folder.", ZipFailed = ex => "The zip could not be saved." },
+                };
+                var window = Started(host, new List<string>());
+                Sta.Do(() => ((Button)window.FindName("DoneButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Sta.Pump(() => Shown(window, "DonePanel") == Visibility.Visible);
+                var zip = (Button)window.FindName("ZipButton");
+                string directory = host.Opened!.Directory;
+
+                window.RevealForTest = path => throw new System.ComponentModel.Win32Exception("explorer.exe could not be started");
+                Sta.Do(() => zip.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+
+                Assert.True(File.Exists(directory + ".zip"));
+                Assert.Equal("Saved " + directory + ".zip. It is next to the results folder.", Text(window, "ZipText"));
+
+                // One that really cannot be saved: the folder has gone.
+                Directory.Delete(directory, recursive: true);
+                string? revealed = null;
+                window.RevealForTest = path => revealed = path;
+                Sta.Do(() => zip.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+
+                Assert.Equal("The zip could not be saved.", Text(window, "ZipText"));
+                Assert.Null(revealed);
+                window.EndWithoutAsking();
+            }));
+        }
+
+        // A host can learn something about a session after its finished
+        // screen was filled, and has the summary filled again. Only while
+        // that session's finished screen is what is showing.
+        [Fact]
+        public void The_finished_screen_can_be_filled_again_when_the_host_knows_more()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new SummarizingHost(root);
+                host.Listed.Add(ScenarioEntry.FromText("ok.json", OneInstruction));
+                var window = new RunnerWindow(host) { TellForTest = (text, caption, error) => { } };
+                Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                string directory = host.Inner.Opened!.Directory;
+                Assert.False(window.RefreshFinished(directory));   // still running
+
+                Sta.Do(() => ((Button)window.FindName("DoneButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Sta.Pump(() => Shown(window, "DonePanel") == Visibility.Visible);
+                var summary = (TextBox)window.FindName("SummaryText");
+                Assert.Equal("first", summary.Text);
+
+                host.Summary = "ITM was left switched off. first";
+                Assert.False(window.RefreshFinished(Path.Combine(root, "some-other-session")));
+                Assert.Equal("first", summary.Text);
+                Assert.True(window.RefreshFinished(directory));
+                Assert.Equal("ITM was left switched off. first", summary.Text);
+
+                // Moved on to the list: there is no finished screen to fill.
+                Sta.Do(() => ((Button)window.FindName("AnotherButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Assert.False(window.RefreshFinished(directory));
+                window.EndWithoutAsking();
+                Assert.False(window.RefreshFinished(directory));
+                Assert.False(window.TellNotice(new LabNotice("t", "m")));
+            }));
+        }
+
+        // A host whose summary a test can change. Everything else is the fake's.
+        private sealed class SummarizingHost : ILabHost
+        {
+            public readonly FakeLabHost Inner;
+            public string Summary = "first";
+            public SummarizingHost(string root) { Inner = new FakeLabHost(root); }
+            public List<ScenarioEntry> Listed => Inner.Listed;
+            public LabCapabilities Capabilities => Inner.Capabilities;
+            public string SessionRoot => Inner.SessionRoot;
+            public IReadOnlyList<ScenarioEntry> Scenarios() => Inner.Scenarios();
+            public string StartNotice => Inner.StartNotice;
+            public string NoScenariosNotice => Inner.NoScenariosNotice;
+            public LabWording Wording => Inner.Wording;
+            public string? WhyNotNow(FanaBridge.Lab.Scenarios.Scenario scenario) => null;
+            public LabNotice? BeforeStart(FanaBridge.Lab.Scenarios.Scenario scenario) => null;
+            public ILabHostSession Open(LabSessionInfo session, Action<string> log) => Inner.Open(session, log);
+            public string Summarize(string sessionDirectory) => Summary;
         }
 
         private static void InTempRoot(Action<string> body)

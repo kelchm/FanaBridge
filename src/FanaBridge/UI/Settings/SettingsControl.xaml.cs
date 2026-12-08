@@ -301,6 +301,33 @@ namespace FanaBridge.UI.Settings
             // normally finishes long before this page is first opened, so render
             // the current snapshot immediately.
             UpdateUpdateBanner();
+
+            // What a hardware test left to say when it had no window to say
+            // it in: said here, now and as it comes in.
+            FanaBridge.HardwareTest.HardwareTestNotices.Added += OnHardwareTestNotice;
+            OnHardwareTestNotice();
+        }
+
+        // Any thread. Shown once this page's own thread is free, so nothing
+        // that raises it is held up behind a dialog.
+        private void OnHardwareTestNotice()
+        {
+            try { Dispatcher.BeginInvoke(new Action(ShowHardwareTestNotices)); }
+            catch (InvalidOperationException) { /* the dispatcher has shut down */ }
+        }
+
+        private void ShowHardwareTestNotices()
+        {
+            // Not loaded: they wait for the next time this page is.
+            if (!IsLoaded) return;
+            foreach (var notice in FanaBridge.HardwareTest.HardwareTestNotices.Take())
+            {
+                var owner = Window.GetWindow(this);
+                if (owner != null)
+                    MessageBox.Show(owner, notice.Message, notice.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+                else
+                    MessageBox.Show(notice.Message, notice.Title, MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -311,6 +338,7 @@ namespace FanaBridge.UI.Settings
             _itmStatusTimer?.Stop();
             Plugin.StateChanged -= OnPluginStateChanged;
             Plugin.UpdateStateChanged -= OnUpdateStateChanged;
+            FanaBridge.HardwareTest.HardwareTestNotices.Added -= OnHardwareTestNotice;
         }
 
         private System.Windows.Threading.DispatcherTimer _itmStatusTimer;
@@ -1063,16 +1091,21 @@ namespace FanaBridge.UI.Settings
                 SimHub.Logging.Current.Warn("FanaBridge: the hardware test window failed: " + ex);
                 // Without this the link would seem to do nothing at all.
                 MessageBox.Show(
-                    HardwareTestWindowFailed + ex.Message,
+                    HardwareTestWindowFailed,
                     "Hardware test", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             UpdateStatus();
+            // A test the window ended without a word may have left something to say.
+            ShowHardwareTestNotices();
         }
 
+        // What went wrong is in the log, in a developer's words. A test that
+        // was running has been told to stop; it can still be finishing with
+        // the wheel base, so nothing is said of the wheel being back.
         internal const string HardwareTestWindowFailed =
             "The hardware test window could not be opened, or closed because of an error. " +
-            "If a test was running, it has been stopped and FanaBridge has taken your wheel back.\n\n" +
-            "The details are in SimHub's log. If it keeps happening, please open a GitHub issue and say what you did.\n\n";
+            "If a test was running, it has been stopped, and FanaBridge takes your wheel back once the test has finished with the wheel base.\n\n" +
+            "The details are in SimHub's log. If it keeps happening, please open a GitHub issue and say what you did.";
 
         private const string CopyLinkLabel = "Copy Debug Info";
         private DispatcherTimer _copyFlashTimer;

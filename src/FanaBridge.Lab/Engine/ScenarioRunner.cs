@@ -19,8 +19,17 @@ namespace FanaBridge.Lab.Engine
         /// <summary>None of the kinds below: the message is all there is.</summary>
         Other,
 
-        /// <summary>The base was not connected, or was not the one the session is for.</summary>
+        /// <summary>The base was not connected.</summary>
         BaseNotConnected,
+
+        /// <summary>A base was connected, and it was not the one the session is for.</summary>
+        AnotherBase,
+
+        /// <summary>
+        /// A base was connected and had not yet said which it is, so it
+        /// could not be told whether it was the one the session is for.
+        /// </summary>
+        BaseNotIdentified,
 
         /// <summary>The base was connected and a report was not delivered to it.</summary>
         NotDelivered,
