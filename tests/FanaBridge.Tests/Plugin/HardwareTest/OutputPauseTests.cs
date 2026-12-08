@@ -122,6 +122,36 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Equal(0, seen);
         }
 
+        // The hand-offs empty the wheelbase's buffer, but a reply can still
+        // be in the transport's own queue, not yet read by the plugin's update
+        // thread. Its next pass would buffer it for the new owner.
+        [Fact]
+        public void A_reply_still_queued_in_the_transport_at_either_hand_off_reaches_neither_side()
+        {
+            var bench = Bench.WithHub("PHUB", "PBME");
+            int seen = 0;
+
+            // The base answered FanaBridge just before the hand-over.
+            bench.Wire.Itm.Enqueue(new byte[64].With(0xFF, 0x05, 0x01));
+            bench.Plugin.LendToHardwareTest();
+            bench.ServiceConnection();
+            bench.Wheelbase.DrainItmReports(_ => seen++);
+            Assert.Equal(0, seen);
+
+            // The base answered the test just before the hand-back.
+            bench.Wire.Itm.Enqueue(new byte[64].With(0xFF, 0x05, 0x02));
+            bench.Plugin.TakeBackFromHardwareTest();
+            bench.ServiceConnection();
+            bench.Wheelbase.DrainItmReports(_ => seen++);
+            Assert.Equal(0, seen);
+
+            // What arrives afterwards is the new owner's, as before.
+            bench.Wire.Itm.Enqueue(new byte[64].With(0xFF, 0x05, 0x03));
+            bench.ServiceConnection();
+            bench.Wheelbase.DrainItmReports(_ => seen++);
+            Assert.Equal(1, seen);
+        }
+
         // The settings page's display test, the profile wizard, the Tuning
         // tab, the button lighting save and an LED write still on a pool
         // thread all send through these shared encoders.
