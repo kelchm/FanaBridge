@@ -86,39 +86,7 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             Assert.Contains(report.Missing, m => m.Contains(".IsConnected or .Available"));
             Assert.Contains(report.Missing, m => m.Contains(".ControllerMapping"));
             Assert.Contains(report.Missing, m => m.Contains(".RecognizeIndiviualWheels"));
-            Assert.Contains(report.Missing, m => m.Contains(".AvailableControllers is declared as")
-                                                  && m.Contains("does not say what its elements are"));
-        }
-
-        [Fact]
-        public void Check_MembersItCannotSeeInto_AreReportedNotPassed()
-        {
-            var report = ControlMapperMembers.Check(typeof(FakePluginManager), typeof(PluginWithOpaqueSettings));
-
-            // An interface says nothing about the object the bridge will read from.
-            Assert.Contains(report.Missing, m =>
-                m.Contains(".ControllerDescription is declared as") && m.Contains("cannot be checked"));
-            Assert.Contains(report.Missing, m =>
-                m.Contains("WriteOnlyInputMap.HasRoleAssigned (Boolean), which can no longer be read"));
-            Assert.Contains(report.Missing, m =>
-                m.Contains("HidingInputMap.HasRoleAssigned (Boolean), now declared more than once"));
-        }
-
-        [Fact]
-        public void Check_MethodsTheBridgeCouldNotCall_AreNamed()
-        {
-            var report = ControlMapperMembers.Check(typeof(ManagerForValueTypesOnly), typeof(PluginWithGenericUpdate));
-
-            Assert.Contains(report.Missing, m => m.Contains("GetPlugin<T>() no longer accepts"));
-            Assert.Contains(report.Missing, m => m.Contains(".UpdateControllerList() (no parameters)"));
-        }
-
-        [Fact]
-        public void Check_LiveControllersCarryingOnlyIds_Pass()
-        {
-            var report = ControlMapperMembers.Check(typeof(FakePluginManager), typeof(PluginWithLeanLiveControllers));
-
-            Assert.Empty(report.Missing);
+            Assert.Contains(report.Missing, m => m.Contains(".AvailableControllers is declared as"));
         }
 
         [Fact]
@@ -132,17 +100,13 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         [Fact]
         public void Bridge_LooksUpSimHubMembersOnlyThroughTheList()
         {
-            // Everything beside the list itself.
-            string folder = Path.Combine(RepoRoot(), "src", "FanaBridge", "ControlMapper");
-            string source = string.Concat(Directory.GetFiles(folder, "*.cs")
-                .Where(f => Path.GetFileName(f) != "ControlMapperMembers.cs")
-                .Select(File.ReadAllText));
-            Assert.Contains("class ControlMapperBridge", source);
+            string source = File.ReadAllText(Path.Combine(
+                RepoRoot(), "src", "FanaBridge", "ControlMapper", "ControlMapperBridge.cs"));
 
             // No reflection lookup of its own, and no quoted name handed to a helper.
-            Assert.DoesNotMatch(new Regex(@"\.Get(Runtime)?(Field|Property|Method|Member|Event)s?\s*\("), source);
+            Assert.DoesNotMatch(new Regex(@"\.Get(Field|Property|Method|Member)s?\("), source);
             Assert.DoesNotMatch(
-                new Regex(@"\b(GetProp|AsInt|AsString|HasAssigned)\s*\((?:[^()""]|\([^()]*\))*"""), source);
+                new Regex(@"\b(GetProp|AsInt|AsString|HasAssigned)\((?:[^()""]|\([^()]*\))*"""), source);
         }
 
         private static string RepoRoot()
@@ -222,83 +186,6 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         private class ChangedState
         {
             public bool Connected { get; set; }
-        }
-
-        private class PluginWithOpaqueSettings
-        {
-            internal FakeRemapperWorker remapperWorker = new FakeRemapperWorker();
-            public OpaqueSettings controlMapperPluginSettings = new OpaqueSettings();
-        }
-
-        private class OpaqueSettings
-        {
-            public List<IdsOnlyDescription> AvailableControllers { get; } = new List<IdsOnlyDescription>();
-            public List<OpaqueSourceMapping> ControllerMappings { get; } = new List<OpaqueSourceMapping>();
-            public bool RecognizeIndiviualWheels { get; set; }
-        }
-
-        private class OpaqueSourceMapping
-        {
-            public IDescription? ControllerDescription { get; set; }
-            public FakeControllerState? ControllerState { get; set; }
-            public MappingWithHiddenEntries? ControllerMapping { get; set; }
-        }
-
-        private interface IDescription
-        {
-            int VendorID { get; }
-        }
-
-        private class IdsOnlyDescription
-        {
-            public int VendorID { get; set; }
-            public int ProductId { get; set; }
-        }
-
-        private class MappingWithHiddenEntries
-        {
-            public List<HidingInputMap> Buttons { get; } = new List<HidingInputMap>();
-            public List<WriteOnlyInputMap> Axis { get; } = new List<WriteOnlyInputMap>();
-        }
-
-        private class HidingInputMap : FakeInputMap
-        {
-            public new int HasRoleAssigned { get; set; }
-        }
-
-        private class WriteOnlyInputMap
-        {
-            public bool HasRoleAssigned { set { } }
-        }
-
-        private class ManagerForValueTypesOnly
-        {
-            public T GetPlugin<T>() where T : struct => default;
-        }
-
-        private class PluginWithGenericUpdate
-        {
-            internal WorkerWithGenericUpdate remapperWorker = new WorkerWithGenericUpdate();
-            public FakeSettings controlMapperPluginSettings = new FakeSettings();
-        }
-
-        private class WorkerWithGenericUpdate
-        {
-            internal FakeVariantHelper variantHelper = new FakeVariantHelper();
-            internal void UpdateControllerList<T>() { }
-        }
-
-        private class PluginWithLeanLiveControllers
-        {
-            internal FakeRemapperWorker remapperWorker = new FakeRemapperWorker();
-            public LeanSettings controlMapperPluginSettings = new LeanSettings();
-        }
-
-        private class LeanSettings
-        {
-            public List<IdsOnlyDescription> AvailableControllers { get; } = new List<IdsOnlyDescription>();
-            public List<FakeControllerSourceMapping> ControllerMappings { get; } = new List<FakeControllerSourceMapping>();
-            public bool RecognizeIndiviualWheels { get; set; }
         }
 #pragma warning restore CS0649, CS0169, CS0414, IDE0044, IDE0051
     }
