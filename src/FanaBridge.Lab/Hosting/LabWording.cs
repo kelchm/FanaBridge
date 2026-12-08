@@ -72,6 +72,12 @@ namespace FanaBridge.Lab.Hosting
         /// </summary>
         public string? ZipButton { get; set; }
 
+        /// <summary>Shown beside the zip button while the session's files are not yet closed.</summary>
+        public string ZipNotYet { get; set; } = "The session is still finishing; the zip can be saved when it has.";
+
+        /// <summary>What goes in front of the reason a zip could not be written.</summary>
+        public string ZipFailed { get; set; } = "The zip could not be written: ";
+
         /// <summary>
         /// True when <see cref="ILabHost.Summarize"/> returns sentences for a
         /// person, shown wrapped in the window's own font; false when it

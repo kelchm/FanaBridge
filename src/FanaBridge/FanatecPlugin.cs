@@ -217,7 +217,11 @@ namespace FanaBridge
         /// recording, so its record can hold the blank but no frame that was
         /// drawn from a game.
         /// </param>
-        internal void LendToHardwareTest(Action onceQuiet = null)
+        /// <param name="onFailure">
+        /// Called when the hand-over fails, before FanaBridge's output is let
+        /// go again: where a test stops recording, for the same reason.
+        /// </param>
+        internal void LendToHardwareTest(Action onceQuiet = null, Action onFailure = null)
         {
             // First, so a device frame that has not yet started does nothing.
             _hardwareTestActive = true;
@@ -258,6 +262,11 @@ namespace FanaBridge
             }
             catch
             {
+                try { onFailure?.Invoke(); }
+                catch (Exception ex)
+                {
+                    SimHub.Logging.Current.Warn("FanaBridge: undoing a hardware test's hand-over: " + ex.Message);
+                }
                 UndoLoan();
                 throw;
             }

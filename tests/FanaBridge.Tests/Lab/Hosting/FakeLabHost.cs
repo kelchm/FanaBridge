@@ -56,6 +56,12 @@ namespace FanaBridge.Tests.Lab.Hosting
         public LabStatus Status { get; } = new LabStatus("fake", ok: null);
         public LabNotice? Problem { get; private set; }
 
+        /// <summary>When the host's side is ready; at once unless a test says otherwise.</summary>
+        public Task Ready { get; set; } = Task.CompletedTask;
+
+        /// <summary>Whether the folder is complete; a test can hold it back.</summary>
+        public bool FilesClosed { get; set; } = true;
+
         /// <summary>What <see cref="Dispose"/> leaves in <see cref="Problem"/>.</summary>
         public LabNotice? ProblemOnDispose { get; set; }
 

@@ -175,6 +175,12 @@ namespace FanaBridge.HardwareLab.Host
         /// </summary>
         public LabNotice? Problem { get; private set; }
 
+        /// <summary>Ready as soon as it is opened: the connection is made by the rig thread, and steps wait for it.</summary>
+        public Task Ready => Task.CompletedTask;
+
+        /// <summary>The trace is stopped by <see cref="Dispose"/>, which waits for it.</summary>
+        public bool FilesClosed { get; private set; }
+
         /// <summary>
         /// Closes the EXE's side. Disposing the connection is what meets the
         /// host's obligation: its rig thread runs the exit rules after its
@@ -190,6 +196,7 @@ namespace FanaBridge.HardwareLab.Host
                 Problem = ProblemFor(_software.RestoreDevices(), stillStopping,
                     gateLeftOff: !stillStopping && _connection?.LabRig.GateLeftOff == true);
                 HidTrace.Stop(TimeSpan.FromSeconds(5));
+                FilesClosed = true;
             }
         }
 

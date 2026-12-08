@@ -787,6 +787,276 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.False(identity.IsStill(bench.Wheelbase));
         }
 
+        // ── The window going away ────────────────────────────────────────
+
+        // The window is the only way to stop a test. If its dialog comes back
+        // without the window ever having been told it was closing, the test
+        // would run on with FanaBridge paused and nobody able to end it.
+        [Fact]
+        public void When_the_dialog_comes_back_with_a_test_still_running_the_test_is_ended()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            var host = Host(bench, ShowThenWait);
+            PluginLabSession? hosted = null;
+            var told = new List<string>();
+
+            FanaBridge.Tests.Lab.UI.Sta.Run(() =>
+            {
+                host.Show(null, window =>
+                {
+                    window.TellForTest = (text, caption, error) => told.Add(text);
+                    window.AskForTest = (text, caption) => throw new InvalidOperationException("nothing should have been asked");
+                    var start = (System.Windows.Controls.Button)window.FindName("StartButton");
+                    FanaBridge.Tests.Lab.UI.Sta.Do(() => start.RaiseEvent(
+                        new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)));
+                    // Until the test is at its question, with ITM switched off by its second step.
+                    FanaBridge.Tests.Lab.UI.Sta.Pump(() =>
+                        ((System.Windows.FrameworkElement)window.FindName("RunPanel")).Visibility == System.Windows.Visibility.Visible
+                        && bench.Wire.Since(0).Contains(GateOff));
+                    hosted = host.LastSession;
+                    Assert.True(bench.Plugin.HardwareTestActive);
+                    Assert.False(window.IsClosedForTest);
+                    return null;   // the dialog is gone; Closing never ran
+                });
+            });
+
+            Assert.Empty(told);
+            Assert.NotNull(hosted);
+            Until(() => hosted!.Ended, "the test was left running after its window had gone");
+            Assert.False(bench.Plugin.HardwareTestActive);
+            // Ended as any test is: what it lit blanked, the gate it turned off back on.
+            Assert.Equal(GateOn, bench.Wire.Since(0).Last());
+            var marks = Trace(hosted!.Directory).Where(l => (string?)l["kind"] == "mark").Select(l => (string?)l["name"]).ToList();
+            Assert.Contains("session.abort", marks);
+        }
+
+        [Fact]
+        public void A_dialog_that_throws_still_ends_the_test()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, ShowThenWait);
+
+            FanaBridge.Tests.Lab.UI.Sta.Run(() =>
+            {
+                Assert.Throws<InvalidOperationException>(() => host.Show(null, window =>
+                {
+                    window.TellForTest = (text, caption, error) => { };
+                    var start = (System.Windows.Controls.Button)window.FindName("StartButton");
+                    FanaBridge.Tests.Lab.UI.Sta.Do(() => start.RaiseEvent(
+                        new System.Windows.RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent)));
+                    FanaBridge.Tests.Lab.UI.Sta.Pump(() => host.LastSession?.Status.Ok == true);
+                    throw new InvalidOperationException("the dialog could not be shown");
+                }));
+            });
+
+            Until(() => host.LastSession!.Ended, "the test was left running");
+            Assert.False(bench.Plugin.HardwareTestActive);
+        }
+
+        // ── A start that does not happen ─────────────────────────────────
+
+        // Without its trace a test records nothing worth sending. It is
+        // refused before the wheel base is touched.
+        [Fact]
+        public void A_test_whose_trace_file_cannot_be_opened_does_not_start_and_nothing_is_lent()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            var host = Host(bench, ShowThenWait);
+            host.PrepareTrace = (directory, header) =>
+                new TraceSession("lab", () => throw new IOException("the disk is full"));
+            int mark = bench.Wire.Count;
+
+            var refused = Assert.Throws<InvalidOperationException>(() => Start(host));
+
+            Assert.Contains("the disk is full", refused.Message);
+            Assert.Contains("Nothing was sent", refused.Message);
+            Assert.False(bench.Plugin.HardwareTestActive);
+            Assert.Empty(bench.Wire.Since(mark));   // not even the blank
+            Assert.Null(HidTrace.Session);
+            Assert.Null(host.LastSession);
+            // The next attempt is not held up by one that never began.
+            Assert.Null(host.BeforeStart(host.Scenarios()[0].Scenario!));
+            Bench.Frame(device, "4");
+            Assert.NotEmpty(bench.Wire.Since(mark));
+        }
+
+        // A hand-over that fails on the rig thread, after Open has returned:
+        // here, because something else switched a trace on meanwhile. The
+        // loan is undone and the runner is told the start did not happen.
+        [Fact]
+        public async Task A_hand_over_that_fails_is_undone_and_reported_as_a_start_that_did_not_happen()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            var host = Host(bench, ShowThenWait);
+            var other = new TraceSession("test", () => new StringWriter());
+
+            LabSession session;
+            using (var drawing = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                // A frame in flight holds the hand-over at its first step.
+                int frameThread = 0;
+                bench.Wire.BeforeSend = _ =>
+                {
+                    if (Environment.CurrentManagedThreadId != Volatile.Read(ref frameThread)) return;
+                    drawing.Set();
+                    release.Wait(Wait);
+                };
+                var frame = new Thread(() =>
+                {
+                    Volatile.Write(ref frameThread, Environment.CurrentManagedThreadId);
+                    Bench.Frame(device, "4");
+                });
+                frame.Start();
+                Assert.True(drawing.Wait(Wait));
+
+                session = Start(host);
+                Assert.False(Hosted(session).Ready.IsCompleted);
+                HidTrace.Install(other);
+                release.Set();
+                frame.Join();
+                bench.Wire.BeforeSend = null;
+            }
+
+            try
+            {
+                var failure = await Assert.ThrowsAsync<InvalidOperationException>(() => Hosted(session).Ready);
+                Assert.Contains("could not hand the wheel base over", failure.Message);
+                Until(() => Hosted(session).Ended, "the rig thread never finished");
+
+                Assert.False(bench.Plugin.HardwareTestActive);
+                int mark = bench.Wire.Count;
+                Bench.Frame(device, "5");
+                Assert.NotEmpty(Bench.Segments(bench.Wire.Sent().Skip(mark)));
+                Assert.True(bench.Plugin.Display.DisplayText("123"));
+
+                // What the runner does with a start that did not happen.
+                session.Dispose();
+                Assert.Null(session.Problem);
+                Assert.False(File.Exists(Path.Combine(session.Directory, "answers.txt")));
+                Assert.Same(other, HidTrace.Session);
+            }
+            finally
+            {
+                HidTrace.Install(null);
+                other.Close(Wait);
+            }
+            Assert.Null(host.BeforeStart(host.Scenarios()[0].Scenario!));
+        }
+
+        // ── What the session's trace records ─────────────────────────────
+
+        // The trace starts recording only once FanaBridge's own output is
+        // stopped: the blank is in it, a frame drawn from a game is not.
+        [Fact]
+        public async Task The_sessions_trace_is_not_recording_while_a_frame_of_fanabridges_is_still_being_sent()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            var host = Host(bench, WaitThenShow);
+
+            var recordingAt = new List<KeyValuePair<int, bool>>();   // thread, whether a trace was recording
+            using (var drawing = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                int frameThread = 0;
+                bench.Wire.BeforeSend = _ =>
+                {
+                    int thread = Environment.CurrentManagedThreadId;
+                    if (thread == Volatile.Read(ref frameThread))
+                    {
+                        drawing.Set();
+                        release.Wait(Wait);
+                    }
+                    lock (recordingAt) recordingAt.Add(new KeyValuePair<int, bool>(thread, HidTrace.Session != null));
+                };
+                var frame = new Thread(() =>
+                {
+                    Volatile.Write(ref frameThread, Environment.CurrentManagedThreadId);
+                    Bench.Frame(device, "4");
+                });
+                frame.Start();
+                Assert.True(drawing.Wait(Wait));
+
+                using (var session = Start(host))
+                {
+                    int rig = Hosted(session).RigThreadId;
+                    release.Set();
+                    frame.Join();
+                    await Hosted(session).Ready;
+                    bench.Wire.BeforeSend = null;
+
+                    KeyValuePair<int, bool>[] seen;
+                    lock (recordingAt) seen = recordingAt.ToArray();
+                    Assert.Contains(seen, s => s.Key == frameThread);
+                    Assert.All(seen.Where(s => s.Key == frameThread), s => Assert.False(s.Value, "a live frame was sent while the session's trace was recording"));
+                    // The hand-over's blank is recorded.
+                    Assert.Contains(seen, s => s.Key == rig);
+                    Assert.All(seen.Where(s => s.Key == rig), s => Assert.True(s.Value));
+                }
+            }
+            Until(() => !bench.Plugin.HardwareTestActive, "the base was not handed back");
+            Assert.Null(HidTrace.Session);
+        }
+
+        private sealed class FailingWriter : TextWriter
+        {
+            public volatile bool Fail;
+            public override System.Text.Encoding Encoding => System.Text.Encoding.UTF8;
+            public override void Write(char value) { if (Fail) throw new IOException("the disk is full"); }
+            public override void Write(string? value) { if (Fail) throw new IOException("the disk is full"); }
+            public override void Write(char[] buffer, int index, int count) { if (Fail) throw new IOException("the disk is full"); }
+        }
+
+        [Fact]
+        public async Task A_trace_that_stopped_being_written_is_said_on_the_finished_screen_and_in_the_answers()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, ShowThenWait);
+            var writer = new FailingWriter();
+            host.PrepareTrace = (directory, header) => new TraceSession("lab", () => writer);
+
+            string directory;
+            using (var session = Start(host))
+            {
+                directory = session.Directory;
+                await session.Runner.StartAsync();
+                writer.Fail = true;
+                await session.Runner.AnswerAsync(new Dictionary<string, Answer> { ["q"] = new Answer("ABC") });
+            }
+            Until(() => host.LastSession!.FilesClosed, "the session's files were never closed");
+
+            Assert.NotNull(host.LastSession!.TraceProblem);
+            string summary = host.Summarize(directory);
+            Assert.Contains("The record of this test is incomplete", summary);
+            Assert.Contains("incomplete", File.ReadAllText(Path.Combine(directory, "answers.txt")));
+        }
+
+        [Fact]
+        public async Task A_whole_trace_is_not_remarked_on()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, ShowThenWait);
+            string directory;
+            using (var session = Start(host))
+            {
+                directory = session.Directory;
+                await session.Runner.StartAsync();
+            }
+            Until(() => host.LastSession!.FilesClosed, "the session's files were never closed");
+
+            Assert.Null(host.LastSession!.TraceProblem);
+            Assert.DoesNotContain("incomplete", host.Summarize(directory));
+            Assert.DoesNotContain("Record:", File.ReadAllText(Path.Combine(directory, "answers.txt")));
+        }
+
         // ── A trace that was already running ─────────────────────────────
 
         [Fact]
@@ -814,8 +1084,13 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 // No second trace was started, and the one running was left running.
                 Assert.Empty(Directory.GetFiles(directory, "*.jsonl"));
                 Assert.Same(running, HidTrace.Session);
+                // The note names the file and not where it is: a path on this
+                // PC can hold an account name, and the folder is sent on.
                 string note = File.ReadAllText(Path.Combine(directory, "trace-location.txt"));
-                Assert.Contains(running!.Path!, note);
+                Assert.Contains(Path.GetFileName(running!.Path!), note);
+                Assert.DoesNotContain(Path.GetDirectoryName(running.Path!)!, note);
+                Assert.DoesNotContain(Path.GetTempPath().TrimEnd('\\'), note);
+                Assert.DoesNotContain(Environment.UserName, note, StringComparison.OrdinalIgnoreCase);
                 Assert.True(File.Exists(Path.Combine(directory, "answers.txt")));
             }
 
