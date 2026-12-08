@@ -401,7 +401,14 @@ namespace FanaBridge.HardwareTest
                 "The record of this test is incomplete: " + session.TraceProblem + ". " +
                 "Send the results all the same and say so in the issue; you may be asked to run the test again.\n\n";
 
+            // Said in a dialog when the test ended, unless a step was still
+            // running then: this is where it is said once that step has ended.
+            string gate = session != null && session.Ended && session.Rig.GateLeftOff
+                ? "ITM was left switched off. " + GateLeftOff + "\n\n"
+                : "";
+
             return
+                gate +
                 incomplete +
                 (_plugin.HardwareTestActive
                     ? "FanaBridge takes your wheel back as soon as the test has finished with the wheel base.\n\n"
@@ -944,6 +951,11 @@ namespace FanaBridge.HardwareTest
         /// <returns>False when the rig thread was still in a step when the wait ended.</returns>
         public bool EndForTeardown()
         {
+            // A session that was already over has said what it had to say,
+            // to the person, and FanaBridge has had the base back since. What
+            // ITM is set to now is no longer this session's to change.
+            if (_ended) return true;
+
             _forTeardown = true;
             Rig.CloseToWork();
             _stopping = true;
