@@ -1,4 +1,7 @@
 using System;
+using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Leds;
 using FanaBridge.Display;
@@ -70,11 +73,21 @@ namespace FanaBridge.Tests.Plugin.Settings
             stored["buttonLighting"] = new JObject { ["onExit"] = ButtonLightingSettings.Off };
             var original = FanatecSettingsSnapshot.FromJson(stored);
             var defaults = FanatecSettingsSnapshot.Defaults();
-            var properties = typeof(FanatecSettingsSnapshot).GetProperties();
 
-            foreach (var property in properties)
-                Assert.False(Equals(property.GetValue(original), property.GetValue(defaults)),
-                    $"Give {property.Name} a non-default fixture value.");
+            // Every setting, one by one: the display settings are a value of
+            // their own inside the snapshot, and each of theirs counts too.
+            var settingsOf = new List<(string Name, bool IsDisplay, Func<FanatecSettingsSnapshot, object?> Read)>();
+            foreach (var property in typeof(FanatecSettingsSnapshot).GetProperties())
+            {
+                if (property.Name != nameof(original.Display))
+                    settingsOf.Add((property.Name, false, s => property.GetValue(s)));
+            }
+            foreach (var property in typeof(DisplaySettings).GetProperties())
+                settingsOf.Add((property.Name, true, s => property.GetValue(s.Display)));
+
+            foreach (var setting in settingsOf)
+                Assert.False(Equals(setting.Read(original), setting.Read(defaults)),
+                    $"Give {setting.Name} a non-default fixture value.");
 
             // A dropped setting reads as false, 0 or null. For every setting, one of
             // these two snapshots holds something else.
@@ -87,21 +100,68 @@ namespace FanaBridge.Tests.Plugin.Settings
                 var encoder = source.WithEncoderMode(null);
                 var lighting = source.WithButtonLighting(null);
 
-                foreach (var property in properties)
+                foreach (var setting in settingsOf)
                 {
-                    var value = property.GetValue(source);
-                    var fallback = property.GetValue(defaults);
-                    bool isDisplay = typeof(DisplaySettings).GetProperty(property.Name) != null;
-                    bool isEncoder = property.Name == nameof(original.EncoderMode);
-                    bool isLighting = property.Name == nameof(original.ButtonLighting);
-                    Assert.True(Equals(isDisplay ? fallback : value, property.GetValue(display)),
-                        $"{property.Name} after WithDisplay");
-                    Assert.True(Equals(isEncoder ? fallback : value, property.GetValue(encoder)),
-                        $"{property.Name} after WithEncoderMode");
-                    Assert.True(Equals(isLighting ? fallback : value, property.GetValue(lighting)),
-                        $"{property.Name} after WithButtonLighting");
+                    var value = setting.Read(source);
+                    var fallback = setting.Read(defaults);
+                    bool isEncoder = setting.Name == nameof(original.EncoderMode);
+                    bool isLighting = setting.Name == nameof(original.ButtonLighting);
+                    Assert.True(Equals(setting.IsDisplay ? fallback : value, setting.Read(display)),
+                        $"{setting.Name} after WithDisplay");
+                    Assert.True(Equals(isEncoder ? fallback : value, setting.Read(encoder)),
+                        $"{setting.Name} after WithEncoderMode");
+                    Assert.True(Equals(isLighting ? fallback : value, setting.Read(lighting)),
+                        $"{setting.Name} after WithButtonLighting");
                 }
             }
+        }
+
+        [Fact]
+        public void EditingOneDisplaySetting_KeepsEveryOtherSetting()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            settings.Apply(StoredDocument(), isDefault: false);
+            var before = settings.Capture(false, false);
+
+            var committed = settings.UpdateDisplay(d => d with { IdleDisplayMinutes = 60 });
+
+            Assert.Equal(60, committed.IdleDisplayMinutes);
+            Assert.Same(committed, settings.Current.Display);
+            before["idleDisplayMinutes"] = 60;
+            Assert.True(JToken.DeepEquals(before, settings.Capture(false, false)),
+                "only the edited setting may differ, got: " + settings.Capture(false, false));
+        }
+
+        [Fact]
+        public void AnEditThatChangesNothing_NotifiesNobody_AndKeepsTheSnapshot()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            settings.Apply(StoredDocument(), isDefault: false);
+            var before = settings.Current;
+            var notifications = 0;
+            settings.Changed += (_, __) => notifications++;
+
+            var committed = settings.UpdateDisplay(d => d with { DisplayMode = "Speed" });
+
+            Assert.Same(before, settings.Current);
+            Assert.Same(before.Display, committed);
+            Assert.Equal(0, notifications);
+
+            settings.UpdateDisplay(d => d with { DisplayMode = "Gear" });
+            Assert.Equal(1, notifications);
+        }
+
+        [Fact]
+        public void AnEditedDisplayValueThatCannotBeStored_BecomesItsDefault()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+
+            var committed = settings.UpdateDisplay(d => d with
+            {
+                DisplayMode = null, IdleDisplayMode = null, IdleDisplayMinutes = -3,
+            });
+
+            Assert.Equal(new DisplaySettings(), committed);
         }
 
         [Fact]
@@ -197,23 +257,23 @@ namespace FanaBridge.Tests.Plugin.Settings
         public void KeepOnDuringGame_DefaultsOff_MissingKeyLoadsOff_AndRoundTrips()
         {
             var settings = SettingsWith(new FakeLedModuleHost());
-            Assert.False(settings.Current.ItmKeepOnDuringGame);
+            Assert.False(settings.Current.Display.ItmKeepOnDuringGame);
 
             var stored = StoredDocument();
             stored.Remove("itmKeepOnDuringGame");
             settings.Apply(stored, isDefault: false);
 
-            Assert.False(settings.Current.ItmKeepOnDuringGame);
+            Assert.False(settings.Current.Display.ItmKeepOnDuringGame);
             Assert.Equal(false, (bool?)settings.Capture(false, false)["itmKeepOnDuringGame"]);
 
-            settings.UpdateDisplay(new DisplaySettings { ItmKeepOnDuringGame = true });
+            settings.UpdateDisplay(d => d with { ItmKeepOnDuringGame = true });
 
-            Assert.True(settings.Current.ItmKeepOnDuringGame);
+            Assert.True(settings.Current.Display.ItmKeepOnDuringGame);
             Assert.Equal(true, (bool?)settings.Capture(false, false)["itmKeepOnDuringGame"]);
 
             settings.LoadDefaults();
 
-            Assert.False(settings.Current.ItmKeepOnDuringGame);
+            Assert.False(settings.Current.Display.ItmKeepOnDuringGame);
             Assert.Equal(false, (bool?)settings.Capture(false, false)["itmKeepOnDuringGame"]);
         }
 
@@ -221,16 +281,16 @@ namespace FanaBridge.Tests.Plugin.Settings
         public void IdleBlank_RoundTrips_AndDefaultsBackToTheItmPage()
         {
             var settings = SettingsWith(new FakeLedModuleHost());
-            Assert.Equal("ItmPage", settings.Current.IdleDisplayMode);
+            Assert.Equal("ItmPage", settings.Current.Display.IdleDisplayMode);
 
-            settings.UpdateDisplay(new DisplaySettings { IdleDisplayMode = DisplaySettings.IdleModeBlank });
+            settings.UpdateDisplay(d => d with { IdleDisplayMode = DisplaySettings.IdleModeBlank });
 
-            Assert.Equal("Blank", settings.Current.IdleDisplayMode);
+            Assert.Equal("Blank", settings.Current.Display.IdleDisplayMode);
             Assert.Equal("Blank", (string)settings.Capture(false, false)["idleDisplayMode"]);
 
             settings.LoadDefaults();
 
-            Assert.Equal("ItmPage", settings.Current.IdleDisplayMode);
+            Assert.Equal("ItmPage", settings.Current.Display.IdleDisplayMode);
         }
 
         [Fact]
@@ -388,7 +448,7 @@ namespace FanaBridge.Tests.Plugin.Settings
 
             settings.Apply(stored, isDefault: false);
 
-            Assert.False(settings.Current.ItmShowClassPosition);
+            Assert.False(settings.Current.Display.ItmShowClassPosition);
             var saved = settings.Capture(false, false);
             Assert.Equal(false, (bool?)saved["itmShowClassPosition"]);
             Assert.Equal("keep-me", (string?)saved["futureExtension"]?["nested"]);
@@ -401,19 +461,19 @@ namespace FanaBridge.Tests.Plugin.Settings
             var stored = StoredDocument();
             stored["itmShowClassPosition"] = false;
             settings.Apply(stored, isDefault: false);
-            Assert.False(settings.Current.ItmShowClassPosition);
+            Assert.False(settings.Current.Display.ItmShowClassPosition);
 
-            settings.UpdateDisplay(new DisplaySettings { ItmShowClassPosition = true });
-            Assert.True(settings.Current.ItmShowClassPosition);
+            settings.UpdateDisplay(d => d with { ItmShowClassPosition = true });
+            Assert.True(settings.Current.Display.ItmShowClassPosition);
             Assert.Equal(true, (bool?)settings.Capture(false, false)["itmShowClassPosition"]);
 
             // Unrelated settings edits must preserve ItmShowClassPosition.
             settings.UpdateEncoderMode("mode-c");
-            Assert.True(settings.Current.ItmShowClassPosition);
+            Assert.True(settings.Current.Display.ItmShowClassPosition);
             Assert.Equal(true, (bool?)settings.Capture(false, false)["itmShowClassPosition"]);
 
             settings.LoadDefaults();
-            Assert.False(settings.Current.ItmShowClassPosition);
+            Assert.False(settings.Current.Display.ItmShowClassPosition);
             Assert.Equal(false, (bool?)settings.Capture(false, false)["itmShowClassPosition"]);
         }
 
@@ -452,7 +512,7 @@ namespace FanaBridge.Tests.Plugin.Settings
                 () => settings.Apply(replacement, isDefault: false));
 
             // The rejected values must not have replaced the committed ones.
-            Assert.Equal("Speed", settings.Current.DisplayMode);
+            Assert.Equal("Speed", settings.Current.Display.DisplayMode);
         }
 
         [Fact]
@@ -542,7 +602,7 @@ namespace FanaBridge.Tests.Plugin.Settings
 
             Assert.Throws<InvalidOperationException>(() => settings.LoadDefaults());
 
-            Assert.Equal("Speed", settings.Current.DisplayMode);
+            Assert.Equal("Speed", settings.Current.Display.DisplayMode);
         }
 
         [Fact]
@@ -656,6 +716,102 @@ namespace FanaBridge.Tests.Plugin.Settings
             Assert.NotNull(settings.Capture(false, false));
         }
 
+        // ── Edits and applied documents at the same moment ─────────────────
+
+        // A second document that shares no display setting with StoredDocument.
+        private static JObject OtherDocument()
+        {
+            var other = StoredDocument();
+            other["displayMode"] = "Gear";
+            other["idleDisplayMode"] = "Logo";
+            other["idleDisplayMinutes"] = 5;
+            other["itmEnabled"] = true;
+            other["itmShowLapTotal"] = true;
+            other["itmShowPositionTotal"] = false;
+            other["itmShowClassPosition"] = false;
+            other["itmDefaultPage"] = 2;
+            other["itmKeepOnDuringGame"] = false;
+            return other;
+        }
+
+        [Fact]
+        public void AnEditThatArrivesWhileADocumentIsApplied_WaitsForIt_AndChangesOnlyItsOwnSetting()
+        {
+            var host = new FakeLedModuleHost();
+            var settings = SettingsWith(host);
+            settings.Apply(StoredDocument(), isDefault: false);
+
+            // The module is given the document while the owner holds its lock,
+            // so an edit started here arrives in the middle of the apply.
+            var edit = new Thread(
+                () => settings.UpdateDisplay(d => d with { IdleDisplayMinutes = 60 }));
+            bool? editGotInDuringTheApply = null;
+            host.DuringApply = () =>
+            {
+                host.DuringApply = null;
+                edit.Start();
+                editGotInDuringTheApply = edit.Join(TimeSpan.FromMilliseconds(300));
+            };
+
+            settings.Apply(OtherDocument(), isDefault: false);
+            Assert.True(edit.Join(TimeSpan.FromSeconds(10)));
+
+            // It waited, so it was made to the new document: that document
+            // whole, with the one setting the edit was about.
+            Assert.False(editGotInDuringTheApply);
+            var expected = OtherDocument();
+            expected["idleDisplayMinutes"] = 60;
+            Assert.True(JToken.DeepEquals(expected, settings.Capture(false, false)),
+                "expected the applied document with only the edited setting changed, got: " +
+                settings.Capture(false, false));
+        }
+
+        [Fact]
+        public async Task EditsRacingAppliedDocuments_NeverLeaveAMixtureOfTheTwoDocuments()
+        {
+            var settings = SettingsWith(new FakeLedModuleHost());
+            var documents = new[] { StoredDocument(), OtherDocument() };
+            settings.Apply(documents[0], isDefault: false);
+
+            // What each document reads as, with the one setting the edits touch set aside.
+            var whole = new[]
+            {
+                FanatecSettingsSnapshot.FromJson(documents[0]).Display with { IdleDisplayMinutes = 0 },
+                FanatecSettingsSnapshot.FromJson(documents[1]).Display with { IdleDisplayMinutes = 0 },
+            };
+            Assert.NotEqual(whole[0], whole[1]);
+
+            const int rounds = 3000;
+            DisplaySettings? mixture = null;
+            void Check(DisplaySettings seen)
+            {
+                var rest = seen with { IdleDisplayMinutes = 0 };
+                if (!rest.Equals(whole[0]) && !rest.Equals(whole[1]))
+                    Volatile.Write(ref mixture, seen);
+            }
+
+            var applying = Task.Run(() =>
+            {
+                for (int i = 0; i < rounds; i++)
+                    settings.Apply(documents[i % 2], isDefault: false);
+            });
+            var editing = Task.Run(() =>
+            {
+                for (int i = 0; i < rounds; i++)
+                    Check(settings.UpdateDisplay(d => d with { IdleDisplayMinutes = 100 + i % 7 }));
+            });
+            var reading = Task.Run(() =>
+            {
+                while (!applying.IsCompleted || !editing.IsCompleted)
+                    Check(settings.Current.Display);
+            });
+            await Task.WhenAll(applying, editing, reading);
+
+            Assert.True(mixture == null, "saw display settings that belong to neither document: " + mixture);
+            Check(settings.Current.Display);
+            Assert.Null(mixture);
+        }
+
         // ── Built-in screen / idle display settings ────────────────────────
 
         [Fact]
@@ -663,8 +819,8 @@ namespace FanaBridge.Tests.Plugin.Settings
         {
             var settings = SettingsWith(new FakeLedModuleHost());
 
-            Assert.Equal(DisplaySettings.IdleModeItmPage, settings.Current.IdleDisplayMode);
-            Assert.Equal(DisplaySettings.DefaultIdleMinutes, settings.Current.IdleDisplayMinutes);
+            Assert.Equal(DisplaySettings.IdleModeItmPage, settings.Current.Display.IdleDisplayMode);
+            Assert.Equal(DisplaySettings.DefaultIdleMinutes, settings.Current.Display.IdleDisplayMinutes);
 
             var saved = settings.Capture(false, false);
             Assert.Equal("ItmPage", (string?)saved["idleDisplayMode"]);
@@ -681,8 +837,8 @@ namespace FanaBridge.Tests.Plugin.Settings
 
             settings.Apply(stored, isDefault: false);
 
-            Assert.Equal(DisplaySettings.IdleModeItmPage, settings.Current.IdleDisplayMode);
-            Assert.Equal(0, settings.Current.IdleDisplayMinutes);
+            Assert.Equal(DisplaySettings.IdleModeItmPage, settings.Current.Display.IdleDisplayMode);
+            Assert.Equal(0, settings.Current.Display.IdleDisplayMinutes);
             var saved = settings.Capture(false, false);
             Assert.Equal("ItmPage", (string?)saved["idleDisplayMode"]);
             Assert.Equal(0, (int?)saved["idleDisplayMinutes"]);
@@ -705,9 +861,9 @@ namespace FanaBridge.Tests.Plugin.Settings
             settings.Apply(stored, isDefault: false);
             var saved = settings.Capture(false, false);
 
-            Assert.Equal(displayMode, settings.Current.DisplayMode);
-            Assert.Equal(idleMode, settings.Current.IdleDisplayMode);
-            Assert.Equal(idleMinutes, settings.Current.IdleDisplayMinutes);
+            Assert.Equal(displayMode, settings.Current.Display.DisplayMode);
+            Assert.Equal(idleMode, settings.Current.Display.IdleDisplayMode);
+            Assert.Equal(idleMinutes, settings.Current.Display.IdleDisplayMinutes);
             Assert.Equal(displayMode, (string?)saved["displayMode"]);
             Assert.Equal(idleMode, (string?)saved["idleDisplayMode"]);
             Assert.Equal(idleMinutes, (int?)saved["idleDisplayMinutes"]);

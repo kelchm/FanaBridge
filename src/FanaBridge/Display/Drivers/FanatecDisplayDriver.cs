@@ -17,7 +17,8 @@ namespace FanaBridge.Display.Drivers
 
         private readonly DisplayEncoder _display;
         private readonly Func<DateTime> _clock;
-        private volatile DisplaySettings _settings;
+        // Immutable, and replaced whole: one frame draws from one set of values.
+        private DisplaySettings _settings;
 
         private string _currentText = "";
         private string _currentGear = "";
@@ -78,7 +79,9 @@ namespace FanaBridge.Display.Drivers
         public bool HasActiveContent => _hasContent;
 
         /// <summary>
-        /// Replaces the settings (e.g. after SetSettings in the DeviceInstance).
+        /// Replaces the settings the following frames draw from. The device
+        /// calls this each frame, on the thread that calls <see cref="Update"/>,
+        /// with the settings it read for that frame.
         /// </summary>
         public void UpdateSettings(DisplaySettings settings)
         {

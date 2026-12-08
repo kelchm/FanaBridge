@@ -71,9 +71,15 @@ What that does *not* mean is data loss. The device still describes its settings 
 
 Applying, saving, resetting and editing all take one private lock in the settings owner, so a save sees either the whole old state or the whole new one, never a mixture. Parsing happens outside it, and listeners are notified after it is released.
 
+The typed settings are one immutable value that the owner replaces whole. Nothing else holds a copy that can be changed: a reader takes the current value and uses it without the lock, and it cannot change under them.
+
+The settings panels keep no settings of their own. The Screen tab shows the owner's display settings, and each choice made there asks the owner to change the settings that choice is about, under the lock, in whatever is current at that moment. So a choice that arrives while a document is being applied waits for it, and then changes only its own settings in the new document. While the tab is on screen it listens for changes and shows the stored settings again whenever they are no longer the ones it shows, as the LEDs tab's **Base lighting** section does.
+
 SimHub's LED editor synchronizes itself internally and is outside that boundary — the plugin cannot lock it, and pretending otherwise would be a claim the code cannot keep.
 
 ## Output
+
+Each frame reads the display settings once, and both display drivers (the basic display and the ITM screen) work from that one value for the whole frame. The owner's lock is held for the read only, never while anything is sent to the wheel. A document applied or a choice made during a frame takes effect on the next one.
 
 LED output binds to the runtime at the moment it needs a driver, never to whichever generation happened to exist earlier. It builds only from the current plugin's encoders: reusing earlier ones is what issue #37 was about, where a device kept writing to a transport belonging to a plugin that had been disposed.
 
@@ -97,10 +103,8 @@ Both mechanisms are undocumented host behavior, pinned by probe tests (`EnabledH
 
 ## Known gaps
 
-A Screen or Tuning settings panel left open while SimHub applies a different document to the same device shows the previous values until it is reopened. The stored settings and the hardware are correct; only the open panel is stale. (The LEDs tab's **Base lighting** section subscribes to settings changes while loaded and refreshes automatically.)
+A Tuning settings panel left open while SimHub applies a different document to the same device shows the previous value until it is reopened. The stored settings and the hardware are correct; only the open panel is stale. (The Screen tab and the LEDs tab's **Base lighting** section listen for settings changes while loaded and refresh automatically.)
 
-Two narrow races remain, both requiring a settings document to be applied at the same moment as something else, and neither able to corrupt the stored file:
-
-The Screen panel edits the live display settings object directly, outside the owner's lock. An edit landing at the same instant as a document being applied can submit a mixture of the two, and the display driver can briefly read one. The next save writes whichever values won; nothing is lost.
+One narrow race remains. It needs a settings document to be applied at the same moment as a frame, and cannot corrupt the stored file:
 
 Output checks whether the device is faulted just before driving a frame, rather than holding the lock across it. An apply that faults in that gap can let one frame render from partly applied settings. Holding the lock across per-frame hardware output would be the alternative, which is a worse trade.

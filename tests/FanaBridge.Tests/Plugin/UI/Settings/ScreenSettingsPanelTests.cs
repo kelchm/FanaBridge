@@ -5,9 +5,13 @@ using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Threading;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Display;
+using FanaBridge.Settings;
+using FanaBridge.Tests.TestDoubles;
 using FanaBridge.UI.Settings;
+using Newtonsoft.Json.Linq;
 using Xunit;
 
 namespace FanaBridge.Tests.Plugin.UI.Settings
@@ -21,6 +25,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             {
                 try { body(); }
                 catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); }
+                finally { Dispatcher.CurrentDispatcher.InvokeShutdown(); }
             });
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
@@ -83,12 +88,58 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             ("until the next game", 0),
         };
 
+        // Runs what the page has queued for itself, as the UI thread would.
+        private static void PumpDispatcher()
+        {
+            var frame = new DispatcherFrame();
+            Dispatcher.CurrentDispatcher.BeginInvoke(
+                DispatcherPriority.Background,
+                new Action(() => frame.Continue = false));
+            Dispatcher.PushFrame(frame);
+        }
+
+        private static FanatecDeviceSettings NewOwner(FakeLedModuleHost? host = null)
+        {
+            var profile = WheelProfileStore.FindByWheelType("PSWBMW");
+            Assert.NotNull(profile);
+            return new FanatecDeviceSettings(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) },
+                host ?? new FakeLedModuleHost());
+        }
+
+        // A page on a device's real settings owner, which is the only place
+        // the page keeps what it is set to.
         private sealed class Page
         {
             public readonly ScreenSettingsPanel Panel = new ScreenSettingsPanel();
+            public readonly FanatecDeviceSettings Owner;
+
+            /// <summary>How often the stored settings have changed since the page was bound.</summary>
             public int Changed;
 
-            public Page() { Panel.SettingsChanged += () => Changed++; }
+            public Page(FakeLedModuleHost? host = null) { Owner = NewOwner(host); }
+
+            /// <summary>The display settings as the owner now holds them.</summary>
+            public DisplaySettings Stored => Owner.Current.Display;
+
+            /// <summary>Stores <paramref name="stored"/>, then opens the page on the owner.</summary>
+            public void Bind(DisplaySettings stored, DisplayType displayType = DisplayType.Basic,
+                bool hasLogoScreens = false, byte itmDeviceId = FanaBridge.Core.Display.Protocol.ItmEncoder.DefaultDeviceId)
+            {
+                Owner.UpdateDisplay(_ => stored);
+                Bind(displayType, hasLogoScreens, itmDeviceId);
+            }
+
+            /// <summary>Opens the page on what the owner already holds.</summary>
+            public void Bind(DisplayType displayType, bool hasLogoScreens = false,
+                byte itmDeviceId = FanaBridge.Core.Display.Protocol.ItmEncoder.DefaultDeviceId)
+            {
+                Owner.Changed += (_, __) => Changed++;
+                Panel.Bind(Owner, displayType, itmDeviceId, hasLogoScreens);
+            }
+
+            public void Load() => Panel.RaiseEvent(new RoutedEventArgs(FrameworkElement.LoadedEvent));
+            public void Unload() => Panel.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
 
             public ComboBox Mode => Find<ComboBox>("cmbDisplayMode");
             public string InGameHelp => Find<TextBlock>("txtDisplayInGameHelp").Text;
@@ -131,7 +182,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 var page = new Page();
                 var settings = new DisplaySettings();
 
-                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
+                page.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
 
                 Assert.Equal(ModesWithScreens, Items(page.Mode));
                 Assert.Equal(
@@ -150,7 +201,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(0, Page.Selected(page.Limit));
                 Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
                 // The default, the ITM page, is blank here, and is left as stored.
-                Assert.Equal("ItmPage", settings.IdleDisplayMode);
+                Assert.Equal("ItmPage", page.Stored.IdleDisplayMode);
 
                 Assert.Equal(0, page.Changed);
             });
@@ -163,32 +214,32 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             {
                 var page = new Page();
                 var settings = new DisplaySettings { DisplayMode = "Speed", IdleDisplayMinutes = 15 };
-                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
+                page.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
 
                 Page.Pick(page.NoGameScreen, "Logo");
-                Assert.Equal("Logo", settings.IdleDisplayMode);
+                Assert.Equal("Logo", page.Stored.IdleDisplayMode);
                 Assert.True(page.LimitShown);
-                Assert.Equal(15, settings.IdleDisplayMinutes);
+                Assert.Equal(15, page.Stored.IdleDisplayMinutes);
                 Assert.Equal(
                     "Shows the Fanatec logo for the first 15 minutes without a game, then blanks the display.",
                     page.NoGameHelp);
 
                 Page.Pick(page.NoGameScreen, "LogoInverted");
-                Assert.Equal("LogoInverted", settings.IdleDisplayMode);
+                Assert.Equal("LogoInverted", page.Stored.IdleDisplayMode);
 
                 Page.Pick(page.Limit, 0);
-                Assert.Equal(0, settings.IdleDisplayMinutes);
+                Assert.Equal(0, page.Stored.IdleDisplayMinutes);
                 Assert.Equal("Shows the inverted Fanatec logo whenever no game is running.", page.NoGameHelp);
 
                 Page.Pick(page.NoGameScreen, "Blank");
-                Assert.Equal("Blank", settings.IdleDisplayMode);
+                Assert.Equal("Blank", page.Stored.IdleDisplayMode);
                 Assert.Equal("Blanks the display when a game ends.", page.NoGameHelp);
                 Assert.False(page.LimitShown);
                 Assert.Equal(0, Page.Selected(page.Limit));
-                Assert.Equal(0, settings.IdleDisplayMinutes);
+                Assert.Equal(0, page.Stored.IdleDisplayMinutes);
 
                 // None of it touched the in-game choice.
-                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
                 Assert.Equal("Speed", Page.Selected(page.Mode));
                 Assert.Equal(4, page.Changed);
             });
@@ -206,24 +257,24 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     IdleDisplayMode = DisplaySettings.IdleModeLogo,
                     IdleDisplayMinutes = 5,
                 };
-                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
+                page.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
 
                 Page.Pick(page.Mode, "LogoInverted");
-                Assert.Equal("LogoInverted", settings.DisplayMode);
+                Assert.Equal("LogoInverted", page.Stored.DisplayMode);
                 Assert.Equal("Shows the inverted Fanatec logo.", page.InGameHelp);
 
                 Page.Pick(page.Mode, "None");
-                Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
                 Assert.Equal("FanaBridge writes nothing during a game, so other software can use the display.", page.InGameHelp);
 
                 Page.Pick(page.Mode, "GearAndSpeed");
-                Assert.Equal("GearAndSpeed", settings.DisplayMode);
+                Assert.Equal("GearAndSpeed", page.Stored.DisplayMode);
                 Assert.Equal("Shows the speed, and the gear for a moment after each shift.", page.InGameHelp);
 
                 // None of it touched the no-game choice.
-                Assert.Equal("Logo", settings.IdleDisplayMode);
+                Assert.Equal("Logo", page.Stored.IdleDisplayMode);
                 Assert.Equal("Logo", Page.Selected(page.NoGameScreen));
-                Assert.Equal(5, settings.IdleDisplayMinutes);
+                Assert.Equal(5, page.Stored.IdleDisplayMinutes);
                 Assert.Equal(3, page.Changed);
             });
         }
@@ -240,13 +291,13 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     IdleDisplayMode = DisplaySettings.IdleModeLogo,
                 };
 
-                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
+                page.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
 
                 Assert.Equal("None", Page.Selected(page.Mode));
                 // Leaving the display alone in a game does not switch off the no-game screen.
                 Assert.Equal("Logo", Page.Selected(page.NoGameScreen));
                 Assert.True(page.NoGameScreen.IsEnabled);
-                Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
                 Assert.Equal(0, page.Changed);
 
                 Page.Pick(page.NoGameScreen, "Blank");
@@ -254,8 +305,8 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Page.Pick(page.NoGameScreen, "Logo");
 
                 Page.Pick(page.Mode, "Gear");
-                Assert.Equal("Gear", settings.DisplayMode);
-                Assert.Equal("Logo", settings.IdleDisplayMode);
+                Assert.Equal("Gear", page.Stored.DisplayMode);
+                Assert.Equal("Logo", page.Stored.IdleDisplayMode);
             });
         }
 
@@ -272,7 +323,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     IdleDisplayMinutes = 999,
                 };
 
-                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
+                page.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
 
                 // The page shows what the display does with these values.
                 Assert.Equal("Gear", Page.Selected(page.Mode));
@@ -283,34 +334,39 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(999, Page.Selected(page.Limit));
 
                 // Opening the page changes nothing that was stored.
-                Assert.Equal("UnknownMode", settings.DisplayMode);
-                Assert.Equal("UnknownIdle", settings.IdleDisplayMode);
-                Assert.Equal(999, settings.IdleDisplayMinutes);
+                Assert.Equal("UnknownMode", page.Stored.DisplayMode);
+                Assert.Equal("UnknownIdle", page.Stored.IdleDisplayMode);
+                Assert.Equal(999, page.Stored.IdleDisplayMinutes);
                 Assert.Equal(0, page.Changed);
 
                 Page.Pick(page.NoGameScreen, "Logo");
-                Assert.Equal("Logo", settings.IdleDisplayMode);
-                Assert.Equal(999, settings.IdleDisplayMinutes);
+                Assert.Equal("Logo", page.Stored.IdleDisplayMode);
+                Assert.Equal(999, page.Stored.IdleDisplayMinutes);
             });
         }
 
         [Fact]
-        public void NegativeStoredLimit_IsShownAsNoLimit_AndNotRewritten()
+        public void NegativeStoredLimit_IsShownAsNoLimit_AndOpeningThePageChangesNothing()
         {
             OnStaThread(() =>
             {
                 var page = new Page();
-                var settings = new DisplaySettings
-                {
-                    IdleDisplayMode = DisplaySettings.IdleModeLogo,
-                    IdleDisplayMinutes = -5,
-                };
 
-                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: true);
+                // The settings owner reads a negative limit as no limit, so
+                // that is what the page is given.
+                page.Owner.Apply(new JObject
+                {
+                    ["idleDisplayMode"] = DisplaySettings.IdleModeLogo,
+                    ["idleDisplayMinutes"] = -5,
+                }, isDefault: false);
+                var stored = page.Owner.Current;
+
+                page.Bind(DisplayType.Basic, hasLogoScreens: true);
 
                 Assert.Equal(Limits, Items(page.Limit));
                 Assert.Equal(0, Page.Selected(page.Limit));
-                Assert.Equal(-5, settings.IdleDisplayMinutes);
+                Assert.Equal(0, page.Stored.IdleDisplayMinutes);
+                Assert.Same(stored, page.Owner.Current);
                 Assert.Equal(0, page.Changed);
             });
         }
@@ -328,7 +384,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     IdleDisplayMode = DisplaySettings.IdleModeLogoInverted,
                 };
 
-                page.Panel.Bind(settings, DisplayType.Basic, hasLogoScreens: false);
+                page.Bind(settings, DisplayType.Basic, hasLogoScreens: false);
 
                 Assert.Equal("Shows the current gear.", page.InGameHelp);
                 Assert.Equal(TelemetryModesInGame, Items(page.Mode));
@@ -339,20 +395,20 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 // Shown as Gear, which is what the display falls back to, while the
                 // stored choice survives for a wheel that can show it.
                 Assert.Equal("Gear", Page.Selected(page.Mode));
-                Assert.Equal(DisplaySettings.ModeLogo, settings.DisplayMode);
+                Assert.Equal(DisplaySettings.ModeLogo, page.Stored.DisplayMode);
                 Assert.Equal(0, page.Changed);
 
                 // A choice made here stores that choice and nothing else.
                 Page.Pick(page.Mode, "Speed");
-                Assert.Equal("Speed", settings.DisplayMode);
-                Assert.Equal(DisplaySettings.IdleModeLogoInverted, settings.IdleDisplayMode);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
+                Assert.Equal(DisplaySettings.IdleModeLogoInverted, page.Stored.IdleDisplayMode);
 
                 Page.Pick(page.Mode, "None");
-                Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
                 Assert.Equal(
                     "FanaBridge writes nothing during a game, so other software can use the display.", page.InGameHelp);
                 Assert.Equal("With both off, FanaBridge never writes to this display.", page.NoGameHelp);
-                Assert.Equal(DisplaySettings.IdleModeLogoInverted, settings.IdleDisplayMode);
+                Assert.Equal(DisplaySettings.IdleModeLogoInverted, page.Stored.IdleDisplayMode);
             });
         }
 
@@ -371,13 +427,13 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             OnStaThread(() =>
             {
                 var basic = new Page();
-                basic.Panel.Bind(new DisplaySettings(), DisplayType.Basic, hasLogoScreens: true);
+                basic.Bind(new DisplaySettings(), DisplayType.Basic, hasLogoScreens: true);
                 Assert.False(basic.Shown("sectionItmOptions"));
                 Assert.False(basic.Shown("sectionBasic"));
 
                 // An ITM device never gets the built-in screens.
                 var itm = new Page();
-                itm.Panel.Bind(new DisplaySettings(), DisplayType.Itm, hasLogoScreens: true);
+                itm.Bind(new DisplaySettings(), DisplayType.Itm, hasLogoScreens: true);
                 Assert.True(itm.Shown("sectionDisplayMode"));
                 Assert.True(itm.Shown("sectionItmOptions"));
                 Assert.True(itm.Shown("sectionBasic"));
@@ -395,7 +451,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 var page = new Page();
                 var settings = new DisplaySettings();
 
-                page.Panel.Bind(settings, DisplayType.Itm);
+                page.Bind(settings, DisplayType.Itm);
 
                 Assert.Equal(ItmModes, Items(page.Mode));
                 Assert.Equal("Itm", Page.Selected(page.Mode));
@@ -435,14 +491,14 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             {
                 var page = new Page();
                 var settings = new DisplaySettings();
-                page.Panel.Bind(settings, DisplayType.Itm);
+                page.Bind(settings, DisplayType.Itm);
 
                 page.Check("chkShowLapTotal").IsChecked = false;
-                Assert.False(settings.ItmShowLapTotal);
+                Assert.False(page.Stored.ItmShowLapTotal);
                 Assert.Equal("Reads Lap 5 and P3 / 20." + TotalsHint, page.Text("txtTotalsHelp"));
 
                 page.Check("chkShowClassPosition").IsChecked = true;
-                Assert.True(settings.ItmShowClassPosition);
+                Assert.True(page.Stored.ItmShowClassPosition);
                 Assert.Equal(
                     "Reads Lap 5 and P3 / 20 (in class, in multi-class races)." + TotalsHint,
                     page.Text("txtTotalsHelp"));
@@ -454,11 +510,11 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 page.StartingPage.SelectedIndex = 2;
                 var picked = (ComboBoxItem)page.StartingPage.SelectedItem;
-                Assert.Equal((byte)picked.Tag, settings.ItmDefaultPage);
+                Assert.Equal((byte)picked.Tag, page.Stored.ItmDefaultPage);
                 Assert.Equal("Each game starts on the " + picked.Content + " page.", page.Text("txtDefaultPageHelp"));
 
                 page.Check("chkKeepOnDuringGame").IsChecked = true;
-                Assert.True(settings.ItmKeepOnDuringGame);
+                Assert.True(page.Stored.ItmKeepOnDuringGame);
                 Assert.Equal(RecoveryDoes, page.Text("txtKeepOnHelp"));
 
                 Assert.Equal(5, page.Changed);
@@ -472,12 +528,12 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             {
                 var page = new Page();
                 var settings = new DisplaySettings { DisplayMode = "Speed" };
-                page.Panel.Bind(settings, DisplayType.Itm);
+                page.Bind(settings, DisplayType.Itm);
 
                 Page.Pick(page.Basic, "None");
 
-                Assert.True(settings.ItmEnabled);
-                Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
                 Assert.Equal("Nothing is written to the ITM Legacy page.", page.BasicHelp);
                 Assert.Equal("Basic (Legacy, not in use)", page.Title("sectionBasic"));
                 Assert.True(page.Basic.IsEnabled);
@@ -485,7 +541,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 // Back on, with what it showed before.
                 Page.Pick(page.Basic, "Speed");
 
-                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
                 Assert.Equal("Basic (Legacy)", page.Title("sectionBasic"));
                 Assert.Equal("Also used for the ITM Legacy page.", page.BasicHelp);
                 Assert.Equal(2, page.Changed);
@@ -499,7 +555,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             {
                 var page = new Page();
                 var settings = new DisplaySettings { DisplayMode = "Speed" };
-                page.Panel.Bind(settings, DisplayType.Itm);
+                page.Bind(settings, DisplayType.Itm);
                 Page.Pick(page.Basic, "None");
 
                 // In the Basic mode the list says what the display shows; nothing is the
@@ -507,13 +563,13 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Page.Pick(page.Mode, "Basic");
                 Assert.Equal("Speed", Page.Selected(page.Basic));
                 Assert.False(page.Pickable(page.Basic, "None"));
-                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
                 Assert.Equal("Shown with ITM off.", page.BasicHelp);
 
                 Page.Pick(page.Mode, "Itm");
                 Assert.Equal("None", Page.Selected(page.Basic));
                 Assert.True(page.Pickable(page.Basic, "None"));
-                Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
             });
         }
 
@@ -524,13 +580,13 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             {
                 var page = new Page();
                 var settings = new DisplaySettings { IdleDisplayMode = DisplaySettings.IdleModeItmPage };
-                page.Panel.Bind(settings, DisplayType.Itm);
+                page.Bind(settings, DisplayType.Itm);
 
                 // Basic: ITM off, and the display shows what Basic is set to.
                 Page.Pick(page.Mode, "Basic");
 
-                Assert.False(settings.ItmEnabled);
-                Assert.Equal("Gear", settings.DisplayMode);
+                Assert.False(page.Stored.ItmEnabled);
+                Assert.Equal("Gear", page.Stored.DisplayMode);
                 Assert.Equal("Switches ITM off and shows the current gear.", page.InGameHelp);
                 Assert.Equal("ITM (not in use)", page.Title("sectionItmOptions"));
                 Assert.False(page.Enabled("panelItmOptions"));
@@ -549,14 +605,14 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Page.Pick(page.Basic, "Speed");
 
-                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
                 Assert.Equal("Switches ITM off and shows the current speed.", page.InGameHelp);
 
                 // Nothing: ITM off and nothing drawn.
                 Page.Pick(page.Mode, "None");
 
-                Assert.False(settings.ItmEnabled);
-                Assert.Equal(DisplaySettings.ModeNone, settings.DisplayMode);
+                Assert.False(page.Stored.ItmEnabled);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
                 Assert.Equal(
                     "FanaBridge switches ITM off and leaves the display alone, so other software can use it.",
                     page.InGameHelp);
@@ -569,14 +625,14 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Page.Pick(page.Mode, "Basic");
 
-                Assert.False(settings.ItmEnabled);
-                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.False(page.Stored.ItmEnabled);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
 
                 // Back to ITM: on again, with the Legacy page still showing Basic.
                 Page.Pick(page.Mode, "Itm");
 
-                Assert.True(settings.ItmEnabled);
-                Assert.Equal("Speed", settings.DisplayMode);
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
                 Assert.Equal(ItmModeHelp, page.InGameHelp);
                 Assert.Equal("ITM", page.Title("sectionItmOptions"));
                 Assert.True(page.Enabled("panelItmOptions"));
@@ -586,7 +642,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.True(page.LimitShown);
 
                 // None of that touched the no-game choice.
-                Assert.Equal("ItmPage", settings.IdleDisplayMode);
+                Assert.Equal("ItmPage", page.Stored.IdleDisplayMode);
                 Assert.Equal(5, page.Changed);
             });
         }
@@ -598,7 +654,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             {
                 var page = new Page();
                 var settings = new DisplaySettings { IdleDisplayMinutes = 15 };
-                page.Panel.Bind(settings, DisplayType.Itm);
+                page.Bind(settings, DisplayType.Itm);
                 Assert.Equal("ItmPage", Page.Selected(page.NoGameScreen));
                 Assert.True(page.LimitShown);
                 Assert.Equal(
@@ -608,11 +664,11 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     page.NoGameHelp);
 
                 Page.Pick(page.Limit, 0);
-                Assert.Equal(0, settings.IdleDisplayMinutes);
+                Assert.Equal(0, page.Stored.IdleDisplayMinutes);
                 Assert.Equal("Shows the ITM page, with its fields empty, whenever no game is running.", page.NoGameHelp);
 
                 Page.Pick(page.NoGameScreen, "Blank");
-                Assert.Equal("Blank", settings.IdleDisplayMode);
+                Assert.Equal("Blank", page.Stored.IdleDisplayMode);
                 Assert.False(page.LimitShown);
                 Assert.Equal(
                     "Blanks the display when a game ends. "
@@ -625,11 +681,11 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 // The choice comes back with the ITM mode, and is never rewritten meanwhile.
                 Page.Pick(page.Mode, "Basic");
                 Assert.Equal("Blank", Page.Selected(page.NoGameScreen));
-                Assert.Equal("ItmPage", settings.IdleDisplayMode);
+                Assert.Equal("ItmPage", page.Stored.IdleDisplayMode);
                 Page.Pick(page.Mode, "Itm");
                 Assert.Equal("ItmPage", Page.Selected(page.NoGameScreen));
-                Assert.Equal("ItmPage", settings.IdleDisplayMode);
-                Assert.Equal(0, settings.IdleDisplayMinutes);
+                Assert.Equal("ItmPage", page.Stored.IdleDisplayMode);
+                Assert.Equal(0, page.Stored.IdleDisplayMinutes);
             });
         }
 
@@ -658,17 +714,301 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     IdleDisplayMode = idleMode,
                 };
 
-                page.Panel.Bind(settings, DisplayType.Itm);
+                page.Bind(settings, DisplayType.Itm);
 
                 Assert.Equal(mode, Page.Selected(page.Mode));
                 Assert.Equal(legacyShown, Page.Selected(page.Basic));
                 Assert.Equal(noGameShown, Page.Selected(page.NoGameScreen));
                 Assert.Equal(mode == "Itm", page.NoGameScreen.IsEnabled);
 
-                Assert.Equal(itmEnabled, settings.ItmEnabled);
-                Assert.Equal(displayMode, settings.DisplayMode);
-                Assert.Equal(idleMode, settings.IdleDisplayMode);
+                Assert.Equal(itmEnabled, page.Stored.ItmEnabled);
+                Assert.Equal(displayMode, page.Stored.DisplayMode);
+                Assert.Equal(idleMode, page.Stored.IdleDisplayMode);
                 Assert.Equal(0, page.Changed);
+            });
+        }
+
+        // ── The page and the settings owner ────────────────────────────────
+
+        private static JObject Document(
+            string displayMode, string idleMode, int idleMinutes, bool itmEnabled, bool totals, byte startingPage) =>
+            new JObject
+            {
+                ["displayMode"] = displayMode,
+                ["idleDisplayMode"] = idleMode,
+                ["idleDisplayMinutes"] = idleMinutes,
+                ["itmEnabled"] = itmEnabled,
+                ["itmShowLapTotal"] = totals,
+                ["itmShowPositionTotal"] = totals,
+                ["itmShowClassPosition"] = !totals,
+                ["itmDefaultPage"] = startingPage,
+                ["itmKeepOnDuringGame"] = !totals,
+            };
+
+        private static JObject FirstDocument() => Document("Speed", "ItmPage", 15, true, totals: true, startingPage: 1);
+        private static JObject SecondDocument() => Document("GearAndSpeed", "Blank", 5, true, totals: false, startingPage: 2);
+
+        [Fact]
+        public void AChoice_GoesToTheSettingsOwner_AndIntoTheSavedDocument()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Owner.Apply(FirstDocument(), isDefault: false);
+                page.Bind(DisplayType.Itm);
+
+                Page.Pick(page.Limit, 60);
+                page.Check("chkShowClassPosition").IsChecked = true;
+
+                // Nothing is kept on the page: the owner has it, and saves it.
+                Assert.Equal(60, page.Stored.IdleDisplayMinutes);
+                Assert.True(page.Stored.ItmShowClassPosition);
+                var expected = FirstDocument();
+                expected["idleDisplayMinutes"] = 60;
+                expected["itmShowClassPosition"] = true;
+                var saved = page.Owner.Capture(false, false);
+                foreach (var setting in expected.Properties())
+                    Assert.True(JToken.DeepEquals(setting.Value, saved[setting.Name]), setting.Name);
+                Assert.Equal(2, page.Changed);
+            });
+        }
+
+        [Fact]
+        public void OpenPage_FollowsADocumentAppliedUnderIt_UntilItIsClosed()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Owner.Apply(FirstDocument(), isDefault: false);
+                page.Bind(DisplayType.Itm);
+                page.Load();
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+
+                // Applied on another thread, as SimHub does.
+                System.Threading.Tasks.Task.Run(
+                    () => page.Owner.Apply(SecondDocument(), isDefault: false)).GetAwaiter().GetResult();
+                PumpDispatcher();
+
+                Assert.Equal("GearAndSpeed", Page.Selected(page.Basic));
+                Assert.Equal("Blank", Page.Selected(page.NoGameScreen));
+                Assert.False(page.Check("chkShowLapTotal").IsChecked);
+                Assert.True(page.Check("chkShowClassPosition").IsChecked);
+                Assert.True(page.Check("chkKeepOnDuringGame").IsChecked);
+                Assert.Equal((byte)2, Page.Selected(page.StartingPage));
+                // Showing it stored nothing.
+                Assert.Equal(1, page.Changed);
+
+                // Off screen it stops listening, and catches up when it is shown again.
+                page.Unload();
+                page.Owner.Apply(FirstDocument(), isDefault: false);
+                PumpDispatcher();
+                Assert.Equal("GearAndSpeed", Page.Selected(page.Basic));
+
+                page.Load();
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+                Assert.Equal("ItmPage", Page.Selected(page.NoGameScreen));
+                Assert.Equal(15, Page.Selected(page.Limit));
+                Assert.Equal(2, page.Changed);
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void AChoiceMadeBeforeThePageHasCaughtUp_ChangesOnlyTheSettingItIsAbout()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Owner.Apply(FirstDocument(), isDefault: false);
+                page.Bind(DisplayType.Itm);
+                page.Load();
+
+                // A second document is in, and the page still shows the first.
+                page.Owner.Apply(SecondDocument(), isDefault: false);
+                var second = page.Stored;
+                Assert.True(page.Check("chkShowLapTotal").IsChecked);
+
+                // Unticking one box must not store what the other boxes, and
+                // the rest of the page, still show from the first document.
+                page.Check("chkShowPositionTotal").IsChecked = false;
+                Assert.Equal(second, page.Stored);
+
+                page.Check("chkShowLapTotal").IsChecked = false;
+                Assert.Equal(second, page.Stored);
+
+                Page.Pick(page.Limit, 60);
+                Assert.Equal(second with { IdleDisplayMinutes = 60 }, page.Stored);
+
+                // Then the page catches up with what is stored.
+                PumpDispatcher();
+                Assert.Equal("GearAndSpeed", Page.Selected(page.Basic));
+                Assert.Equal("Blank", Page.Selected(page.NoGameScreen));
+                Assert.True(page.Check("chkShowClassPosition").IsChecked);
+                Assert.Equal(second with { IdleDisplayMinutes = 60 }, page.Stored);
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void ChoicesMadeOnThePage_AndOtherSettingsChanging_DoNotRefillIt()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Bind(new DisplaySettings { DisplayMode = "Speed" }, DisplayType.Itm);
+                page.Load();
+
+                // "Nothing" on the Legacy page stores no mode, and the page
+                // remembers Speed for when the Basic display is used again.
+                // Filling the page again from what is stored would forget it.
+                Page.Pick(page.Basic, "None");
+                PumpDispatcher();
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
+
+                // Settings the page doesn't show changing is no reason either.
+                page.Owner.UpdateEncoderMode("mode-b");
+                PumpDispatcher();
+
+                Page.Pick(page.Mode, "Basic");
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+                Assert.Equal("Speed", page.Stored.DisplayMode);
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void AStartingPageThisDisplayLacks_IsShownAsTheFirstPage_AndOpeningThePageChangesNothing()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var stored = new DisplaySettings { ItmDefaultPage = 250, DisplayMode = "Speed" };
+                page.Bind(stored, DisplayType.Itm);
+
+                // The first page is the one the display starts on when the stored page is not one of its own.
+                Assert.Same(page.StartingPage.Items[0], page.StartingPage.SelectedItem);
+                Assert.Equal(stored, page.Stored);
+                Assert.Equal(0, page.Changed);
+
+                // A choice made here is what replaces it.
+                var second = (ComboBoxItem)page.StartingPage.Items[1];
+                page.StartingPage.SelectedItem = second;
+                Assert.Equal(stored with { ItmDefaultPage = (byte)second.Tag }, page.Stored);
+            });
+        }
+
+        [Fact]
+        public void APickInTheBasicList_OnAPageThatHasNotCaughtUp_NeverTurnsItmBackOn()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Bind(new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" }, DisplayType.Itm);
+                page.Load();
+                Assert.Equal("Itm", Page.Selected(page.Mode));
+
+                // The device is put in the Basic mode elsewhere, and the page still shows ITM.
+                var basic = new DisplaySettings { ItmEnabled = false, DisplayMode = "Speed" };
+                page.Owner.UpdateDisplay(_ => basic);
+
+                Page.Pick(page.Basic, "Gear");
+                Assert.Equal(basic with { DisplayMode = "Gear" }, page.Stored);
+
+                PumpDispatcher();
+                Assert.Equal("Basic", Page.Selected(page.Mode));
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void APickInTheBasicList_ThatNoLongerApplies_StoresNothing()
+        {
+            OnStaThread(() =>
+            {
+                var itm = new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" };
+                var page = new Page();
+                page.Bind(itm, DisplayType.Itm);
+                page.Load();
+
+                // Elsewhere the display is set to show nothing at all, where the Basic list is
+                // not in use. A mode picked on the page that still shows ITM must not bring it back.
+                var nothing = new DisplaySettings { ItmEnabled = false, DisplayMode = DisplaySettings.ModeNone };
+                page.Owner.UpdateDisplay(_ => nothing);
+                Page.Pick(page.Basic, "Gear");
+                Assert.Equal(nothing, page.Stored);
+                PumpDispatcher();
+                Assert.Equal(DisplaySettings.ModeNone, Page.Selected(page.Mode));
+
+                // "Nothing" in the list is the Legacy page's choice, which only the ITM mode
+                // has. Picked on a page that still shows ITM after the device was put in the
+                // Basic mode, it must not blank the Basic display.
+                page.Owner.UpdateDisplay(_ => itm);
+                PumpDispatcher();
+                var basic = new DisplaySettings { ItmEnabled = false, DisplayMode = "Speed" };
+                page.Owner.UpdateDisplay(_ => basic);
+                Page.Pick(page.Basic, DisplaySettings.ModeNone);
+                Assert.Equal(basic, page.Stored);
+                PumpDispatcher();
+                Assert.Equal("Basic", Page.Selected(page.Mode));
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void WhatThePageRemembers_SurvivesBeingFilledAgain()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Bind(new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" }, DisplayType.Itm);
+                page.Load();
+
+                // Legacy page off: "None" is stored, and the page remembers Speed.
+                Page.Pick(page.Basic, DisplaySettings.ModeNone);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
+
+                // Another setting is changed elsewhere, so the page is filled again.
+                page.Owner.UpdateDisplay(d => d with { ItmShowLapTotal = !d.ItmShowLapTotal });
+                PumpDispatcher();
+
+                Page.Pick(page.Mode, "Basic");
+                Assert.False(page.Stored.ItmEnabled);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
+
+                // In the Basic mode nothing stored says the Legacy page was off. The page still knows.
+                page.Owner.UpdateDisplay(d => d with { ItmShowLapTotal = !d.ItmShowLapTotal });
+                PumpDispatcher();
+
+                Page.Pick(page.Mode, "Itm");
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void ARefreshStillQueuedWhenThePageLeavesTheScreen_DoesNothing()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                page.Bind(new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" }, DisplayType.Itm);
+                page.Load();
+
+                page.Owner.UpdateDisplay(d => d with { DisplayMode = "Gear" });
+                var stored = page.Stored;
+                page.Unload();
+                PumpDispatcher();
+
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+                Assert.Equal(stored, page.Stored);
+
+                // It catches up when it is shown again.
+                page.Load();
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+                page.Unload();
             });
         }
     }
