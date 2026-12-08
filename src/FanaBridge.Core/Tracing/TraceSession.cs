@@ -64,6 +64,7 @@ namespace FanaBridge.Core.Tracing
         private long _written;
         private volatile string? _path;
         private volatile bool _faulted;
+        private volatile bool _opened;
 
         /// <summary>Test hook: runs on the producer at each <see cref="TraceStage"/>.</summary>
         internal volatile Action<TraceStage>? TestHook;
@@ -118,6 +119,21 @@ namespace FanaBridge.Core.Tracing
 
         /// <summary>Why the session faulted, once it has.</summary>
         public string? FaultReason { get; private set; }
+
+        /// <summary>
+        /// Waits for the writer to open the session's file and write its
+        /// header. True once it has; false when it could not
+        /// (<see cref="Faulted"/>, with <see cref="FaultReason"/>) or the wait
+        /// ran out. A session that opens its file only while a transport is
+        /// live is not open until one is. Call it from a thread that can wait.
+        /// </summary>
+        public bool WaitUntilOpen(TimeSpan timeout)
+        {
+            var waited = Stopwatch.StartNew();
+            while (!_opened && !_faulted && waited.Elapsed < timeout)
+                Thread.Sleep(5);
+            return _opened && !_faulted;
+        }
 
         /// <summary>Reads the counter every event is stamped with (QPC; see <see cref="Stopwatch.GetTimestamp"/>).</summary>
         public static long Timestamp() => Stopwatch.GetTimestamp();
@@ -403,6 +419,7 @@ namespace FanaBridge.Core.Tracing
                 _out.Flush();
                 _headerWritten = true;
             }
+            _opened = true;
             if (_path != null && _directory != null)
             {
                 try { Log.Info("FanaBridge: HID trace " + (reopen ? "reopened, appending to " : "started, writing ") + _path); }
