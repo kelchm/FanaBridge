@@ -75,8 +75,9 @@ namespace FanaBridge.Lab.UI
                     continue;
                 }
 
-                // Valid, but with a step this host cannot run: listed, so it is
-                // clear why it is not on offer, and not startable.
+                // Valid, but in a mode this host does not offer or with a step
+                // it cannot run: listed, so it is clear why it is not on offer,
+                // and not startable.
                 var missing = _host.Capabilities.Missing(s);
                 if (missing.Count > 0)
                 {

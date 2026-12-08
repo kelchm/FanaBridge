@@ -25,6 +25,7 @@ namespace FanaBridge.HardwareLab.Rig
         private static readonly LabStatus LabDisconnected = new LabStatus("Lab disconnected (handles closed)", ok: false);
 
         private readonly Action<string> _log;
+        private readonly Func<FanatecWheelbase> _open = () => new FanatecWheelbase();
         private FanatecWheelbase? _wheelbase;
         private ConnectionMonitor? _monitor;
         private Thread? _thread;
@@ -44,6 +45,22 @@ namespace FanaBridge.HardwareLab.Rig
         {
             Wire(wheelbase);
         }
+
+        /// <summary>Tests: with a rig thread, around the wheelbase <paramref name="open"/> makes on it.</summary>
+        internal StandaloneConnection(Action<string> log, Func<FanatecWheelbase> open) : this(log)
+        {
+            _open = open;
+        }
+
+        /// <summary>How long <see cref="Dispose"/> waits for the rig thread to stop.</summary>
+        internal int StopTimeoutMs { get; set; } = 3000;
+
+        /// <summary>
+        /// True after <see cref="Dispose"/> when the rig thread was still in
+        /// the middle of a step. It leaves the base tidy and closes the
+        /// connection when that step ends, if the program is still running.
+        /// </summary>
+        public bool StillStopping { get; private set; }
 
         /// <summary>The rig that runs the scenario's steps. It sends through the connection this class owns.</summary>
         public LabRig LabRig { get; }
@@ -101,7 +118,7 @@ namespace FanaBridge.HardwareLab.Rig
         {
             try
             {
-                Wire(new FanatecWheelbase());
+                Wire(_open());
                 _monitor!.TryInitialConnect();
             }
             catch (Exception ex)
@@ -125,6 +142,11 @@ namespace FanaBridge.HardwareLab.Rig
                 Thread.Sleep(TickMs);
             }
 
+            // The session is over. The exit rules run here, on this thread,
+            // straight after the last tick and before the connection closes:
+            // however long that tick's step took, and with nothing sent in
+            // between.
+            LabRig.RunExitRules();
             _wheelbase?.Dispose();
         }
 
@@ -149,14 +171,22 @@ namespace FanaBridge.HardwareLab.Rig
         }
 
         /// <summary>
-        /// Stops the rig thread and closes the connection. The session ends
-        /// the <see cref="LabRig"/> first (<see cref="LabRig.End"/>), which
-        /// blanks what the lab lit while the connection is still open.
+        /// Ends the connection, from the thread closing the session. The rig
+        /// thread finishes the tick it is in, runs the lab's exit rules
+        /// (<see cref="LabRig.RunExitRules"/>: blank what was lit, hand the
+        /// 7-segment back, turn a gated-off ITM back on) and then closes the
+        /// connection. This waits for that, but not for ever: a step that
+        /// takes longer leaves <see cref="StillStopping"/> set, and the rig
+        /// thread does the same when the step ends.
         /// </summary>
         public void Dispose()
         {
+            LabRig.CloseToWork();
             _stopping = true;
-            _thread?.Join(3000);
+            var thread = _thread;
+            if (thread == null || thread.Join(StopTimeoutMs)) return;
+            StillStopping = true;
+            _log("The rig thread is still in the middle of a step; it leaves the base tidy when the step ends.");
         }
     }
 }

@@ -40,7 +40,8 @@ namespace FanaBridge.Lab.Hosting
         /// <summary>
         /// Opens the host's side of a session. The session folder exists and
         /// holds the scenario. The host starts (or joins) the trace here, and
-        /// connects to the base or lends the connection it already has.
+        /// connects to the base or lends the connection it already has. What
+        /// it owes when the session ends is on <see cref="ILabHostSession"/>.
         /// </summary>
         ILabHostSession Open(LabSessionInfo session, Action<string> log);
 
@@ -51,8 +52,22 @@ namespace FanaBridge.Lab.Hosting
     /// <summary>
     /// The host's side of one session. Disposing it closes what the host
     /// opened for the session: the trace it started, a connection it owns.
-    /// The runner ends the rig first, so the base is left tidy while the
-    /// connection is still open.
+    ///
+    /// A host whose session has a <see cref="Rig"/> owes the base one thing
+    /// when it is disposed, however the session ended. On the thread that
+    /// calls <see cref="LabRig.Tick"/>, after the last tick and before the
+    /// connection is closed or taken back for the host's own use, it calls
+    /// <see cref="LabRig.RunExitRules"/>, and sends nothing of its own in
+    /// between. That blanks what the lab lit, hands the 7-segment back to the
+    /// firmware and turns ITM back on if the lab left it gated off. A step
+    /// still running on that thread is allowed to finish first: the rules run
+    /// when it does, not instead of it. The runner has closed the rig to work
+    /// (<see cref="LabRig.CloseToWork"/>) before it disposes this, so no new
+    /// step starts while the host gets there.
+    ///
+    /// Dispose is called from the thread that ends the session, which is not
+    /// the hardware thread. It may wait for the rules to run, within reason;
+    /// when it stops waiting, it says so in <see cref="Problem"/>.
     /// </summary>
     public interface ILabHostSession : IDisposable
     {
@@ -62,7 +77,8 @@ namespace FanaBridge.Lab.Hosting
         /// <summary>
         /// The rig that drives the base, or null when this session does not
         /// (a SimHub-mode session, where FanaBridge owns the outputs). The host
-        /// attaches the connection and calls <see cref="LabRig.Tick"/>.
+        /// attaches the connection, calls <see cref="LabRig.Tick"/>, and at
+        /// the end calls <see cref="LabRig.RunExitRules"/>.
         /// </summary>
         LabRig? Rig { get; }
 

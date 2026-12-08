@@ -11,14 +11,31 @@ namespace FanaBridge.Tests.TestDoubles
         public IReadOnlyList<HidDeviceInfo> GetDevices(ushort vendorId) => Array.Empty<HidDeviceInfo>();
     }
 
-    /// <summary>A connected transport that logs each send (its first four bytes) and each disconnect, in order.</summary>
+    /// <summary>A HID bus with one wheelbase on it, so a wheelbase built around a fake transport can connect.</summary>
+    internal sealed class OneBaseBus : IHidBusEnumerator
+    {
+        public IReadOnlyList<HidDeviceInfo> GetDevices(ushort vendorId) =>
+            new[] { new HidDeviceInfo(0x0020, 64, 64, "Test base") };
+    }
+
+    /// <summary>
+    /// A connected transport that logs each send (its first four bytes) and
+    /// each disconnect, in order. A test with a hardware thread of its own
+    /// reads the log with <see cref="Sent"/>.
+    /// </summary>
     internal sealed class RigTransport : IConnectableTransport
     {
-        public bool Connected = true;
+        public volatile bool Connected = true;
         public readonly List<string> Log = new List<string>();
 
+        /// <summary>A copy of the log, safe to take while another thread is sending.</summary>
+        public string[] Sent()
+        {
+            lock (Log) return Log.ToArray();
+        }
+
         public bool Connect(int productId) => Connected = true;
-        public void Disconnect() { Log.Add("disconnect"); Connected = false; }
+        public void Disconnect() { lock (Log) Log.Add("disconnect"); Connected = false; }
         public void Dispose() { }
         public bool IsConnected => Connected;
         public bool IsDevicePresent => Connected;
@@ -26,7 +43,7 @@ namespace FanaBridge.Tests.TestDoubles
 
         public bool SendCol03(byte[] data)
         {
-            Log.Add(BitConverter.ToString(data, 0, 4).Replace("-", ""));
+            lock (Log) Log.Add(BitConverter.ToString(data, 0, 4).Replace("-", ""));
             return Connected;
         }
 
