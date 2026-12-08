@@ -41,6 +41,34 @@ namespace FanaBridge.Tests.Core.Tracing
             return TraceSessionTests.Lines(_writer.Text);
         }
 
+        // The plugin starts a trace for a hardware test long after it built its
+        // transport. The transport looks the session up at every send and read,
+        // so it is recorded from then on, with its instance number, although
+        // the trace never saw it being created.
+        [Fact]
+        public void A_session_started_after_a_transport_exists_still_records_that_transport()
+        {
+            using (var transport = new FanatecTransport())
+            {
+                Assert.Null(HidTrace.Session);
+                HidTrace.Install(_session);
+
+                var report = new byte[64];
+                report[0] = 0xFF; report[1] = 0x01; report[2] = 0x02;
+                Assert.False(((IDeviceTransport)transport).SendCol03(report));   // nothing is connected: refused, and recorded
+            }
+
+            var lines = CloseAndRead();
+            var sent = Assert.Single(lines.Where(l => (string?)l["kind"] == "out"));
+            Assert.Equal("col03", (string?)sent["ch"]);
+            Assert.StartsWith("FF0102", (string?)sent["hex"]);
+            Assert.Equal("refused", (string?)sent["result"]);
+            Assert.True((int?)sent["instance"] > 0, "the report does not say which transport sent it");
+            // It never registered with this session, so its disposal neither
+            // marks the session nor asks it to close its file.
+            Assert.DoesNotContain(lines, l => (string?)l["kind"] == "mark" && ((string?)l["name"] ?? "").StartsWith("transport.", StringComparison.Ordinal));
+        }
+
         [Fact]
         public void Tracing_is_off_without_the_environment_variable()
         {

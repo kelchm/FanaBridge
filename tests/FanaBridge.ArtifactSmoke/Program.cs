@@ -14,8 +14,9 @@ namespace FanaBridge.ArtifactSmoke
     /// ILRepack output in this process, reaching it only through reflection, and
     /// checks what the merge can break but the unit suite (which runs against
     /// the separate development assemblies) cannot see: the plugin entry type,
-    /// the embedded wheel profiles, the WPF resource keys, and WPF construction
-    /// of the plugin's controls. Exit code is the number of failed checks.
+    /// the embedded wheel profiles, the WPF resource keys, WPF construction of
+    /// the plugin's controls, and the hardware test window, whose XAML comes
+    /// from a merged-in assembly. Exit code is the number of failed checks.
     ///
     /// Usage: FanaBridge.ArtifactSmoke.exe &lt;merged FanaBridge.dll&gt; [SimHub dir]
     /// </summary>
@@ -64,6 +65,7 @@ namespace FanaBridge.ArtifactSmoke
                 Check("WPF construction: TuningSettingsPanel", () => Construct("FanaBridge.UI.Settings.TuningSettingsPanel"));
                 Check("WPF construction: LedColorLimitationNotice", ConstructLedNotice);
                 Check("WPF construction: WheelProfileWizardDialog", ConstructWizard);
+                Check("WPF construction: hardware test window", ConstructHardwareTestWindow);
             }
 
             // Any check can pull in an assembly the merge should have folded in.
@@ -124,7 +126,7 @@ namespace FanaBridge.ArtifactSmoke
                 throw new SmokeFailure("types failed to load: " + string.Join("; ", reasons));
             }
 
-            foreach (string ns in new[] { "FanaBridge.Core", "FanaBridge.Updater" })
+            foreach (string ns in new[] { "FanaBridge.Core", "FanaBridge.Updater", "FanaBridge.Lab" })
             {
                 if (!types.Any(t => t.Namespace != null && (t.Namespace == ns || t.Namespace.StartsWith(ns + "."))))
                     throw new SmokeFailure("no types from " + ns + "; it was not merged in");
@@ -194,9 +196,14 @@ namespace FanaBridge.ArtifactSmoke
             if (resources.Count == 0)
                 throw new SmokeFailure("no <Resource> items were read from FanaBridge.csproj at build time");
 
-            // Each compiled page as BAML, plus each <Resource> item such as the
-            // plugin icon.
-            var expected = xaml.Select(x => Path.ChangeExtension(x, ".baml"))
+            var labXaml = MetadataList("ExpectedLabXaml");
+            if (labXaml.Count == 0)
+                throw new SmokeFailure("no expected FanaBridge.Lab XAML files were embedded in this harness at build time");
+
+            // Each compiled page as BAML, the hardware lab's pages among them
+            // (under the lab assembly's name, where the merge puts them), plus
+            // each <Resource> item such as the plugin icon.
+            var expected = xaml.Concat(labXaml).Select(x => Path.ChangeExtension(x, ".baml"))
                 .Concat(resources)
                 .Select(NormalizeResourceId)
                 .ToList();
@@ -246,6 +253,42 @@ namespace FanaBridge.ArtifactSmoke
         private static string ConstructSettingsControl() =>
             // The constructor SimHub's settings page uses (GetWPFSettingsControl).
             Construct("FanaBridge.UI.Settings.SettingsControl", PluginWithWheelbase());
+
+        // The runner window is compiled in FanaBridge.Lab, whose XAML is loaded
+        // by a pack URI naming that assembly. After the merge there is no such
+        // assembly, so this constructs the window from the merged DLL, around
+        // the plugin's own host, and checks it lists the scenarios the plugin
+        // embeds and can start each of them.
+        private static string ConstructHardwareTestWindow()
+        {
+            var expected = MetadataList("ExpectedScenarios");
+            if (expected.Count == 0)
+                throw new SmokeFailure("no hardware test scenarios were read from FanaBridge.csproj at build time");
+
+            Type hostType = RequireType("FanaBridge.HardwareTest.PluginLabHost");
+            var ctor = hostType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
+                           .FirstOrDefault(c => c.GetParameters().Length == 3)
+                       ?? throw new SmokeFailure(hostType.FullName + " has no (plugin, sessionRoot, scenarios) constructor; this check calls it");
+            object host = ctor.Invoke(new[] { PluginWithWheelbase(), null, null });
+
+            Type windowType = RequireType("FanaBridge.Lab.UI.RunnerWindow");
+            var window = (System.Windows.Window)Activator.CreateInstance(windowType, host, "");
+
+            var list = window.FindName("ScenarioList") as System.Windows.Controls.ListBox
+                       ?? throw new SmokeFailure("the window has no ScenarioList: its XAML did not load");
+            var problems = new List<string>();
+            foreach (object item in list.Items)
+            {
+                if (Get(item, "Scenario") == null)
+                    problems.Add(Get(item, "Title") + " cannot be started (" + Get(item, "Badge") + ": " + Get(item, "Problem") + ")");
+            }
+            if (list.Items.Count != expected.Count)
+                problems.Add("lists " + list.Items.Count + " scenario(s), expected " + expected.Count + " (" + string.Join(", ", expected) + ")");
+            if (problems.Count > 0)
+                throw new SmokeFailure(string.Join("; ", problems));
+
+            return "constructed as \"" + window.Title + "\", " + list.Items.Count + " bundled scenario(s) listed and startable";
+        }
 
         private static string ConstructWizard() =>
             Construct("FanaBridge.UI.Wizard.WheelProfileWizardDialog", PluginWithWheelbase());

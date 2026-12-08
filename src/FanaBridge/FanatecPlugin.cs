@@ -247,6 +247,40 @@ namespace FanaBridge
 
         private static readonly Action<byte[]> DiscardItmReport = _ => { };
 
+        /// <summary>
+        /// Whether the base can be reached right now: the connection monitor's
+        /// word, and the transport's own health. For a hardware test's rig
+        /// thread, which borrows the connection and never services it.
+        /// </summary>
+        internal bool BaseReachable
+        {
+            get
+            {
+                var wheelbase = _wheelbase;
+                if (wheelbase == null || !wheelbase.IsConnected) return false;
+                // A core installed by a test has no monitor: the transport's word stands.
+                return _connectionMonitor == null || _connectionMonitor.IsConnected;
+            }
+        }
+
+        // The plugin as a host of the hardware lab's runner. Built the first
+        // time the settings page asks for it, and told when the plugin goes away.
+        private PluginLabHost _hardwareTest;
+
+        /// <summary>The host that runs hardware tests on this plugin's connection.</summary>
+        internal PluginLabHost HardwareTest =>
+            LazyInitializer.EnsureInitialized(ref _hardwareTest, () => new PluginLabHost(this));
+
+        /// <summary>Test hook: the host to use, in place of the one that saves under Documents.</summary>
+        internal void UseHardwareTestHostForTest(PluginLabHost host) => Volatile.Write(ref _hardwareTest, host);
+
+        /// <summary>
+        /// Opens the hardware test window over <paramref name="owner"/> and
+        /// returns when it is closed. Called from the settings page, on the
+        /// UI thread.
+        /// </summary>
+        public void ShowHardwareTest(System.Windows.Window owner) => HardwareTest.Show(owner);
+
         /// <summary>Whether the Fanatec device is currently connected (for UI binding).</summary>
         public bool IsDeviceConnected => _connectionMonitor?.IsConnected == true;
 
@@ -977,6 +1011,18 @@ namespace FanaBridge
             // teardown, even if the bridge was never created.
             try { _controlMapper.Retire(); }
             catch (Exception ex) { SimHub.Logging.Current.Debug("FanaBridge: CM retire on finalize: " + ex.Message); }
+
+            // A hardware test that is still running ends first: its last
+            // reports, the exit rules included, go out while the connection is
+            // still open and before anything below is sent. The wait is
+            // bounded and nothing is asked of anyone. FanaBridge's output stays
+            // paused afterwards: its devices were blanked when the test took
+            // the base, and the test has just left the base as it should be.
+            try { Volatile.Read(ref _hardwareTest)?.EndForTeardown(); }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: ending the hardware test on finalize: " + ex.Message);
+            }
 
             if (_connectionMonitor?.IsConnected == true)
                 BlankOwnOutput();
