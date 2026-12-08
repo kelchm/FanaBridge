@@ -15,7 +15,7 @@ namespace FanaBridge.Core.Transport
     /// <see cref="IDeviceTransport"/> interface used by protocol encoders
     /// (LEDs, display, tuning).
     /// </summary>
-    public class FanatecTransport : IDisposable, IDeviceTransport, IConnectableTransport, FanatecTransport.ICol01Sink
+    public class FanatecTransport : IDisposable, IDeviceTransport, IConnectableTransport, IDeviceLocation, FanatecTransport.ICol01Sink
     {
         private const int DISPLAY_REPORT_LENGTH = 8;
 
@@ -122,6 +122,13 @@ namespace FanaBridge.Core.Transport
 
         /// <summary>Product name from HID descriptor, or null if not connected.</summary>
         public string ProductName { get; private set; }
+
+        /// <summary>
+        /// The path of the connected base's control interface, or null while
+        /// disconnected. See <see cref="IDeviceLocation.DevicePath"/>.
+        /// </summary>
+        public string DevicePath => _devicePath;
+        private volatile string _devicePath;
 
         /// <summary>The product ID we connected to, for presence checks.</summary>
         private int _connectedProductId;
@@ -315,6 +322,7 @@ namespace FanaBridge.Core.Transport
                 }
 
                 _connectedProductId = productId;
+                _devicePath = _ledDevice.DevicePath;
                 LastConnectStatus = TransportConnectStatus.Connected;
                 StartCol03Reader();
                 Log.Info("FanatecTransport: Connected to " + ProductName);
@@ -940,6 +948,7 @@ namespace FanaBridge.Core.Transport
                 _ledDevice = null;
                 _displayDevice = null;
                 _connectedProductId = 0;
+                _devicePath = null;
                 ProductName = null;
 
                 // Re-arm the write-warning dedup: it suppresses repeats within one
