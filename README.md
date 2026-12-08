@@ -117,6 +117,7 @@ Project documentation lives in [docs/](docs/):
   - [Protocol](docs/reference/protocol.md) — HID protocol reference (col01, col03, tuning, ITM, LEDs)
 - [Terminology](docs/terminology.md) — Glossary of Fanatec ecosystem concepts
 - [Running alongside Fanatec's software](docs/fanatec-software.md) — Keeping FanatecService closed, or what to set if you keep it running
+- [Running a Hardware Test](docs/hardware-test.md) — If you were asked to test your hardware: how to run a test from FanaBridge's settings page and send the result
 
 ## Disclaimer
 
