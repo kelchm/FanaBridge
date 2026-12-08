@@ -1,0 +1,136 @@
+{
+  "id": "probe-podium-dd-base-display",
+  "title": "Podium DD1 / DD2: what the wheel base's own display does",
+  "description": "A Podium DD1 or DD2 has a display on the base, and it can show the same telemetry pages as a steering wheel's display. This finds out what the base shows with ITM off and on, what each value of the FF 02 02 command does to it, whether changing page on one display disturbs the other, whether the base can go back to its own screens while the wheel keeps its telemetry, and whether the base display works with no wheel fitted. Needs a Podium DD1 or DD2 and a steering wheel or button module with its own telemetry display.",
+  "mode": "standalone",
+  "estimatedMinutes": 12,
+  "templates": {
+    "look": [
+      {
+        "type": "observe",
+        "id": "look",
+        "text": "Look at both displays {{when}}.",
+        "detail": "A telemetry page has several boxes (speed, gear, lap times and so on), even when they are empty or show dashes. Add a note for anything that doesn't fit.",
+        "questions": [
+          { "id": "base", "prompt": "Wheel base display", "answers": ["The base's own screen", "A telemetry page", "Blank"] },
+          { "id": "wheel", "prompt": "Steering wheel display", "answers": ["A telemetry page", "A simple gear or speed page, or a logo", "Blank"] }
+        ]
+      }
+    ],
+    "lookBase": [
+      {
+        "type": "observe",
+        "id": "look",
+        "text": "Look at the wheel base display {{when}}.",
+        "questions": [
+          { "id": "base", "prompt": "Wheel base display", "answers": ["The base's own screen", "A telemetry page", "Blank"] }
+        ]
+      }
+    ],
+    "same": [
+      {
+        "type": "observe",
+        "id": "same",
+        "text": "Compare both displays with how they were a moment ago, {{when}}.",
+        "questions": [
+          { "id": "base", "prompt": "Wheel base display", "answers": ["No change", "Changed", "Blinked, then the same as before"] },
+          { "id": "wheel", "prompt": "Steering wheel display", "answers": ["No change", "Changed", "Blinked, then the same as before"] }
+        ]
+      }
+    ],
+    "screen": [
+      { "type": "set", "id": "set", "output": "raw", "ch": "col03", "title": "FF 02 02, value {{n}}", "hex": "FF 02 02 0{{n}}" },
+      { "type": "wait", "id": "settle", "ms": 1200 },
+      {
+        "type": "observe",
+        "id": "look",
+        "text": "Look at the wheel base display. That was value {{n}}, of 0 to 6.",
+        "detail": "Add a note saying what the screen shows, in a few words. A phone photo is welcome too.",
+        "questions": [
+          { "id": "base", "prompt": "Wheel base display", "answers": ["Same as the step before", "A different screen", "Blank"] }
+        ]
+      }
+    ],
+    "basePage1": [
+      { "type": "set", "id": "set", "output": "raw", "ch": "col03", "title": "Base: telemetry page 1", "hex": "FF 05 04 01 01|wait 150|FF 05 04 01 01|wait 150|FF 05 04 01 01" },
+      { "type": "wait", "id": "settle", "ms": 1200 }
+    ]
+  },
+  "steps": [
+    {
+      "type": "instruct",
+      "id": "start",
+      "text": "Fit a steering wheel or button module that has its own telemetry display, switch the base on in PC mode, and wait until it has finished starting.",
+      "detail": "Close the Fanatec app and FanaLab if they are open. This switches ITM off and on again and changes pages on both displays. It changes no tuning setting. Nothing here should need more than a few seconds; if a display stays wrong at the end, switching the base off and on puts it right."
+    },
+    { "type": "readIdentity", "id": "who" },
+    { "type": "use", "template": "look", "prefix": "before", "with": { "when": "before anything has been sent" } },
+
+    { "type": "set", "id": "off.gate", "output": "raw", "ch": "col03", "title": "ITM off", "hex": "FF 05 02 00", "allowPersistent": true },
+    { "type": "wait", "id": "off.settle", "ms": 1500 },
+    { "type": "use", "template": "look", "prefix": "off", "with": { "when": "now that ITM is switched off" } },
+
+    { "type": "use", "template": "screen", "prefix": "scr1", "with": { "n": "1" } },
+    { "type": "use", "template": "screen", "prefix": "scr2", "with": { "n": "2" } },
+    { "type": "use", "template": "screen", "prefix": "scr3", "with": { "n": "3" } },
+    { "type": "use", "template": "screen", "prefix": "scr4", "with": { "n": "4" } },
+    { "type": "use", "template": "screen", "prefix": "scr5", "with": { "n": "5" } },
+    { "type": "use", "template": "screen", "prefix": "scr6", "with": { "n": "6" } },
+    { "type": "use", "template": "screen", "prefix": "scr0", "with": { "n": "0" } },
+
+    { "type": "set", "id": "on.gate", "output": "raw", "ch": "col03", "title": "ITM on", "hex": "FF 05 02 01", "allowPersistent": true },
+    { "type": "wait", "id": "on.settle", "ms": 1500 },
+    { "type": "use", "template": "look", "prefix": "on", "with": { "when": "now that ITM is back on and no page has been asked for" } },
+
+    { "type": "use", "template": "basePage1", "prefix": "base1" },
+    { "type": "use", "template": "look", "prefix": "base1", "with": { "when": "after the base was asked for telemetry page 1" } },
+
+    { "type": "set", "id": "base2.set", "output": "raw", "ch": "col03", "title": "Base: telemetry page 2", "hex": "FF 05 04 01 02" },
+    { "type": "wait", "id": "base2.settle", "ms": 1200 },
+    { "type": "use", "template": "same", "prefix": "base2", "with": { "when": "after the base was asked for telemetry page 2" } },
+
+    { "type": "set", "id": "wheel1.set", "output": "itm", "title": "Wheel: telemetry page 1, speed 123, lap 42", "page": 1, "values": { "Speed": 123, "Lap": 42 } },
+    { "type": "use", "template": "look", "prefix": "wheel1", "with": { "when": "after the steering wheel's telemetry was started" } },
+
+    { "type": "use", "template": "basePage1", "prefix": "both" },
+    { "type": "use", "template": "look", "prefix": "both", "with": { "when": "after the base was asked for telemetry page 1 again" } },
+
+    { "type": "set", "id": "wheel2.set", "output": "itm", "title": "Wheel: telemetry page 2", "page": 2 },
+    { "type": "use", "template": "same", "prefix": "wheel2", "with": { "when": "after the steering wheel changed page" } },
+
+    { "type": "set", "id": "base3.set", "output": "raw", "ch": "col03", "title": "Base: telemetry page 3", "hex": "FF 05 04 01 03" },
+    { "type": "wait", "id": "base3.settle", "ms": 1200 },
+    { "type": "use", "template": "same", "prefix": "base3", "with": { "when": "after the base changed page" } },
+
+    { "type": "set", "id": "park.set", "output": "raw", "ch": "col03", "title": "FF 02 02, value 1", "hex": "FF 02 02 01" },
+    { "type": "wait", "id": "park.settle", "ms": 1200 },
+    { "type": "use", "template": "look", "prefix": "park", "with": { "when": "after value 1 was sent, with both displays on telemetry" } },
+
+    { "type": "set", "id": "unpark.set", "output": "raw", "ch": "col03", "title": "FF 02 02, value 0", "hex": "FF 02 02 00" },
+    { "type": "wait", "id": "unpark.settle", "ms": 1200 },
+    { "type": "use", "template": "look", "prefix": "unpark", "with": { "when": "after value 0 was sent, with no page asked for" } },
+
+    { "type": "use", "template": "basePage1", "prefix": "again" },
+    { "type": "use", "template": "look", "prefix": "again", "with": { "when": "after the base was asked for telemetry page 1 once more" } },
+
+    { "type": "set", "id": "legacy.set", "output": "itm", "title": "Wheel: its simple page", "page": 6 },
+    { "type": "use", "template": "look", "prefix": "legacy", "with": { "when": "after the steering wheel was put on its simple page" } },
+
+    { "type": "instruct", "id": "remove", "text": "Take the steering wheel off the base. Leave the base switched on." },
+    { "type": "wait", "id": "nowheel.settle", "ms": 3000 },
+    { "type": "use", "template": "lookBase", "prefix": "nowheel", "with": { "when": "with no steering wheel fitted" } },
+
+    { "type": "set", "id": "nowheel.on", "output": "raw", "ch": "col03", "title": "ITM on, then FF 02 02 value 0", "hex": "FF 05 02 01|wait 100|FF 02 02 00", "allowPersistent": true },
+    { "type": "wait", "id": "nowheel.onsettle", "ms": 500 },
+    { "type": "use", "template": "basePage1", "prefix": "nowheel.page" },
+    { "type": "use", "template": "lookBase", "prefix": "nowheel.page", "with": { "when": "after it was asked for telemetry page 1 with no wheel fitted" } },
+
+    { "type": "instruct", "id": "refit", "text": "Put the steering wheel back on the base and wait until it has finished starting." },
+    { "type": "readIdentity", "id": "back" },
+    { "type": "use", "template": "look", "prefix": "refit", "with": { "when": "now that the wheel is back on" } },
+
+    { "type": "set", "id": "tidy.set", "output": "raw", "ch": "col03", "title": "FF 02 02, value 1", "hex": "FF 02 02 01" },
+    { "type": "wait", "id": "tidy.settle", "ms": 1200 },
+    { "type": "use", "template": "look", "prefix": "end", "with": { "when": "at the end" } }
+  ]
+}
