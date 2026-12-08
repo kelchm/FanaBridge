@@ -107,6 +107,25 @@ namespace FanaBridge.Lab.Hosting
 
         /// <summary>Set by Dispose when something was left for the person to put right.</summary>
         LabNotice? Problem { get; }
+
+        /// <summary>
+        /// Completes when the host's side is ready for the first step. A
+        /// host that is ready as soon as <see cref="ILabHost.Open"/> returns
+        /// gives a completed task. One that finishes getting ready afterwards,
+        /// on a thread of its own, completes it then, and fails it when it
+        /// could not: the runner waits for it before it shows the first step,
+        /// and treats a failure as a start that did not happen. It tells the
+        /// person why, with the exception's message, and disposes the session.
+        /// </summary>
+        Task Ready { get; }
+
+        /// <summary>
+        /// True once everything the host writes into the session folder is
+        /// written and closed, which can be some time after Dispose when a
+        /// step was still running. Until then the folder is not packed into a
+        /// zip.
+        /// </summary>
+        bool FilesClosed { get; }
     }
 
     /// <summary>What the runner hands the host when a session opens.</summary>

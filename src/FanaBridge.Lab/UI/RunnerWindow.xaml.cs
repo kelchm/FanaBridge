@@ -29,13 +29,31 @@ namespace FanaBridge.Lab.UI
     /// Closing the window with a session running asks first, but only when
     /// the person closed it. A close from anywhere else (the host ending the
     /// session, the program or Windows shutting down) ends the session without
-    /// a question nobody may be there to answer.
+    /// a question nobody may be there to answer. The question is never asked
+    /// from inside the window's Closing event: that close is turned down, the
+    /// question is asked once the event has returned, and a yes closes the
+    /// window again. So the window is never "closing" while a dialog is up,
+    /// and <see cref="EndWithoutAsking"/> can close it at any moment.
     /// </summary>
     public partial class RunnerWindow : Window
     {
         private readonly ILabHost _host;
         private readonly LabWording _words;
         private bool _closeAsked;
+        private bool _closed;
+        private bool _starting;
+        private LabSession? _finishing;   // ended, with files the host has not closed yet
+        private bool _finishedWhole;
+        private readonly DispatcherTimer _finishTimer;
+
+        /// <summary>Tests: takes a message in place of a dialog. Text, caption, whether it is an error.</summary>
+        internal Action<string, string, bool>? TellForTest { get; set; }
+
+        /// <summary>Tests: answers a yes-or-no question in place of a dialog. Text, caption.</summary>
+        internal Func<string, string, bool>? AskForTest { get; set; }
+
+        /// <summary>Tests: true once the window has closed.</summary>
+        internal bool IsClosedForTest => _closed;
         private readonly DispatcherTimer _statusTimer;
         private readonly DispatcherTimer _listTimer;
         private string _listedAs = "";
@@ -62,6 +80,10 @@ namespace FanaBridge.Lab.UI
             // base is switched on, or swapped for another.
             _listTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (s, e) => RefreshScenarios(), Dispatcher);
             _listTimer.Stop();
+            // The folder of a session that ended in the middle of a step is
+            // complete only when that step has ended.
+            _finishTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(500), DispatcherPriority.Background, (s, e) => WatchFinishing(), Dispatcher);
+            _finishTimer.Stop();
             Loaded += (s, e) =>
             {
                 ScenarioList.Focus();
@@ -70,8 +92,10 @@ namespace FanaBridge.Lab.UI
             // A timer left running would keep a closed window alive in a program that carries on.
             Closed += (s, e) =>
             {
+                _closed = true;
                 _listTimer.Stop();
                 _statusTimer.Stop();
+                _finishTimer.Stop();
             };
         }
 
@@ -226,34 +250,75 @@ namespace FanaBridge.Lab.UI
 
         private async void StartSelected()
         {
+            if (_starting || _session != null) return;
             if (!(ScenarioList.SelectedItem is ScenarioItem item) || item.Scenario == null) return;
             var scenario = item.Scenario;
 
             var wait = _host.BeforeStart(scenario);
             if (wait != null)
             {
-                MessageBox.Show(this, wait.Message, wait.Title, MessageBoxButton.OK, MessageBoxImage.Information);
+                Tell(wait.Message, wait.Title, error: false);
                 return;
             }
 
             string label = _words.LabelPrompt == null ? "" : LabelBox.Text.Trim();
+            LabSession session;
             try
             {
-                _session = LabSession.Start(scenario, _host, label, Log);
+                session = LabSession.Start(scenario, _host, label, Log);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, _words.CouldNotStart + ex.Message, _words.DialogCaption, MessageBoxButton.OK, MessageBoxImage.Error);
+                Tell(_words.CouldNotStart + ex.Message, _words.DialogCaption, error: true);
                 return;
             }
+
+            // The window has the session from here, so closing it ends it,
+            // but nothing is shown as started until the host says it is ready.
+            _session = session;
+            _starting = true;
+            try
+            {
+                await session.Host.Ready;
+            }
+            catch (Exception ex)
+            {
+                // A start that did not happen: the host has undone its side.
+                _starting = false;
+                if (ReferenceEquals(_session, session)) _session = null;
+                session.Dispose();
+                if (!_closed) Tell(_words.CouldNotStart + ex.Message, _words.DialogCaption, error: true);
+                return;
+            }
+            _starting = false;
+            if (!ReferenceEquals(_session, session) || _closed) return;   // ended while it was getting ready
 
             ScenarioTitle.Text = scenario.Title + (label.Length > 0 ? " · " + label : "");
             StartPanel.Visibility = Visibility.Collapsed;
             RunPanel.Visibility = Visibility.Visible;
-            _session.Runner.Changed += () => Dispatcher.BeginInvoke(new Action(Render));
+            session.Runner.Changed += () => Dispatcher.BeginInvoke(new Action(Render));
             _statusTimer.Start();
             Focus();
-            await _session.Runner.StartAsync();
+            await session.Runner.StartAsync();
+        }
+
+        private void Tell(string text, string caption, bool error)
+        {
+            if (TellForTest != null)
+            {
+                TellForTest(text, caption, error);
+                return;
+            }
+            var image = error ? MessageBoxImage.Error : MessageBoxImage.Information;
+            if (IsVisible) MessageBox.Show(this, text, caption, MessageBoxButton.OK, image);
+            else MessageBox.Show(text, caption, MessageBoxButton.OK, image);
+        }
+
+        private bool Ask(string text, string caption)
+        {
+            if (AskForTest != null) return AskForTest(text, caption);
+            return MessageBox.Show(this, text, caption, MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No)
+                   == MessageBoxResult.Yes;
         }
 
         private void Log(string message) =>
@@ -497,9 +562,7 @@ namespace FanaBridge.Lab.UI
         {
             var runner = Runner;
             if (runner == null || runner.State == RunnerState.Finished || runner.State == RunnerState.Aborted) return true;
-            var answer = MessageBox.Show(this, _words.StopQuestion, _words.StopCaption,
-                MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
-            if (answer != MessageBoxResult.Yes) return false;
+            if (!Ask(_words.StopQuestion, _words.StopCaption)) return false;
             runner.Abort();
             return true;
         }
@@ -585,6 +648,7 @@ namespace FanaBridge.Lab.UI
             if (session == null) return;
             session.Dispose();   // closes the rig and the trace, so the files are complete
             ShowProblem(session);
+            if (_closed) return;
 
             RunPanel.Visibility = Visibility.Collapsed;
             DonePanel.Visibility = Visibility.Visible;
@@ -592,6 +656,29 @@ namespace FanaBridge.Lab.UI
             DonePath.Text = session.Directory;
             DonePath.Tag = session.Directory;
             ZipText.Text = "";
+            ShowFinished(session);
+        }
+
+        /// <summary>
+        /// Fills the finished screen from what the host says of the session,
+        /// and again when the host has closed the session's files: a session
+        /// that ended in the middle of a step is not whole until that step
+        /// has ended, and its folder is not packed before then.
+        /// </summary>
+        private void ShowFinished(LabSession session)
+        {
+            bool whole;
+            try { whole = session.Host.FilesClosed; }
+            catch (Exception) { whole = true; }
+            _finishedWhole = whole;
+            _finishing = whole ? null : session;
+            ZipButton.IsEnabled = whole;
+            if (whole) _finishTimer.Stop();
+            else
+            {
+                ZipText.Text = _words.ZipNotYet;
+                _finishTimer.Start();
+            }
             try
             {
                 SummaryText.Text = _host.Summarize(session.Directory);
@@ -600,6 +687,22 @@ namespace FanaBridge.Lab.UI
             {
                 SummaryText.Text = "The summary could not be built: " + ex.Message;
             }
+        }
+
+        private void WatchFinishing()
+        {
+            var session = _finishing;
+            if (session == null || DonePanel.Visibility != Visibility.Visible)
+            {
+                _finishTimer.Stop();
+                return;
+            }
+            bool whole;
+            try { whole = session.Host.FilesClosed; }
+            catch (Exception) { whole = true; }
+            if (!whole) return;
+            ZipText.Text = "";
+            ShowFinished(session);
         }
 
         private void OpenFolder_Click(object sender, RoutedEventArgs e)
@@ -614,7 +717,7 @@ namespace FanaBridge.Lab.UI
         /// </summary>
         private void Zip_Click(object sender, RoutedEventArgs e)
         {
-            if (!(DonePath.Tag is string dir)) return;
+            if (!(DonePath.Tag is string dir) || !_finishedWhole) return;
             try
             {
                 string zip = SessionArchive.Write(dir);
@@ -623,12 +726,14 @@ namespace FanaBridge.Lab.UI
             }
             catch (Exception ex)
             {
-                ZipText.Text = "The zip could not be written: " + ex.Message;
+                ZipText.Text = _words.ZipFailed + ex.Message;
             }
         }
 
         private void Another_Click(object sender, RoutedEventArgs e)
         {
+            _finishing = null;
+            _finishTimer.Stop();
             DonePanel.Visibility = Visibility.Collapsed;
             StartPanel.Visibility = Visibility.Visible;
             LoadScenarios();
@@ -637,13 +742,42 @@ namespace FanaBridge.Lab.UI
 
         /// <summary>
         /// Ends the session, if one is running, and closes the window, without
-        /// asking. For a host that is going away and cannot wait for an answer.
+        /// asking. For a host that is going away and cannot wait for an
+        /// answer, and for one whose dialog has come back with a session still
+        /// alive. Safe at any point of the window's life: before it is shown,
+        /// while a question or a notice of its own is up, and after it has
+        /// closed. The session is ended first, whatever becomes of the
+        /// window: that is what leaves the hardware as it should be.
         /// Call it on the window's thread.
         /// </summary>
         public void EndWithoutAsking()
         {
             _closeAsked = false;
-            Close();
+            EndSession(tellProblem: false);
+            if (_closed) return;
+            try
+            {
+                Close();
+            }
+            catch (InvalidOperationException)
+            {
+                // Already on its way out, by someone else's hand: it closes
+                // when that is done, and its session is over either way.
+            }
+        }
+
+        // Ends the session now: recorded as stopped, if it had not finished,
+        // and the host's side closed. Does nothing when there is none.
+        private void EndSession(bool tellProblem)
+        {
+            var session = _session;
+            _session = null;
+            _statusTimer.Stop();
+            if (session == null) return;
+            try { session.Runner.Abort(); }   // nobody to ask: record that it was stopped, and stop
+            finally { session.Dispose(); }
+            // A dialog would hold up whoever is ending the session unasked.
+            if (tellProblem) ShowProblem(session);
         }
 
         protected override void OnSourceInitialized(EventArgs e)
@@ -666,37 +800,42 @@ namespace FanaBridge.Lab.UI
             return IntPtr.Zero;
         }
 
+        /// <summary>Tests: the person's own close command, as <see cref="WatchForCloseCommand"/> notes it.</summary>
+        internal void NoteCloseCommandForTest() => _closeAsked = true;
+
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
             bool asked = _closeAsked;
             _closeAsked = false;
-            if (_session != null)
+            if (_session != null && asked)
             {
-                if (asked)
-                {
-                    if (!ConfirmAbort())
-                    {
-                        e.Cancel = true;
-                        return;
-                    }
-                }
-                else
-                    Runner?.Abort();   // nobody to ask: record that it was stopped, and stop
-
-                var session = _session;
-                _session = null;
-                session?.Dispose();
-                // A dialog here would hold up whoever is closing the window.
-                if (session != null && asked) ShowProblem(session);
+                // The person closed it with a session running. This close is
+                // turned down, and the question is asked once this event has
+                // returned: a dialog shown from in here would leave the window
+                // "closing" for as long as it is up, and a host that had to
+                // end the session meanwhile could not close it.
+                e.Cancel = true;
+                Dispatcher.BeginInvoke(new Action(AskThenClose));
+                return;
             }
-            // The timer would otherwise keep a closed window alive in a program that carries on.
-            _statusTimer.Stop();
+            EndSession(tellProblem: false);
         }
 
-        private static void ShowProblem(LabSession session)
+        private void AskThenClose()
+        {
+            if (_closed) return;
+            // Ended or closed while the question was up, or before it was
+            // asked: then there is nothing left to ask about.
+            if (_session != null && !ConfirmAbort()) return;
+            if (_closed) return;
+            EndSession(tellProblem: true);
+            if (!_closed) Close();
+        }
+
+        private void ShowProblem(LabSession session)
         {
             if (session.Problem != null)
-                MessageBox.Show(session.Problem.Message, session.Problem.Title, MessageBoxButton.OK, MessageBoxImage.Error);
+                Tell(session.Problem.Message, session.Problem.Title, error: true);
         }
     }
 }

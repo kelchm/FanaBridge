@@ -84,15 +84,52 @@ namespace FanaBridge.Core.Tracing
         {
             var session = TraceSession.ForDirectory(source, directory, headerFields, openOnlyWhileTransportsLive);
             Install(session);
-            if (!_exitHooked)
-            {
-                _exitHooked = true;
-                AppDomain.CurrentDomain.ProcessExit += (s, e) =>
-                {
-                    try { Stop(TimeSpan.FromSeconds(1)); } catch { }
-                };
-            }
+            HookExitLocked();
             return session;
+        }
+
+        private static void HookExitLocked()
+        {
+            if (_exitHooked) return;
+            _exitHooked = true;
+            AppDomain.CurrentDomain.ProcessExit += (s, e) =>
+            {
+                try { Stop(TimeSpan.FromSeconds(1)); } catch { }
+            };
+        }
+
+        /// <summary>
+        /// Builds a session writing a new file in <paramref name="directory"/>
+        /// without making it the process's trace. Its writer opens the file
+        /// at once (<see cref="TraceSession.WaitUntilOpen"/> says whether it
+        /// could), and markers put on it directly are recorded, but no
+        /// transport records into it until <see cref="Attach"/>. For a caller
+        /// that has to know its trace can be written before it starts
+        /// something it means to record, and that must not record what
+        /// happens before then. Close it with <see cref="TraceSession.Close"/>
+        /// if it is never attached.
+        /// </summary>
+        public static TraceSession Prepare(string directory, string source,
+            IReadOnlyList<KeyValuePair<string, object?>>? headerFields = null)
+        {
+            if (string.IsNullOrWhiteSpace(directory)) throw new ArgumentException("A directory is required.", nameof(directory));
+            return TraceSession.ForDirectory(source, directory, headerFields, openOnlyWhileTransportsLive: false);
+        }
+
+        /// <summary>
+        /// Makes a session from <see cref="Prepare"/> the process's trace:
+        /// from here every transport records into it, until <see cref="Stop"/>.
+        /// Throws when a session is already active.
+        /// </summary>
+        public static void Attach(TraceSession session)
+        {
+            if (session == null) throw new ArgumentNullException(nameof(session));
+            lock (StartLock)
+            {
+                if (_session != null) throw new InvalidOperationException("A trace session is already active.");
+                Install(session);
+                HookExitLocked();
+            }
         }
 
         /// <summary>

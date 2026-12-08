@@ -1,8 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Threading;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using FanaBridge.Lab.Hosting;
@@ -19,19 +23,7 @@ namespace FanaBridge.Tests.Lab.UI
     /// </summary>
     public class RunnerWindowTests
     {
-        private static void OnStaThread(Action body)
-        {
-            ExceptionDispatchInfo? failure = null;
-            var thread = new Thread(() =>
-            {
-                try { body(); }
-                catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); }
-            });
-            thread.SetApartmentState(ApartmentState.STA);
-            thread.Start();
-            thread.Join();
-            failure?.Throw();
-        }
+        private static void OnStaThread(Action body) => Sta.Run(body);
 
         private static string Json(string title, string action) =>
             "{\"id\":\"t\",\"title\":\"" + title + "\",\"mode\":\"standalone\",\"steps\":[{\"type\":\"software\",\"id\":\"s\",\"action\":\"" + action + "\"}]}";
@@ -208,8 +200,274 @@ namespace FanaBridge.Tests.Lab.UI
             }
         }
 
+        // ── A start the host could not finish ────────────────────────────
+
+        private static RunnerWindow Started(FakeLabHost host, List<string> told)
+        {
+            host.Listed.Add(ScenarioEntry.FromText("ok.json", OneInstruction));
+            var window = new RunnerWindow(host)
+            {
+                TellForTest = (text, caption, error) => told.Add(text),
+                AskForTest = (text, caption) => throw new InvalidOperationException("nothing should have been asked: " + text),
+            };
+            Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+            return window;
+        }
+
+        private static Visibility Shown(RunnerWindow window, string panel) => ((FrameworkElement)window.FindName(panel)).Visibility;
+
+        [Fact]
+        public void A_host_that_cannot_get_ready_is_a_start_that_did_not_happen()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var ready = new TaskCompletionSource<bool>();
+                var host = new FakeLabHost(root) { Ready = ready.Task };
+                var told = new List<string>();
+                var window = Started(host, told);
+
+                // Opened, but nothing is shown as started while the host gets ready.
+                Assert.Equal(new[] { "open" }, host.Events.ToArray());
+                Assert.Equal(Visibility.Visible, Shown(window, "StartPanel"));
+                // A second press does not open a second session.
+                Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Assert.Equal(new[] { "open" }, host.Events.ToArray());
+
+                ready.SetException(new InvalidOperationException("the wheel base could not be handed over"));
+                Sta.Pump(() => told.Count > 0);
+
+                Assert.Equal("The session could not start: the wheel base could not be handed over", Assert.Single(told));
+                Assert.Equal(new[] { "open", "dispose" }, host.Events.ToArray());
+                Assert.Equal(Visibility.Visible, Shown(window, "StartPanel"));
+                Assert.Equal(Visibility.Collapsed, Shown(window, "RunPanel"));
+            }));
+        }
+
+        [Fact]
+        public void The_first_step_is_shown_only_once_the_host_is_ready()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var ready = new TaskCompletionSource<bool>();
+                var host = new FakeLabHost(root) { Ready = ready.Task };
+                var window = Started(host, new List<string>());
+                Assert.Equal(Visibility.Collapsed, Shown(window, "RunPanel"));
+
+                ready.SetResult(true);
+                Sta.Pump(() => host.Events.Contains("step.start"));
+
+                Assert.Equal(new[] { "open", "session.start", "step.start" }, host.Events.ToArray());
+                Assert.Equal(Visibility.Visible, Shown(window, "RunPanel"));
+                window.EndWithoutAsking();
+            }));
+        }
+
+        [Fact]
+        public void A_window_ended_while_the_host_is_still_getting_ready_ends_that_session_and_starts_nothing_later()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var ready = new TaskCompletionSource<bool>();
+                var host = new FakeLabHost(root) { Ready = ready.Task };
+                var window = Started(host, new List<string>());
+
+                window.EndWithoutAsking();
+                Assert.Contains("dispose", host.Events);
+                Assert.True(window.IsClosedForTest);
+
+                ready.SetResult(true);
+                Sta.Pump(() => false, TimeSpan.FromMilliseconds(200));
+                Assert.DoesNotContain("session.start", host.Events);
+            }));
+        }
+
+        // ── Closing ──────────────────────────────────────────────────────
+
+        // The person's own close is answered with a question. It is asked
+        // after the Closing event has returned, so the window is not left
+        // "closing" behind a dialog.
+        [Fact]
+        public void The_person_closing_the_window_is_asked_and_no_keeps_the_session_running()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root);
+                var window = Started(host, new List<string>());
+                int asked = 0;
+                window.AskForTest = (text, caption) => { asked++; return false; };
+
+                window.NoteCloseCommandForTest();
+                window.Close();
+                Assert.Equal(0, asked);                 // not from inside Closing
+                Sta.Pump(() => asked > 0);
+
+                Assert.Equal(1, asked);
+                Assert.False(window.IsClosedForTest);
+                Assert.DoesNotContain("dispose", host.Events);
+
+                window.AskForTest = (text, caption) => true;
+                window.NoteCloseCommandForTest();
+                window.Close();
+                Sta.Pump(() => window.IsClosedForTest);
+
+                Assert.True(window.IsClosedForTest);
+                Assert.Equal(new[] { "open", "session.start", "step.start", "session.abort", "dispose" }, host.Events.ToArray());
+            }));
+        }
+
+        // The host can have to end the session at the very moment the person
+        // is being asked whether to stop it. Nothing may throw, the session
+        // ends at once, and the window goes whatever the answer.
+        [Fact]
+        public void Ending_without_asking_while_the_stop_question_is_up_ends_the_session_and_closes_the_window()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root);
+                var window = Started(host, new List<string>());
+                int asked = 0;
+                window.AskForTest = (text, caption) =>
+                {
+                    asked++;
+                    window.EndWithoutAsking();   // arrives while the question is showing
+                    return false;                // and the person says no
+                };
+
+                window.NoteCloseCommandForTest();
+                window.Close();
+                Sta.Pump(() => window.IsClosedForTest);
+
+                Assert.Equal(1, asked);
+                Assert.True(window.IsClosedForTest);
+                Assert.Equal(new[] { "open", "session.start", "step.start", "session.abort", "dispose" }, host.Events.ToArray());
+            }));
+        }
+
+        [Fact]
+        public void Ending_without_asking_while_the_esc_question_is_up_is_safe_too()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root);
+                var window = Started(host, new List<string>());
+                window.AskForTest = (text, caption) =>
+                {
+                    window.EndWithoutAsking();
+                    return true;
+                };
+
+                Sta.Do(() => ((Button)window.FindName("AbortButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+
+                Assert.True(window.IsClosedForTest);
+                Assert.Single(host.Events, e => e == "dispose");
+                Assert.Single(host.Events, e => e == "session.abort");
+            }));
+        }
+
+        [Fact]
+        public void Ending_without_asking_is_safe_before_a_session_after_the_window_closed_and_twice()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var idle = new RunnerWindow(new FakeLabHost(root));
+                idle.EndWithoutAsking();
+                idle.EndWithoutAsking();
+                Assert.True(idle.IsClosedForTest);
+
+                var host = new FakeLabHost(root);
+                var window = Started(host, new List<string>());
+                window.EndWithoutAsking();
+                window.EndWithoutAsking();
+                Assert.Single(host.Events, e => e == "dispose");
+            }));
+        }
+
+        // ── The zip waits for the files ──────────────────────────────────
+
+        [Fact]
+        public void The_zip_cannot_be_saved_until_the_host_has_closed_the_sessions_files()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root) { Wording = new LabWording { ZipButton = "Save as a zip", ZipNotYet = "not yet" }, FilesClosed = false };
+                var window = Started(host, new List<string>());
+                var zip = (Button)window.FindName("ZipButton");
+
+                // The one step is done: the session finishes, with a step of the host's still running.
+                Sta.Do(() => ((Button)window.FindName("DoneButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Sta.Pump(() => Shown(window, "DonePanel") == Visibility.Visible);
+
+                Assert.False(zip.IsEnabled);
+                Assert.Equal("not yet", ((TextBlock)window.FindName("ZipText")).Text);
+
+                host.FilesClosed = true;
+                Sta.Pump(() => zip.IsEnabled);
+
+                Assert.True(zip.IsEnabled);
+                Assert.Equal("", ((TextBlock)window.FindName("ZipText")).Text);
+                window.EndWithoutAsking();
+            }));
+        }
+
+        private static void InTempRoot(Action<string> body)
+        {
+            string root = Path.Combine(Path.GetTempPath(), "fanabridge-lab-test-" + Guid.NewGuid().ToString("N"));
+            try { body(root); }
+            finally
+            {
+                try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            }
+        }
+
         private static string Text(RunnerWindow window, string name) => ((TextBlock)window.FindName(name)).Text;
 
         private static string Badge(object item) => (string)item.GetType().GetProperty("Badge")!.GetValue(item)!;
+    }
+
+    /// <summary>
+    /// Runs a test on an STA thread with a WPF dispatcher it can pump, so a
+    /// window can be built and driven without ever being shown. Work the
+    /// window posts to its dispatcher (the rest of an awaited call, a timer)
+    /// runs only inside <see cref="Do"/> and <see cref="Pump"/>.
+    /// </summary>
+    internal static class Sta
+    {
+        public static void Run(Action body)
+        {
+            ExceptionDispatchInfo? failure = null;
+            var thread = new Thread(() =>
+            {
+                try { body(); }
+                catch (Exception ex) { failure = ExceptionDispatchInfo.Capture(ex); }
+                finally
+                {
+                    try { Dispatcher.CurrentDispatcher.InvokeShutdown(); } catch (Exception) { }
+                }
+            });
+            thread.SetApartmentState(ApartmentState.STA);
+            thread.Start();
+            thread.Join();
+            failure?.Throw();
+        }
+
+        /// <summary>
+        /// Runs an action as the dispatcher runs an event handler: what it
+        /// awaits comes back to this thread, at the next <see cref="Pump"/>.
+        /// </summary>
+        public static void Do(Action action) => Dispatcher.CurrentDispatcher.Invoke(action);
+
+        /// <summary>Runs what is queued on this thread's dispatcher until the condition holds or the time is up.</summary>
+        public static void Pump(Func<bool> until, TimeSpan? timeout = null)
+        {
+            var limit = timeout ?? TimeSpan.FromSeconds(10);
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            var frame = new DispatcherFrame();
+            var timer = new DispatcherTimer(TimeSpan.FromMilliseconds(10), DispatcherPriority.Background, (s, e) =>
+            {
+                if (until() || watch.Elapsed > limit) frame.Continue = false;
+            }, Dispatcher.CurrentDispatcher);
+            try { Dispatcher.PushFrame(frame); }
+            finally { timer.Stop(); }
+        }
     }
 }

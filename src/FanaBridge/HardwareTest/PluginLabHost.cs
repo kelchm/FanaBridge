@@ -131,6 +131,14 @@ namespace FanaBridge.HardwareTest
 
         public IReadOnlyList<ScenarioEntry> Scenarios() => _scenarios();
 
+        /// <summary>
+        /// How a session gets the file it is recorded in: a trace prepared in
+        /// its folder, not yet recording anything. Tests replace it with one
+        /// that cannot be opened.
+        /// </summary>
+        internal Func<string, IReadOnlyList<KeyValuePair<string, object?>>, TraceSession> PrepareTrace { get; set; } =
+            (directory, header) => HidTrace.Prepare(directory, "lab", header);
+
         public string StartNotice =>
             "While a test runs, FanaBridge stops driving your wheel: its LEDs and displays go blank, and come back when the test ends. " +
             "Don't run one during a race. Results are saved in " + SessionRoot + ".";
@@ -198,7 +206,7 @@ namespace FanaBridge.HardwareTest
                 // output is not paused twice over.
                 if (_session != null && !_session.Ended)
                     throw new InvalidOperationException("The last test is still finishing a step on the wheel base. Wait a few seconds, then start again.");
-                var opened = new PluginLabSession(_plugin, session, log, RunsOnAnotherBase(session.Scenario));
+                var opened = new PluginLabSession(_plugin, session, log, RunsOnAnotherBase(session.Scenario), PrepareTrace);
                 _session = opened;
                 opened.Start();
                 return opened;
@@ -217,7 +225,17 @@ namespace FanaBridge.HardwareTest
             catch (IOException) { }
             catch (UnauthorizedAccessException) { }
 
+            // The session this folder is of, when it is the last one: what it
+            // knows of its own record.
+            PluginLabSession? session = LastSession;
+            if (session != null && !string.Equals(session.Directory, sessionDirectory, StringComparison.OrdinalIgnoreCase))
+                session = null;
+            string incomplete = session?.TraceProblem == null ? "" :
+                "The record of this test is incomplete: " + session.TraceProblem + ". " +
+                "Send the results all the same and say so in the issue; you may be asked to run the test again.\n\n";
+
             return
+                incomplete +
                 (_plugin.HardwareTestActive
                     ? "FanaBridge goes back to driving your wheel as soon as the test has finished with the wheel base.\n\n"
                     : "FanaBridge is driving your wheel again.\n\n") +
@@ -237,7 +255,19 @@ namespace FanaBridge.HardwareTest
         /// profile save, Reconnect, the display test) can interrupt a test.
         /// Call it on the UI thread.
         /// </summary>
-        public void Show(Window? owner)
+        public void Show(Window? owner) => Show(owner, window => window.ShowDialog());
+
+        /// <summary>
+        /// As <see cref="Show(Window)"/>, with the call that shows the window
+        /// given, so a test can stand in for the dialog.
+        ///
+        /// However that call comes back (the window closed, it threw, or the
+        /// dialog went away without the window ever being told it was
+        /// closing), a session still alive is ended before this returns. A
+        /// test must not outlive the window that is its only way to be
+        /// stopped.
+        /// </summary>
+        internal void Show(Window? owner, Func<RunnerWindow, bool?> showDialog)
         {
             var window = new RunnerWindow(this);
             if (owner != null)
@@ -252,12 +282,42 @@ namespace FanaBridge.HardwareTest
             }
             try
             {
-                window.ShowDialog();
+                showDialog(window);
             }
             finally
             {
-                lock (_sync) _window = null;
+                try
+                {
+                    window.EndWithoutAsking();
+                }
+                catch (Exception ex)
+                {
+                    SimHub.Logging.Current.Warn("FanaBridge: closing the hardware test window: " + ex.Message);
+                }
+
+                PluginLabSession? session;
+                lock (_sync)
+                {
+                    _window = null;
+                    session = _session;
+                }
+                // The window ends its session. If it somehow did not, the
+                // host ends its own side of it here; ending twice is harmless.
+                try
+                {
+                    session?.Dispose();
+                }
+                catch (Exception ex)
+                {
+                    SimHub.Logging.Current.Warn("FanaBridge: ending the hardware test: " + ex.Message);
+                }
             }
+        }
+
+        /// <summary>Tests: the session opened last, which may be over.</summary>
+        internal PluginLabSession? LastSession
+        {
+            get { lock (_sync) return _session; }
         }
 
         /// <summary>
@@ -316,8 +376,16 @@ namespace FanaBridge.HardwareTest
         private readonly FanatecWheelbase _wheelbase;
         private readonly LabSessionInfo _info;
         private readonly Action<string> _log;
+        /// <summary>How long a session waits to learn whether its trace file opened.</summary>
+        internal static readonly TimeSpan TraceOpenTimeout = TimeSpan.FromSeconds(5);
+
         private readonly TraceSession _trace;
         private readonly TraceSession? _ownTrace;   // null when the session joined a trace already running
+        private readonly long _droppedBefore;       // what a joined trace had already lost
+        private readonly TaskCompletionSource<bool> _ready =
+            new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        private volatile bool _filesClosed;
+        private volatile string? _traceProblem;
         private readonly SessionRecord _record;
         private readonly Thread _thread;
         private readonly string _startedOn;
@@ -325,6 +393,7 @@ namespace FanaBridge.HardwareTest
         private volatile bool _stopping;
         private volatile bool _forTeardown;
         private volatile bool _ended;
+        private volatile bool _startFailed;
         private volatile LabStatus _status = new LabStatus("Starting…", ok: null);
         private int _disposed;
 
@@ -332,7 +401,9 @@ namespace FanaBridge.HardwareTest
         /// <param name="info">What the runner hands over: the scenario and its folder.</param>
         /// <param name="log">Where the session's own remarks go.</param>
         /// <param name="onAnotherBase">The scenario is not for the connected base and was let run all the same; the trace says so.</param>
-        public PluginLabSession(FanatecPlugin plugin, LabSessionInfo info, Action<string> log, bool onAnotherBase = false)
+        /// <param name="prepareTrace">Tests: how the session's own trace is prepared.</param>
+        public PluginLabSession(FanatecPlugin plugin, LabSessionInfo info, Action<string> log, bool onAnotherBase = false,
+            Func<string, IReadOnlyList<KeyValuePair<string, object?>>, TraceSession>? prepareTrace = null)
         {
             _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
             _info = info ?? throw new ArgumentNullException(nameof(info));
@@ -349,26 +420,46 @@ namespace FanaBridge.HardwareTest
             if (onAnotherBase)
                 header.Add(new KeyValuePair<string, object?>("onAnotherBase", true));
 
-            // A tester has no trace running, so the session starts one in its
-            // own folder. A developer may have FANABRIDGE_TRACE set: there is
-            // one trace per process, so the session is recorded into that one,
-            // and the folder says where it is.
-            TraceSession? trace = HidTrace.Session;
-            if (trace == null)
+            // A tester has no trace running, so the session gets one of its
+            // own, in its folder. It is only prepared here: its file is
+            // opened, so a session that could not be recorded is refused now,
+            // before anything is lent, but nothing the plugin sends is
+            // recorded into it until the hand-over has stopped FanaBridge's
+            // own output (BeginRecording). A developer may have
+            // FANABRIDGE_TRACE set: there is one trace per process, so the
+            // session is recorded into that one, and the folder says so.
+            TraceSession? running = HidTrace.Session;
+            if (running == null)
             {
-                try { trace = _ownTrace = HidTrace.Start(info.Directory, "lab", header); }
-                catch (InvalidOperationException) { trace = HidTrace.Session; }   // one started in between
+                var own = (prepareTrace ?? ((directory, fields) => HidTrace.Prepare(directory, "lab", fields)))(info.Directory, header);
+                if (!own.WaitUntilOpen(TraceOpenTimeout))
+                {
+                    string why = own.FaultReason ?? "it did not open in time";
+                    own.Close(TimeSpan.FromSeconds(1));
+                    throw new InvalidOperationException(
+                        "the file that records the test could not be created in the results folder (" + why + "). Nothing was sent to your wheel base.");
+                }
+                _trace = _ownTrace = own;
             }
-            _trace = trace ?? throw new InvalidOperationException("The HID trace could not be started.");
-            if (_ownTrace == null)
+            else
             {
+                if (!running.WaitUntilOpen(TraceOpenTimeout))
+                    throw new InvalidOperationException(
+                        "a HID trace is already switched on (FANABRIDGE_TRACE) and its file is not open" +
+                        (running.FaultReason != null ? " (" + running.FaultReason + ")" : "") + ". Nothing was sent to your wheel base.");
+                _trace = running;
+                _droppedBefore = running.Dropped;
                 _trace.Mark("lab.session", header);
                 try
                 {
+                    // The file's name and no more: where it is on this PC is
+                    // nobody else's business, and can hold an account name.
+                    string? file = _trace.Path == null ? null : Path.GetFileName(_trace.Path);
                     File.WriteAllText(Path.Combine(info.Directory, PluginLabHost.TraceNoteFile),
                         "A HID trace was already being recorded when this test started (FANABRIDGE_TRACE is set), " +
                         "so the test was recorded into that trace and no trace file was written to this folder.\r\n\r\n" +
-                        "The trace is in:\r\n" + (_trace.Path ?? "the directory FANABRIDGE_TRACE names") + "\r\n");
+                        "The trace is the file " + (file ?? "that FANABRIDGE_TRACE's folder holds") +
+                        ", in the folder FANABRIDGE_TRACE names.\r\n");
                 }
                 catch (IOException ex) { _log("The note about the trace could not be written: " + ex.Message); }
                 catch (UnauthorizedAccessException ex) { _log("The note about the trace could not be written: " + ex.Message); }
@@ -408,6 +499,27 @@ namespace FanaBridge.HardwareTest
         public LabStatus Status => _status;
         public LabNotice? Problem { get; private set; }
 
+        /// <summary>
+        /// Completes once the base is the session's: FanaBridge's own output
+        /// is stopped and blanked, and the rig has the connection. Fails when
+        /// the hand-over did; the loan has then been undone, and nothing of
+        /// the session's was sent.
+        /// </summary>
+        public Task Ready => _ready.Task;
+
+        /// <summary>True once the session's trace is closed and its answers are written: the folder is complete.</summary>
+        public bool FilesClosed => _filesClosed;
+
+        /// <summary>
+        /// Why the record of this session is not whole, in words for the
+        /// person, or null when it is: the trace lost events, stopped being
+        /// written, or could not be finished. Known once <see cref="FilesClosed"/>.
+        /// </summary>
+        public string? TraceProblem => _traceProblem;
+
+        /// <summary>The session's folder.</summary>
+        internal string Directory => _info.Directory;
+
         /// <summary>True once the rig thread has finished: the base is back with the plugin, or the plugin has gone.</summary>
         public bool Ended => _ended;
 
@@ -429,20 +541,36 @@ namespace FanaBridge.HardwareTest
             {
                 try
                 {
-                    // Hand-over: from here FanaBridge's own output is stopped,
-                    // blanked and held, and the rig's first report is the next
-                    // thing on the wire.
-                    _plugin.LendToHardwareTest();
+                    // Hand-over: FanaBridge's own output is stopped, the
+                    // session starts being recorded, the devices are blanked,
+                    // and the rig's first report is the next thing on the
+                    // wire. If it fails, the plugin has undone it.
+                    _plugin.LendToHardwareTest(BeginRecording, StopRecording);
                     lent = true;
                     _trace.Mark("lab.lent");
                     Rig.Attach(_wheelbase, OnTheBaseItStartedOn);
                 }
                 catch (Exception ex)
                 {
-                    _status = new LabStatus("Could not start: " + ex.Message, ok: false);
-                    _log("The test could not take the wheel base: " + ex.Message);
+                    _startFailed = true;
+                    _status = new LabStatus("Could not start", ok: false);
+                    _log("The test could not take the wheel base: " + ex);
+                    _trace.Mark("lab.start-failed", ("error", ex.Message));
+                    if (lent)
+                    {
+                        // Lent, and then the rig could not be given the
+                        // connection: nothing of the test's was sent, so the
+                        // base goes straight back.
+                        lent = false;
+                        StopRecording();
+                        try { _plugin.TakeBackFromHardwareTest(); }
+                        catch (Exception undo) { _log("Handing the wheel base back failed: " + undo.Message); }
+                    }
+                    _ready.TrySetException(new InvalidOperationException(
+                        "FanaBridge could not hand the wheel base over to the test (" + ex.Message + "). It is driving your wheel as before.", ex));
                     return;
                 }
+                _ready.TrySetResult(true);
 
                 bool wasConnected = false;
                 while (!_stopping)
@@ -487,6 +615,7 @@ namespace FanaBridge.HardwareTest
                         try { _plugin.TakeBackFromHardwareTest(); }
                         catch (Exception ex) { _log("Handing the wheel base back failed: " + ex.Message); }
                     }
+                    _ready.TrySetCanceled();   // never reached the hand-over at all
                     _ended = true;
                 }
             }
@@ -512,9 +641,30 @@ namespace FanaBridge.HardwareTest
         /// <summary>Whether the plugin's connection is on the base this session started on.</summary>
         internal bool OnTheBaseItStartedOn() => _base.IsStill(_wheelbase);
 
+        // Called by the hand-over once nothing of FanaBridge's own can reach
+        // the base: from here the session's trace records what the
+        // connection carries. Not earlier, or the last frame FanaBridge drew
+        // from a game could be in a file the person sends on.
+        private void BeginRecording()
+        {
+            if (_ownTrace != null)
+                HidTrace.Attach(_ownTrace);
+        }
+
+        // Stops the session's own trace recording what the connection
+        // carries, at once and without waiting for its file. For a hand-over
+        // that failed: FanaBridge's output is about to be let go again, and
+        // none of it belongs in the session's file. CloseFiles finishes the file.
+        private void StopRecording()
+        {
+            if (_ownTrace != null && ReferenceEquals(HidTrace.Session, _ownTrace))
+                HidTrace.Stop(TimeSpan.Zero);
+        }
+
         /// <summary>
         /// Makes the folder complete: stops the trace this session started, so
-        /// its file has its footer, and saves the answers as text.
+        /// its file has its footer, and saves the answers as text. Says in
+        /// <see cref="TraceProblem"/> when the trace is not all there.
         /// </summary>
         private void CloseFiles()
         {
@@ -524,26 +674,46 @@ namespace FanaBridge.HardwareTest
                 {
                     var wait = TimeSpan.FromSeconds(_forTeardown ? 1 : 5);
                     bool closed = ReferenceEquals(HidTrace.Session, _ownTrace) ? HidTrace.Stop(wait) : _ownTrace.Close(wait);
-                    if (!closed) _log("The trace file was still being written when the test ended.");
+                    if (!closed)
+                        _traceProblem = "its file was still being written when the test ended";
+                    else if (_ownTrace.Faulted)
+                        _traceProblem = "its file could not be written to the end";
+                    else if (_ownTrace.Dropped > 0)
+                        _traceProblem = _ownTrace.Dropped + " of its entries were lost because they came faster than they could be written";
                 }
+                else if (_trace.Faulted)
+                    _traceProblem = "the trace that was already running stopped being written";
+                else if (_trace.Dropped > _droppedBefore)
+                    _traceProblem = (_trace.Dropped - _droppedBefore) + " of its entries were lost because they came faster than they could be written";
+
+                if (_traceProblem != null) _log("The record of the test is incomplete: " + _traceProblem + ".");
             }
             catch (Exception ex)
             {
+                _traceProblem = "closing it failed";
                 _log("Closing the trace failed: " + ex.Message);
             }
 
             try
             {
-                File.WriteAllText(Path.Combine(_info.Directory, PluginLabHost.AnswersFile), _record.ToText(new[]
+                // A test that never started has no steps or answers to save.
+                if (!_startFailed)
                 {
-                    new KeyValuePair<string, string>("FanaBridge", BuildIdentity.Full),
-                    new KeyValuePair<string, string>("Wheel base", _startedOn),
-                }));
+                    var about = new List<KeyValuePair<string, string>>
+                    {
+                        new KeyValuePair<string, string>("FanaBridge", BuildIdentity.Full),
+                        new KeyValuePair<string, string>("Wheel base", _startedOn),
+                    };
+                    if (_traceProblem != null)
+                        about.Add(new KeyValuePair<string, string>("Record", "incomplete: " + _traceProblem));
+                    File.WriteAllText(Path.Combine(_info.Directory, PluginLabHost.AnswersFile), _record.ToText(about));
+                }
             }
             catch (Exception ex)
             {
                 _log("Saving the answers failed: " + ex.Message);
             }
+            _filesClosed = true;
         }
 
         // ── Ending, from another thread ──────────────────────────────────
