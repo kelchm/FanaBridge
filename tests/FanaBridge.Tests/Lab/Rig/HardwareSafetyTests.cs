@@ -112,6 +112,70 @@ namespace FanaBridge.Tests.Lab.Rig
         }
 
         [Fact]
+        public async Task A_gate_off_a_raw_step_sent_is_left_alone_until_the_session_ends_and_undone_then()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            Assert.True((await off).Ok);
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+            Assert.True(rig.Gate!.GatedOff);
+
+            // The scenario turned it off on purpose, so a wheel change does not undo it.
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+
+            // The end of the session does, however the session ends.
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());
+            Assert.False(rig.Gate.GatedOff);
+        }
+
+        [Fact]
+        public async Task A_gate_a_raw_step_turned_back_on_is_not_sent_again_when_the_session_ends()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+            var on = rig.SetAsync(RawGate(on: true), CancellationToken.None);
+            rig.Tick(connected: true);
+            await on;
+
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());
+        }
+
+        [Fact]
+        public async Task A_gate_off_from_the_lifecycle_after_a_raw_one_is_undone_by_a_wheel_change_as_before()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+
+            // An interrupted gate cycle is not the scenario's doing, whatever a raw step sent earlier.
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);
+            Assert.Equal("FF050201", io.Sent().Last());
+        }
+
+        private static Step RawGate(bool on) => new Step
+        {
+            Type = StepType.Set,
+            Id = on ? "gate-on" : "gate-off",
+            Output = "raw",
+            Ch = "col03",
+            Hex = on ? "FF 05 02 01" : "FF 05 02 00",
+            AllowPersistent = true,
+        };
+
+        [Fact]
         public void Nothing_is_sent_when_the_gate_was_never_turned_off_or_the_base_is_gone()
         {
             var io = new RigTransport();

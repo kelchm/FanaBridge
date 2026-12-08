@@ -72,8 +72,10 @@ namespace FanaBridge.Lab.Rig
             _wheelbase = wheelbase ?? throw new ArgumentNullException(nameof(wheelbase));
             Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
             _wheelbase.WheelChanged += OnWheelChanged;
-            _outputs = new OutputCommands(_wheelbase.Transport);
+            // Everything the lab sends goes through the gate guard, raw steps
+            // included, so a gate-off from any of it is undone when the session ends.
             _gate = new ItmGateGuard(_wheelbase.Transport);
+            _outputs = new OutputCommands(_gate.ForOutputs());
             _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
         }
 
@@ -277,7 +279,7 @@ namespace FanaBridge.Lab.Rig
                 {
                     _log("Blanking on exit failed: " + ex.Message);
                 }
-                ReleaseItm(connected);
+                ReleaseItm(connected, sessionOver: true);
             }
             finally
             {
@@ -289,13 +291,19 @@ namespace FanaBridge.Lab.Rig
         /// Stops the ITM lifecycle so no recovery rung keeps running, and when
         /// the lab left the gate off (an interrupted gate cycle), turns it back
         /// on. An owner about to close the connection calls this first, while
-        /// the gate-on can still be sent.
+        /// the gate-on can still be sent. A gate-off that a raw step sent is
+        /// left as the scenario put it; only the end of the session undoes it.
         /// </summary>
-        public void ReleaseItm(bool connected)
+        public void ReleaseItm(bool connected) => ReleaseItm(connected, sessionOver: false);
+
+        private void ReleaseItm(bool connected, bool sessionOver)
         {
             _itm?.Stop();
             if (!connected || _gate == null || !_gate.GatedOff) return;
-            _log("ITM was left gated off by an interrupted gate cycle; sending gate-on (FF 05 02 01).");
+            if (_gate.HeldOff && !sessionOver) return;
+            _log(_gate.HeldOff
+                ? "A raw step left ITM gated off; sending gate-on (FF 05 02 01)."
+                : "ITM was left gated off by an interrupted gate cycle; sending gate-on (FF 05 02 01).");
             try
             {
                 if (!new ItmEncoder(_gate).SetItmMode(true))
