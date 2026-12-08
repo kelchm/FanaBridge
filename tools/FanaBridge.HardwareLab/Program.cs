@@ -182,7 +182,8 @@ A session is a folder from the runner, or a single .jsonl trace file.";
                 {
                     var s = Scenario.Load(f);
                     Console.WriteLine("ok    " + Path.GetFileName(f) + ": " + s.Steps.Count + " steps, " +
-                                      s.Steps.Count(x => x.IsHuman) + " for the person, ~" + s.EstimatedMinutes + " min");
+                                      s.Steps.Count(x => x.IsHuman) + " for the person, ~" + s.EstimatedMinutes + " min" +
+                                      (s.Wheelbases != null ? ", for " + s.DescribeWheelbases() : ""));
                 }
                 catch (ScenarioException ex)
                 {

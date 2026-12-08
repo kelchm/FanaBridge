@@ -73,6 +73,55 @@ namespace FanaBridge.Tests.Lab.UI
             });
         }
 
+        private const string ForPodium =
+            "{\"id\":\"p\",\"title\":\"For a Podium\",\"mode\":\"standalone\",\"wheelbases\":[\"PDD1\",\"PDD2\"],\"steps\":[{\"type\":\"instruct\",\"id\":\"a\",\"text\":\"Do it\"}]}";
+
+        // The developer's host leaves the choice to the developer: the row
+        // says which bases the scenario is for and can still be started.
+        [Fact]
+        public void A_scenario_for_some_wheel_bases_says_which_and_a_host_that_lets_it_run_can_start_it()
+        {
+            OnStaThread(() =>
+            {
+                var host = new FakeLabHost(Path.GetTempPath());
+                host.Listed.Add(ScenarioEntry.FromText("podium.json", ForPodium));
+
+                var list = (ListBox)new RunnerWindow(host).FindName("ScenarioList");
+
+                Assert.Equal(0, list.SelectedIndex);
+                Assert.Equal("For a Podium DD1 or Podium DD2", Property(list.Items[0], "Requirement"));
+                Assert.Equal("", Property(list.Items[0], "Problem"));
+            });
+        }
+
+        // A host that runs on other people's hardware refuses: the row is
+        // there, with why, and cannot be started.
+        [Fact]
+        public void A_scenario_the_host_will_not_start_as_things_stand_is_listed_with_the_reason_and_cannot_be_started()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "fanabridge-lab-test-" + Guid.NewGuid().ToString("N"));
+            OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root) { NotNow = s => s.Wheelbases == null ? null : "This test is for a Podium DD1 or Podium DD2." };
+                host.Listed.Add(ScenarioEntry.FromText("podium.json", ForPodium));
+                host.Listed.Add(ScenarioEntry.FromText("ok.json", OneInstruction));
+
+                var window = new RunnerWindow(host);
+                var list = (ListBox)window.FindName("ScenarioList");
+
+                Assert.Equal(1, list.SelectedIndex);
+                Assert.Equal("not available", Badge(list.Items[0]));
+                Assert.Equal("This test is for a Podium DD1 or Podium DD2.", Property(list.Items[0], "Problem"));
+
+                list.SelectedIndex = 0;
+                ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                Assert.Empty(host.Events);
+            });
+            Assert.False(Directory.Exists(root));
+        }
+
+        private static string Property(object item, string name) => (string)item.GetType().GetProperty(name)!.GetValue(item)!;
+
         private const string OneInstruction =
             "{\"id\":\"t\",\"title\":\"One thing to do\",\"mode\":\"standalone\",\"estimatedMinutes\":3,\"steps\":[{\"type\":\"instruct\",\"id\":\"a\",\"text\":\"Do it\"}]}";
 
