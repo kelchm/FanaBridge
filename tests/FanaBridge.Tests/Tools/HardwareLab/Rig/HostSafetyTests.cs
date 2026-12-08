@@ -163,6 +163,11 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
                     Assert.True(connection.LabRig.BlankAsync("all", CancellationToken.None).IsCanceled, "the rig still took work");
                     Assert.Equal(before, io.Sent().Length);   // not tidied yet, and not closed over the step's head
                     Assert.Equal("The lab is still finishing a step", ExeHostSession.ProblemFor(null, connection.StillStopping)!.Title);
+
+                    // The program cannot exit under the rig thread now, and
+                    // another session cannot open the base over it.
+                    Assert.False(connection.RigThreadIsBackground, "the rig thread would die with the program before tidying up");
+                    Assert.Throws<InvalidOperationException>(() => ExeHost.WaitForLastSession(connection, timeoutMs: 50));
                 }
                 finally
                 {
@@ -170,6 +175,8 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
                 }
 
                 Assert.True(WaitForClose(io, before), "the base was never closed");
+                ExeHost.WaitForLastSession(connection, timeoutMs: 10000);   // the next session may start now
+                Assert.False(connection.StillStopping);
                 // Blanked, the 7-segment handed back and the gate turned on,
                 // all before the handles closed, and nothing else on the way:
                 // the rig thread went straight from the step to the rules.
@@ -181,8 +188,26 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         [Fact]
         public void A_base_that_is_still_disabled_is_what_the_person_is_told_about_first()
         {
-            Assert.Equal("The base is still disabled", ExeHostSession.ProblemFor("Run pnputil.", stillStopping: true)!.Title);
+            var both = ExeHostSession.ProblemFor("Run pnputil.", stillStopping: true)!;
+            Assert.Equal("The base is still disabled", both.Title);
+            Assert.StartsWith("Run pnputil.", both.Message);
+            Assert.Contains("still running on the base", both.Message);   // and the step still finishing is said too
             Assert.Equal("Run pnputil.", ExeHostSession.ProblemFor("Run pnputil.", stillStopping: false)!.Message);
+        }
+
+        [Fact]
+        public async Task A_rig_thread_that_cannot_start_leaves_no_step_waiting_and_takes_no_more_work()
+        {
+            var connection = new StandaloneConnection(_ => { }, () => throw new InvalidOperationException("no HID access"));
+            var queued = connection.LabRig.BlankAsync("all", CancellationToken.None);
+            connection.Start();
+
+            Assert.True(connection.WaitUntilStopped(10000), "the rig thread never ended");
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued);
+            Assert.True(connection.LabRig.BlankAsync("all", CancellationToken.None).IsCanceled);
+            Assert.Contains("Could not start", connection.Status.Text);
+            connection.Dispose();
+            Assert.False(connection.StillStopping);
         }
 
         private static byte[] Report(params byte[] head)

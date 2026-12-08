@@ -126,10 +126,47 @@ namespace FanaBridge.Tests.Lab.Rig
             rig.Tick(connected: true);   // the owner has not noticed yet; the connection itself says it is gone
             Assert.DoesNotContain("FF050201", io.Log);
 
+            // Raised from another thread it waits for the tick, and there the
+            // owner's word counts: it says the base cannot be reached.
             io.Connected = true;
-            rig.OnWheelChanged();
-            rig.Tick(connected: false);   // the owner says the base cannot be reached
+            var elsewhere = new Thread(() => rig.OnWheelChanged());   // a thread of its own: waiting on a task can run it right here
+            elsewhere.Start();
+            elsewhere.Join();
+            rig.Tick(connected: false);
             Assert.DoesNotContain("FF050201", io.Log);
+        }
+
+        [Fact]
+        public void A_wheel_change_on_the_hardware_thread_is_acted_on_at_once_ahead_of_whatever_is_sent_next()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+
+            // As an owner servicing its own connection raises it: on the thread
+            // that ticks the rig, in the middle of that servicing.
+            rig.OnWheelChanged();
+            Assert.Equal("FF050201", io.Log.Last());   // before the tick, so before the owner's next send
+
+            int after = io.Log.Count;
+            rig.Tick(connected: true);
+            Assert.Equal(after, io.Log.Count);   // and not again at the tick
+        }
+
+        [Fact]
+        public void A_step_whose_token_is_already_cancelled_is_never_run()
+        {
+            var rig = Attached(new RigTransport());
+            bool ran = false;
+            using (var cts = new CancellationTokenSource())
+            {
+                cts.Cancel();
+                var step = rig.RunAsync(_ => { ran = true; return StepResult.Success(); }, cts.Token, timeoutMs: 60000);
+                Assert.True(step.IsCanceled);
+                rig.Tick(connected: true);
+                rig.Tick(connected: true);
+                Assert.False(ran);
+            }
         }
 
         [Fact]
@@ -160,9 +197,13 @@ namespace FanaBridge.Tests.Lab.Rig
             Assert.False(rig.Gate.GatedOff);
             Assert.True((await page).Ok);   // the step ends, as it does for a wheel change on the hardware thread
 
+            // Acted on once: a gate-off after it is not undone by a change
+            // that was already dealt with.
+            rig.Gate.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
             int after = io.Sent().Length;
-            rig.Tick(connected: true);   // acted on once
+            rig.Tick(connected: true);
             Assert.Equal(after, io.Sent().Length);
+            Assert.True(rig.Gate.GatedOff);
         }
 
         [Fact]
