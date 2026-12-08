@@ -247,6 +247,34 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
             Assert.False(connection.StillStopping);
         }
 
+        [Fact]
+        public async Task Disconnecting_also_turns_back_on_a_gate_a_raw_step_turned_off()
+        {
+            var io = new RigTransport();
+            var connection = new StandaloneConnection(_ => { }, new FanatecWheelbase(io, new NoBus(), () => 0));
+            var off = connection.LabRig.SetAsync(
+                new Step { Type = StepType.Set, Id = "off", Output = "raw", Ch = "col03", Hex = "FF 05 02 00", AllowPersistent = true }, CancellationToken.None);
+            connection.LabRig.Tick(connected: true);
+            Assert.True((await off).Ok);
+
+            // Nothing can send the gate-on once the handles are closed, so it
+            // goes out first, even though the scenario turned the gate off itself.
+            Assert.True(connection.DisconnectNow().Ok);
+            int gateOn = io.Log.IndexOf("FF050201");
+            Assert.True(gateOn >= 0, "no gate-on was sent");
+            Assert.True(gateOn < io.Log.IndexOf("disconnect"), "the gate-on came after the handles closed");
+            Assert.False(connection.LabRig.GateLeftOff);
+        }
+
+        [Fact]
+        public void A_gate_the_lab_could_not_turn_back_on_is_what_the_person_is_told()
+        {
+            var notice = ExeHostSession.ProblemFor(null, stillStopping: false, gateLeftOff: true)!;
+            Assert.Equal("ITM was left switched off", notice.Title);
+            Assert.Contains("until something switches it on again", notice.Message);
+            Assert.Null(ExeHostSession.ProblemFor(null, stillStopping: false, gateLeftOff: false));
+        }
+
         private static byte[] Report(params byte[] head)
         {
             var b = new byte[64];

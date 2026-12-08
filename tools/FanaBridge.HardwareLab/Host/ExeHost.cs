@@ -176,7 +176,10 @@ namespace FanaBridge.HardwareLab.Host
             try { _connection?.Dispose(); }
             finally
             {
-                Problem = ProblemFor(_software.RestoreDevices(), _connection?.StillStopping == true);
+                bool stillStopping = _connection?.StillStopping == true;
+                // While the rig thread is still stopping, the gate-on may yet be sent.
+                Problem = ProblemFor(_software.RestoreDevices(), stillStopping,
+                    gateLeftOff: !stillStopping && _connection?.LabRig.GateLeftOff == true);
                 HidTrace.Stop(TimeSpan.FromSeconds(5));
             }
         }
@@ -186,11 +189,18 @@ namespace FanaBridge.HardwareLab.Host
         /// re-enabled comes first, and a rig thread that is still stopping is
         /// said as well: the two can be about different things.
         /// </summary>
-        internal static LabNotice? ProblemFor(string? restoreProblem, bool stillStopping) =>
-            restoreProblem != null
-                ? new LabNotice("The base is still disabled", stillStopping ? restoreProblem + "\n\n" + StillStoppingText : restoreProblem)
-            : stillStopping ? new LabNotice("The lab is still finishing a step", StillStoppingText)
-            : null;
+        internal static LabNotice? ProblemFor(string? restoreProblem, bool stillStopping, bool gateLeftOff = false)
+        {
+            var said = new List<(string Title, string Text)>();
+            if (restoreProblem != null) said.Add(("The base is still disabled", restoreProblem));
+            if (stillStopping) said.Add(("The lab is still finishing a step", StillStoppingText));
+            if (gateLeftOff) said.Add(("ITM was left switched off", GateLeftOffText));
+            return said.Count == 0 ? null : new LabNotice(said[0].Title, string.Join("\n\n", said.Select(s => s.Text)));
+        }
+
+        private const string GateLeftOffText =
+            "The lab switched ITM off on the base and could not switch it back on, because the base could not be reached when the session ended.\n\n" +
+            "ITM stays off, even after the base is switched off and on, until something switches it on again: FanaBridge does when it next drives an ITM display, and so does the ITM switch in the Fanatec app.";
 
         private const string StillStoppingText =
             "A step was still running on the base when the session ended. When it finishes, the lab blanks what it lit, hands the display back and turns ITM back on if it had turned it off.\n\n" +
