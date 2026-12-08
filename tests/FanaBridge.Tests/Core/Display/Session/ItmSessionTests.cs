@@ -16,8 +16,9 @@ namespace FanaBridge.Tests.Core.Display.Session
     /// connection. The lifecycle suite (<see cref="ItmLifecycleControllerTests"/>) pins what a
     /// display sends, through the one-display constructor; these pin that a display on a
     /// connection's session sends the same, that what one display has asked for is never
-    /// sent for another, and what the session adds: one reader of the firmware's replies,
-    /// routed by display id, and one lock.
+    /// sent for another, that one display's window never moves another's, and what the
+    /// session adds: one reader of the firmware's replies, each display id's handed to one
+    /// display, and one lock.
     /// </summary>
     public class ItmSessionTests
     {
@@ -481,6 +482,256 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(0, stopped.SubscriptionCount);
         }
 
+        // ── One receiver for each display id ─────────────────────────────
+
+        // Two displays with the same id on one session, as while a wheel is swapped for
+        // another: the departing wheel's, whose device has not been stopped yet, and the
+        // arriving wheel's.
+        private sealed class SameId
+        {
+            public readonly Clock Clock = new Clock();
+            public readonly Wire Wire;
+            public readonly ItmSession Session;
+            public readonly ItmLifecycleController A;
+            public readonly ItmLifecycleController B;
+            public readonly List<long> AReadAt = new List<long>();
+            public readonly List<long> BReadAt = new List<long>();
+            public readonly List<string> ALog = new List<string>();
+            public readonly List<string> BLog = new List<string>();
+
+            public SameId(byte aPage = 1, byte bPage = 1)
+            {
+                Wire = new Wire(Clock.Now);
+                Session = new ItmSession(Wire, null, Clock.Now);
+                A = new ItmLifecycleController(Session, 3, ALog.Add) { DefaultPage = aPage };
+                B = new ItmLifecycleController(Session, 3, BLog.Add) { DefaultPage = bPage };
+                A.PushReadAt = AReadAt.Add;
+                B.PushReadAt = BReadAt.Add;
+            }
+
+            private int _stamp;
+
+            // One reply for display 3, stamped so each can be told from the last.
+            public long Push(byte handle, ushort param)
+            {
+                long stamp = 1_000 + 10 * _stamp++;
+                Wire.Itm.Enqueue(Report((3, new ItmSubscription(handle, param, 0x12))), readAtMs: stamp);
+                return stamp;
+            }
+
+            // A device's frame: replies first, then the tick.
+            public string[] Frame(ItmLifecycleController c, bool live = true)
+            {
+                int before = Wire.Commands.Count;
+                c.ReadReplies();
+                c.Tick(live);
+                return Wire.Commands.Skip(before).ToArray();
+            }
+        }
+
+        private static ushort[] Params(ItmLifecycleController c) =>
+            c.Subscriptions.Select(kv => kv.Value.ParamId).ToArray();
+
+        [Fact]
+        public void RepliesForADisplayId_GoOnlyToTheDisplayThatJoinedLast_InEitherOrder_AndAfterEitherLeaves()
+        {
+            var p = new SameId();
+
+            // Alone on the session, A is handed its id's replies.
+            p.A.ReadReplies();
+            long first = p.Push(0, ItmParam.Gear);
+            p.A.ReadReplies();
+            Assert.Equal(new[] { ItmParam.Gear }, Params(p.A));
+            Assert.Equal(new[] { first }, p.AReadAt);
+
+            // B joins after it. From then on the replies are B's alone: A's own pass reads
+            // nothing and leaves them where they are, and A is told of none.
+            p.B.ReadReplies();
+            long second = p.Push(1, ItmParam.Lap);
+            p.A.ReadReplies();
+            Assert.Equal(1, p.Wire.Itm.PendingCount);
+            Assert.Equal(new[] { ItmParam.Gear }, Params(p.A));
+            p.B.ReadReplies();
+            Assert.Equal(0, p.Wire.Itm.PendingCount);
+            Assert.Equal(new[] { ItmParam.Lap }, Params(p.B));
+            Assert.Equal(new[] { first }, p.AReadAt);
+            Assert.Equal(new[] { second }, p.BReadAt);
+
+            // The later display leaves first: the earlier one receives again.
+            p.B.Stop();
+            long third = p.Push(2, ItmParam.Position);
+            p.B.Tick(true);                              // a stopped display's tick reads nothing
+            p.A.ReadReplies();
+            Assert.Equal(new[] { ItmParam.Gear, ItmParam.Position }, Params(p.A));
+            Assert.Equal(new[] { first, third }, p.AReadAt);
+            Assert.Equal(0, p.B.SubscriptionCount);
+
+            // B comes back, so it joined last again, and then the earlier display leaves:
+            // B goes on receiving.
+            p.B.ReadReplies();
+            p.A.Stop();
+            long fourth = p.Push(3, ItmParam.Rpm);
+            p.B.ReadReplies();
+            Assert.Equal(new[] { ItmParam.Rpm }, Params(p.B));
+            Assert.Equal(new[] { second, fourth }, p.BReadAt);
+            Assert.Equal(0, p.A.SubscriptionCount);
+
+            // The other order: A joins after B, and now the replies are A's.
+            p.A.ReadReplies();
+            long fifth = p.Push(4, ItmParam.Speed);
+            p.B.ReadReplies();
+            Assert.Equal(1, p.Wire.Itm.PendingCount);
+            p.A.ReadReplies();
+            Assert.Equal(new[] { ItmParam.Speed }, Params(p.A));
+            Assert.Equal(new[] { ItmParam.Rpm }, Params(p.B));
+            Assert.Equal(new[] { first, third, fifth }, p.AReadAt);
+            Assert.Equal(new[] { second, fourth }, p.BReadAt);
+        }
+
+        [Fact]
+        public void ADisplayAlreadyOnTheSession_DoesNotJoinAgain_ByStartingOrAskingForReplies()
+        {
+            // Only joining decides who receives. The earlier display going on with its frames
+            // (asking for replies, being told to start or to go off) does not put it back in
+            // front of the one that joined after it.
+            var p = new SameId();
+            p.A.Start();
+            p.Frame(p.A);
+            p.B.Start();
+            p.Frame(p.B);
+
+            p.A.Start();
+            p.A.OnWheelChanged();
+            p.Frame(p.A);
+            p.A.SetUserEnabled(false);
+            p.Frame(p.A, live: false);
+
+            p.Push(0, ItmParam.Gear);
+            p.A.ReadReplies();
+            Assert.Equal(0, p.A.SubscriptionCount);
+            p.B.ReadReplies();
+            Assert.Equal(new[] { ItmParam.Gear }, Params(p.B));
+            Assert.Empty(p.AReadAt);
+        }
+
+        [Fact]
+        public void ADisplayWithAnotherId_IsHandedItsOwnReplies_WhicheverDisplayReads()
+        {
+            // Being behind a later display matters only for that display's id.
+            var p = new SameId();
+            var other = new ItmLifecycleController(p.Session, 4);
+            p.A.ReadReplies();
+            other.ReadReplies();
+            p.B.ReadReplies();
+
+            p.Wire.Itm.Enqueue(Report(
+                (3, new ItmSubscription(0, ItmParam.Gear, 0x12)),
+                (4, new ItmSubscription(0, ItmParam.Rpm, 0x16))));
+            p.A.ReadReplies();                           // behind B: reads nothing
+            Assert.Equal(1, p.Wire.Itm.PendingCount);
+            Assert.Equal(0, other.SubscriptionCount);
+
+            other.ReadReplies();                         // one pass serves each id's receiver
+            Assert.Equal(new[] { ItmParam.Rpm }, Params(other));
+            Assert.Equal(new[] { ItmParam.Gear }, Params(p.B));
+            Assert.Equal(0, p.A.SubscriptionCount);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ADepartingDisplaysFrame_ActsOnNoneOfTheArrivingDisplaysReplies(bool arrivingReadsFirst)
+        {
+            // A wheel swap with the departing wheel's device a frame behind. Its display has
+            // sent its bring-up for page 1 and is waiting for the push that confirms it.
+            var p = new SameId();
+            p.A.Start();
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 3:1", "gate-on" }, p.Frame(p.A));
+            Assert.Equal(ItmLifecycleState.AwaitPush, p.A.State);
+
+            // The wheel is swapped. What the old wheel had pushed is discarded, and the
+            // arriving wheel's display joins and sends its own bring-up, also for page 1.
+            p.Clock.T = 100;
+            p.Session.DiscardReplies();
+            p.B.Start();
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 3:1", "gate-on" }, p.Frame(p.B));
+
+            // The arriving wheel answers. Its entries name display 3 and page 1's
+            // parameters: exactly what the departing display is waiting for.
+            p.Clock.T = 110;
+            p.Wire.Itm.Enqueue(Report(3, PushFor(1)));
+            if (arrivingReadsFirst)
+                Assert.Empty(p.Frame(p.B));
+
+            // The departing device's frame runs, the wheel still its own as far as it knows.
+            // It is handed nothing: it stays unconfirmed, with no subscriptions, and sends
+            // nothing. The reply is the arriving display's, read on its own frame.
+            p.Clock.T = 160;
+            Assert.Empty(p.Frame(p.A));
+            Assert.Equal(ItmLifecycleState.AwaitPush, p.A.State);
+            Assert.Equal(0, p.A.SubscriptionCount);
+            Assert.Equal(0, p.A.SyncGeneration);
+            Assert.Empty(p.AReadAt);
+            Assert.Equal(arrivingReadsFirst ? 0 : 1, p.Wire.Itm.PendingCount);
+
+            // Its device then stops it, and the arriving display is confirmed on its reply.
+            p.A.Stop();
+            p.Frame(p.B);
+            p.Clock.T = 210;
+            p.Frame(p.B);
+            Assert.Equal(ItmLifecycleState.Synced, p.B.State);
+            Assert.Equal(1, p.B.CurrentPage);
+            Assert.Single(p.BReadAt);
+        }
+
+        [Fact]
+        public void ADepartingDisplay_HandedNoReplies_GoesThroughItsRetriesLikeOneThatHearsNothing()
+        {
+            // The flip-away rung is where a reply did the most: a push for the flip page made
+            // the departing display send the page set back. Behind the arriving display it
+            // hears nothing, so it sends what a display that hears nothing sends.
+            var deaf = Rig.Alone(deaf: true);
+            deaf.C.DefaultPage = 2;
+            deaf.C.Start();
+            deaf.Run(1_500);
+
+            var p = new SameId(aPage: 2, bPage: 1);
+            p.A.Start();
+            p.B.ReadReplies();                           // the arriving display is on, and silent
+            for (int t = 0; t < 1_500; t += 10)
+            {
+                p.Clock.T += 10;
+                // Every reply the arriving wheel could send, for the target and the flip page.
+                p.Wire.Itm.Enqueue(Report(3, PushFor(1)));
+                p.Wire.Itm.Enqueue(Report(3, PushFor(2)));
+                p.Frame(p.A);
+                p.Wire.Itm.Flush();
+            }
+
+            Assert.Equal(deaf.Wire.Trace, p.Wire.Trace);
+            Assert.Equal(deaf.Log, p.ALog);
+            Assert.Empty(p.AReadAt);
+        }
+
+        [Fact]
+        public void ADisplayBehindALaterOne_KeepsItsQueuedCommands_AndWhatItIsOwed()
+        {
+            // Being handed no replies changes nothing else for the earlier display: what it
+            // has queued is still sent on its own tick, and its gate-on is still owed.
+            var p = new SameId(aPage: 2, bPage: 1);
+            p.Wire.Decide = f => !IsEnable(f);
+            p.A.Start();
+            Assert.Equal(new[] { "reset", "gate-off", "enable (declined)" }, p.Frame(p.A));
+            p.Wire.Decide = null;
+
+            p.B.Start();
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 3:1", "gate-on" }, p.Frame(p.B));
+            Assert.True(p.A.ItmRestoreOwed);
+
+            Assert.Equal(new[] { "enable", "page 3:2", "gate-on" }, p.Frame(p.A));
+            Assert.False(p.A.ItmRestoreOwed);
+        }
+
         [Fact]
         public void DiscardReplies_DropsWhatWasPushedBeforeAWheelChange_AndNothingAfter()
         {
@@ -779,15 +1030,14 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(new[] { "page 3:2", "gate-on" }, p.Sent(() => p.First.Tick(true)));
         }
 
-        // ── What the session shares between displays ─────────────────────
+        // ── Each display's own window ────────────────────────────────────
 
         [Fact]
         public void ADisplayThatJoins_WaitsOutItsOwnWindow_AndLeavesAnothersOffAgainTimeAlone()
         {
-            // The window after Fanatec's service greets the connection is the session's. A
-            // display that joins opens its own as it joins, which ends no sooner than one
-            // already open: it goes off again when a display alone would, and the display
-            // that was there goes off again when it was going to.
+            // The window after Fanatec's service greets a display is that display's. One
+            // that joins opens its own as it joins: it goes off again when a display alone
+            // would, and the display that was there goes off again when it was going to.
             var p = new Pair();
             p.First.VendorServiceAgeMs = () => long.MaxValue;
             int window = p.First.SettleWindowMs;
@@ -824,6 +1074,119 @@ namespace FanaBridge.Tests.Core.Display.Session
             gone.Stop();
             r.Run(r.C.SettleWindowMs);
             Assert.Equal(2, r.Wire.Accepted.Count(IsGateOff));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void OpeningOneDisplaysWindow_NeverMovesAnothers_AndLeavingTakesOnlyItsOwn(bool departingStops)
+        {
+            // Both displays start as the wheelbase connects, so each has a window to 12 s.
+            var p = new SameId();
+            p.Session.VendorServiceAgeMs = () => long.MaxValue;
+            int window = p.Session.SettleWindowMs;
+            p.A.Start();
+            p.Frame(p.A);
+            p.B.Start();
+            p.Frame(p.B);
+
+            // 5 s in, a wheel change reaches A alone: A's window now runs to 17 s.
+            p.Clock.T = 5_000;
+            p.A.OnWheelChanged();
+            p.Frame(p.A);
+            if (departingStops)
+                p.A.Stop();
+
+            // At 6 s B is told off. It is to say off again when its own window ends, at
+            // 12 s, and for its own reason. Neither A's later window nor A leaving moves that.
+            p.Clock.T = 6_000;
+            p.B.SetUserEnabled(false);
+            Assert.Equal(new[] { "gate-off" }, p.Frame(p.B, live: false));
+
+            var offAgain = new List<long>();
+            for (p.Clock.T = 6_010; p.Clock.T <= 5_000 + window + 100; p.Clock.T += 10)
+                if (p.Frame(p.B, live: false).Contains("gate-off"))
+                    offAgain.Add(p.Clock.T);
+            Assert.Equal(new long[] { window }, offAgain);
+            Assert.Contains(p.BLog, l => l.Contains("gating off again") && l.EndsWith("after the wheelbase connected"));
+            Assert.DoesNotContain(p.BLog, l => l.Contains("a wheel was attached"));
+        }
+
+        // Brings B to Synced on page 1 with ITM Recovery on, a game running, A on the
+        // session before it, and Fanatec's service running for longer than can be told.
+        private static SameId SyncedWithRecoveryOn()
+        {
+            var p = new SameId();
+            p.Session.VendorServiceAgeMs = () => long.MaxValue;
+            p.B.KeepOnDuringGame = true;
+            p.A.Start();
+            p.Frame(p.A);
+            p.B.Start();
+            p.Frame(p.B);
+            p.Clock.T = 10;
+            p.Wire.Itm.Enqueue(Report(3, PushFor(1)));
+            p.Frame(p.B);
+            p.Clock.T = 60;
+            p.Frame(p.B);
+            Assert.Equal(ItmLifecycleState.Synced, p.B.State);
+            return p;
+        }
+
+        // The display drops to the legacy page: everything unsubscribed, nothing following.
+        private static void DropToLegacy(SameId p)
+        {
+            p.Wire.Itm.Enqueue(Report(3, UnsubAll(6)));
+            p.Frame(p.B);
+            p.Clock.T += 50;
+            p.Frame(p.B);                                // accumulation closes
+            p.Clock.T += 100;
+            p.Frame(p.B);                                // grace runs out: on legacy
+        }
+
+        [Fact]
+        public void WhetherADropIsTheServices_IsAnsweredFromTheAskingDisplaysOwnWindow()
+        {
+            var p = SyncedWithRecoveryOn();
+            int window = p.Session.SettleWindowMs;
+
+            // A's wheel change, just after both windows have run out, opens a window for A.
+            p.Clock.T = window + 500;
+            p.A.OnWheelChanged();
+            p.Frame(p.A);
+
+            // B drops to legacy a second later. Its own window ended at 12 s, so this is a
+            // drop during a game, restored at once, not one to wait out.
+            p.Clock.T = window + 1_000;
+            DropToLegacy(p);
+            Assert.Contains(p.BLog, l => l.Contains("dropped to the Legacy page during a game"));
+            Assert.DoesNotContain(p.BLog, l => l.Contains("a wheel was attached"));
+            Assert.Equal(ItmLifecycleState.Switching, p.B.State);
+        }
+
+        [Fact]
+        public void ADropInsideADisplaysWindow_IsTimedAndNamedFromItsOwnWindow_NotAnothersLaterOne()
+        {
+            var p = SyncedWithRecoveryOn();
+            int window = p.Session.SettleWindowMs;
+
+            // 1.2 s in, A's wheel change opens a window for A that ends 1.2 s after B's.
+            p.Clock.T = 1_200;
+            p.A.OnWheelChanged();
+            p.Frame(p.A);
+            p.A.Stop();
+
+            // B drops at 3 s, inside its own window: put down to the wheelbase connecting,
+            // 3 s before, and brought back once its own window has passed.
+            p.Clock.T = 3_000;
+            DropToLegacy(p);
+            Assert.Contains(p.BLog, l => l.Contains("dropped to the Legacy page 3 s after the wheelbase connected"));
+
+            var pageSets = new List<long>();
+            for (p.Clock.T = window - 100; p.Clock.T <= window + 200; p.Clock.T += 10)
+                if (p.Frame(p.B).Contains("page 3:1"))
+                    pageSets.Add(p.Clock.T);
+            // Its window ends at 12 s; the page set follows the 50 ms quiet before a switch.
+            Assert.Equal(new long[] { window + 50 }, pageSets);
         }
 
         // ── The lock ─────────────────────────────────────────────────────
