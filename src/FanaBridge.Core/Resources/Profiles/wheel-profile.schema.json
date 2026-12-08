@@ -74,6 +74,12 @@
       "type": "boolean",
       "default": true
     },
+    "rumbleMotors": {
+      "description": "Vibration motors built into the rim that a host can drive. Omit, or 0, for a rim without them.",
+      "type": "integer",
+      "enum": [0, 2],
+      "default": 0
+    },
     "leds": {
       "description": "Ordered array of LED definitions. The array index is the SimHub logical LED index.",
       "type": "array",

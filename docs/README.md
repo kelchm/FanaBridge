@@ -21,6 +21,7 @@ Documentation specific to the FanaBridge plugin:
 | [Supported Devices](supported-devices.md) | Wheels and hub + module combos with built-in FanaBridge profiles — tested vs. unverified, and their LED/display capabilities |
 | [Running alongside Fanatec's software](fanatec-software.md) | Keeping FanatecService closed while you drive, what it does to the display, and what to set if you keep it running |
 | [Displays](displays.md) | How FanaBridge drives basic 3-digit/OLED screens and ITM telemetry displays — modes, built-in logos, lifecycle, and ITM Recovery |
+| [Rim Vibration](rim-vibration.md) | How FanaBridge drives a rim's vibration motors from SimHub's effects (experimental) — which wheels, what else drives the motors, and how they are stopped |
 | [Button Lighting](button-lighting.md) | How FanaBridge drives button and encoder LEDs outside SimHub's effects — Base lighting, exit state, power-on saves, and report pacing |
 | [Architecture](architecture.md) | Solution layers, namespace rule, test-tree convention, hub + module catalog and profiles, and frozen names |
 | [Threading Model](threading.md) | Which threads own what, how wheelbase snapshots cross threads, and the lock hierarchy |

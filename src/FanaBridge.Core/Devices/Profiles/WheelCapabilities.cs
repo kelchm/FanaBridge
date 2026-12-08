@@ -1,4 +1,5 @@
 using System.Linq;
+using FanaBridge.Core.Rumble;
 
 namespace FanaBridge.Core.Devices.Profiles
 {
@@ -101,6 +102,11 @@ namespace FanaBridge.Core.Devices.Profiles
         /// <summary>Whether this profile has been tested on physical hardware.</summary>
         public bool Verified { get; }
 
+        /// <summary>Vibration motors in the rim that a host can drive; 0 for none.</summary>
+        public int RumbleMotorCount { get; }
+
+        public bool HasRumble => RumbleMotorCount > 0;
+
         /// <summary>
         /// Checks whether a SimHub device built from <paramref name="registered"/>
         /// needs a SimHub restart to fully reflect this capabilities set.
@@ -139,6 +145,8 @@ namespace FanaBridge.Core.Devices.Profiles
 
             if (HasEncoders != registered.HasEncoders)
                 return HasEncoders ? "Encoders added" : "Encoders removed";
+            if (HasRumble != registered.HasRumble)
+                return HasRumble ? "Vibration motors added" : "Vibration motors removed";
 
             return null;
         }
@@ -184,6 +192,7 @@ namespace FanaBridge.Core.Devices.Profiles
             ColorFormat = profile.ColorFormat;
             HasEncoders = profile.Leds.Any(l => l.Role == LedRole.Encoder);
             Verified = profile.Verified;
+            RumbleMotorCount = profile.RumbleMotors >= RumbleEncoder.MotorCount ? RumbleEncoder.MotorCount : 0;
         }
 
         /// <summary>Private constructor for the None sentinel.</summary>

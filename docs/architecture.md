@@ -93,6 +93,7 @@ These strings are invisible to the C# namespace analyzer but **breaking to renam
 | **`FanatecPlugin.FanaBridgeSettings.json`** | On-disk settings file under SimHub `PluginsData/Common/`. |
 | **`AttachDelegate` / `AddEvent` / `AddAction` keys** | Property, event, and action names registered with SimHub (`FanaBridge.*` properties, `DeviceConnected`, `DeviceDisconnected`, `WheelChanged`, `ItmNextPage`, `ItmPreviousPage`, `ItmPage*`, …). Dashboards, automations, and Controls and Events mappings bind to these strings. |
 | **`Fanatec_<wheel>[_<module>]`** | `DeviceTypeID` format for SimHub device descriptors; also the name of each device's logo in `DevicesLogos\`, with `Fanatec_Module_<module>.png` as the shared fallback for hubs with that module. Catalog entries use `FanatecCatalog_`, which no device id can start with; those ids are not saved. |
+| **`haptics`** (a root in a device's settings) | Where a rim with vibration motors keeps SimHub's haptics settings. Renaming it would leave users' effects behind. |
 | **`FS_WHEEL_SWTYPE_<code>`** | Control Mapper variant ids (`FanaBridgeVariantProvider`); persisted in users' Control Mapper settings. |
 
 Not frozen, for the record: SimHub's `ResolveCache.json` stores plugin/registry FQNs, but the cache is hash-invalidated whenever `FanaBridge.dll` changes on disk, so those entries rebuild on every update — cache state, not durable state.

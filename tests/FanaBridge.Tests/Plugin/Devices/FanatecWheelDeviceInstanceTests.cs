@@ -2867,5 +2867,304 @@ namespace FanaBridge.Tests.Plugin.Devices
             foreach (ItmPage page in Enum.GetValues(typeof(ItmPage)))
                 Assert.Contains(page, pages);
         }
+
+        // ── Rim vibration motors ───────────────────────────────────────────
+
+        private const string RumbleWheel = "CSSWPORSCHE";
+
+        private static readonly byte[] RumbleStop = { 0x01, 0xF8, 0x09, 0x01, 0x03, 0x00, 0x00, 0x00 };
+
+        private static DeviceConfig BuiltInConfig(string wheelCode)
+        {
+            var profile = WheelProfileStore.FindByWheelType(wheelCode);
+            Assert.NotNull(profile);
+            return new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) };
+        }
+
+        /// <summary>Wheel vibration reports (01 F8 09 01 03 m1 m2 00) on the wire.</summary>
+        private static List<byte[]> RumbleFrames(FakeTransport t) =>
+            t.Col01Sent.Where(r => r.Length == 8 && r[1] == 0xF8 && r[2] == 0x09
+                                   && r[3] == 0x01 && r[4] == 0x03).ToList();
+
+        // A rim with motors on the base, its device, and a haptics host that
+        // sets a level every frame until the test says otherwise.
+        private static FanatecWheelDeviceInstance RumblingDevice(
+            out FanatecPlugin plugin, out FakeTransport transport, out FakeHapticsHost haptics)
+        {
+            var p = PluginWithWheel(RumbleWheel, out _, out transport);
+            p.InstallEncodersForTest();
+            plugin = p;
+            var host = new FakeHapticsHost { OnUpdate = () => p.Rumble.Set(0x40, 0x80) };
+            haptics = host;
+            return new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), host)
+            {
+                PluginResolver = () => p,
+            };
+        }
+
+        [Fact]
+        public void Rumble_AFrameSetsTheLevelsTheHapticsHostAskedFor()
+        {
+            var inst = RumblingDevice(out _, out var transport, out _);
+            var data = RunningData("3");
+
+            inst.DataUpdate(null, ref data);
+
+            Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x03, 0x40, 0x80, 0x00 }, RumbleFrames(transport).Single());
+        }
+
+        [Fact]
+        public void Rumble_AFrameInWhichNoLevelWasSet_StopsTheMotors()
+        {
+            var inst = RumblingDevice(out _, out var transport, out var haptics);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+
+            haptics.OnUpdate = () => false;
+            inst.DataUpdate(null, ref data);
+
+            Assert.Equal(RumbleStop, RumbleFrames(transport).Last());
+            Assert.Equal(2, RumbleFrames(transport).Count);
+        }
+
+        [Fact]
+        public void Rumble_HapticsThrowing_StopsTheMotorsAndTheFrameSurvives()
+        {
+            var inst = RumblingDevice(out _, out var transport, out var haptics);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+
+            haptics.OnUpdate = () => throw new InvalidOperationException("effects failed");
+            inst.DataUpdate(null, ref data);
+
+            Assert.Equal(RumbleStop, RumbleFrames(transport).Last());
+        }
+
+        [Fact]
+        public void Rumble_TheWizard_StopsTheMotorsAndKeepsHapticsOut()
+        {
+            var inst = RumblingDevice(out var plugin, out var transport, out var haptics);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+
+            plugin.WizardActive = true;
+            inst.DataUpdate(null, ref data);
+
+            Assert.Equal(RumbleStop, RumbleFrames(transport).Last());
+            Assert.Equal(1, haptics.UpdateCount);
+        }
+
+        [Theory]
+        [InlineData("switched off")]
+        [InlineData("blanked")]
+        [InlineData("ended")]
+        public void Rumble_EveryWayOutputStops_StopsTheMotorsFirst(string how)
+        {
+            var inst = RumblingDevice(out _, out var transport, out var haptics);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+            transport.Col01Sent.Clear();
+
+            switch (how)
+            {
+                case "switched off":
+                    ((DeviceInstance)inst).Enabled = false;
+                    inst.DataUpdate(null, ref data);
+                    break;
+                case "blanked":
+                    inst.BlankOutput();
+                    break;
+                default:
+                    inst.End();
+                    Assert.Equal(1, haptics.EndCount);
+                    break;
+            }
+
+            Assert.Equal(RumbleStop, transport.Col01Sent.First());
+        }
+
+        [Fact]
+        public void Rumble_AStopThatWasNotDelivered_IsSentAgainByTheNextStop()
+        {
+            var inst = RumblingDevice(out _, out var transport, out _);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+
+            transport.AcceptCol01 = false;
+            inst.BlankOutput();
+            transport.AcceptCol01 = true;
+            transport.Col01Sent.Clear();
+            inst.End();
+
+            Assert.Contains(transport.Col01Sent, r => r.SequenceEqual(RumbleStop));
+        }
+
+        [Fact]
+        public void Rumble_ADeviceWithoutMotors_NeverRunsHaptics()
+        {
+            var plugin = PluginWithWheel("PSWBMW", out _, out var transport);
+            plugin.InstallEncodersForTest();
+            var haptics = new FakeHapticsHost { OnUpdate = () => true };
+            var inst = new FanatecWheelDeviceInstance(BuiltInConfig("PSWBMW"), null, new FakeLedModuleHost(), haptics)
+            {
+                PluginResolver = () => plugin,
+            };
+            var data = RunningData("3");
+
+            inst.DataUpdate(null, ref data);
+            inst.BlankOutput();
+
+            Assert.Equal(0, haptics.UpdateCount);
+            Assert.Empty(RumbleFrames(transport));
+        }
+
+        [Fact]
+        public void HapticsSettings_AreHandedToTheHostFromTheirOwnRoot()
+        {
+            var haptics = new FakeHapticsHost();
+            var inst = new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), haptics);
+
+            inst.SetSettings(new JObject { ["haptics"] = new JObject { ["GlobalGain"] = 40 } }, false);
+            inst.SetSettings(new JObject(), false);
+
+            Assert.Equal(40, (int)haptics.Applied[0]!["GlobalGain"]!);
+            Assert.Null(haptics.Applied[1]);
+        }
+
+        [Fact]
+        public void HapticsSettings_TheStoredOnesAreKept_WhenTheHostHasNothingToSay()
+        {
+            var haptics = new FakeHapticsHost();
+            var inst = new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), haptics);
+            inst.SetSettings(new JObject { ["haptics"] = new JObject { ["GlobalGain"] = 40 } }, false);
+
+            var saved = (JObject)inst.GetSettings(false, false);
+
+            Assert.Equal(40, (int)saved["haptics"]!["GlobalGain"]!);
+        }
+
+        [Fact]
+        public void HapticsSettings_TheLiveOnesReplaceTheStoredOnes()
+        {
+            var haptics = new FakeHapticsHost();
+            var inst = new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), haptics);
+            inst.SetSettings(new JObject { ["haptics"] = new JObject { ["GlobalGain"] = 40 } }, false);
+
+            haptics.Live = new JObject { ["GlobalGain"] = 75 };
+            var saved = (JObject)inst.GetSettings(false, false);
+
+            Assert.Equal(75, (int)saved["haptics"]!["GlobalGain"]!);
+        }
+
+        [Fact]
+        public void HapticsSettings_AResetReachesTheHost_AndADeviceWithoutMotorsStoresNone()
+        {
+            var haptics = new FakeHapticsHost();
+            var inst = new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), haptics);
+            inst.LoadDefaultSettings();
+            Assert.Equal(1, haptics.DefaultsCount);
+
+            var plain = InstanceWithHost("PSWBMW", new FakeLedModuleHost());
+            plain.LoadDefaultSettings();
+            Assert.Null(((JObject)plain.GetSettings(false, false))["haptics"]);
+        }
+
+        // ── The driver SimHub's haptics hands levels to ────────────────────
+
+        private static BA63Driver.MotorStates Motors(double first, double second)
+        {
+            var states = new BA63Driver.MotorStates();
+            states.States[0] = new BA63Driver.MotorState { Gain = first };
+            states.States[1] = new BA63Driver.MotorState { Gain = second };
+            return states;
+        }
+
+        [Theory]
+        [InlineData(0.0, 0x00)]
+        [InlineData(0.004, 0x00)]
+        [InlineData(0.086, 0x16)]   // 9 percent
+        [InlineData(0.090, 0x16)]   // a neighbour of the one above: same step
+        [InlineData(0.5, 0x7F)]
+        [InlineData(1.0, 0xFF)]
+        [InlineData(1.7, 0xFF)]
+        [InlineData(-0.2, 0x00)]
+        [InlineData(double.NaN, 0x00)]
+        public void RumbleDriver_GainBecomesAWholePercentStep(double gain, byte level)
+        {
+            Assert.Equal(level, FanaBridge.Rumble.FanatecRumbleDriver.Level(Motors(gain, 0).States, 0));
+        }
+
+        [Fact]
+        public void RumbleDriver_SendsTheFirstTwoMotors_WhileItsWheelIsAttached()
+        {
+            var plugin = PluginWithWheel(RumbleWheel, out _, out var transport);
+            plugin.InstallEncodersForTest();
+            var driver = new FanaBridge.Rumble.FanatecRumbleDriver(BuiltInConfig(RumbleWheel), () => plugin);
+
+            Assert.True(driver.IsConnected);
+            Assert.True(driver.SendMotors(Motors(1.0, 0.5), false));
+
+            Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x03, 0xFF, 0x7F, 0x00 }, RumbleFrames(transport).Single());
+            Assert.Equal(1, driver.FeedCount);
+        }
+
+        [Fact]
+        public void RumbleDriver_ForAWheelThatIsNotAttached_NeitherStartsNorStopsAnything()
+        {
+            var plugin = PluginWithWheel(RumbleWheel, out _, out var transport);
+            plugin.InstallEncodersForTest();
+            plugin.Rumble.Set(0x40, 0x40);   // the attached wheel's device is driving
+            var other = new FanaBridge.Rumble.FanatecRumbleDriver(BuiltInConfig("PSWBMW"), () => plugin);
+
+            Assert.False(other.IsConnected);
+            other.SendMotors(Motors(1.0, 1.0), false);
+            other.SendMotors(Motors(0, 0), false);
+            other.Clear();
+
+            Assert.Single(RumbleFrames(transport));
+            Assert.True(plugin.Rumble.IsActive);
+        }
+
+        [Fact]
+        public void RumbleDriver_WritesThroughThePluginPublishedNow()
+        {
+            var first = PluginWithWheel(RumbleWheel, out _, out var firstTransport);
+            first.InstallEncodersForTest();
+            var second = PluginWithWheel(RumbleWheel, out _, out var secondTransport);
+            second.InstallEncodersForTest();
+            var current = first;
+            var driver = new FanaBridge.Rumble.FanatecRumbleDriver(BuiltInConfig(RumbleWheel), () => current);
+            driver.SendMotors(Motors(0.5, 0.5), false);
+
+            current = second;
+            driver.SendMotors(Motors(1.0, 1.0), false);
+
+            Assert.Single(RumbleFrames(firstTransport));
+            Assert.Equal(0xFF, RumbleFrames(secondTransport).Single()[5]);
+        }
+
+        [Fact]
+        public void RumbleDriver_WithNoPlugin_DoesNothing()
+        {
+            var driver = new FanaBridge.Rumble.FanatecRumbleDriver(BuiltInConfig(RumbleWheel), () => null!);
+
+            Assert.False(driver.IsConnected);
+            Assert.False(driver.SendMotors(Motors(1.0, 1.0), false));
+            driver.Clear();
+        }
+
+        [Fact]
+        public void RumbleDriver_TheWizard_StopsWhatIsRunning()
+        {
+            var plugin = PluginWithWheel(RumbleWheel, out _, out var transport);
+            plugin.InstallEncodersForTest();
+            var driver = new FanaBridge.Rumble.FanatecRumbleDriver(BuiltInConfig(RumbleWheel), () => plugin);
+            driver.SendMotors(Motors(1.0, 1.0), false);
+
+            plugin.WizardActive = true;
+            driver.SendMotors(Motors(1.0, 1.0), false);
+
+            Assert.Equal(RumbleStop, RumbleFrames(transport).Last());
+        }
     }
 }

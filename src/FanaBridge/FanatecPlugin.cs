@@ -9,6 +9,7 @@ using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Core.Leds;
+using FanaBridge.Core.Rumble;
 using FanaBridge.Core.Transport;
 using FanaBridge.Core.Tuning;
 using FanaBridge.Devices;
@@ -81,6 +82,7 @@ namespace FanaBridge
         private LedEncoder _leds;
         private LegacyLedEncoder _legacyLeds;
         private DisplayEncoder _display;
+        private RumbleEncoder _rumble;
         private ItmEncoder _itm;
 
         /// <summary>
@@ -287,6 +289,7 @@ namespace FanaBridge
             _leds = new LedEncoder(wb.Transport);
             _legacyLeds = new LegacyLedEncoder(wb.Transport);
             _itm = new ItmEncoder(wb.Transport);
+            _rumble = new RumbleEncoder(wb.Transport);
         }
 
         /// <summary>Called by each <see cref="FanatecWheelDeviceInstance"/> so the
@@ -544,6 +547,9 @@ namespace FanaBridge
         /// <summary>Shared display encoder — used by DeviceInstance display managers and wizard.</summary>
         public DisplayEncoder Display => _display;
 
+        /// <summary>Shared rim vibration encoder (col01) — used by DeviceInstance rumble drivers.</summary>
+        public RumbleEncoder Rumble => _rumble;
+
         /// <summary>Shared ITM encoder (col03) — used by DeviceInstance ITM display drivers.</summary>
         public ItmEncoder Itm => _itm;
 
@@ -660,6 +666,7 @@ namespace FanaBridge
             _leds = new LedEncoder(transport);
             _legacyLeds = new LegacyLedEncoder(transport);
             _display = new DisplayEncoder(transport);
+            _rumble = new RumbleEncoder(transport);
             _itm = new ItmEncoder(transport);
             _tuning = new FanatecTuningController(
                 transport,

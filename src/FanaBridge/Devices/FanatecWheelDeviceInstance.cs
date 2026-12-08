@@ -10,6 +10,7 @@ using FanaBridge.Core.Leds;
 using FanaBridge.Display;
 using FanaBridge.Display.Drivers;
 using FanaBridge.Leds;
+using FanaBridge.Rumble;
 using FanaBridge.Settings;
 using FanaBridge.UI.Devices;
 using GameReaderCommon;
@@ -43,6 +44,11 @@ namespace FanaBridge.Devices
         private readonly IFanatecLedModuleHost _ledHost;
         private readonly FanatecDeviceSettings _settings;
         private readonly IDevicePanelFactory _panels;
+
+        // SimHub's haptics for a rim with vibration motors; does nothing on any
+        // other device. Built with the device, like the LED host.
+        private readonly IFanatecHapticsHost _haptics;
+        private bool _hapticsErrorLogged;
 
         // Whether SimHub has taken ownership of this device. Until it has, a
         // failure means the instance is abandoned without End() ever running,
@@ -197,7 +203,8 @@ namespace FanaBridge.Devices
         internal FanatecWheelDeviceInstance(
             DeviceConfig config,
             IDevicePanelFactory panels,
-            IFanatecLedModuleHost ledHost)
+            IFanatecLedModuleHost ledHost,
+            IFanatecHapticsHost hapticsHost = null)
         {
             _config = config;
             _panels = panels;
@@ -228,6 +235,9 @@ namespace FanaBridge.Devices
             // Start from defaults so the device is coherent even if SimHub never
             // delivers settings (a freshly added device).
             ApplySnapshotToDisplaySettings();
+
+            // Last, so nothing after it can fail and leave SimHub holding its driver.
+            _haptics = hapticsHost ?? HapticsSupport.Create(this, config, () => PluginResolver());
         }
 
         private IFanatecLedModuleHost CreateLedHost(DeviceConfig config)
@@ -425,6 +435,7 @@ namespace FanaBridge.Devices
                 "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: LoadDefaultSettings");
 
             GuardBeforePublication(_settings.LoadDefaults);
+            _haptics.LoadDefaults();
         }
 
         /// <summary>
@@ -523,11 +534,26 @@ namespace FanaBridge.Devices
         /// Produces the persisted document. Complete or throw — SimHub rewrites
         /// the file wholesale, and a throw leaves the existing file alone.
         /// </summary>
-        public override JToken GetSettings(bool forTemplate, bool forDefaultSettings) =>
-            _settings.Capture(forTemplate, forDefaultSettings);
+        public override JToken GetSettings(bool forTemplate, bool forDefaultSettings)
+        {
+            var document = _settings.Capture(forTemplate, forDefaultSettings);
 
-        public override void SetSettings(JToken settings, bool isDefault) =>
+            // Laid over the document outside the settings lock: SimHub's haptics
+            // waits on the UI thread. The stored haptics settings are already in
+            // the document as a root this build does not interpret, so when the
+            // host has nothing to say they are written back as they were.
+            var haptics = _haptics.Capture();
+            if (haptics != null)
+                document[HapticsSupport.SettingsRoot] = haptics;
+
+            return document;
+        }
+
+        public override void SetSettings(JToken settings, bool isDefault)
+        {
             GuardBeforePublication(() => _settings.Apply(settings, isDefault));
+            _haptics.Apply((settings as JObject)?[HapticsSupport.SettingsRoot], isDefault);
+        }
 
         public override void Init(PluginManager pluginManager)
         {
@@ -566,6 +592,7 @@ namespace FanaBridge.Devices
             catch
             {
                 _ledHost.Dispose();
+                _haptics.End();
                 throw;
             }
         }
@@ -645,7 +672,70 @@ namespace FanaBridge.Devices
                 if (!ReferenceEquals(PluginResolver(), currentPlugin))
                     return;
 
-                DriveHardware(currentPlugin, wheelbase, snap, ref data);
+                try
+                {
+                    DriveHardware(currentPlugin, wheelbase, snap, ref data);
+                }
+                finally
+                {
+                    // Whatever the rest of the frame did, the motors get their
+                    // level for it or are stopped.
+                    DriveRumble(currentPlugin, pluginManager, ref data);
+                }
+            }
+        }
+
+        /// <summary>
+        /// One frame of rim vibration: SimHub's haptics works out the levels and
+        /// hands them to the driver. A frame in which it set none stops the
+        /// motors, because a level stays in force until the next report.
+        /// Callers hold <see cref="_outputGate"/>.
+        /// </summary>
+        private void DriveRumble(FanatecPlugin plugin, PluginManager pluginManager, ref GameData data)
+        {
+            if (!_config.Capabilities.HasRumble)
+                return;
+
+            bool levelSet = false;
+            try
+            {
+                // The wizard probes the wheel itself; see DriveHardware.
+                if (!plugin.WizardActive)
+                    levelSet = _haptics.Update(pluginManager, ref data);
+                _hapticsErrorLogged = false;
+            }
+            catch (Exception ex)
+            {
+                if (!_hapticsErrorLogged)
+                {
+                    _hapticsErrorLogged = true;
+                    SimHub.Logging.Current.Warn(
+                        "FanatecWheelDeviceInstance[" + _config.Capabilities.Name +
+                        "]: haptics failed, so the vibration motors are stopped: " + ex.Message);
+                }
+            }
+
+            if (!levelSet)
+                plugin.Rumble?.Stop();
+        }
+
+        /// <summary>
+        /// Stops the vibration motors if this device may have left one running.
+        /// First in every stop path, and on its own: a motor is the one output
+        /// that keeps going until it is told otherwise.
+        /// </summary>
+        private void StopRumble()
+        {
+            if (!_config.Capabilities.HasRumble)
+                return;
+
+            try
+            {
+                (_boundPlugin ?? PluginResolver())?.Rumble?.Stop();
+            }
+            catch (Exception ex)
+            {
+                LogCleanupFailure("stopping the vibration motors", ex);
             }
         }
 
@@ -889,6 +979,7 @@ namespace FanaBridge.Devices
 
         private void StopDrivingHardware(bool restoreItm)
         {
+            StopRumble();
             _ledHost.StopDriving();
 
             // Skip the display blank when nothing is ours on the display (mode
@@ -992,6 +1083,8 @@ namespace FanaBridge.Devices
             try { PluginResolver()?.UnregisterDeviceInstance(this); }
             catch (Exception ex) { LogCleanupFailure("unregistering the device", ex); }
 
+            StopRumble();
+
             // When nothing is ours on the display (mode "None" in game, or already
             // blanked & released), the exit blank would stomp whatever another app has.
             if (DisplayNeedsExitBlank)
@@ -1019,6 +1112,7 @@ namespace FanaBridge.Devices
             PropertyChanged = null;
 
             _ledHost.Dispose();
+            _haptics.End();
         }
 
         private void LogCleanupFailure(string what, Exception ex)
@@ -1030,7 +1124,7 @@ namespace FanaBridge.Devices
 
         public override IEnumerable<DynamicButtonAction> GetDynamicButtonActions()
         {
-            return _ledHost.GetDynamicActions();
+            return _ledHost.GetDynamicActions().Concat(_haptics.GetDynamicActions());
         }
 
         /// <summary>
@@ -1050,6 +1144,10 @@ namespace FanaBridge.Devices
                     DeviceSettingControlKind.None,
                     true);
             }
+
+            // SimHub's own haptics tabs, on a rim with vibration motors.
+            foreach (var hapticsControl in _haptics.SettingsControls())
+                yield return hapticsControl;
 
             if (_panels == null)
                 yield break;
