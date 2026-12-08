@@ -37,6 +37,8 @@ namespace FanaBridge.Lab.UI
         private readonly LabWording _words;
         private bool _closeAsked;
         private readonly DispatcherTimer _statusTimer;
+        private readonly DispatcherTimer _listTimer;
+        private string _listedAs = "";
         private LabSession? _session;
         private readonly List<QuestionView> _questions = new List<QuestionView>();
         private int _activeQuestion;
@@ -55,7 +57,22 @@ namespace FanaBridge.Lab.UI
             LoadScenarios();
             EnvironmentText.Text = _host.StartNotice;
             _statusTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (s, e) => UpdateStatus(), Dispatcher);
-            Loaded += (s, e) => ScenarioList.Focus();
+            _statusTimer.Stop();
+            // What can be started can change while the list is showing: a
+            // base is switched on, or swapped for another.
+            _listTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (s, e) => RefreshScenarios(), Dispatcher);
+            _listTimer.Stop();
+            Loaded += (s, e) =>
+            {
+                ScenarioList.Focus();
+                _listTimer.Start();
+            };
+            // A timer left running would keep a closed window alive in a program that carries on.
+            Closed += (s, e) =>
+            {
+                _listTimer.Stop();
+                _statusTimer.Stop();
+            };
         }
 
         private ScenarioRunner? Runner => _session?.Runner;
@@ -106,6 +123,10 @@ namespace FanaBridge.Lab.UI
             public string Badge { get; set; } = "";
             public string Problem { get; set; } = "";
             public Visibility ProblemVisibility => Problem.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+
+            /// <summary>Which wheel bases the scenario is for, when it names any and can be started.</summary>
+            public string Requirement { get; set; } = "";
+            public Visibility RequirementVisibility => Requirement.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
 
         private void LoadScenarios()
@@ -134,6 +155,18 @@ namespace FanaBridge.Lab.UI
                     continue;
                 }
 
+                // One this host could run, but not as things stand: the base
+                // connected is not one it is for. The reason says which it is for.
+                string? notNow = _host.WhyNotNow(s);
+                if (notNow != null)
+                {
+                    items.Add(new ScenarioItem
+                    {
+                        Title = s.Title, Description = s.Description ?? "", Badge = "not available", Problem = notNow,
+                    });
+                    continue;
+                }
+
                 int human = s.Steps.Count(x => x.IsHuman);
                 var badge = new[]
                 {
@@ -145,12 +178,47 @@ namespace FanaBridge.Lab.UI
                 {
                     Scenario = s, Title = s.Title, Description = s.Description ?? "",
                     Badge = string.Join(" · ", badge.Where(part => part != null)),
+                    Requirement = s.Wheelbases != null ? "For " + s.DescribeWheelbases() : "",
                 });
             }
             ScenarioList.ItemsSource = items;
             ScenarioList.SelectedIndex = items.FindIndex(i => i.Scenario != null);
             if (items.Count == 0)
                 EnvironmentText.Text = _host.NoScenariosNotice;
+            _listedAs = string.Join("\n", items.Select(i => i.Title + "|" + (i.Scenario != null) + "|" + i.Problem));
+        }
+
+        /// <summary>
+        /// Shows the list again when what it says has changed, keeping the
+        /// selection where it can. Only while the list is what is showing.
+        /// </summary>
+        private void RefreshScenarios()
+        {
+            if (_session != null || StartPanel.Visibility != Visibility.Visible) return;
+            string now;
+            try
+            {
+                now = string.Join("\n", _host.Scenarios().Select(entry =>
+                {
+                    var s = entry.Scenario;
+                    if (s == null) return entry.Name + "|False|" + (entry.Problem ?? "");
+                    var missing = _host.Capabilities.Missing(s);
+                    if (missing.Count > 0) return s.Title + "|False|" + string.Join("\n", missing.Take(5));
+                    string? notNow = _host.WhyNotNow(s);
+                    return s.Title + "|" + (notNow == null) + "|" + (notNow ?? "");
+                }));
+            }
+            catch (Exception)
+            {
+                return;   // the list stays as it is; Start asks the host again
+            }
+            if (now == _listedAs) return;
+
+            string? selected = (ScenarioList.SelectedItem as ScenarioItem)?.Title;
+            LoadScenarios();
+            var items = (List<ScenarioItem>)ScenarioList.ItemsSource;
+            int same = items.FindIndex(i => i.Scenario != null && i.Title == selected);
+            if (same >= 0) ScenarioList.SelectedIndex = same;
         }
 
         private void ScenarioList_MouseDoubleClick(object sender, MouseButtonEventArgs e) => StartSelected();

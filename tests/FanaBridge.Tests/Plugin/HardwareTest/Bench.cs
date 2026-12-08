@@ -127,11 +127,13 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Plugin.InstallEncodersForTest();
         }
 
-        /// <summary>A base with this wheel attached and its identity settled.</summary>
-        public static Bench WithWheel(string wheelCode)
+        /// <summary>A base with this wheel attached and its identity settled. The base is a ClubSport DD+ unless told otherwise.</summary>
+        public static Bench WithWheel(string wheelCode, string baseCode = "CSDDPlus")
         {
             var bench = new Bench();
-            bench.Attach(Ff08(FanatecDeviceTables.Wheels.First(kv => kv.Value == wheelCode).Key));
+            var frame = Ff08(FanatecDeviceTables.Wheels.First(kv => kv.Value == wheelCode).Key);
+            frame[FanatecIdentity.OffBaseType] = FanatecDeviceTables.Wheelbases.First(kv => kv.Value == baseCode).Key;
+            bench.Attach(frame);
             return bench;
         }
 

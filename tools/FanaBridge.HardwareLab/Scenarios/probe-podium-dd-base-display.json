@@ -4,6 +4,7 @@
   "description": "A Podium DD1 or DD2 has a display on the base, and it can show the same telemetry pages as a steering wheel's display. This finds out what the base shows with ITM off and when ITM comes back on, whether a page change on one display disturbs the other, what the display command FF 02 02 does with the values 0 and 1, and whether the base display works with no wheel fitted. Needs a Podium DD1 or DD2, and a ClubSport Formula V3 or a hub with a Button Module Endurance.",
   "mode": "standalone",
   "estimatedMinutes": 6,
+  "wheelbases": ["PDD1", "PDD1_PS4", "PDD2"],
   "templates": {
     "look": [
       {

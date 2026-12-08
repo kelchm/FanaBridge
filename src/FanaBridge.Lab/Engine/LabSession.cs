@@ -43,6 +43,9 @@ namespace FanaBridge.Lab.Engine
             var missing = host.Capabilities.Missing(scenario);
             if (missing.Count > 0)
                 throw new InvalidOperationException("This scenario cannot run here. " + string.Join(" ", missing));
+            string? notNow = host.WhyNotNow(scenario);
+            if (notNow != null)
+                throw new InvalidOperationException(notNow);
 
             // A host that asks for no label names the folder by time and
             // scenario alone, and its trace header carries no label.

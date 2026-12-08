@@ -158,7 +158,37 @@ namespace FanaBridge.Lab.Scenarios
         public string? Description { get; set; }
         public ScenarioMode Mode { get; set; }
         public int? EstimatedMinutes { get; set; }
+
+        /// <summary>
+        /// The wheel bases the scenario is for, by the codes the identity
+        /// layer gives them (<c>PDD1</c>, <c>PDD2</c>, <c>CSDDPlus</c> …), or
+        /// null when it is for any base. A scenario that only makes sense on
+        /// some bases, or that changes a setting a base keeps, names them
+        /// here. What a host does about another base is the host's: one that
+        /// runs on other people's hardware refuses, and the developer's shows
+        /// the requirement and runs.
+        /// </summary>
+        public List<string>? Wheelbases { get; set; }
+
         public List<Step> Steps { get; set; } = new List<Step>();
+
+        /// <summary>Whether the scenario is for a base with this code. A scenario that names no bases is for every one.</summary>
+        public bool IsFor(string? baseCode) =>
+            Wheelbases == null || (baseCode != null && Wheelbases.Contains(baseCode));
+
+        /// <summary>
+        /// The bases the scenario is for, by the names people know them by:
+        /// "a Podium DD1, Podium DD1 (PS4) or Podium DD2". Null when it is for any.
+        /// </summary>
+        public string? DescribeWheelbases()
+        {
+            if (Wheelbases == null || Wheelbases.Count == 0) return null;
+            var names = Wheelbases.Select(code => Core.Devices.Identity.FanatecIdentity.FriendlyBase(code) ?? code).ToList();
+            string list = names.Count == 1
+                ? names[0]
+                : string.Join(", ", names.Take(names.Count - 1)) + " or " + names[names.Count - 1];
+            return "a " + list;
+        }
 
         /// <summary>The file it was loaded from, if any.</summary>
         [JsonIgnore]
@@ -363,6 +393,16 @@ namespace FanaBridge.Lab.Scenarios
             if (string.IsNullOrWhiteSpace(Id)) errors.Add("The scenario needs an id.");
             if (string.IsNullOrWhiteSpace(Title)) errors.Add("The scenario needs a title.");
             if (Steps.Count == 0) errors.Add("The scenario has no steps.");
+            if (Wheelbases != null)
+            {
+                var known = Core.Devices.Identity.FanatecIdentity.KnownBaseCodes;
+                if (Wheelbases.Count == 0)
+                    errors.Add("wheelbases must name at least one wheel base; leave it out for a scenario that is for any.");
+                foreach (string code in Wheelbases.Where(c => !known.Contains(c)).Distinct())
+                    errors.Add("wheelbases: '" + code + "' is not a wheel base code. The codes are " + string.Join(", ", known) + ".");
+                if (Wheelbases.Distinct().Count() != Wheelbases.Count)
+                    errors.Add("wheelbases names a wheel base more than once.");
+            }
 
             var seen = new HashSet<string>();
             for (int i = 0; i < Steps.Count; i++)

@@ -267,9 +267,12 @@ namespace FanaBridge.ArtifactSmoke
 
             Type hostType = RequireType("FanaBridge.HardwareTest.PluginLabHost");
             var ctor = hostType.GetConstructors(BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance)
-                           .FirstOrDefault(c => c.GetParameters().Length == 3)
-                       ?? throw new SmokeFailure(hostType.FullName + " has no (plugin, sessionRoot, scenarios) constructor; this check calls it");
-            object host = ctor.Invoke(new[] { PluginWithWheelbase(), null, null });
+                           .FirstOrDefault(c => c.GetParameters().Length == 4)
+                       ?? throw new SmokeFailure(hostType.FullName + " has no (plugin, sessionRoot, scenarios, anyBase) constructor; this check calls it");
+            // No base is connected here, and a scenario can be for some bases
+            // only. Any base is allowed, so that what is checked is that each
+            // one loads and needs nothing the plugin host does not offer.
+            object host = ctor.Invoke(new object?[] { PluginWithWheelbase(), null, null, true });
 
             Type windowType = RequireType("FanaBridge.Lab.UI.RunnerWindow");
             var window = (System.Windows.Window)Activator.CreateInstance(windowType, host, "");
