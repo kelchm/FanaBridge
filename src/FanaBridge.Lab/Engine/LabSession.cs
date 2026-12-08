@@ -38,7 +38,11 @@ namespace FanaBridge.Lab.Engine
         public ScenarioRunner Runner { get; }
         public ILabHostSession Host { get; }
 
-        public static LabSession Start(Scenario scenario, ILabHost host, string label, Action<string> log)
+        public static LabSession Start(Scenario scenario, ILabHost host, string label, Action<string> log) =>
+            Start(scenario, host, label, log, () => DateTime.Now);
+
+        /// <summary>As <see cref="Start(Scenario, ILabHost, string, Action{string})"/>, with the clock that names the folder given (tests).</summary>
+        internal static LabSession Start(Scenario scenario, ILabHost host, string label, Action<string> log, Func<DateTime> now)
         {
             var missing = host.Capabilities.Missing(scenario);
             if (missing.Count > 0)
@@ -50,10 +54,9 @@ namespace FanaBridge.Lab.Engine
             // A host that asks for no label names the folder by time and
             // scenario alone, and its trace header carries no label.
             bool labelled = host.Wording.LabelPrompt != null;
-            string dir = Path.Combine(host.SessionRoot,
-                DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Sanitize(scenario.Id) +
+            string dir = NewDirectory(host.SessionRoot,
+                now().ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Sanitize(scenario.Id) +
                 (labelled ? "-" + Sanitize(string.IsNullOrWhiteSpace(label) ? "unlabelled" : label) : ""));
-            System.IO.Directory.CreateDirectory(dir);
 
             // A scenario from a file is copied as it is on disk now. One that
             // came from text has no file, so the text it was parsed from is saved.
@@ -101,6 +104,28 @@ namespace FanaBridge.Lab.Engine
                 Host.Dispose();
                 Problem = Host.Problem;
             }
+        }
+
+        /// <summary>
+        /// Makes a folder that is this session's alone: the name, or the name
+        /// with -2, -3 … when something already has it. Two sessions started
+        /// in the same second would otherwise write into one folder, and each
+        /// would be sent with the other's files in it. A name whose zip is
+        /// already there is passed over too, so the zip of one session is
+        /// never replaced by another's.
+        /// </summary>
+        internal static string NewDirectory(string root, string name)
+        {
+            System.IO.Directory.CreateDirectory(root);
+            for (int n = 1; n < 1000; n++)
+            {
+                string candidate = Path.Combine(root, n == 1 ? name : name + "-" + n.ToString(CultureInfo.InvariantCulture));
+                if (System.IO.Directory.Exists(candidate) || File.Exists(candidate) || File.Exists(SessionArchive.PathFor(candidate)))
+                    continue;
+                System.IO.Directory.CreateDirectory(candidate);
+                return candidate;
+            }
+            throw new IOException("No free folder name for the session under " + root + ".");
         }
 
         internal static string Sanitize(string s)
