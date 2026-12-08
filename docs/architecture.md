@@ -4,17 +4,18 @@ Rules and frozen names for the FanaBridge solution. Folder inventories and histo
 
 ## Layers
 
-Three source projects, layered by dependency:
+Four source projects, layered by dependency:
 
 | Project | Role |
 |---------|------|
 | **FanaBridge.Core** | SimHub-free device stack: HID transport, Fanatec protocol, profiles, LEDs, display encoding, tuning, diagnostics. References only non-SimHub libraries (HidSharp, Newtonsoft.Json). |
-| **FanaBridge** (plugin) | SimHub / WPF shell: plugin entrypoint, device registry, Control Mapper bridge, settings, UI, display drivers. References Core and Updater. |
+| **FanaBridge** (plugin) | SimHub / WPF shell: plugin entrypoint, device registry, Control Mapper bridge, settings, UI, display drivers, and the hardware test host. References Core, Updater and Lab. |
 | **FanaBridge.Updater** | Isolated self-updater (release feed, download, file swap). References neither Core nor the plugin — audit boundary for code that rewrites files next to SimHub. |
+| **FanaBridge.Lab** | The hardware lab's runner ([Hardware Testing](hardware-testing.md)): the scenario format, the step runner and its window, and the output commands. References Core only, and no SimHub assembly. It runs nothing by itself: a host supplies the connection, the trace and the scenarios. |
 
-The hardware lab ([Hardware Testing](hardware-testing.md)) sits outside the shipped layers, in two projects. **`src/FanaBridge.Lab`** is the part that runs a scenario: the scenario format, the step runner and its window, and the output commands. It references Core only, and no SimHub assembly. **`tools/FanaBridge.HardwareLab`** is the developer EXE that hosts it, and references both. Nothing in the plugin references either, and neither is merged into the plugin.
+The runner has two hosts. The plugin is one (`src/FanaBridge/HardwareTest`), so a tester can run a scenario built into the plugin against the connection the plugin holds. **`tools/FanaBridge.HardwareLab`** is the other, the developer EXE, which references Core and Lab and adds what needs SimHub closed or administrator rights. The EXE sits outside the shipped layers: nothing in `src/` references it, and it is not merged into the plugin.
 
-**Reference rules:** Core and Updater must not reference SimHub assemblies or each other. The plugin may reference both. Packaging uses **ILRepack** to merge Core + Updater into the shipped **`FanaBridge.dll`** (development builds keep separate assemblies for layering). The unit suite runs against the separate assemblies, so CI also runs `tests/FanaBridge.ArtifactSmoke` against the merged DLL before packaging; it loads the artifact by reflection in its own process and checks the plugin entry type, the built-in profiles, the BAML keys and WPF construction of the plugin's controls.
+**Reference rules:** Core, Updater and Lab must not reference SimHub assemblies. Core and Updater reference nothing internal; Lab references Core. The plugin may reference all three. Packaging uses **ILRepack** to merge Core + Updater + Lab into the shipped **`FanaBridge.dll`** (development builds keep separate assemblies for layering), and the self-updater accepts only that one file. Lab is the one merged assembly with XAML of its own: ILRepack moves its compiled pages into the plugin's resources under `fanabridge.lab/` and repoints the window's resource path at the merged assembly. The unit suite runs against the separate assemblies, so CI also runs `tests/FanaBridge.ArtifactSmoke` against the merged DLL before packaging; it loads the artifact by reflection in its own process and checks the plugin entry type, the built-in profiles, the BAML keys, WPF construction of the plugin's controls, and construction of the hardware test window around the plugin's host, with every bundled scenario listed and startable.
 
 ## Namespace rule
 
@@ -41,7 +42,9 @@ Enforced at compile time via **IDE0130** (`dotnet_style_namespace_match_folder =
 
 XAML `x:Class` values follow the same path rule and are checked by a contract test (the C# analyzer does not cover markup).
 
-Domain folders and their matching namespaces are a **navigational taxonomy**, not directional boundaries. Cross-domain references within a project are expected (e.g. Devices ↔ Transport in Core). The only compiler-enforced directional boundaries are the assembly references: Core references nothing internal, Updater references nothing internal, and the plugin references both.
+Domain folders and their matching namespaces are a **navigational taxonomy**, not directional boundaries. Cross-domain references within a project are expected (e.g. Devices ↔ Transport in Core). The only compiler-enforced directional boundaries are the assembly references: Core references nothing internal, Updater references nothing internal, Lab references Core, and the plugin references all three.
+
+The plugin's hardware test host lives in the folder `HardwareTest`, namespace `FanaBridge.HardwareTest`, not `Lab`: `FanaBridge.Lab` is the runner assembly's namespace root, and a plugin folder of that name would put plugin types in it.
 
 ## Threading model
 
@@ -52,7 +55,7 @@ FanaBridge runs on threads it does not create: SimHub's shared plugin update thr
 `tests/FanaBridge.Tests` mirrors the product projects:
 
 - `Core/` → `FanaBridge.Tests.Core…`
-- `Plugin/` → `FanaBridge.Tests.Plugin…`
+- `Plugin/` → `FanaBridge.Tests.Plugin…` (`Plugin/HardwareTest/` covers the plugin as a host of the hardware lab's runner: the pause, the hand-over order, teardown, and the session folder)
 - `Updater/` → `FanaBridge.Tests.Updater…`
 - `Lab/` → `FanaBridge.Tests.Lab…` (the hardware lab's runner: scenarios, step runner, output commands, and what it asks of a host)
 - `Tools/HardwareLab/` → `FanaBridge.Tests.Tools.HardwareLab…` (the hardware lab's EXE: its host, its own connection to the base, and the trace diff)
@@ -91,7 +94,7 @@ These strings are invisible to the C# namespace analyzer but **breaking to renam
 |------|------------|
 | **`FanaBridge.dll`** | Shipped assembly file name; updater package whitelist and install path. |
 | **`FanaBridge.FanatecPlugin`** | Fully-qualified plugin type name persisted by SimHub. |
-| **`Profiles` path segment** (under Core's embedded resources) | The built-in wheel-profile loader matches manifest names on a `.Profiles.` substring and `.json` suffix; keep profile JSON under a `Profiles/` folder. |
+| **`Profiles` path segment** (under Core's embedded resources) | The built-in wheel-profile loader matches manifest names on a `.Profiles.` substring and `.json` suffix; keep profile JSON under a `Profiles/` folder. After the merge every embedded resource is in one assembly, so no other resource name may contain `.Profiles.`; the bundled hardware test scenarios are named `FanaBridge.HardwareTest.Scenarios.<file>`. |
 | **`FanatecPlugin.FanaBridgeSettings.json`** | On-disk settings file under SimHub `PluginsData/Common/`. |
 | **`AttachDelegate` / `AddEvent` / `AddAction` keys** | Property, event, and action names registered with SimHub (`FanaBridge.*` properties, `DeviceConnected`, `DeviceDisconnected`, `WheelChanged`, `ItmNextPage`, `ItmPreviousPage`, `ItmPage*`, …). Dashboards, automations, and Controls and Events mappings bind to these strings. |
 | **`Fanatec_<wheel>[_<module>]`** | `DeviceTypeID` format for SimHub device descriptors; also the name of each device's logo in `DevicesLogos\`, with `Fanatec_Module_<module>.png` as the shared fallback for hubs with that module. Catalog entries use `FanatecCatalog_`, which no device id can start with; those ids are not saved. |
