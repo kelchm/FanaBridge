@@ -7,6 +7,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Input;
+using System.Windows.Interop;
 using System.Windows.Media;
 using System.Windows.Threading;
 using FanaBridge.Lab.Engine;
@@ -21,13 +22,20 @@ namespace FanaBridge.Lab.UI
     /// this window only shows its state and forwards keys and clicks.
     ///
     /// Any program can show it: what differs between programs comes from the
-    /// <see cref="ILabHost"/>. A session ends, and the base is left tidy, when
-    /// the scenario finishes, is aborted, or the window closes, so nothing here
-    /// waits for the program itself to exit.
+    /// <see cref="ILabHost"/>, its words included. A session ends, and the base
+    /// is left tidy, when the scenario finishes, is aborted, or the window
+    /// closes, so nothing here waits for the program itself to exit.
+    ///
+    /// Closing the window with a session running asks first, but only when
+    /// the person closed it. A close from anywhere else (the host ending the
+    /// session, the program or Windows shutting down) ends the session without
+    /// a question nobody may be there to answer.
     /// </summary>
     public partial class RunnerWindow : Window
     {
         private readonly ILabHost _host;
+        private readonly LabWording _words;
+        private bool _closeAsked;
         private readonly DispatcherTimer _statusTimer;
         private LabSession? _session;
         private readonly List<QuestionView> _questions = new List<QuestionView>();
@@ -40,7 +48,9 @@ namespace FanaBridge.Lab.UI
         public RunnerWindow(ILabHost host, string label = "")
         {
             _host = host ?? throw new ArgumentNullException(nameof(host));
+            _words = host.Wording ?? new LabWording();
             InitializeComponent();
+            ApplyWording();
             LabelBox.Text = label;
             LoadScenarios();
             EnvironmentText.Text = _host.StartNotice;
@@ -49,6 +59,41 @@ namespace FanaBridge.Lab.UI
         }
 
         private ScenarioRunner? Runner => _session?.Runner;
+
+        /// <summary>Puts the host's words where the window has none of its own.</summary>
+        private void ApplyWording()
+        {
+            Title = _words.WindowTitle;
+            HeadingText.Text = _words.Heading;
+            IntroText.Text = _words.Intro;
+            if (_words.LabelPrompt == null)
+            {
+                LabelPrompt.Visibility = Visibility.Collapsed;
+                LabelBox.Visibility = Visibility.Collapsed;
+                LabelColumn.Width = new GridLength(0);
+            }
+            else
+            {
+                LabelPrompt.Text = _words.LabelPrompt;
+                LabelBox.ToolTip = _words.LabelToolTip;
+            }
+            StopLabel.Text = _words.StopButton;
+            PausedHint.Text = _words.PausedHint;
+            OpenFolderButton.Content = _words.OpenFolderButton;
+            AnotherButton.Content = _words.AnotherButton;
+            if (_words.ZipButton != null)
+            {
+                ZipButton.Content = _words.ZipButton;
+                ZipButton.Visibility = Visibility.Visible;
+            }
+            if (_words.SummaryIsProse)
+            {
+                SummaryText.FontFamily = FontFamily;
+                SummaryText.FontSize = 17;
+                SummaryText.TextWrapping = TextWrapping.Wrap;
+                SummaryText.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+            }
+        }
 
         // ── Start ────────────────────────────────────────────────────────
 
@@ -90,12 +135,16 @@ namespace FanaBridge.Lab.UI
                 }
 
                 int human = s.Steps.Count(x => x.IsHuman);
+                var badge = new[]
+                {
+                    _words.ModeName(s.Mode),
+                    s.EstimatedMinutes != null ? "~" + s.EstimatedMinutes + " min" : null,
+                    human + " of " + s.Steps.Count + " steps for you",
+                };
                 items.Add(new ScenarioItem
                 {
                     Scenario = s, Title = s.Title, Description = s.Description ?? "",
-                    Badge = (s.Mode == ScenarioMode.SimHub ? "SimHub" : "Standalone") +
-                            (s.EstimatedMinutes != null ? " · ~" + s.EstimatedMinutes + " min" : "") +
-                            " · " + human + " of " + s.Steps.Count + " steps for you",
+                    Badge = string.Join(" · ", badge.Where(part => part != null)),
                 });
             }
             ScenarioList.ItemsSource = items;
@@ -119,14 +168,14 @@ namespace FanaBridge.Lab.UI
                 return;
             }
 
-            string label = LabelBox.Text.Trim();
+            string label = _words.LabelPrompt == null ? "" : LabelBox.Text.Trim();
             try
             {
                 _session = LabSession.Start(scenario, _host, label, Log);
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, "The session could not start: " + ex.Message, "Hardware Lab", MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show(this, _words.CouldNotStart + ex.Message, _words.DialogCaption, MessageBoxButton.OK, MessageBoxImage.Error);
                 return;
             }
 
@@ -380,7 +429,7 @@ namespace FanaBridge.Lab.UI
         {
             var runner = Runner;
             if (runner == null || runner.State == RunnerState.Finished || runner.State == RunnerState.Aborted) return true;
-            var answer = MessageBox.Show(this, "Stop this session? What was recorded so far is kept.", "Abort",
+            var answer = MessageBox.Show(this, _words.StopQuestion, _words.StopCaption,
                 MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No);
             if (answer != MessageBoxResult.Yes) return false;
             runner.Abort();
@@ -471,9 +520,10 @@ namespace FanaBridge.Lab.UI
 
             RunPanel.Visibility = Visibility.Collapsed;
             DonePanel.Visibility = Visibility.Visible;
-            DoneTitle.Text = completed ? "Session complete" : "Session stopped";
+            DoneTitle.Text = completed ? _words.CompleteTitle : _words.StoppedTitle;
             DonePath.Text = session.Directory;
             DonePath.Tag = session.Directory;
+            ZipText.Text = "";
             try
             {
                 SummaryText.Text = _host.Summarize(session.Directory);
@@ -490,6 +540,25 @@ namespace FanaBridge.Lab.UI
                 Process.Start("explorer.exe", "\"" + dir + "\"");
         }
 
+        /// <summary>
+        /// Writes a zip of the session folder next to it and shows it in
+        /// Explorer, ready to attach.
+        /// </summary>
+        private void Zip_Click(object sender, RoutedEventArgs e)
+        {
+            if (!(DonePath.Tag is string dir)) return;
+            try
+            {
+                string zip = SessionArchive.Write(dir);
+                ZipText.Text = "Saved " + zip;
+                Process.Start("explorer.exe", "/select,\"" + zip + "\"");
+            }
+            catch (Exception ex)
+            {
+                ZipText.Text = "The zip could not be written: " + ex.Message;
+            }
+        }
+
         private void Another_Click(object sender, RoutedEventArgs e)
         {
             DonePanel.Visibility = Visibility.Collapsed;
@@ -498,19 +567,59 @@ namespace FanaBridge.Lab.UI
             ScenarioList.Focus();
         }
 
+        /// <summary>
+        /// Ends the session, if one is running, and closes the window, without
+        /// asking. For a host that is going away and cannot wait for an answer.
+        /// Call it on the window's thread.
+        /// </summary>
+        public void EndWithoutAsking()
+        {
+            _closeAsked = false;
+            Close();
+        }
+
+        protected override void OnSourceInitialized(EventArgs e)
+        {
+            base.OnSourceInitialized(e);
+            (PresentationSource.FromVisual(this) as HwndSource)?.AddHook(WatchForCloseCommand);
+        }
+
+        /// <summary>
+        /// Notes the window's own close command: the X, Alt+F4, or Close on
+        /// its system or taskbar menu. Windows sends it only for those, so it
+        /// tells the person closing the window apart from every other close.
+        /// </summary>
+        private IntPtr WatchForCloseCommand(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+        {
+            const int WmSysCommand = 0x0112;
+            const long ScClose = 0xF060;
+            if (msg == WmSysCommand && (wParam.ToInt64() & 0xFFF0) == ScClose)
+                _closeAsked = true;
+            return IntPtr.Zero;
+        }
+
         private void Window_Closing(object sender, System.ComponentModel.CancelEventArgs e)
         {
+            bool asked = _closeAsked;
+            _closeAsked = false;
             if (_session != null)
             {
-                if (!ConfirmAbort())
+                if (asked)
                 {
-                    e.Cancel = true;
-                    return;
+                    if (!ConfirmAbort())
+                    {
+                        e.Cancel = true;
+                        return;
+                    }
                 }
+                else
+                    Runner?.Abort();   // nobody to ask: record that it was stopped, and stop
+
                 var session = _session;
                 _session = null;
                 session?.Dispose();
-                if (session != null) ShowProblem(session);
+                // A dialog here would hold up whoever is closing the window.
+                if (session != null && asked) ShowProblem(session);
             }
             // The timer would otherwise keep a closed window alive in a program that carries on.
             _statusTimer.Stop();

@@ -60,6 +60,18 @@ namespace FanaBridge.Tests.Lab.Engine
         }
 
         [Fact]
+        public void A_host_that_asks_for_no_label_names_the_folder_by_time_and_scenario()
+        {
+            var host = new FakeLabHost(_root, "usbRestart") { Wording = new LabWording { LabelPrompt = null } };
+            using (var session = LabSession.Start(Scenario.Parse(Json), host, "", _ => { }))
+            {
+                Assert.EndsWith("-my-scenario", session.Directory);
+                // No label in the trace header either, so a reader falls back to the folder's name.
+                Assert.Null(host.Opened!.Header.Single(h => h.Key == "label").Value);
+            }
+        }
+
+        [Fact]
         public void The_host_is_handed_the_folder_and_what_identifies_the_session()
         {
             var host = new FakeLabHost(_root, "usbRestart");

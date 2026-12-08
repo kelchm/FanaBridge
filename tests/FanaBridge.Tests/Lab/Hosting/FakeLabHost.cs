@@ -35,6 +35,7 @@ namespace FanaBridge.Tests.Lab.Hosting
         public IReadOnlyList<ScenarioEntry> Scenarios() => Listed;
         public string StartNotice => "start notice";
         public string NoScenariosNotice => "no scenarios";
+        public LabWording Wording { get; set; } = new LabWording();
         public LabNotice? BeforeStart(Scenario scenario) => null;
         public string Summarize(string sessionDirectory) => "";
 
