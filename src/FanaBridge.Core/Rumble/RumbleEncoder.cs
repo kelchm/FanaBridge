@@ -39,6 +39,7 @@ namespace FanaBridge.Core.Rumble
         private object _owner;
         private long _lastChangeMs;
         private long _lastRenewedMs;
+        private long _stopFailedMs = long.MinValue;
 
         public RumbleEncoder(IDeviceTransport transport, Func<long> clockMs = null)
         {
@@ -53,6 +54,13 @@ namespace FanaBridge.Core.Rumble
         /// never held back.
         /// </summary>
         public int MinChangeIntervalMs { get; set; } = 30;
+
+        /// <summary>
+        /// How long <see cref="StopIfStale"/> waits after a stop that was not
+        /// delivered before it tries again, so a channel that keeps failing is
+        /// not written to on every tick.
+        /// </summary>
+        public int StopRetryIntervalMs { get; set; } = 250;
 
         /// <summary>
         /// Whether the last report the wheel took had a motor on, so that a
@@ -101,6 +109,10 @@ namespace FanaBridge.Core.Rumble
                     _motor2 = motor2;
                     _active = true;
                     _lastChangeMs = now;
+
+                    // Read again: a slow write must not make the level it just
+                    // delivered look old.
+                    now = _clockMs();
                 }
 
                 _owner = owner;
@@ -139,8 +151,16 @@ namespace FanaBridge.Core.Rumble
         {
             lock (_sync)
             {
-                if (!_active || _clockMs() - _lastRenewedMs <= maxAgeMs)
+                if (!_active)
                     return true;
+
+                long now = _clockMs();
+                if (now - _lastRenewedMs <= maxAgeMs)
+                    return true;
+
+                // Still owed, but tried too recently to try again.
+                if (_stopFailedMs != long.MinValue && now - _stopFailedMs < StopRetryIntervalMs)
+                    return false;
 
                 return StopLocked();
             }
@@ -157,7 +177,14 @@ namespace FanaBridge.Core.Rumble
             lock (_sync)
             {
                 _retired = true;
-                return StopLocked();
+
+                // The last chance: nothing services this encoder afterwards.
+                for (int attempt = 0; attempt < 3; attempt++)
+                {
+                    if (StopLocked())
+                        return true;
+                }
+                return false;
             }
         }
 
@@ -167,12 +194,16 @@ namespace FanaBridge.Core.Rumble
                 return true;
 
             if (!Send(0, 0))
+            {
+                _stopFailedMs = _clockMs();
                 return false;
+            }
 
             _motor1 = 0;
             _motor2 = 0;
             _active = false;
             _owner = null;
+            _stopFailedMs = long.MinValue;
             return true;
         }
 

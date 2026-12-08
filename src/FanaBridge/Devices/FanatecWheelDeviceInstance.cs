@@ -440,6 +440,12 @@ namespace FanaBridge.Devices
 
             GuardBeforePublication(_settings.LoadDefaults);
             _haptics.LoadDefaults();
+
+            // The defaults replace what a later save would fall back to; without
+            // this, a save the host could not answer would bring the old ones back.
+            var defaults = _haptics.Capture();
+            if (defaults != null)
+                _lastHaptics = defaults.DeepClone();
         }
 
         /// <summary>

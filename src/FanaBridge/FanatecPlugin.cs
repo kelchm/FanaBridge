@@ -819,7 +819,7 @@ namespace FanaBridge
             // A vibration level stays in force on the wheel until the next
             // report. This thread keeps running when a device's own does not, so
             // it ends a level nothing has renewed and resends a stop that failed.
-            _rumble?.StopIfStale(RumbleStaleMs);
+            ServiceRumble();
 
             if (!_connectionMonitor.Update())
                 return;
@@ -827,6 +827,36 @@ namespace FanaBridge
             if (!data.GameRunning || data.NewData == null)
                 return;
         }
+
+        /// <summary>
+        /// Stops a vibration level no device has renewed, and resends a stop
+        /// that was not delivered. Says so once when a stop keeps failing: a
+        /// motor may then be running with nothing FanaBridge can do about it.
+        /// </summary>
+        internal void ServiceRumble()
+        {
+            var rumble = _rumble;
+            if (rumble == null)
+                return;
+
+            bool delivered = rumble.StopIfStale(RumbleStaleMs);
+            if (delivered == !_rumbleStopFailing)
+                return;
+
+            _rumbleStopFailing = !delivered;
+            if (delivered)
+            {
+                SimHub.Logging.Current.Info("FanaBridge: the stop for the rim's vibration motors was delivered.");
+            }
+            else
+            {
+                SimHub.Logging.Current.Warn(
+                    "FanaBridge: the stop for the rim's vibration motors was not delivered and is being sent again. " +
+                    "If a motor keeps running, switch the base off.");
+            }
+        }
+
+        private bool _rumbleStopFailing;
 
         /// <summary>
         /// Reconciles the experimental Control Mapper integration bridge to the

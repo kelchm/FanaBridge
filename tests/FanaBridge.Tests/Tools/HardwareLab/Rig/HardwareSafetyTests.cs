@@ -236,6 +236,54 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         }
 
         [Fact]
+        public void A_timed_rumble_step_starts_and_stops_the_motors_within_the_one_step()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new OneBase(), () => 0));
+            var step = Rumble(255);
+            step.Ms = 100;
+            var job = new StandaloneRig.RumblePulseJob(step);
+
+            Assert.Null(job.Tick(rig, connected: true));
+            Assert.Equal(RumbleOn, io.Col01.Last());
+            System.Threading.Thread.Sleep(150);
+            Assert.True(job.Tick(rig, connected: true)!.Ok);
+
+            Assert.Equal(RumbleOff, io.Col01.Last());
+            Assert.False(rig.MotorMayBeRunning);
+        }
+
+        [Fact]
+        public void A_timed_rumble_step_that_is_cancelled_stops_the_motors()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new OneBase(), () => 0));
+            var step = Rumble(255);
+            step.Ms = 60000;
+            var job = new StandaloneRig.RumblePulseJob(step);
+            job.Tick(rig, connected: true);
+
+            job.Abandon(rig, connected: true);
+
+            Assert.Equal(RumbleOff, io.Col01.Last());
+        }
+
+        [Fact]
+        public void A_stop_that_never_lands_is_still_known_after_the_session_ends()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new OneBase(), () => 0));
+            rig.DoSet(Rumble(255));
+            io.RefuseCol01 = true;
+
+            var failed = rig.DoBlank("rumble");
+            rig.Cleanup();
+
+            Assert.Contains("switch the base off", failed.Error);
+            Assert.True(rig.MotorMayBeRunning);
+        }
+
+        [Fact]
         public void Closed_handles_stay_closed_on_the_way_out_when_no_motor_was_started()
         {
             var io = new RigTransport();

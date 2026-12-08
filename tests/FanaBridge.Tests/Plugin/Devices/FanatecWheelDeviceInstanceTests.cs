@@ -3014,9 +3014,15 @@ namespace FanaBridge.Tests.Plugin.Devices
             ((DeviceInstance)inst).Enabled = false;
             inst.DataUpdate(null, ref data);
             transport.AcceptCol01 = true;
-
             Assert.True(plugin.Rumble.IsActive);
-            Assert.True(plugin.Rumble.StopIfStale(-1));
+
+            // What the plugin's update thread runs every tick, on the real clock.
+            plugin.ServiceRumble();
+            Assert.True(plugin.Rumble.IsActive);   // not stale yet
+            System.Threading.Thread.Sleep(FanatecPlugin.RumbleStaleMs + 150);
+            plugin.ServiceRumble();
+
+            Assert.False(plugin.Rumble.IsActive);
             Assert.Equal(RumbleStop, RumbleFrames(transport).Last());
         }
 
@@ -3155,6 +3161,21 @@ namespace FanaBridge.Tests.Plugin.Devices
             var saved = (JObject)inst.GetSettings(false, false);
 
             Assert.Equal(75, (int)saved["haptics"]!["GlobalGain"]!);
+        }
+
+        [Fact]
+        public void HapticsSettings_AfterAReset_ASaveTheHostCannotAnswer_DoesNotBringTheOldOnesBack()
+        {
+            var haptics = new FakeHapticsHost();
+            var inst = new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), haptics);
+            inst.SetSettings(new JObject { ["haptics"] = new JObject { ["IsMuted"] = false } }, false);
+
+            haptics.Live = new JObject { ["IsMuted"] = true };   // what the host holds after its reset
+            inst.LoadDefaultSettings();
+            haptics.Live = null;
+            var saved = (JObject)inst.GetSettings(false, false);
+
+            Assert.True((bool)saved["haptics"]!["IsMuted"]!);
         }
 
         [Fact]

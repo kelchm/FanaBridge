@@ -13,9 +13,13 @@ namespace FanaBridge.Tests.Core.Rumble
         {
             public List<string> Sent { get; } = new List<string>();
             public bool FailSends { get; set; }
+            public int Attempts { get; private set; }
+            public Action? OnSend { get; set; }
 
             public bool SendCol01(byte[] data)
             {
+                Attempts++;
+                OnSend?.Invoke();
                 if (FailSends) return false;
                 Sent.Add(BitConverter.ToString(data).Replace("-", " "));
                 return true;
@@ -203,27 +207,47 @@ namespace FanaBridge.Tests.Core.Rumble
         }
 
         [Fact]
-        public void A_stale_stop_that_was_not_delivered_is_tried_again()
+        public void A_stale_stop_that_was_not_delivered_is_tried_again_but_not_on_every_tick()
         {
             _rumble.Set(Me, 0x40, 0x40);
             _now += 600;
             _io.FailSends = true;
             Assert.False(_rumble.StopIfStale(500));
+            int attempts = _io.Attempts;
+
+            _now += _rumble.StopRetryIntervalMs - 1;
+            Assert.False(_rumble.StopIfStale(500));   // still owed, not tried
+            Assert.Equal(attempts, _io.Attempts);
 
             _io.FailSends = false;
+            _now += 1;
             Assert.True(_rumble.StopIfStale(500));
             Assert.Equal("01 F8 09 01 03 00 00 00", _io.Sent[1]);
+        }
+
+        [Fact]
+        public void A_slow_write_does_not_make_the_level_it_delivered_look_stale()
+        {
+            _io.OnSend = () => _now += 700;   // the write itself took 700 ms
+            _rumble.Set(Me, 0x40, 0x40);
+            _io.OnSend = null;
+
+            Assert.True(_rumble.StopIfStale(500));
+
+            Assert.Single(_io.Sent);
+            Assert.True(_rumble.IsActive);
         }
 
         [Fact]
         public void A_stop_the_owner_could_not_deliver_is_finished_by_the_stale_check()
         {
             _rumble.Set(Me, 0x40, 0x40);
+            _now += 100;
             _io.FailSends = true;
             Assert.False(_rumble.Stop(Me));
 
             _io.FailSends = false;
-            _now += 501;
+            _now += 401;   // stale, and past the retry interval
             Assert.True(_rumble.StopIfStale(500));
             Assert.False(_rumble.IsActive);
         }
@@ -247,6 +271,7 @@ namespace FanaBridge.Tests.Core.Rumble
             _rumble.Set(SomeoneElse, 0x40, 0x40);
             _io.FailSends = true;
             Assert.False(_rumble.Retire());
+            Assert.Equal(1 + 3, _io.Attempts);   // the level, then three tries at the stop
             Assert.True(_rumble.IsActive);
 
             _io.FailSends = false;

@@ -1,7 +1,7 @@
 {
   "id": "probe-rim-rumble",
   "title": "Probe: can a host drive the wheel rim's vibration motors?",
-  "description": "Sends the col01 wheel vibration report (01 F8 09 01 03) to a rim with vibration motors and asks what was felt: whether it works on this base at all, which byte is which motor, whether strength follows the value, whether a motor runs until it is told to stop, what happens when the host goes away, and whether SHO scales it. Nothing is saved to the wheel. Written for the ClubSport Steering Wheel Porsche 918 RSR; for another rim with motors, change the wheel code in the first readIdentity step. Before starting: SHO at 100 and BLI off in the tuning menu, SimHub and the Fanatec app closed. No step leaves a motor running while it waits for an answer. If a motor ever keeps running, switch the base off.",
+  "description": "Sends the col01 wheel vibration report (01 F8 09 01 03) to a rim with vibration motors and asks what was felt: whether it works on this base at all, which byte is which motor, whether strength follows the value, whether a motor runs until it is told to stop, what happens when the host goes away, and whether SHO scales it. Nothing is saved to the wheel. Written for the ClubSport Steering Wheel Porsche 918 RSR; for another rim with motors, change the wheel code in the first readIdentity step. Before starting: SHO at 100 and BLI off in the tuning menu, SimHub and the Fanatec app closed. Each pulse starts and stops within one step, so a motor is never left running while the lab waits for an answer; do not pause during the host-goes-away step. If a motor ever keeps running, switch the base off.",
   "mode": "standalone",
   "estimatedMinutes": 8,
   "templates": {
@@ -43,19 +43,13 @@
     },
     { "type": "readIdentity", "id": "id-start", "expect": { "wheel": "CSSWPORSCHE" } },
 
-    { "type": "set", "id": "both.on", "output": "rumble", "levels": [255, 255], "title": "Both bytes at FF" },
-    { "type": "wait", "id": "both.hold", "ms": 1500 },
-    { "type": "blank", "id": "both.off", "output": "rumble" },
+    { "type": "set", "id": "both.pulse", "output": "rumble", "levels": [255, 255], "ms": 1500, "title": "Both bytes at FF" },
     { "type": "use", "template": "felt", "prefix": "both", "with": { "when": "just now (both values at full)" } },
 
-    { "type": "set", "id": "first.on", "output": "rumble", "levels": [255, 0], "title": "First byte only" },
-    { "type": "wait", "id": "first.hold", "ms": 1500 },
-    { "type": "blank", "id": "first.off", "output": "rumble" },
+    { "type": "set", "id": "first.pulse", "output": "rumble", "levels": [255, 0], "ms": 1500, "title": "First byte only" },
     { "type": "use", "template": "felt", "prefix": "first", "with": { "when": "just now (first value only)" } },
 
-    { "type": "set", "id": "second.on", "output": "rumble", "levels": [0, 255], "title": "Second byte only" },
-    { "type": "wait", "id": "second.hold", "ms": 1500 },
-    { "type": "blank", "id": "second.off", "output": "rumble" },
+    { "type": "set", "id": "second.pulse", "output": "rumble", "levels": [0, 255], "ms": 1500, "title": "Second byte only" },
     { "type": "use", "template": "felt", "prefix": "second", "with": { "when": "just now (second value only)" } },
 
     {
@@ -68,29 +62,19 @@
     },
     { "type": "use", "template": "felt", "prefix": "third", "with": { "when": "just now (third value only)" } },
 
-    { "type": "set", "id": "s40.on", "output": "rumble", "levels": [64, 64], "title": "Both at 40 hex" },
-    { "type": "wait", "id": "s40.hold", "ms": 1500 },
-    { "type": "blank", "id": "s40.off", "output": "rumble" },
+    { "type": "set", "id": "s40.pulse", "output": "rumble", "levels": [64, 64], "ms": 1500, "title": "Both at 40 hex" },
     { "type": "use", "template": "strength", "prefix": "s40", "with": { "than": "compared with the first one of the session (both at full)" } },
 
-    { "type": "set", "id": "s7f.on", "output": "rumble", "levels": [127, 127], "title": "Both at 7F hex" },
-    { "type": "wait", "id": "s7f.hold", "ms": 1500 },
-    { "type": "blank", "id": "s7f.off", "output": "rumble" },
+    { "type": "set", "id": "s7f.pulse", "output": "rumble", "levels": [127, 127], "ms": 1500, "title": "Both at 7F hex" },
     { "type": "use", "template": "strength", "prefix": "s7f", "with": { "than": "compared with the one before it" } },
 
-    { "type": "set", "id": "s80.on", "output": "rumble", "levels": [128, 128], "title": "Both at 80 hex" },
-    { "type": "wait", "id": "s80.hold", "ms": 1500 },
-    { "type": "blank", "id": "s80.off", "output": "rumble" },
+    { "type": "set", "id": "s80.pulse", "output": "rumble", "levels": [128, 128], "ms": 1500, "title": "Both at 80 hex" },
     { "type": "use", "template": "strength", "prefix": "s80", "with": { "than": "compared with the one before it" } },
 
-    { "type": "set", "id": "sff.on", "output": "rumble", "levels": [255, 255], "title": "Both at FF hex" },
-    { "type": "wait", "id": "sff.hold", "ms": 1500 },
-    { "type": "blank", "id": "sff.off", "output": "rumble" },
+    { "type": "set", "id": "sff.pulse", "output": "rumble", "levels": [255, 255], "ms": 1500, "title": "Both at FF hex" },
     { "type": "use", "template": "strength", "prefix": "sff", "with": { "than": "compared with the one before it" } },
 
-    { "type": "set", "id": "run.on", "output": "rumble", "levels": [128, 128], "title": "Left running for 20 seconds" },
-    { "type": "wait", "id": "run.hold", "ms": 20000, "detail": "One report was sent and nothing follows it. Keep your hands on the rim and notice whether the vibration stops by itself. The lab stops it when the time is up." },
-    { "type": "blank", "id": "run.off", "output": "rumble" },
+    { "type": "set", "id": "run.pulse", "output": "rumble", "levels": [128, 128], "ms": 20000, "title": "Left running for 20 seconds", "detail": "One report is sent and nothing follows it. Keep your hands on the rim and notice whether the vibration stops by itself. The lab stops it when the time is up." },
     {
       "type": "observe",
       "id": "run.look",
@@ -124,9 +108,7 @@
       "text": "Set SHO to 50 in the tuning menu, then leave the menu.",
       "detail": "The lab stays connected."
     },
-    { "type": "set", "id": "sho.on", "output": "rumble", "levels": [255, 255], "title": "Both at FF hex, SHO 50" },
-    { "type": "wait", "id": "sho.hold", "ms": 1500 },
-    { "type": "blank", "id": "sho.off", "output": "rumble" },
+    { "type": "set", "id": "sho.pulse", "output": "rumble", "levels": [255, 255], "ms": 1500, "title": "Both at FF hex, SHO 50" },
     { "type": "use", "template": "strength", "prefix": "sho", "with": { "than": "compared with full strength at SHO 100" } },
     {
       "type": "instruct",

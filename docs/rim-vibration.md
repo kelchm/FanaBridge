@@ -41,9 +41,11 @@ A level is expected to stay in force until the next report, so a motor runs unti
 
 Three things hold whatever a device does:
 
-- **A stop that the base did not take stays owed.** The plugin's own update thread, which keeps running when a device's does not, sends it again until it is delivered.
+- **A stop that the base did not take stays owed.** The plugin's own update thread, which keeps running when a device's does not, sends it again about four times a second until it is delivered, and the log says once that a motor may be running.
 - **A level nobody renews is stopped.** A device that is driving renews its level every frame. The same plugin thread stops a level that has gone half a second without being renewed, so a motor cannot outlive whatever was feeding it.
-- **After teardown nothing can start a motor.** The plugin stops the motors and retires the encoder before it lets go of the base, and a retired encoder refuses every level, so a device frame still in flight cannot switch a motor back on.
+- **After teardown nothing can start a motor.** The plugin stops the motors and retires the encoder before it lets go of the base, and a retired encoder refuses every level, so a device frame still in flight cannot switch a motor back on. That last stop is tried three times; if none is delivered, the log says so.
+
+FanaBridge drives one base. With two Fanatec bases on one PC, a stop owed to one of them can go to the other if the first drops off USB with a motor running.
 
 What FanaBridge cannot do is stop a motor after SimHub has crashed or been killed. Whether the base then stops it by itself is one of the things the probe scenario measures. If it does not, the base's power switch does.
 

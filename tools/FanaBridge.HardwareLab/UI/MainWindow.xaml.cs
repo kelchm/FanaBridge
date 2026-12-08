@@ -520,6 +520,8 @@ namespace FanaBridge.HardwareLab.UI
         {
             if (session.RestoreProblem != null)
                 MessageBox.Show(session.RestoreProblem, "The base is still disabled", MessageBoxButton.OK, MessageBoxImage.Error);
+            if (session.MotorProblem != null)
+                MessageBox.Show(session.MotorProblem, "A vibration motor may still be running", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
     }
 }
