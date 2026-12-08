@@ -702,10 +702,12 @@ namespace FanaBridge.Tests.Core.Devices
             Assert.Equal(wb.CurrentCapabilities.Name, wb.DisplayName);
         }
 
-        // ── ITM subscription buffering ─────────────────────────────────────
+        // ── ITM replies ────────────────────────────────────────────────────
+        // The connection's ITM session reads them; the identity pass only says
+        // when what is waiting has gone stale.
 
         [Fact]
-        public void ItmReports_BufferedDuringDrain_HandedOffOnce()
+        public void ItmReplies_AreLeftForTheSession_ByTheIdentityPass()
         {
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
@@ -715,6 +717,7 @@ namespace FanaBridge.Tests.Core.Devices
             t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x22 });
             clock.T += 10;
             wb.UpdateIdentity();
+            Assert.Equal(2, t.Itm.PendingCount);   // the identity pass reads none of them
 
             var drained = new List<byte[]>();
             wb.DrainItmReports(drained.Add);
@@ -722,12 +725,12 @@ namespace FanaBridge.Tests.Core.Devices
             Assert.Equal(0x11, drained[0][3]);
             Assert.Equal(0x22, drained[1][3]);
 
-            wb.DrainItmReports(drained.Add);     // buffer cleared by the hand-off
+            wb.DrainItmReports(drained.Add);     // each is handed on once
             Assert.Equal(2, drained.Count);
         }
 
         [Fact]
-        public void ItmReports_HandedOffWithWhenTheyWereRead()
+        public void ItmReplies_HandedOnWithWhenTheyWereRead()
         {
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
@@ -739,7 +742,7 @@ namespace FanaBridge.Tests.Core.Devices
             wb.UpdateIdentity();
 
             var drained = new List<KeyValuePair<byte, long>>();
-            wb.DrainItmReports((report, readAtMs) => drained.Add(new KeyValuePair<byte, long>(report[3], readAtMs)));
+            wb.ItmSession.ReadReplies((report, readAtMs) => drained.Add(new KeyValuePair<byte, long>(report[3], readAtMs)));
             Assert.Equal(new[]
             {
                 new KeyValuePair<byte, long>(0x11, 1_000),
@@ -748,34 +751,9 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
-        public void ItmReports_BufferBounded_DropsOldestWhenFull()
+        public void WheelChange_DiscardsItmRepliesNotYetRead()
         {
-            // Cap is 32; a stalled consumer (e.g. during the wizard) must cost the
-            // OLDEST reports — only the latest subscription state matters.
-            var wb = Make(out var t, out var bus, out var clock);
-            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
-            Assert.True(wb.AutoConnect());
-
-            // The per-tick drain is bounded, so feed across several ticks.
-            for (int i = 0; i < 40; i++)
-            {
-                t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, (byte)i });
-                clock.T += 10;
-                wb.UpdateIdentity();
-            }
-
-            var drained = new List<byte[]>();
-            wb.DrainItmReports(drained.Add);
-
-            Assert.Equal(32, drained.Count);
-            Assert.Equal(39, drained[drained.Count - 1][3]);   // newest kept
-            Assert.Equal(8, drained[0][3]);                    // oldest 8 dropped
-        }
-
-        [Fact]
-        public void WheelChange_ClearsBufferedItmReports()
-        {
-            // A wheel/hub change invalidates buffered ITM subscription reports: they were
+            // A wheel/hub change makes the ITM replies still waiting stale: they were
             // pushed by the PREVIOUS attachment, and feeding them to the restarted ITM
             // lifecycle could falsely confirm the new wheel's bring-up against the old page.
             var wb = Make(out var t, out var bus, out var clock);
@@ -785,13 +763,97 @@ namespace FanaBridge.Tests.Core.Devices
 
             t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x11 });   // old wheel's push
             clock.T += 10;
-            wb.UpdateIdentity();                                     // buffered
+            wb.UpdateIdentity();
 
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("CSSWFORMV3")));   // rim swap
 
             var drained = new List<byte[]>();
             wb.DrainItmReports(drained.Add);
-            Assert.Empty(drained);   // the stale pre-swap report was cleared
+            Assert.Empty(drained);   // the stale pre-swap reply was discarded
+
+            // What the new wheel pushes after the change is read as usual.
+            t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x22 });
+            wb.DrainItmReports(drained.Add);
+            Assert.Equal(0x22, Assert.Single(drained)[3]);
+        }
+
+        [Fact]
+        public void Disconnect_DiscardsItmRepliesNotYetRead()
+        {
+            var wb = Make(out var t, out var bus, out _);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+
+            t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x11 });
+            wb.Disconnect();
+
+            Assert.Equal(0, t.Itm.PendingCount);
+        }
+
+        [Fact]
+        public void IdentityPass_AndDisconnect_NeverWaitForTheItmSession()
+        {
+            // The identity pass runs on the plugin update thread, which every SimHub
+            // plugin shares. A device does its ITM work, HID writes included, inside the
+            // session's lock. A committed wheel change and a disconnect both discard the
+            // stale replies, and neither may wait for that lock to do it.
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("GTSWX")));
+            t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x11 });
+
+            lock (wb.ItmSession.Sync)
+            {
+                var pass = ContendedCall.StartAndWaitUntilBlockedOrDone(() =>
+                {
+                    CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("CSSWFORMV3")));
+                    Assert.Equal(0, t.Itm.PendingCount);
+                    t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x22 });
+                    wb.Disconnect();
+                }, TimeSpan.FromSeconds(10));
+
+                Assert.False(pass.IsAlive, "the identity pass waited for the ITM session");
+                Assert.True(pass.Join(TimeSpan.FromSeconds(10)));
+            }
+
+            Assert.Equal(0, t.Itm.PendingCount);
+            Assert.False(wb.IsConnected);
+        }
+
+        [Fact]
+        public void BehindAnSrmConverter_ItmRepliesAreLeftUnread()
+        {
+            // Replies behind a converter have never been collected (#74), so a display
+            // there never sees a push. Kept that way until the host model says what a
+            // converter carries: reading them would change what is sent to it.
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+
+            // Pushed before the converter is identified: stale once it is.
+            t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x11 });
+            clock.T += 10;
+            wb.UpdateIdentity();
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 10;
+            wb.UpdateIdentity();
+            Assert.True(wb.IsSrmConverter);
+            Assert.Equal(0, t.Itm.PendingCount);
+
+            // Pushed afterwards: left where it is, read by nobody.
+            t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x22 });
+            clock.T += 10;
+            wb.UpdateIdentity();
+            int readsBefore = t.Itm.ReadCount;
+
+            var drained = new List<byte[]>();
+            wb.DrainItmReports(drained.Add);
+            wb.ItmSession.ReadReplies((report, readAtMs) => drained.Add(report));
+
+            Assert.Empty(drained);
+            Assert.Equal(readsBefore, t.Itm.ReadCount);
+            Assert.Equal(1, t.Itm.PendingCount);
         }
 
         [Fact]
@@ -954,7 +1016,7 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
-        public void UnchangedSettle_RestoresStabilityWithoutReResolvingClearingItmOrFiringWheelChanged()
+        public void UnchangedSettle_RestoresStabilityWithoutReResolvingDiscardingItmOrFiringWheelChanged()
         {
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));

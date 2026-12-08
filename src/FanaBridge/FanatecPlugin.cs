@@ -8,6 +8,7 @@ using FanaBridge.ControlMapper;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Display.Protocol;
+using FanaBridge.Core.Display.Session;
 using FanaBridge.Core.Leds;
 using FanaBridge.Core.Transport;
 using FanaBridge.Core.Tuning;
@@ -85,7 +86,9 @@ namespace FanaBridge
         private LedEncoder _leds;
         private LegacyLedEncoder _legacyLeds;
         private DisplayEncoder _display;
-        private ItmEncoder _itm;
+        private ItmSession _itmSession;
+        // For the ITM gate-on a removed device left with the plugin (PayItmRestoreDebts).
+        private ItmEncoder _itmGate;
 
         /// <summary>
         /// Experimental Control Mapper integration. Owns the bridge (created lazily
@@ -295,7 +298,7 @@ namespace FanaBridge
                 try
                 {
                     var wheelbase = _wheelbase;
-                    settled = wheelbase != null && wheelbase.IsConnected && _itm != null && _itm.SetItmMode(true);
+                    settled = wheelbase != null && wheelbase.IsConnected && _itmGate != null && _itmGate.SetItmMode(true);
                 }
                 catch (Exception ex)
                 {
@@ -407,7 +410,7 @@ namespace FanaBridge
                 // ITM replies the base sent before now answer FanaBridge's ITM
                 // traffic, not the test's: the ones already read off the
                 // connection and the ones still queued in the transport.
-                _wheelbase?.DiscardItmReports();
+                _wheelbase?.ItmSession.DiscardReplies();
             }
             catch
             {
@@ -449,7 +452,7 @@ namespace FanaBridge
                 // waiting, and one that lost its answer would go through a
                 // recovery for nothing.
                 if (discardItmReplies)
-                    _wheelbase?.DiscardItmReports();
+                    _wheelbase?.ItmSession.DiscardReplies();
 
                 // What the encoders remember sending is no longer what the wheel shows.
                 _leds?.ForceDirty();
@@ -659,16 +662,17 @@ namespace FanaBridge
         }
 
         /// <summary>
-        /// Test hook: builds LED and ITM encoders bound to the installed test
-        /// wheelbase's transport so tests can drive real LED and ITM paths
-        /// without running full <see cref="Init"/>.
+        /// Test hook: builds LED encoders bound to the installed test wheelbase's
+        /// transport, and takes up its ITM session, so tests can drive real LED
+        /// and ITM paths without running full <see cref="Init"/>.
         /// </summary>
         internal void InstallEncodersForTest()
         {
             if (_wheelbase == null) return;
             _leds = new LedEncoder(_output);
             _legacyLeds = new LegacyLedEncoder(_output);
-            _itm = new ItmEncoder(_output);
+            _itmGate = new ItmEncoder(_output);
+            _itmSession = _wheelbase.ItmSession;
         }
 
         /// <summary>Called by each <see cref="FanatecWheelDeviceInstance"/> so the
@@ -930,8 +934,13 @@ namespace FanaBridge
         /// <summary>Shared display encoder — used by DeviceInstance display managers and wizard.</summary>
         public DisplayEncoder Display => _display;
 
-        /// <summary>Shared ITM encoder (col03) — used by DeviceInstance ITM display drivers.</summary>
-        public ItmEncoder Itm => _itm;
+        /// <summary>
+        /// The wheelbase connection's ITM channel — every DeviceInstance ITM display
+        /// driver sends and reads through it, so there is one sender of ITM commands,
+        /// one command queue and one reader of the firmware's replies however many
+        /// devices are registered.
+        /// </summary>
+        public ItmSession ItmSession => _itmSession;
 
         /// <summary>Shared tuning controller — used by TuningSettingsPanel for encoder config.</summary>
         public FanatecTuningController Tuning => _tuning;
@@ -1050,7 +1059,8 @@ namespace FanaBridge
             _leds = new LedEncoder(transport);
             _legacyLeds = new LegacyLedEncoder(transport);
             _display = new DisplayEncoder(transport);
-            _itm = new ItmEncoder(transport);
+            _itmGate = new ItmEncoder(transport);
+            _itmSession = _wheelbase.ItmSession;
             _tuning = new FanatecTuningController(
                 transport,
                 msg => SimHub.Logging.Current.Warn(msg),

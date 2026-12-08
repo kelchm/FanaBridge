@@ -12,8 +12,8 @@ namespace FanaBridge.Core.Transport
         // Capacities are drop-oldest bounds for the window when nothing drains
         // (e.g. the plugin manager restarting between games while the hardware
         // core stays up). Identity/Srm push rarely (attachment changes, one-shot
-        // replies); Tuning is strictly elicited; Itm can burst on page flips and
-        // must out-size the wheelbase's 32-report hand-off buffer.
+        // replies); Tuning is strictly elicited; Itm can burst on page flips, and
+        // is read only while a device is driving an ITM display.
         private const int IdentityCapacity = 16;
         private const int ItmCapacity = 64;
         private const int SrmCapacity = 16;
