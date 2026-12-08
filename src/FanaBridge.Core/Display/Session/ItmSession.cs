@@ -307,16 +307,25 @@ namespace FanaBridge.Core.Display.Session
         /// device drives it. The one thing kept is a gate-on a display is still owed: only a
         /// gate-on sent for that display settles it. Safe from any thread that does not hold
         /// the transport's write lock.
+        ///
+        /// Whoever is in the session is waited for, for <paramref name="timeoutMs"/> at most
+        /// (without limit by default). An owner whose own wait is bounded passes what it has
+        /// left: a display's frame that will not end must not hold it up for good.
         /// </summary>
-        public void StandDown()
+        /// <returns>False when the wait ran out. Nothing was stood down.</returns>
+        public bool StandDown(int timeoutMs = System.Threading.Timeout.Infinite)
         {
-            lock (_lock)
+            if (!System.Threading.Monitor.TryEnter(_lock, timeoutMs < 0 ? System.Threading.Timeout.Infinite : timeoutMs))
+                return false;
+            try
             {
                 _era++;
                 // Stop takes each display off the session, so the list is walked from its end.
                 for (int i = _present.Count - 1; i >= 0; i--)
                     _present[i].Display.Stop();
+                return true;
             }
+            finally { System.Threading.Monitor.Exit(_lock); }
         }
 
         // ── What a display asks for ──────────────────────────────────────
