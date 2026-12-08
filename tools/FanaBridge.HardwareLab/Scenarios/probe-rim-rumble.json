@@ -1,0 +1,151 @@
+{
+  "id": "probe-rim-rumble",
+  "title": "Probe: can a host drive the wheel rim's vibration motors?",
+  "description": "Sends the col01 wheel vibration report (01 F8 09 01 03) to a rim with vibration motors and asks what was felt: whether it works on this base at all, which byte is which motor, whether strength follows the value, whether a motor runs until it is told to stop, what happens when the host goes away, and whether SHO scales it. Nothing is saved to the wheel. Written for the ClubSport Steering Wheel Porsche 918 RSR; for another rim with motors, change the wheel code in the first readIdentity step. Before starting: SHO at 100 and BLI off in the tuning menu, SimHub and the Fanatec app closed. If a motor ever keeps running, switch the base off.",
+  "mode": "standalone",
+  "estimatedMinutes": 8,
+  "templates": {
+    "felt": [
+      {
+        "type": "observe",
+        "id": "felt",
+        "text": "What did you feel {{when}}?",
+        "questions": [
+          {
+            "id": "where",
+            "prompt": "Vibration in the rim",
+            "answers": ["Both sides", "Left side only", "Right side only", "Somewhere, can't tell which side", "Nothing"]
+          }
+        ]
+      }
+    ],
+    "strength": [
+      {
+        "type": "observe",
+        "id": "strength",
+        "text": "How strong was that pulse {{than}}?",
+        "questions": [
+          {
+            "id": "level",
+            "prompt": "Strength",
+            "answers": ["Nothing", "Weaker", "About the same", "Stronger"]
+          }
+        ]
+      }
+    ]
+  },
+  "steps": [
+    {
+      "type": "instruct",
+      "id": "start",
+      "text": "Put the rim on the base. Set SHO to 100 and BLI to OFF in the tuning menu. Close SimHub and the Fanatec app.",
+      "detail": "Keep a hand on each side of the rim for the whole session. Each pulse lasts about a second and a half. If a motor ever keeps running when it should have stopped, switch the base off."
+    },
+    { "type": "readIdentity", "id": "id-start", "expect": { "wheel": "CSSWPORSCHE" } },
+
+    { "type": "set", "id": "both.on", "output": "rumble", "levels": [255, 255], "title": "Both bytes at FF" },
+    { "type": "wait", "id": "both.hold", "ms": 1500 },
+    { "type": "blank", "id": "both.off", "output": "rumble" },
+    { "type": "use", "template": "felt", "prefix": "both", "with": { "when": "just now (both values at full)" } },
+
+    { "type": "set", "id": "first.on", "output": "rumble", "levels": [255, 0], "title": "First byte only" },
+    { "type": "wait", "id": "first.hold", "ms": 1500 },
+    { "type": "blank", "id": "first.off", "output": "rumble" },
+    { "type": "use", "template": "felt", "prefix": "first", "with": { "when": "just now (first value only)" } },
+
+    { "type": "set", "id": "second.on", "output": "rumble", "levels": [0, 255], "title": "Second byte only" },
+    { "type": "wait", "id": "second.hold", "ms": 1500 },
+    { "type": "blank", "id": "second.off", "output": "rumble" },
+    { "type": "use", "template": "felt", "prefix": "second", "with": { "when": "just now (second value only)" } },
+
+    {
+      "type": "set",
+      "id": "third.pulse",
+      "output": "raw",
+      "ch": "col01",
+      "title": "Third byte only, one second",
+      "hex": "01 F8 09 01 03 00 00 FF | wait 1000 | 01 F8 09 01 03 00 00 00"
+    },
+    { "type": "use", "template": "felt", "prefix": "third", "with": { "when": "just now (third value only)" } },
+
+    { "type": "set", "id": "s40.on", "output": "rumble", "levels": [64, 64], "title": "Both at 40 hex" },
+    { "type": "wait", "id": "s40.hold", "ms": 1500 },
+    { "type": "blank", "id": "s40.off", "output": "rumble" },
+    { "type": "use", "template": "strength", "prefix": "s40", "with": { "than": "compared with the first one of the session (both at full)" } },
+
+    { "type": "set", "id": "s7f.on", "output": "rumble", "levels": [127, 127], "title": "Both at 7F hex" },
+    { "type": "wait", "id": "s7f.hold", "ms": 1500 },
+    { "type": "blank", "id": "s7f.off", "output": "rumble" },
+    { "type": "use", "template": "strength", "prefix": "s7f", "with": { "than": "compared with the one before it" } },
+
+    { "type": "set", "id": "s80.on", "output": "rumble", "levels": [128, 128], "title": "Both at 80 hex" },
+    { "type": "wait", "id": "s80.hold", "ms": 1500 },
+    { "type": "blank", "id": "s80.off", "output": "rumble" },
+    { "type": "use", "template": "strength", "prefix": "s80", "with": { "than": "compared with the one before it" } },
+
+    { "type": "set", "id": "sff.on", "output": "rumble", "levels": [255, 255], "title": "Both at FF hex" },
+    { "type": "wait", "id": "sff.hold", "ms": 1500 },
+    { "type": "blank", "id": "sff.off", "output": "rumble" },
+    { "type": "use", "template": "strength", "prefix": "sff", "with": { "than": "compared with the one before it" } },
+
+    { "type": "set", "id": "run.on", "output": "rumble", "levels": [128, 128], "title": "Left running for 20 seconds" },
+    { "type": "wait", "id": "run.hold", "ms": 20000, "detail": "One report was sent and nothing after it. Notice whether the vibration stops by itself." },
+    {
+      "type": "observe",
+      "id": "run.look",
+      "text": "Twenty seconds after a single report, with nothing sent since:",
+      "questions": [
+        { "id": "running", "prompt": "The vibration", "answers": ["Still running, as strong", "Still running, weaker", "Stopped by itself", "Never started"] }
+      ]
+    },
+    { "type": "blank", "id": "run.off", "output": "rumble" },
+    {
+      "type": "observe",
+      "id": "run.stopped",
+      "text": "A stop report was just sent.",
+      "questions": [
+        { "id": "stopped", "prompt": "The vibration", "answers": ["Stopped", "Still running", "Was already stopped"] }
+      ]
+    },
+
+    { "type": "set", "id": "away.on", "output": "rumble", "levels": [128, 128], "title": "Running while the host goes away" },
+    { "type": "wait", "id": "away.settle", "ms": 1000 },
+    { "type": "software", "id": "away.close", "action": "labDisconnect", "title": "Host closes its handles", "detail": "As SimHub does when it exits or crashes, without sending a stop first." },
+    { "type": "wait", "id": "away.hold", "ms": 5000 },
+    {
+      "type": "observe",
+      "id": "away.look",
+      "text": "No program is connected to the base now.",
+      "questions": [
+        { "id": "running", "prompt": "The vibration", "answers": ["Still running", "Stopped when the host went away", "Never started"] }
+      ]
+    },
+    { "type": "software", "id": "away.open", "action": "labReconnect" },
+    { "type": "readIdentity", "id": "id-away", "expect": { "wheel": "CSSWPORSCHE" } },
+    { "type": "blank", "id": "away.off", "output": "rumble" },
+    {
+      "type": "observe",
+      "id": "away.stopped",
+      "text": "The lab reconnected and sent a stop report.",
+      "questions": [
+        { "id": "stopped", "prompt": "The vibration", "answers": ["Stopped", "Still running", "Was already stopped"] }
+      ]
+    },
+
+    {
+      "type": "instruct",
+      "id": "sho-50",
+      "text": "Set SHO to 50 in the tuning menu, then leave the menu.",
+      "detail": "The lab stays connected."
+    },
+    { "type": "set", "id": "sho.on", "output": "rumble", "levels": [255, 255], "title": "Both at FF hex, SHO 50" },
+    { "type": "wait", "id": "sho.hold", "ms": 1500 },
+    { "type": "blank", "id": "sho.off", "output": "rumble" },
+    { "type": "use", "template": "strength", "prefix": "sho", "with": { "than": "compared with full strength at SHO 100" } },
+    {
+      "type": "instruct",
+      "id": "sho-back",
+      "text": "Set SHO back to 100, and BLI back to what you normally use."
+    }
+  ]
+}

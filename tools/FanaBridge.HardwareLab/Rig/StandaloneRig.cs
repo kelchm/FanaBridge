@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FanaBridge.Core.Devices;
@@ -165,8 +166,9 @@ namespace FanaBridge.HardwareLab.Rig
         /// the lab lit, hand the 7-segment back to the firmware, and make sure
         /// ITM is not left gated off.
         /// </summary>
-        private void Cleanup()
+        internal void Cleanup()
         {
+            ReconnectToStopRumble();
             bool connected = !_labDisconnected && (_wheelbase?.IsConnected ?? false);
             try
             {
@@ -177,6 +179,29 @@ namespace FanaBridge.HardwareLab.Rig
                 _log("Blanking on exit failed: " + ex.Message);
             }
             ReleaseItm(connected);
+        }
+
+        /// <summary>
+        /// A vibration motor runs until it is told to stop, and nothing else
+        /// will tell it. If the lab closed its handles with one running, it
+        /// opens them again so the blank on the way out can send the stop.
+        /// </summary>
+        private void ReconnectToStopRumble()
+        {
+            if (!_labDisconnected || _outputs == null || !_outputs.Touched.Contains("rumble"))
+                return;
+
+            _log("A vibration motor may still be running; reopening the base to stop it.");
+            _labDisconnected = false;
+            try
+            {
+                if (!(_wheelbase?.AutoConnect() ?? false))
+                    _log("Could not reopen the base. If a motor is still running, switch the base off.");
+            }
+            catch (Exception ex)
+            {
+                _log("Reopening the base failed: " + ex.Message);
+            }
         }
 
         /// <summary>
@@ -250,7 +275,7 @@ namespace FanaBridge.HardwareLab.Rig
             return (wb.ProductName ?? "Fanatec base") + " · " + attach;
         }
 
-        private StepResult DoSet(Step step)
+        internal StepResult DoSet(Step step)
         {
             if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
             bool ok = _outputs!.Set(step);

@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Linq;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Core.Leds;
+using FanaBridge.Core.Rumble;
 using FanaBridge.Core.Transport;
 using FanaBridge.HardwareLab.Scenarios;
 
@@ -116,8 +117,17 @@ namespace FanaBridge.HardwareLab.Rig
                             continue;
                         }
                         var bytes = RawReport(s, part);
+                        // A raw report that starts a motor is stopped like a
+                        // rumble step would be: blank all and cleanup send the stop.
+                        if (StartsRumble(s.Ch!, bytes)) _touched.Add("rumble");
                         ok &= s.Ch == "col01" ? _io.SendCol01(bytes) : _io.SendCol03(bytes);
                     }
+                    break;
+                }
+                case "rumble":
+                {
+                    var levels = RumbleLevels(s);
+                    ok = _io.SendCol01(RumbleEncoder.BuildReport(levels[0], levels[1]));
                     break;
                 }
                 default:
@@ -215,6 +225,9 @@ namespace FanaBridge.HardwareLab.Rig
                 case "display":
                     ok = _display.ClearDisplay();
                     break;
+                case "rumble":
+                    ok = _io.SendCol01(RumbleEncoder.BuildReport(0, 0));
+                    break;
                 default:
                     throw new ArgumentException("Output '" + output + "' cannot be blanked here.");
             }
@@ -262,6 +275,9 @@ namespace FanaBridge.HardwareLab.Rig
                 case "buttonAnimation":
                     if (s.Ms == null || s.Ms < 1000 || s.Ms > 120000)
                         throw new ArgumentException("buttonAnimation needs ms, from 1000 to 120000.");
+                    break;
+                case "rumble":
+                    RumbleLevels(s);
                     break;
                 case "raw":
                     var reports = RawReports(s).ToList();
@@ -331,6 +347,21 @@ namespace FanaBridge.HardwareLab.Rig
             if (v < 0 || v > 7) throw new ArgumentException("Intensities run from 0 to 7.");
             return (byte)v;
         }
+
+        /// <summary>A rumble step's two motor levels, as sent: 0 to 255 each.</summary>
+        internal static byte[] RumbleLevels(Step s)
+        {
+            if (s.Levels == null || s.Levels.Count != RumbleEncoder.MotorCount)
+                throw new ArgumentException("rumble needs levels: two values from 0 to 255, one per motor.");
+            if (s.Levels.Any(v => v < 0 || v > 255))
+                throw new ArgumentException("Rumble levels run from 0 to 255.");
+            return s.Levels.Select(v => (byte)v).ToArray();
+        }
+
+        /// <summary>Whether a raw report is the wheel vibration command with anything but zeros after it.</summary>
+        internal static bool StartsRumble(string ch, byte[] b) =>
+            ch == "col01" && b.Length == 8 && b[1] == 0xF8 && b[2] == 0x09 && b[3] == 0x01 && b[4] == 0x03
+            && (b[5] != 0 || b[6] != 0 || b[7] != 0);
 
         // 0x13 packs LEDs in natural order: byte 3 = LEDs 0-7, byte 4 bit 0 = LED 8.
         internal static byte[] BaseRevReport(IReadOnlyList<bool> leds)

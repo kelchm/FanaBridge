@@ -145,6 +145,8 @@ Standalone sessions drive the base through FanaBridge.Core, so they send what th
 
 On the way out of a standalone session (the end, an abort or closing the window), the lab also blanks every output it lit, as best it can, and hands the 7-segment back to the firmware.
 
+A vibration motor is the one output that keeps running until it is told to stop. A `raw` report that starts one counts as `rumble`, so it is stopped with the rest. If the lab closed its own handles (`labDisconnect`) with a motor running, it opens them again on the way out to send the stop; if that fails it says so, and the base's power switch is what is left.
+
 ### The runner
 
 The runner shows one step at a time in large text. Every step start and end, every answer, redo, pause and abort is a marker in the session's trace.
@@ -220,6 +222,7 @@ The outputs for `set`:
 | `display` | `text` | col01 7-segment |
 | `displayOwnership` | `host`: true or false | col01 `0x18`. If the lab took the 7-segment (`host: true`), `blank all` and the end of the session hand it back to the firmware |
 | `itm` | `page` (default 1); `values`: parameter name (as in `ItmParam`, such as `Speed`, `Lap`) or number → value | Brings ITM up through the product's lifecycle, waits for the page's push, then sends the values at the handles the firmware assigned, encoded by the type it declared |
+| `rumble` | `levels`: two values from 0 to 255, one per motor | col01 `01 F8 09 01 03`, the wheel rim's vibration motors. They run until `rumble` is blanked, which `blank all` and the end of the session do |
 | `raw` | `ch`: `col01` or `col03`; `hex`; `allowPersistent` | Exactly those bytes; a col03 report is padded to 64. Several reports split by `\|` go out back to back, and a `wait <ms>` part (up to 1000) between them waits that long. A report that writes a setting the base keeps (a tuning write `FF 03 00`, save `FF 03 03` or factory reset `FF 03 04`, the ITM gate `FF 05 02`, the RevStripe setting `01 F8 09 06`, a button color or intensity report with its save byte set, a button color reset `01 F8 09 0D` with its save byte set) is refused unless the step has `"allowPersistent": true` |
 
 The `software` actions:
@@ -305,6 +308,7 @@ Exit code 0 means the sessions are the same, 1 different, 2 an error, and 3 inva
 | `probe-pswbmw-button-report-timing` | Standalone | Whether saved reports show live, two brightness reports back to back, and brightness 3, 8 and 20 ms after colors. Leaves factory colors | DD+ base, PSWBMW |
 | `probe-pswbmw-ring-model` | Standalone | Twelve back-to-back sequences, from off, from one lit ring, from dim rings and from button brightness 0, telling apart explanations for lost brightness reports. Leaves factory colors | DD+ base, PSWBMW |
 | `probe-pswbmw-ring-model-2` | Standalone | The right encoder ring on its own, and pairs, saves and live reports 2 to 30 ms apart, to measure how long a brightness report stays at risk. Leaves factory colors | DD+ base, PSWBMW |
+| `probe-rim-rumble` | Standalone | Whether a host can drive the rim's vibration motors: each byte on its own, four levels, twenty seconds with nothing sent, the host closing its handles with a motor running, and SHO at 50. Needs SHO at 100 and BLI off to start. Saves nothing | A base with a rim that has vibration motors; written for the ClubSport Porsche 918 RSR |
 | `parity-simhub` | SimHub | Cold connect, rim reseat and module hot-plug during output, a swap, a 7-segment value left showing while the wheel is pulled and another attached, Reconnect, USB restart, plugin disable and enable, an optional game exit, the wizard and the display test, SimHub exit | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
 
 The facts and parity scenarios each take about 20–25 minutes of the person's time; the probes take 5–15.
