@@ -44,9 +44,12 @@ namespace FanaBridge.Lab.Engine
             if (missing.Count > 0)
                 throw new InvalidOperationException("This scenario cannot run here. " + string.Join(" ", missing));
 
-            string name = Sanitize(string.IsNullOrWhiteSpace(label) ? "unlabelled" : label);
+            // A host that asks for no label names the folder by time and
+            // scenario alone, and its trace header carries no label.
+            bool labelled = host.Wording.LabelPrompt != null;
             string dir = Path.Combine(host.SessionRoot,
-                DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Sanitize(scenario.Id) + "-" + name);
+                DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture) + "-" + Sanitize(scenario.Id) +
+                (labelled ? "-" + Sanitize(string.IsNullOrWhiteSpace(label) ? "unlabelled" : label) : ""));
             System.IO.Directory.CreateDirectory(dir);
 
             // A scenario from a file is copied as it is on disk now. One that
@@ -70,7 +73,7 @@ namespace FanaBridge.Lab.Engine
                 new KeyValuePair<string, object?>("scenarioTitle", scenario.Title),
                 new KeyValuePair<string, object?>("scenarioHash", source == null ? null : Hash(source)),
                 new KeyValuePair<string, object?>("mode", scenario.Mode.ToString()),
-                new KeyValuePair<string, object?>("label", label),
+                new KeyValuePair<string, object?>("label", labelled ? label : null),
             };
 
             var hosted = host.Open(new LabSessionInfo(scenario, dir, label, header), log);
