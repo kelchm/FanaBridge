@@ -170,9 +170,14 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         [InlineData("\"size\": \"Infinity\"")]
         [InlineData("\"size\": \"NaN\"")]
         [InlineData("\"size\": 0.03, \"height\": -0.1")]
-        public void EditorPositionWithABadSize_RejectsTheProfile_NamingTheFileAndEntry(string size)
+        [InlineData("\"x\": \"Infinity\"")]
+        [InlineData("\"x\": -0.1")]
+        [InlineData("\"y\": 1e308")]
+        [InlineData("\"y\": 1.05")]
+        public void EditorPositionOutOfRange_RejectsTheProfile_NamingTheFileAndEntry(string size)
         {
-            // A negative or infinite size threw in the Base lighting photo.
+            // A negative size or an infinite value threw in the Base lighting photo.
+            // Later duplicate keys win, so an x or y here replaces the one below.
             var warnings = Load("fb189-marker.json", Profile("\"FB189\"", "\"display\": \"none\", \"leds\": [ " +
                 "{ \"channel\": \"buttonRgb\", \"hwIndex\": 0, \"role\": \"button\", " +
                 "\"editorPosition\": { \"x\": 0.4, \"y\": 0.4, " + size + " } } ]"));
@@ -186,7 +191,8 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         [InlineData("")]
         [InlineData(", \"size\": 0.03")]
         [InlineData(", \"size\": 1, \"height\": 0.05")]
-        public void EditorPositionWithAUsableSize_StillLoads(string size)
+        [InlineData(", \"x\": 0, \"y\": 1")]
+        public void EditorPositionInRange_StillLoads(string size)
         {
             Load("fb189-marker.json", Profile("\"FB189\"", "\"display\": \"none\", \"leds\": [ " +
                 "{ \"channel\": \"buttonRgb\", \"hwIndex\": 0, \"role\": \"button\", " +

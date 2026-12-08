@@ -324,9 +324,11 @@ namespace FanaBridge.Core.Devices.Profiles
                         " takes 0 to " + (limit - 1));
 
                 var position = led.EditorPosition;
-                if (position != null && !(IsMarkerSize(position.Size) && IsMarkerSize(position.Height)))
+                if (position != null && !(IsOnPhoto(position.X) && IsOnPhoto(position.Y)
+                        && IsMarkerSize(position.Size) && IsMarkerSize(position.Height)))
                     throw new InvalidDataException(
-                        entry + " has an editorPosition size or height that isn't above 0 and at most 1");
+                        entry + " has an editorPosition off the photo: x and y take 0 to 1, " +
+                        "size and height above 0 and at most 1");
             }
 
             // Everything that uses a profile builds this first.
@@ -344,8 +346,10 @@ namespace FanaBridge.Core.Devices.Profiles
             }
         }
 
-        // The photo editor sizes a WPF shape from these, which throws on a
-        // negative or infinite size.
+        // The photo editor places and sizes WPF shapes from these, which throws
+        // on a negative size or an infinite value.
+        private static bool IsOnPhoto(double fraction) => fraction >= 0 && fraction <= 1;
+
         private static bool IsMarkerSize(double? fraction) =>
             fraction == null || (fraction > 0 && fraction <= 1);
 
