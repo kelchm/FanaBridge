@@ -350,8 +350,15 @@ namespace FanaBridge.HardwareTest
             switch (kind)
             {
                 case StepFailureKind.BaseNotConnected:
-                case StepFailureKind.TimedOutWaitingForBase:
                     return "The wheel base was not connected when this step came to send to it. Check that it is switched on and its USB cable is in, " +
+                           waitForName;
+
+                // The step ran out of time with the base away. It may never
+                // have had the base, or have sent its command and lost the
+                // base before the answer: which is not known here, so
+                // nothing is said of when the base went.
+                case StepFailureKind.TimedOutWaitingForBase:
+                    return "The wheel base was not connected when this step ran out of time. Check that it is switched on and its USB cable is in, " +
                            waitForName;
 
                 case StepFailureKind.AnotherBase:
@@ -408,6 +415,15 @@ namespace FanaBridge.HardwareTest
             "ITM stays off, even after the wheel base is switched off and on, until something switches it on again. " +
             "The ITM switch in the Fanatec app does. So does FanaBridge, the next time it drives a telemetry display on a steering wheel fitted to that wheel base, if you use it for one.\n\n" +
             "Please say in the issue that this happened.";
+
+        /// <summary>
+        /// The same, for a test that finished with the wheel base some time
+        /// after the person was told it was still finishing. Another test
+        /// can have been started by the time this is read, so it begins by
+        /// saying which test it is about.
+        /// </summary>
+        internal static string GateLeftOffLateFor(DateTime started) =>
+            "This is about the hardware test that was started at " + started.ToString("t") + ".\n\n" + GateLeftOff;
 
         /// <summary>The same, for a test that FanaBridge had to end because it was being switched off or SimHub was closing.</summary>
         internal const string GateLeftOffAtShutdown =
@@ -628,7 +644,15 @@ namespace FanaBridge.HardwareTest
         /// </summary>
         internal void GateLeftOffLate(PluginLabSession session)
         {
-            var notice = new LabNotice(GateLeftOffTitle, GateLeftOff);
+            var notice = new LabNotice(GateLeftOffTitle, GateLeftOffLateFor(session.StartedAt));
+            // Kept for the settings page, once, by whichever of the ways
+            // below finds that the window will not say it.
+            int kept = 0;
+            void Keep()
+            {
+                if (Interlocked.Exchange(ref kept, 1) == 0) HardwareTestNotices.Add(notice);
+            }
+
             RunnerWindow? window;
             lock (_sync) window = _window;
             if (window != null && !window.Dispatcher.HasShutdownStarted)
@@ -639,8 +663,11 @@ namespace FanaBridge.HardwareTest
                     {
                         // The summary is built from the session, which now knows.
                         if (window.RefreshFinished(session.Directory)) return;
-                        if (!window.TellNotice(notice)) HardwareTestNotices.Add(notice);
+                        if (!window.TellNotice(notice)) Keep();
                     }));
+                    // Taken by the dispatcher is not yet told: a dispatcher
+                    // that shuts down before it gets to this drops it.
+                    posted.Aborted += (s, e) => Keep();
                     if (posted.Status != System.Windows.Threading.DispatcherOperationStatus.Aborted)
                     {
                         SimHub.Logging.Current.Warn("FanaBridge: a hardware test ended with ITM left switched off on the wheel base.");
@@ -649,7 +676,7 @@ namespace FanaBridge.HardwareTest
                 }
                 catch (InvalidOperationException) { /* the dispatcher has shut down: the window went with it */ }
             }
-            HardwareTestNotices.Add(notice);
+            Keep();
         }
 
         /// <summary>Tests: the session opened last, which may be over.</summary>
@@ -958,6 +985,9 @@ namespace FanaBridge.HardwareTest
         /// <summary>The session's folder.</summary>
         internal string Directory => _info.Directory;
 
+        /// <summary>When the session was opened, by this PC's clock: what a notice that comes late names the test by.</summary>
+        internal DateTime StartedAt { get; } = DateTime.Now;
+
         /// <summary>
         /// True once the session has finished with the wheel base: it is back
         /// with the plugin, or the plugin has gone. The session's files can
@@ -1101,7 +1131,7 @@ namespace FanaBridge.HardwareTest
                         try
                         {
                             if (_host != null) _host.GateLeftOffLate(this);
-                            else HardwareTestNotices.Add(new LabNotice(PluginLabHost.GateLeftOffTitle, PluginLabHost.GateLeftOff));
+                            else HardwareTestNotices.Add(new LabNotice(PluginLabHost.GateLeftOffTitle, PluginLabHost.GateLeftOffLateFor(StartedAt)));
                         }
                         catch (Exception ex) { _log("Saying that ITM was left off failed: " + ex.Message); }
                     }
@@ -1378,7 +1408,10 @@ namespace FanaBridge.HardwareTest
         /// </summary>
         internal void MarkForTeardown()
         {
-            if (!Ended) _forTeardown = true;
+            lock (_endLock)
+            {
+                if (!_ended) _forTeardown = true;
+            }
         }
 
         /// <summary>
@@ -1399,10 +1432,13 @@ namespace FanaBridge.HardwareTest
         /// <returns>False when the rig thread was still in a step when the wait ended.</returns>
         public bool EndForTeardown()
         {
-            // A session that was already over has said what it had to say,
-            // to the person, and FanaBridge has had the base back since. What
-            // ITM is set to now is no longer this session's to change.
-            if (Ended) return true;
+            // A session that was over before teardown began has said what it
+            // had to say, to the person, and FanaBridge has had the base back
+            // since. What ITM is set to now is no longer this session's to
+            // change. One that ended after teardown began (the window can
+            // get to closing it first) has said nothing and handed nothing
+            // back, since teardown owns it: it is settled here like any other.
+            if (Ended && !_forTeardown) return true;
 
             _forTeardown = true;
             Rig.CloseToWork();

@@ -21,6 +21,11 @@ namespace FanaBridge.Lab.Engine
         /// under the folder's own name and nothing else: no path above the
         /// folder is stored.
         ///
+        /// A file that something is still writing to is read as far as it
+        /// has got: the folder can be offered with its trace still open
+        /// (the record is then said to be incomplete), and that file must
+        /// not be what keeps the zip from being made.
+        ///
         /// The new zip is written beside its final name and swapped in when it
         /// is complete. An earlier zip of the same session is replaced only
         /// then, and is still there, untouched, if the new one could not be
@@ -39,7 +44,7 @@ namespace FanaBridge.Lab.Engine
             string partial = zip + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".partial";
             try
             {
-                ZipFile.CreateFromDirectory(sessionDirectory, partial, CompressionLevel.Optimal, includeBaseDirectory: true);
+                Pack(Path.GetFullPath(sessionDirectory).TrimEnd('\\', '/'), partial);
                 putInPlace(partial, zip);
             }
             catch
@@ -48,6 +53,26 @@ namespace FanaBridge.Lab.Engine
                 throw;
             }
             return zip;
+        }
+
+        // The folder's files, under the folder's name. Each is opened so that
+        // a program still writing to it, or about to rename or delete it,
+        // is not in the way.
+        private static void Pack(string directory, string zip)
+        {
+            string name = Path.GetFileName(directory);
+            using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
+            {
+                foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
+                {
+                    string inFolder = file.Substring(directory.Length + 1).Replace('\\', '/');
+                    var entry = archive.CreateEntry(name + "/" + inFolder, CompressionLevel.Optimal);
+                    entry.LastWriteTime = File.GetLastWriteTime(file);
+                    using (var from = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+                    using (var to = entry.Open())
+                        from.CopyTo(to);
+                }
+            }
         }
 
         // The one step that touches an earlier zip: it is replaced by the
