@@ -18,14 +18,30 @@ namespace FanaBridge.HardwareTest
     /// before it is still in progress, so from then on nothing of FanaBridge's
     /// can land between two of the test's reports.
     ///
+    /// One thread can be let through while paused
+    /// (<see cref="LetThisThreadThrough"/>): the hand-over's, which blanks
+    /// what FanaBridge was showing after everything else has been stopped, so
+    /// its blank is the last thing of FanaBridge's on the wire.
+    ///
     /// A refused send is written to the HID trace as refused, with
-    /// <see cref="RefusedReason"/>, so a test's own trace shows anything that
-    /// tried to write during it.
+    /// <see cref="RefusedReason"/>, so a test's own trace shows that something
+    /// tried to write during it, on which channel and what kind of report.
+    /// Only the report's first <see cref="RefusedBytesKept"/> bytes are kept:
+    /// they name the command, and what follows them can be what a game or a
+    /// person put there.
     /// </summary>
     internal sealed class PausableTransport : IDeviceTransport
     {
         /// <summary>The reason recorded with each send refused while paused.</summary>
         internal const string RefusedReason = "paused: a hardware test has the base";
+
+        /// <summary>
+        /// How much of a refused report is recorded. The first three bytes of
+        /// every report FanaBridge sends say which command it is (col03:
+        /// <c>FF</c>, class, subcommand; col01: <c>01 F8</c>, command); the
+        /// colours, digits and values come after.
+        /// </summary>
+        internal const int RefusedBytesKept = 3;
 
         private readonly IDeviceTransport _inner;
 
@@ -36,6 +52,9 @@ namespace FanaBridge.HardwareTest
         private readonly object _gate = new object();
         private volatile bool _paused;
         private long _refused;
+
+        // The managed id of the one thread whose sends pass while paused, or 0.
+        private volatile int _letThrough;
 
         public PausableTransport(IDeviceTransport inner)
         {
@@ -67,24 +86,58 @@ namespace FanaBridge.HardwareTest
             lock (_gate) _paused = false;
         }
 
+        /// <summary>
+        /// Lets the calling thread, and no other, send while paused, until the
+        /// returned token is disposed. Everyone else is still refused, so
+        /// whatever this thread sends cannot be followed by a send that was
+        /// already on its way when the pause began.
+        /// </summary>
+        public IDisposable LetThisThreadThrough()
+        {
+            lock (_gate)
+            {
+                if (_letThrough != 0)
+                    throw new InvalidOperationException("Another thread is already being let through the pause.");
+                _letThrough = Environment.CurrentManagedThreadId;
+            }
+            return new Pass(this);
+        }
+
+        // Whether a send from the calling thread is refused right now.
+        private bool Held => _paused && _letThrough != Environment.CurrentManagedThreadId;
+
+        private sealed class Pass : IDisposable
+        {
+            private readonly PausableTransport _owner;
+            private int _disposed;
+
+            public Pass(PausableTransport owner) { _owner = owner; }
+
+            public void Dispose()
+            {
+                if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+                lock (_owner._gate) _owner._letThrough = 0;
+            }
+        }
+
         public bool IsConnected => _inner.IsConnected;
 
         public bool SendCol03(byte[] data)
         {
             lock (_gate)
-                return _paused ? Refuse(TraceChannel.Col03, data) : _inner.SendCol03(data);
+                return Held ? Refuse(TraceChannel.Col03, data) : _inner.SendCol03(data);
         }
 
         public bool SendCol01(byte[] data)
         {
             lock (_gate)
-                return _paused ? Refuse(TraceChannel.Col01, data) : _inner.SendCol01(data);
+                return Held ? Refuse(TraceChannel.Col01, data) : _inner.SendCol01(data);
         }
 
         private bool Refuse(TraceChannel channel, byte[] data)
         {
             Interlocked.Increment(ref _refused);
-            HidTrace.Session?.Sent(channel, data, data?.Length ?? 0, TraceOutcome.Refused, RefusedReason);
+            HidTrace.Session?.Sent(channel, data, Math.Min(data?.Length ?? 0, RefusedBytesKept), TraceOutcome.Refused, RefusedReason);
             return false;
         }
 
@@ -112,7 +165,7 @@ namespace FanaBridge.HardwareTest
             Monitor.Enter(_gate);
             try
             {
-                return new Batch(_gate, _paused ? null : _inner.BeginBatch());
+                return new Batch(_gate, Held ? null : _inner.BeginBatch());
             }
             catch
             {

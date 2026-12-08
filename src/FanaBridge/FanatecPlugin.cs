@@ -195,35 +195,73 @@ namespace FanaBridge
         private volatile bool _hardwareTestActive;
 
         /// <summary>
-        /// Hands the base to a hardware test. FanaBridge's devices leave the
-        /// hardware the way they do when the plugin shuts down: outputs
-        /// blanked, ITM let go with any gate-on that is owed. Returns once
-        /// nothing of FanaBridge's is being sent or can be: the caller's first
-        /// report is the next thing on the wire. The connection itself stays
-        /// the plugin's, serviced on its update thread as always.
+        /// Hands the base to a hardware test. Returns once nothing of
+        /// FanaBridge's is being sent or can be, with its devices left the way
+        /// they are when the plugin shuts down: outputs blanked, ITM let go
+        /// with any gate-on that is owed. The caller's first report is the
+        /// next thing on the wire. The connection itself stays the plugin's,
+        /// serviced on its update thread as always.
+        ///
+        /// The order is what makes the blank the last thing of FanaBridge's on
+        /// the wire. Everything that could still send is stopped first (frames
+        /// by the flag and their output gates, everything else by the pause),
+        /// and only then are the devices blanked, by this thread, which the
+        /// pause lets through for that and nothing else.
+        ///
+        /// If any of it fails the loan is undone before the exception leaves:
+        /// FanaBridge is never left paused by a hand-over that did not happen.
         /// </summary>
-        internal void LendToHardwareTest()
+        /// <param name="onceQuiet">
+        /// Called once nothing of FanaBridge's own can reach the base any
+        /// more, and before the devices are blanked: where a test starts
+        /// recording, so its record can hold the blank but no frame that was
+        /// drawn from a game.
+        /// </param>
+        internal void LendToHardwareTest(Action onceQuiet = null)
         {
             // First, so a device frame that has not yet started does nothing.
-            // A frame already drawing finishes under its output gate, which
-            // the blank below waits for.
             _hardwareTestActive = true;
-            if (_wheelbase?.IsConnected == true)
-                BlankOwnOutput();
+            try
+            {
+                var devices = DeviceInstancesSnapshot();
 
-            // A display test left showing was blanked with the rest, so it is
-            // over: afterwards the display is the device's to draw again.
-            _displayTestActive = false;
+                // A frame already drawing, or already stopping its device
+                // because its wheel went, finishes what it is sending. Each
+                // checks the flag under its output gate, so none starts again.
+                foreach (var device in devices)
+                    device.WaitForFrameInFlight();
 
-            // Whatever is still on its way (an LED write on a pool thread, a
-            // display test tick, a tuning read) finishes or is refused here.
-            _output?.Pause();
+                // Whatever else is still on its way (an LED write on a pool
+                // thread, a display test tick, a tuning read) finishes or is
+                // refused here, and everything after it is refused.
+                _output?.Pause();
 
-            // ITM replies the base sent before now answer FanaBridge's ITM
-            // traffic, not the test's: the ones already read off the
-            // connection and the ones still queued in the transport.
-            _wheelbase?.DiscardItmReports();
-            StateChanged?.Invoke();
+                onceQuiet?.Invoke();
+
+                // Blanked last, through the pause, by this thread alone: no
+                // write that was in flight when the base was lent can land
+                // after its device was blanked.
+                using (_output?.LetThisThreadThrough())
+                {
+                    if (_wheelbase?.IsConnected == true)
+                        BlankOwnOutput(devices);
+                }
+
+                // A display test left showing was blanked with the rest, so it is
+                // over: afterwards the display is the device's to draw again.
+                _displayTestActive = false;
+
+                // ITM replies the base sent before now answer FanaBridge's ITM
+                // traffic, not the test's: the ones already read off the
+                // connection and the ones still queued in the transport.
+                _wheelbase?.DiscardItmReports();
+            }
+            catch
+            {
+                UndoLoan();
+                throw;
+            }
+            NotifyStateChanged();
         }
 
         /// <summary>
@@ -234,16 +272,44 @@ namespace FanaBridge
         /// </summary>
         internal void TakeBackFromHardwareTest()
         {
-            // Replies to the test's ITM traffic are not for FanaBridge's driver.
-            _wheelbase?.DiscardItmReports();
+            UndoLoan();
+            NotifyStateChanged();
+        }
 
-            // What the encoders remember sending is no longer what the wheel shows.
-            _leds?.ForceDirty();
-            _legacyLeds?.ForceDirty();
+        // The hand-back, and what a failed hand-over falls back to. No step
+        // of it may stop the ones after it: the pause has to be lifted and
+        // the flag cleared whatever else goes wrong.
+        private void UndoLoan()
+        {
+            try
+            {
+                // Replies to the test's ITM traffic are not for FanaBridge's driver.
+                _wheelbase?.DiscardItmReports();
 
-            _output?.Resume();
-            _hardwareTestActive = false;
-            StateChanged?.Invoke();
+                // What the encoders remember sending is no longer what the wheel shows.
+                _leds?.ForceDirty();
+                _legacyLeds?.ForceDirty();
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: taking the wheel base back from a hardware test: " + ex.Message);
+            }
+            finally
+            {
+                try { _output?.Resume(); }
+                finally { _hardwareTestActive = false; }
+            }
+        }
+
+        // A subscriber that throws must not undo a hand-over or a hand-back
+        // that has already happened.
+        private void NotifyStateChanged()
+        {
+            try { StateChanged?.Invoke(); }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: a StateChanged handler failed: " + ex.Message);
+            }
         }
 
         /// <summary>
@@ -1036,14 +1102,18 @@ namespace FanaBridge
         /// this against any frame still in flight; see
         /// docs/device-settings-lifecycle.md.
         /// </summary>
-        private void BlankOwnOutput()
-        {
-            // Copied out of the lock so no device work runs while holding the
-            // instance list.
-            List<FanatecWheelDeviceInstance> instances;
-            lock (_deviceInstancesLock)
-                instances = new List<FanatecWheelDeviceInstance>(_deviceInstances);
+        private void BlankOwnOutput() => BlankOwnOutput(DeviceInstancesSnapshot());
 
+        // The registered devices, copied out of the lock so no device work
+        // runs while holding the instance list.
+        private List<FanatecWheelDeviceInstance> DeviceInstancesSnapshot()
+        {
+            lock (_deviceInstancesLock)
+                return new List<FanatecWheelDeviceInstance>(_deviceInstances);
+        }
+
+        private void BlankOwnOutput(List<FanatecWheelDeviceInstance> instances)
+        {
             foreach (var inst in instances)
             {
                 try { inst.BlankOutput(); }
