@@ -167,6 +167,10 @@ namespace FanaBridge.Core.Display.Session
         private readonly List<Seat> _present = new List<Seat>();
 
         // Until when Fanatec's background service may still be resetting the display, and why.
+        // The connection's, not a display's: the wheelbase connecting, a wheel being attached
+        // and the service starting happen to every display on it. A display opens a window
+        // of its own as it joins, and that ends no sooner than one already open, so a display
+        // that joins waits out what it would have waited out alone.
         private long _settleUntil;
         private string _settleWhy;
 
