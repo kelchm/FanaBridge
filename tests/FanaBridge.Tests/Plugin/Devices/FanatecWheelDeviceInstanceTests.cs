@@ -1697,7 +1697,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.NotNull(profile);
             var inst = new FanatecWheelDeviceInstance(
                 new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) });
-            var plugin = PluginWithHub("WHEELHUB", out _, out var transport,
+            var plugin = PluginWithHub("WHEELHUB", out var wheelbase, out var transport,
                 withDisplayEncoder: true, withAllEncoders: true);
             inst.PluginResolver = () => plugin;
 
@@ -1708,7 +1708,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             var clock = new Clock();
             bool applyDuringThisFrame = false;
             bool? appliedDuringTheFrame = null;
-            inst.ItmClockForTest = () =>
+            wheelbase.ItmSession.UseClockForTest(() =>
             {
                 if (applyDuringThisFrame)
                 {
@@ -1719,7 +1719,7 @@ namespace FanaBridge.Tests.Plugin.Devices
                     appliedDuringTheFrame = apply.Join(TimeSpan.FromSeconds(10));
                 }
                 return clock.T;
-            };
+            });
 
             inst.SetSettings(ItmHubDocument(first: true), isDefault: false);
             var data = RunningData("2");
@@ -2815,10 +2815,10 @@ namespace FanaBridge.Tests.Plugin.Devices
             var config = new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) };
             var inst = new FanatecWheelDeviceInstance(config, null, new FakeLedModuleHost());
             var clock = new Clock();
-            inst.ItmClockForTest = clock.Now;
 
             var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
             plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
             inst.PluginResolver = () => plugin;
             inst.SetSettings(new JObject
             {
@@ -2854,6 +2854,43 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
+        public void ItmReplies_AreReadOnTheDevicesOwnFrame_NotByTheIdentityPass()
+        {
+            using var noSettings = NoPersistedSettings();
+            var profile = WheelProfileStore.FindByWheelType("GTSWX");
+            Assert.NotNull(profile);
+            var config = new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) };
+            var inst = new FanatecWheelDeviceInstance(config, null, new FakeLedModuleHost());
+            var clock = new Clock();
+
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "GTSWX",
+                ["itmEnabled"] = true,
+                ["itmDefaultPage"] = 1,
+            }, isDefault: false);
+
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);   // starts ITM bring-up
+
+            // The page 1 push arrives. The identity pass (the plugin update thread) leaves
+            // it where it is; the device's next frame reads it through the session.
+            transport.Itm.Enqueue(ItmLapInfoPushDev3);
+            wheelbase.UpdateIdentity();
+            Assert.Equal(1, transport.Itm.PendingCount);
+
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(0, transport.Itm.PendingCount);
+            clock.T += 50;
+            inst.DataUpdate(null, ref data);   // accumulation window closes → Synced
+            Assert.Contains("Synced", inst.ItmStatusDescription);
+        }
+
+        [Fact]
         public void PluginItmActions_IgnoredWhileDisconnectedOrWizardActive_AndNotReplayed()
         {
             using var noSettings = NoPersistedSettings();
@@ -2862,10 +2899,10 @@ namespace FanaBridge.Tests.Plugin.Devices
             var config = new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) };
             var inst = new FanatecWheelDeviceInstance(config, null, new FakeLedModuleHost());
             var clock = new Clock();
-            inst.ItmClockForTest = clock.Now;
 
             var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
             plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
             inst.PluginResolver = () => plugin;
 
             // Connect and sync on page 1.
@@ -2926,11 +2963,10 @@ namespace FanaBridge.Tests.Plugin.Devices
                 new DeviceConfig { Profile = bentleyProfile, Capabilities = new WheelCapabilities(bentleyProfile) },
                 null, new FakeLedModuleHost());
             var clock = new Clock();
-            gtswx.ItmClockForTest = clock.Now;
-            bentley.ItmClockForTest = clock.Now;
 
             var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
             plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
             gtswx.PluginResolver = () => plugin;
             bentley.PluginResolver = () => plugin;
 

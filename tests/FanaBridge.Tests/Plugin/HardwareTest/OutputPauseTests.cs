@@ -653,7 +653,6 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.False(plugin.Leds.SetRevLedColors(new ushort[9]));
             Assert.False(plugin.Leds.SetButtonLedState(new ushort[12], new byte[15]));
             Assert.False(plugin.LegacyLeds.SetLegacyRevOnOff(new bool[9]));
-            Assert.False(plugin.Itm.SetItmMode(true));
             Assert.Null(tuning.ReadTuningStateRaw());
             Assert.False(tuning.SetEncoderMode(EncoderMode.Encoder));
 
