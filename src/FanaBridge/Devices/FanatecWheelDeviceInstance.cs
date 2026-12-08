@@ -721,7 +721,8 @@ namespace FanaBridge.Devices
                 {
                     _itmDeviceId = frameCaps.ItmDeviceId;
                     // On the connection's ITM session: every device driving a display
-                    // through this wheelbase shares its gate, queue and replies.
+                    // through this wheelbase sends through it and gets its replies from
+                    // it. What this display queues there is sent only on its own update.
                     _itmDisplay = new ItmDisplayDriver(plugin.ItmSession,
                         log: msg => SimHub.Logging.Current.Info("FanaBridge: " + msg),
                         deviceId: _itmDeviceId);
