@@ -125,6 +125,14 @@
                             </TextBlock>
                             <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#666666" FontSize="11" Text="&#x00B7;" />
                             <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#AAAAAA" FontSize="11">
+                              <Hyperlink Click="BtnHardwareTest_Click"
+                                          Foreground="#4FC3F7" TextDecorations="None"
+                                          ToolTip="Run a guided test on your wheel base and save the results to attach to a GitHub issue. FanaBridge stops driving your wheel while the test runs, so don't start one during a race.">
+                                  Run a Hardware Test
+                              </Hyperlink>
+                            </TextBlock>
+                            <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#666666" FontSize="11" Text="&#x00B7;" />
+                            <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#AAAAAA" FontSize="11">
                               <Hyperlink NavigateUri="https://github.com/kelchm/FanaBridge/issues/new/choose"
                                          RequestNavigate="RepoLink_RequestNavigate"
                                          Foreground="#4FC3F7" TextDecorations="None"
