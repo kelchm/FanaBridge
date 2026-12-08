@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Linq;
+using System.Threading;
 using FanaBridge.Core.Display.Catalog;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Core.Display.Session;
@@ -395,6 +396,45 @@ namespace FanaBridge.Tests.Core.Display.Session
             synced.Tick(true);
             stuck.Tick(true);
             Assert.Equal(sent, r.Wire.Commands.Count);
+        }
+
+        // An owner that may not wait for good says how long it can. While another thread
+        // is in the session and staying there, it is told so, and nothing is stood down.
+        [Fact]
+        public void StandDown_GivenATimeLimit_GivesUpWhileAnotherThreadIsInTheSession_AndStandsNothingDown()
+        {
+            var r = new Rig();
+            var synced = r.Synced(3);
+            var wait = TimeSpan.FromSeconds(10);
+
+            using (var held = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                var holder = new Thread(() =>
+                {
+                    lock (r.Session.Sync)
+                    {
+                        held.Set();
+                        release.Wait(wait);
+                    }
+                });
+                holder.Start();
+                Assert.True(held.Wait(wait));
+
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                bool stoodDown = r.Session.StandDown(50);
+                watch.Stop();
+
+                release.Set();
+                holder.Join();
+                Assert.False(stoodDown);
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "it waited " + watch.Elapsed);
+            }
+            Assert.Equal(ItmLifecycleState.Synced, synced.State);
+
+            // With the session free again it is done at once, limit or no limit.
+            Assert.True(r.Session.StandDown(50));
+            Assert.Equal(ItmLifecycleState.Idle, synced.State);
         }
 
         [Fact]

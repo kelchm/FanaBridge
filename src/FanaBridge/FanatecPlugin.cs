@@ -377,6 +377,8 @@ namespace FanaBridge
             // displays. Until then nothing of theirs has changed, and a
             // hand-over that fails leaves them going as they were.
             bool displaysLetGo = false;
+            // Whether it gave up waiting to get into the ITM session.
+            bool itmSessionBusy = false;
             // First, so a device frame that has not yet started does nothing.
             lock (_loanLock) _hardwareTestActive = true;
             try
@@ -435,8 +437,17 @@ namespace FanaBridge
                 // or it was never this plugin's to blank) is stopped here, so
                 // no display holds a queue, a window or an expectation while
                 // the test has the base.
+                //
+                // Bounded like the waits above. A device SimHub removed a
+                // moment ago is no longer among the ones waited for, and a
+                // frame of its that is still in the session would otherwise
+                // hold the hand-over up for as long as it stays there.
                 var itm = _wheelbase?.ItmSession;
-                itm?.StandDown();
+                if (itm != null && !itm.StandDown(Left()))
+                {
+                    itmSessionBusy = true;
+                    throw new TimeoutException("A device was still at work on its ITM display.");
+                }
 
                 // ITM replies the base sent before now answer FanaBridge's ITM
                 // traffic, not the test's. They wait in the transport's queue,
@@ -450,7 +461,7 @@ namespace FanaBridge
                 {
                     SimHub.Logging.Current.Warn("FanaBridge: undoing a hardware test's hand-over: " + ex.Message);
                 }
-                UndoLoan(discardItmReplies: displaysLetGo);
+                UndoLoan(discardItmReplies: displaysLetGo, payItmDebts: !itmSessionBusy);
                 throw;
             }
             NotifyStateChanged();
@@ -471,19 +482,32 @@ namespace FanaBridge
             // nothing of FanaBridge's has run since; this is said again here
             // because it is here that it has to be true. A gate-on a display
             // is still owed is kept.
-            try { _wheelbase?.ItmSession.StandDown(); }
+            //
+            // Bounded, so that nothing in the session can keep FanaBridge
+            // paused for good. The hand-over stood the displays down and
+            // nothing has driven one since, so a wait that runs out leaves
+            // only the gate-ons of removed devices unpaid: they are sent
+            // through the session, and are kept for later.
+            bool stoodDown = true;
+            try
+            {
+                var itm = _wheelbase?.ItmSession;
+                stoodDown = itm == null || itm.StandDown(HandOverWaitMs);
+                if (!stoodDown)
+                    SimHub.Logging.Current.Warn("FanaBridge: a device was still at work on its ITM display when the wheel base came back from a hardware test.");
+            }
             catch (Exception ex)
             {
                 SimHub.Logging.Current.Warn("FanaBridge: standing the ITM displays down at hand-back: " + ex.Message);
             }
-            UndoLoan(discardItmReplies: true);
+            UndoLoan(discardItmReplies: true, payItmDebts: stoodDown);
             NotifyStateChanged();
         }
 
         // The hand-back, and what a failed hand-over falls back to. No step
         // of it may stop the ones after it: the pause has to be lifted and
         // the flag cleared whatever else goes wrong.
-        private void UndoLoan(bool discardItmReplies)
+        private void UndoLoan(bool discardItmReplies, bool payItmDebts = true)
         {
             try
             {
@@ -523,16 +547,19 @@ namespace FanaBridge
                 // still marked as lent and the failed start not yet
                 // reported. The loan is undone first. The gate-on stays
                 // owed, and is sent at the next hand-over, hand-back or
-                // teardown.
+                // teardown. Nor when the ITM session could not be entered in
+                // time (payItmDebts is false): a gate-on is sent through the
+                // session, and would wait there in the same way.
                 lock (_loanLock)
                 {
                     try
                     {
-                        if (_output == null || _output.IsPaused)
+                        if (payItmDebts && (_output == null || _output.IsPaused))
                             PayItmRestoreDebtsThroughThePause();
                         else if (_itmRestoreDebts.Count > 0)
-                            SimHub.Logging.Current.Info(
-                                "FanaBridge: a device removed while a hardware test was starting owed ITM its gate-on. The test did not start, and the gate-on is sent later.");
+                            SimHub.Logging.Current.Info(payItmDebts
+                                ? "FanaBridge: a device removed while a hardware test was starting owed ITM its gate-on. The test did not start, and the gate-on is sent later."
+                                : "FanaBridge: a removed device owes ITM its gate-on, and the ITM displays were busy. The gate-on is sent later.");
                     }
                     catch (Exception ex)
                     {
