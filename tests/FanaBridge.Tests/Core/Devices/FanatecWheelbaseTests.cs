@@ -199,6 +199,29 @@ namespace FanaBridge.Tests.Core.Devices
 
         // ── FF 08 identity: drain → settle → commit ───────────────────────
 
+        [Theory]
+        [InlineData("\"leds\": null")]
+        [InlineData("\"leds\": [ { \"channel\": \"revRgb\", \"hwIndex\": 0, \"role\": \"rev\" },, " +
+            "{ \"channel\": \"revRgb\", \"hwIndex\": 1, \"role\": \"rev\" } ]")]
+        public void Identity_Commits_WhenTheWheelsUserProfileIsMalformed(string leds)
+        {
+            // Issue #189: resolving such a profile threw out of UpdateIdentity,
+            // which the connection monitor answers by reconnecting.
+            using var profiles = new TempUserProfiles();
+            profiles.WriteJson("fb189-attached.json", "{ \"schemaVersion\": 2, \"id\": \"PSWBMW\", " +
+                "\"match\": { \"wheelType\": \"PSWBMW\" }, \"display\": \"basic\", " + leds + " }");
+            profiles.Reload();
+
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+
+            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
+
+            Assert.True(wb.WheelDetected);
+            Assert.NotNull(wb.CurrentCapabilities.Profile);
+        }
+
         [Fact]
         public void Identity_CommitsOnlyAfterSettling()
         {
