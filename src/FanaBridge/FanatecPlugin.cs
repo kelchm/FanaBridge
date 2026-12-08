@@ -936,9 +936,9 @@ namespace FanaBridge
 
         /// <summary>
         /// The wheelbase connection's ITM channel — every DeviceInstance ITM display
-        /// driver sends and reads through it, so there is one sender of ITM commands,
-        /// one command queue and one reader of the firmware's replies however many
-        /// devices are registered.
+        /// driver sends and reads through it, so there is one sender of ITM commands
+        /// and one reader of the firmware's replies however many devices are
+        /// registered. Each display's queued commands are kept apart inside it.
         /// </summary>
         public ItmSession ItmSession => _itmSession;
 
