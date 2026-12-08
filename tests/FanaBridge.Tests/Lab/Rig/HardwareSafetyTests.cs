@@ -377,6 +377,71 @@ namespace FanaBridge.Tests.Lab.Rig
             Assert.Equal(new[] { "FF050200" }, io.Sent());
         }
 
+        // The owner's word on the base is asked for with the guard's lock
+        // held, after the check that a seal would have refused the report
+        // at, and it can take time. A gate-off held there is past that
+        // check and will be written. A seal that gives up waiting for the
+        // lock must not find that nothing is owed.
+        [Fact]
+        public void A_gate_off_held_at_the_owners_word_on_the_base_when_the_seal_gives_up_is_already_on_its_way()
+        {
+            var io = new RigTransport();
+            using (var asked = new ManualResetEventSlim())
+            using (var answered = new ManualResetEventSlim())
+            {
+                var guard = new ItmGateGuard(io, () =>
+                {
+                    asked.Set();
+                    answered.Wait(TimeSpan.FromSeconds(10));
+                    return true;
+                });
+                var hardware = new Thread(() => guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+                hardware.Start();
+                Assert.True(asked.Wait(TimeSpan.FromSeconds(10)));
+
+                Assert.Equal(SealOutcome.WriteStuck, guard.Seal(waitMs: 50));
+                Assert.True(guard.GatedOff, "a gate-off that is about to be written was said not to be owed");
+                Assert.Empty(io.Sent());
+
+                answered.Set();
+                hardware.Join();
+
+                Assert.Equal(new[] { "FF050200" }, io.Sent());
+                Assert.True(guard.GatedOff);
+            }
+        }
+
+        // A gate-off that is then refused, by the owner's word on the base
+        // or by a seal, was never sent: it is not left marked as on its way.
+        [Fact]
+        public void A_gate_off_that_is_refused_is_not_left_as_on_its_way()
+        {
+            var io = new RigTransport();
+            using (var asked = new ManualResetEventSlim())
+            using (var answered = new ManualResetEventSlim())
+            {
+                var guard = new ItmGateGuard(io, () =>
+                {
+                    asked.Set();
+                    answered.Wait(TimeSpan.FromSeconds(10));
+                    return false;   // not the session's base
+                });
+                var hardware = new Thread(() => guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+                hardware.Start();
+                Assert.True(asked.Wait(TimeSpan.FromSeconds(10)));
+                Assert.True(guard.GatedOff);   // while it could still be let through
+
+                answered.Set();
+                hardware.Join();
+                Assert.False(guard.GatedOff);
+
+                Assert.Equal(SealOutcome.NothingOwed, guard.Seal(waitMs: 0));
+                Assert.False(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+                Assert.False(guard.GatedOff);
+                Assert.Empty(io.Sent());
+            }
+        }
+
         // With time to wait, the seal waits for the report that was let in,
         // and the owner's gate-on goes out behind it.
         [Fact]

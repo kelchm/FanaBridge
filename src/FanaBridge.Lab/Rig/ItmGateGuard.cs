@@ -64,7 +64,7 @@ namespace FanaBridge.Lab.Rig
         private volatile bool _sealing;
         private volatile bool _gatedOff;
         private volatile bool _heldOff;
-        // A gate-off has been let in and its write has not returned.
+        // A gate-off has the lock and has not yet been refused or written.
         private volatile bool _gateOffOnItsWay;
 
         /// <param name="inner">The connection.</param>
@@ -81,8 +81,8 @@ namespace FanaBridge.Lab.Rig
 
         /// <summary>
         /// A gate-off was delivered and no gate-on has been delivered since,
-        /// or a gate-off is being written right now and may yet land. Never
-        /// false while the lab could still leave the gate off.
+        /// or a gate-off is being let in or written right now and may yet
+        /// land. Never false while the lab could still leave the gate off.
         /// </summary>
         public bool GatedOff => _gatedOff || _gateOffOnItsWay;
 
@@ -126,12 +126,23 @@ namespace FanaBridge.Lab.Rig
             // gate are one step as far as Seal is concerned.
             lock (_wire)
             {
-                if (_sealed || _sealing) return false;
-                if (!BaseIsStillTheOne()) return false;
                 bool ok = false;
-                if (gate && !on) _gateOffOnItsWay = true;
+                // Marked before anything below that can take time, the
+                // owner's word on the base included: a seal that gives up
+                // waiting for this lock then finds a gate-off on its way,
+                // whichever line this thread is at. The mark is cleared on
+                // every way out, a refusal included.
+                if (gate && !on)
+                {
+                    _gateOffOnItsWay = true;
+                    // So that of this mark and Seal's own, each made before
+                    // the other is read, at least one is seen.
+                    Thread.MemoryBarrier();
+                }
                 try
                 {
+                    if (_sealed || _sealing) return false;
+                    if (!BaseIsStillTheOne()) return false;
                     ok = _inner.SendCol03(data);
                 }
                 finally

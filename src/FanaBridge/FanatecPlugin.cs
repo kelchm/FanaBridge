@@ -241,7 +241,9 @@ namespace FanaBridge
         /// test, or while the base was being handed over. The plugin takes
         /// the debt and pays it: in the hand-over's blank when that is still
         /// to come, otherwise when the base is handed back, before any of
-        /// FanaBridge's own output resumes, and at teardown.
+        /// FanaBridge's own output resumes, and at teardown. A hand-over that
+        /// gave up before it had paused the output pays nothing: the debt is
+        /// kept for the next of those.
         /// </summary>
         /// <param name="switchIsStillTheirs">
         /// The device's own check, made again when the debt is paid: false
@@ -453,9 +455,24 @@ namespace FanaBridge
                 // hands its gate-on over in time to be paid here, ahead of
                 // anything FanaBridge sends of its own, or finds the base no
                 // longer lent and sends it itself.
+                //
+                // Not when the output was never paused: the hand-over gave
+                // up on a frame or a send that would not end, and a gate-on
+                // sent now would wait behind the same one, with the base
+                // still marked as lent and the failed start not yet
+                // reported. The loan is undone first. The gate-on stays
+                // owed, and is sent at the next hand-over, hand-back or
+                // teardown.
                 lock (_loanLock)
                 {
-                    try { PayItmRestoreDebtsThroughThePause(); }
+                    try
+                    {
+                        if (_output == null || _output.IsPaused)
+                            PayItmRestoreDebtsThroughThePause();
+                        else if (_itmRestoreDebts.Count > 0)
+                            SimHub.Logging.Current.Info(
+                                "FanaBridge: a device removed while a hardware test was starting owed ITM its gate-on. The test did not start, and the gate-on is sent later.");
+                    }
                     catch (Exception ex)
                     {
                         SimHub.Logging.Current.Warn("FanaBridge: paying an ITM gate-on at hand-back: " + ex.Message);

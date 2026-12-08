@@ -549,6 +549,43 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             }
         }
 
+        // Asks the base which steering wheel is fitted, and gives up after
+        // two seconds without an answer.
+        private const string AskWhichWheelThenWait =
+            "{\"id\":\"probe\",\"title\":\"A probe\",\"mode\":\"standalone\",\"steps\":[" +
+            "{\"type\":\"readIdentity\",\"id\":\"who\",\"timeoutMs\":2000}," +
+            "{\"type\":\"instruct\",\"id\":\"end\",\"text\":\"Finish\"}]}";
+
+        // A step can send its command and lose the base before the answer.
+        // It then runs out of time with the base away, and was told the
+        // base "was not connected when this step came to send to it",
+        // which it was. What is said is what is known: the base was not
+        // there when the step ran out of time.
+        [Fact]
+        public async Task A_step_that_sent_its_command_and_then_lost_the_base_is_not_told_the_base_was_away_when_it_came_to_send()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, AskWhichWheelThenWait);
+            using (var session = Start(host))
+            {
+                int rig = Hosted(session).RigThreadId;
+                var start = session.Runner.StartAsync();
+                Until(() => bench.Wire.Sent().Any(r => r.Thread == rig && r.Hex.StartsWith("FF0802", StringComparison.Ordinal)),
+                    "the step never asked the base");
+                bench.Wire.Connected = false;   // asked, and the base goes before it answers
+                await start;
+                Assert.Equal(RunnerState.Failed, session.Runner.State);
+                Assert.Equal(StepFailureKind.TimedOutWaitingForBase, session.Runner.LastFailure);
+
+                string told = host.Wording.FailureText(session.Runner.Current!, session.Runner.LastFailure, session.Runner.LastError!);
+
+                Assert.StartsWith("The wheel base was not connected when this step ran out of time.", told);
+                Assert.DoesNotContain("came to send", told);
+                Assert.Contains("press R", told);
+                session.Runner.Abort();
+            }
+        }
+
         // The line at the top right, and the log line at the bottom, are read
         // by the tester too.
         [Fact]
@@ -1001,6 +1038,70 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Empty(bench.Wire.Since(mark));
         }
 
+        // Teardown marks the session as its own, tells the window to close,
+        // and then ends the session itself. The window's close can get to
+        // the session first and end it. That close says nothing and hands
+        // nothing back, because teardown owns the session; and teardown,
+        // finding the session over, used to leave it alone. Nobody then
+        // switched ITM back on, and nobody said it was off. The base is
+        // gone while the session ends here, so its own exit rules cannot
+        // switch ITM back on, and is back by the time teardown gets to it.
+        [Fact]
+        public async Task A_session_the_window_ended_after_teardown_began_still_has_its_itm_switched_back_on_by_teardown()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            var hosted = Hosted(session);
+            await session.Runner.StartAsync();
+            Until(() => session.Host.Status.Ok == true, "the session never saw the base");
+            bench.Wire.Connected = false;
+            Until(() => session.Host.Status.Ok == false, "the session never noticed the base had gone");
+
+            hosted.MarkForTeardown();   // teardown has begun,
+            session.Runner.Abort();     // and the close it posted to the window gets to the session first
+            session.Dispose();
+            Until(() => hosted.Ended, "the rig thread never finished");
+            Assert.Null(session.Problem);
+            Assert.True(hosted.Rig.GateLeftOff);
+
+            bench.Wire.Connected = true;
+            int mark = bench.Wire.Count;
+            Assert.True(host.EndForTeardown());
+
+            Assert.Equal(new[] { GateOn }, bench.Wire.Since(mark));
+            Assert.False(hosted.Rig.GateLeftOff);
+            Assert.Equal(0, HardwareTestNotices.Count);
+        }
+
+        // The same with the base still gone when teardown gets to it: ITM
+        // stays off, and the person is told by the settings page.
+        [Fact]
+        public async Task A_session_the_window_ended_after_teardown_began_that_left_itm_off_leaves_the_notice_for_the_settings_page()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var session = Start(host);
+            var hosted = Hosted(session);
+            await session.Runner.StartAsync();
+            Until(() => session.Host.Status.Ok == true, "the session never saw the base");
+            bench.Wire.Connected = false;
+            Until(() => session.Host.Status.Ok == false, "the session never noticed the base had gone");
+
+            hosted.MarkForTeardown();
+            session.Runner.Abort();
+            session.Dispose();
+            Until(() => hosted.Ended, "the rig thread never finished");
+            Assert.Null(session.Problem);
+            Assert.Equal(0, HardwareTestNotices.Count);
+
+            Assert.True(host.EndForTeardown());
+
+            var notice = Assert.Single(HardwareTestNotices.Take());
+            Assert.Equal(PluginLabHost.GateLeftOffTitle, notice.Title);
+            Assert.Equal(PluginLabHost.GateLeftOffAtShutdown, notice.Message);
+        }
+
         // ── ITM left off, and when the person hears of it ────────────────
 
         // Runs the test in its window (built, never shown) to the point where
@@ -1106,10 +1207,14 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             var bench = Bench.WithWheel(Gt3);
             var host = Host(bench, GateOffThenShow);
             var told = new List<string>();
+            var said = new List<string>();
+            DateTime started = default;
             using (var release = new ManualResetEventSlim())
             {
                 StoppedInTheMiddleOfAStep(bench, host, release, told, (window, hosted) =>
                 {
+                    started = hosted.StartedAt;
+                    window.TellForTest = (text, caption, error) => { lock (told) { told.Add(caption); said.Add(text); } };
                     Click(window, "AnotherButton");   // back to the list
                     bench.Wire.Connected = false;
                     release.Set();
@@ -1119,6 +1224,49 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             }
             Assert.Equal(new[] { "The test is still finishing", PluginLabHost.GateLeftOffTitle }, told.ToArray());
             Assert.Equal(0, HardwareTestNotices.Count);
+
+            // The person is back at the list and can have started another
+            // test by now: the dialog says which test it is about.
+            string text = Assert.Single(said);
+            Assert.StartsWith("This is about the hardware test that was started at " + started.ToString("t") + ".", text);
+            Assert.EndsWith(PluginLabHost.GateLeftOff, text);
+        }
+
+        // The window's dispatcher can take the late notice and shut down
+        // before it gets to it, as when SimHub is closing. Taken is not
+        // told: the notice is kept for the settings page, and for the log.
+        [Fact]
+        public void A_late_itm_notice_the_window_took_and_never_got_to_is_kept_for_the_settings_page()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var told = new List<string>();
+            DateTime started = default;
+            using (var release = new ManualResetEventSlim())
+            using (var taken = new ManualResetEventSlim())
+            {
+                StoppedInTheMiddleOfAStep(bench, host, release, told, (window, hosted) =>
+                {
+                    started = hosted.StartedAt;
+                    window.Dispatcher.Hooks.OperationPosted += (s, e) =>
+                    {
+                        if (Environment.CurrentManagedThreadId == hosted.RigThreadId) taken.Set();
+                    };
+                    bench.Wire.Connected = false;
+                    release.Set();
+                    // The window's thread is busy here, so nothing it is handed runs.
+                    Assert.True(taken.Wait(Wait));
+                    bench.Wire.BeforeSend = null;
+
+                    window.Dispatcher.InvokeShutdown();
+                });
+            }
+
+            Until(() => HardwareTestNotices.Count == 1, "the notice was lost");
+            var notice = Assert.Single(HardwareTestNotices.Take());
+            Assert.Equal(PluginLabHost.GateLeftOffTitle, notice.Title);
+            Assert.Equal(PluginLabHost.GateLeftOffLateFor(started), notice.Message);
+            Assert.Equal(new[] { "The test is still finishing" }, told.ToArray());
         }
 
         // With the window closed by then, it is kept for the settings page,
@@ -1151,7 +1299,9 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 Assert.Equal(1, Volatile.Read(ref raised));
                 var notice = Assert.Single(HardwareTestNotices.Take());
                 Assert.Equal(PluginLabHost.GateLeftOffTitle, notice.Title);
-                Assert.Equal(PluginLabHost.GateLeftOff, notice.Message);
+                // Read some time later, when another test may have been run: it says which test it is about.
+                Assert.Equal(PluginLabHost.GateLeftOffLateFor(host.LastSession!.StartedAt), notice.Message);
+                Assert.StartsWith("This is about the hardware test that was started at ", notice.Message);
                 Assert.Equal(new[] { "The test is still finishing" }, told.ToArray());
             }
             finally
