@@ -37,7 +37,8 @@ namespace FanaBridge.HardwareLab.Host
             _options = options ?? throw new ArgumentNullException(nameof(options));
         }
 
-        public LabCapabilities Capabilities { get; } = new LabCapabilities(SoftwareActionNames);
+        public LabCapabilities Capabilities { get; } =
+            new LabCapabilities(new[] { ScenarioMode.Standalone, ScenarioMode.SimHub }, SoftwareActionNames);
 
         public string SessionRoot => _options.Output;
 
@@ -129,18 +130,40 @@ namespace FanaBridge.HardwareLab.Host
         private StandaloneConnection Standalone =>
             _connection ?? throw new InvalidOperationException("This step needs standalone mode.");
 
-        /// <summary>Set by <see cref="Dispose"/> when a disabled base could not be re-enabled.</summary>
+        /// <summary>
+        /// Set by <see cref="Dispose"/> when a disabled base could not be
+        /// re-enabled, or when the rig thread was still in a step and has yet
+        /// to leave the base tidy.
+        /// </summary>
         public LabNotice? Problem { get; private set; }
 
+        /// <summary>
+        /// Closes the EXE's side. Disposing the connection is what meets the
+        /// host's obligation: its rig thread runs the exit rules after its
+        /// last tick and then closes the base.
+        /// </summary>
         public void Dispose()
         {
             try { _connection?.Dispose(); }
             finally
             {
-                string? problem = _software.RestoreDevices();
-                Problem = problem == null ? null : new LabNotice("The base is still disabled", problem);
+                Problem = ProblemFor(_software.RestoreDevices(), _connection?.StillStopping == true);
                 HidTrace.Stop(TimeSpan.FromSeconds(5));
             }
         }
+
+        /// <summary>
+        /// What to tell the person after a session. A base that could not be
+        /// re-enabled comes first: nothing can be sent to it, so a rig thread
+        /// that is still stopping has nothing left to tidy.
+        /// </summary>
+        internal static LabNotice? ProblemFor(string? restoreProblem, bool stillStopping) =>
+            restoreProblem != null ? new LabNotice("The base is still disabled", restoreProblem)
+            : stillStopping ? StillStoppingNotice
+            : null;
+
+        private static readonly LabNotice StillStoppingNotice = new LabNotice("The lab is still finishing a step",
+            "A step was still running on the base when the session ended. When it finishes, the lab blanks what it lit, hands the display back and turns ITM back on if it had turned it off.\n\n" +
+            "Leave the lab open for a few seconds before closing it. If it is closed first, the wheel can be left as the step had it, and ITM can stay off until FanaBridge or the Fanatec app turns it on.");
     }
 }

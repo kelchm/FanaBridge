@@ -82,12 +82,14 @@ namespace FanaBridge.Lab.Engine
         public LabNotice? Problem { get; private set; }
 
         /// <summary>
-        /// Ends the session, however it ended. The rig leaves the base tidy
-        /// first, while the connection is open; then the host closes its side.
+        /// Ends the session, however it ended, from the thread that ends it.
+        /// The rig is closed to work first, so no step is left waiting and
+        /// none can start; then the host closes its side, which is where the
+        /// base is left tidy (see <see cref="ILabHostSession"/>).
         /// </summary>
         public void Dispose()
         {
-            try { Host.Rig?.End(); }
+            try { Host.Rig?.CloseToWork(); }
             finally
             {
                 Host.Dispose();

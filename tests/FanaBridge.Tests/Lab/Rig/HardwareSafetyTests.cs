@@ -107,6 +107,7 @@ namespace FanaBridge.Tests.Lab.Rig
             var rig = Attached(io);
             rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
             rig.OnWheelChanged();
+            rig.Tick(connected: true);
             Assert.Equal("FF050201", io.Log.Last());
         }
 
@@ -116,12 +117,52 @@ namespace FanaBridge.Tests.Lab.Rig
             var io = new RigTransport();
             var rig = Attached(io);
             rig.OnWheelChanged();
+            rig.Tick(connected: true);
             Assert.Empty(io.Log);
 
             rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
             io.Connected = false;
             rig.OnWheelChanged();
+            rig.Tick(connected: true);   // the owner has not noticed yet; the connection itself says it is gone
             Assert.DoesNotContain("FF050201", io.Log);
+
+            io.Connected = true;
+            rig.OnWheelChanged();
+            rig.Tick(connected: false);   // the owner says the base cannot be reached
+            Assert.DoesNotContain("FF050201", io.Log);
+        }
+
+        [Fact]
+        public async Task A_wheel_change_raised_from_another_thread_during_an_ITM_step_is_acted_on_only_at_the_tick()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var page = rig.SetAsync(new Step { Type = StepType.Set, Id = "itm", Output = "itm", Page = 1 }, CancellationToken.None);
+            rig.Tick(connected: true);   // the step begins: the ITM lifecycle starts
+            rig.Tick(connected: true);
+            Assert.False(page.IsCompleted, "the ITM step should still be waiting for the page");
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));   // mid gate cycle
+            var before = io.Sent();
+
+            // As a settings window saving a profile raises it: on its own
+            // thread, while the hardware thread is between ticks of the step.
+            await Task.Run(() => rig.OnWheelChanged());
+
+            Assert.Equal(before, io.Sent());   // nothing sent from that thread
+            Assert.True(rig.Gate.GatedOff);
+            Assert.False(page.IsCompleted, "the ITM step was stopped from the thread that raised the change");
+
+            rig.Tick(connected: true);
+
+            // The tick acts on it before anything else: the gate-on, and
+            // nothing more from a lifecycle that has been stopped.
+            Assert.Equal(new[] { "FF050201" }, io.Sent().Skip(before.Length));
+            Assert.False(rig.Gate.GatedOff);
+            Assert.True((await page).Ok);   // the step ends, as it does for a wheel change on the hardware thread
+
+            int after = io.Sent().Length;
+            rig.Tick(connected: true);   // acted on once
+            Assert.Equal(after, io.Sent().Length);
         }
 
         [Fact]
@@ -138,7 +179,7 @@ namespace FanaBridge.Tests.Lab.Rig
             rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));   // an interrupted gate cycle
             io.Log.Clear();
 
-            Assert.True(await EndWhileTicking(rig));
+            rig.RunExitRules();
 
             // Rev LEDs blanked, the 7-segment handed back, then the gate-on.
             Assert.Equal(new[] { "FF010000", "01F80901", "FF050201" }, io.Log);
@@ -146,38 +187,133 @@ namespace FanaBridge.Tests.Lab.Rig
         }
 
         [Fact]
-        public async Task Ending_lets_go_of_a_lent_connection_and_sends_nothing_more()
+        public void The_exit_rules_let_go_of_a_lent_connection_and_send_nothing_more()
         {
             var io = new RigTransport();
             var wheelbase = new FanatecWheelbase(io, new NoBus(), () => 0);
             var rig = new LabRig(_ => { });
             rig.Attach(wheelbase);
-            Assert.True(await EndWhileTicking(rig));
+            rig.RunExitRules();
 
             // The owner keeps using the connection: a later gate-off of its
-            // own, more ticks. None of it is the lab's business any more.
+            // own, a wheel change, more ticks. None of it is the lab's
+            // business any more.
             rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
             io.Log.Clear();
+            rig.OnWheelChanged();
             rig.Tick(connected: true);
-            Assert.True(rig.End());   // ending twice is harmless
+            rig.RunExitRules();   // running them twice is harmless
             Assert.Empty(io.Log);
             Assert.True(io.Connected);   // the rig never closes what it was lent
         }
 
         [Fact]
-        public void Ending_cancels_steps_still_queued_and_does_not_wait_for_a_rig_that_was_never_attached()
+        public void The_exit_rules_do_nothing_for_a_rig_that_was_never_attached()
         {
             var rig = new LabRig(_ => { });
             var queued = rig.BlankAsync("all", CancellationToken.None);
-            Assert.True(rig.End(timeoutMs: 60000));
+            rig.RunExitRules();
+            rig.RunExitRules();
             Assert.True(queued.IsCanceled);
+            Assert.Throws<InvalidOperationException>(() => rig.Attach(new FanatecWheelbase(new RigTransport(), new NoBus(), () => 0)));
         }
 
         [Fact]
-        public void Ending_reports_a_hardware_thread_that_never_answered()
+        public void The_exit_rules_run_only_when_the_owner_calls_them_and_not_on_a_tick_after_the_rig_is_closed_to_work()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.SetAsync(new Step { Type = StepType.Set, Id = "rev", Output = "revLeds", Color = "#FF0000", Count = 9 }, CancellationToken.None);
+            rig.Tick(connected: true);
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            io.Log.Clear();
+
+            rig.CloseToWork();
+            rig.Tick(connected: true);   // the owner has not stopped yet
+            Assert.Empty(io.Log);
+
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF010000", "FF050201" }, io.Log);
+        }
+
+        [Fact]
+        public async Task Closing_to_work_settles_the_step_in_progress_and_the_steps_queued_from_any_thread_without_a_tick()
         {
             var rig = Attached(new RigTransport());
-            Assert.False(rig.End(timeoutMs: 50));
+            int runs = 0;
+            var inProgress = rig.RunAsync(_ => { runs++; return null; }, CancellationToken.None, timeoutMs: 60000);
+            var queued = rig.BlankAsync("all", CancellationToken.None);
+            rig.Tick(connected: true);
+            Assert.Equal(1, runs);
+            Assert.False(inProgress.IsCompleted);
+
+            // From the thread closing the session, with the hardware thread
+            // not ticking at all: nothing may be left waiting on it.
+            await Task.Run(() => rig.CloseToWork());
+
+            Assert.True(inProgress.IsCanceled, "the step in progress was left waiting");
+            Assert.True(queued.IsCanceled, "a queued step was left waiting");
+
+            rig.Tick(connected: true);
+            rig.Tick(connected: true);
+            Assert.Equal(1, runs);   // a settled step is not run again
+        }
+
+        [Fact]
+        public void New_work_is_refused_once_the_rig_is_closed_to_work()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.CloseToWork();
+            rig.CloseToWork();   // closing twice is harmless
+
+            int runs = 0;
+            var late = new[]
+            {
+                rig.SetAsync(new Step { Type = StepType.Set, Id = "rev", Output = "revLeds", Color = "#FF0000", Count = 9 }, CancellationToken.None),
+                rig.BlankAsync("all", CancellationToken.None),
+                rig.ReadIdentityAsync(new Step { Type = StepType.ReadIdentity, Id = "id" }, CancellationToken.None),
+                rig.RunAsync(_ => { runs++; return StepResult.Success(); }, CancellationToken.None, timeoutMs: 60000),
+            };
+            Assert.All(late, t => Assert.True(t.IsCanceled, "work queued after closing must complete at once as cancelled"));
+
+            rig.Tick(connected: true);
+            Assert.Equal(0, runs);
+            Assert.Empty(io.Log);
+        }
+
+        [Fact]
+        public async Task A_step_the_hardware_thread_is_in_the_middle_of_when_the_rig_closes_runs_to_its_end_and_its_result_is_dropped()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            using (var started = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                var step = rig.RunAsync(_ =>
+                {
+                    started.Set();
+                    release.Wait();
+                    io.SendCol03(Report(0xAA, 0xBB, 0xCC, 0xDD));
+                    return StepResult.Success("finished");
+                }, CancellationToken.None, timeoutMs: 60000);
+                var hardwareThread = Task.Run(() => rig.Tick(connected: true));
+                try
+                {
+                    Assert.True(started.Wait(10000));
+
+                    rig.CloseToWork();   // does not wait for the step
+                    Assert.True(step.IsCanceled);
+                    Assert.Empty(io.Sent());
+                }
+                finally
+                {
+                    release.Set();   // the step ends, whatever was found above
+                }
+                await hardwareThread;
+                Assert.Equal(new[] { "AABBCCDD" }, io.Sent());   // the step still finished what it was sending
+                Assert.True(step.IsCanceled);
+            }
         }
 
         [Fact]
@@ -216,18 +352,6 @@ namespace FanaBridge.Tests.Lab.Rig
             var rig = new LabRig(_ => { });
             rig.Attach(new FanatecWheelbase(io, new NoBus(), () => 0));
             return rig;
-        }
-
-        /// <summary>Ends the rig from another thread, as a session does, while this one ticks as the hardware thread.</summary>
-        private static async Task<bool> EndWhileTicking(LabRig rig)
-        {
-            var end = Task.Run(() => rig.End(timeoutMs: 60000));
-            while (!end.IsCompleted)
-            {
-                rig.Tick(connected: true);
-                await Task.Delay(1);
-            }
-            return await end;
         }
 
         private static byte[] Report(params byte[] head)

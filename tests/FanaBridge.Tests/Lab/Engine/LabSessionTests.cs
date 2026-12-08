@@ -14,7 +14,7 @@ namespace FanaBridge.Tests.Lab.Engine
     /// <summary>
     /// What a session does the same way in every host: it makes the folder,
     /// saves the scenario into it, hands the host what identifies the session,
-    /// and ends the rig before the host closes its side.
+    /// and closes the rig to work before the host closes its side.
     /// </summary>
     public class LabSessionTests : IDisposable
     {
@@ -119,19 +119,54 @@ namespace FanaBridge.Tests.Lab.Engine
         }
 
         [Fact]
-        public void Ending_a_session_ends_the_rig_before_the_host_closes_its_side()
+        public void A_scenario_in_a_mode_the_host_does_not_offer_is_refused_before_anything_is_opened()
         {
-            var host = new FakeLabHost(_root, "usbRestart") { Rig = new LabRig(_ => { }) };
-            var queued = host.Rig.BlankAsync("all", default);
+            var host = new FakeLabHost(_root, new[] { ScenarioMode.Standalone }, "usbRestart");
+            var manual = Scenario.Parse("{\"id\":\"m\",\"title\":\"T\",\"mode\":\"simHub\",\"steps\":[{\"type\":\"instruct\",\"text\":\"Look\"}]}");
+
+            var ex = Assert.Throws<InvalidOperationException>(() => LabSession.Start(manual, host, "", _ => { }));
+            Assert.Contains("SimHub mode", ex.Message);
+            Assert.Null(host.Opened);
+        }
+
+        [Fact]
+        public void Ending_a_session_closes_the_rig_to_work_before_the_host_closes_its_side()
+        {
+            var rig = new LabRig(_ => { });
+            var host = new FakeLabHost(_root, "usbRestart") { Rig = rig };
+            var queued = rig.BlankAsync("all", default);
             var session = LabSession.Start(Scenario.Parse(Json), host, "", _ => { });
             host.ProblemOnDispose = new LabNotice("Still disabled", "Run this by hand.");
+
+            // What the host finds when it comes to close its side. A step
+            // queued then is refused only if the rig was closed first, so this
+            // fails if the session closes the host before the rig.
+            bool? queuedWasSettled = null, newWorkWasRefused = null;
+            host.OnDispose = () =>
+            {
+                queuedWasSettled = queued.IsCanceled;
+                newWorkWasRefused = rig.BlankAsync("all", default).IsCanceled;
+            };
 
             Assert.False(queued.IsCanceled);
             session.Dispose();
 
-            Assert.True(queued.IsCanceled, "the rig was not ended");
+            Assert.True(queuedWasSettled, "the host closed its side with a step still waiting on the rig");
+            Assert.True(newWorkWasRefused, "the host closed its side while the rig still took work");
             Assert.Equal("dispose", host.Events.Last());
             Assert.Equal("Still disabled", session.Problem!.Title);
+        }
+
+        [Fact]
+        public void A_host_that_fails_to_close_still_leaves_no_step_waiting()
+        {
+            var rig = new LabRig(_ => { });
+            var host = new FakeLabHost(_root, "usbRestart") { Rig = rig, OnDispose = () => throw new InvalidOperationException("the trace would not close") };
+            var queued = rig.BlankAsync("all", default);
+            var session = LabSession.Start(Scenario.Parse(Json), host, "", _ => { });
+
+            Assert.Throws<InvalidOperationException>(() => session.Dispose());
+            Assert.True(queued.IsCanceled);
         }
     }
 }

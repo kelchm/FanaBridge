@@ -171,17 +171,19 @@ namespace FanaBridge.Lab.Scenarios
         [JsonIgnore]
         public string? SourceText { get; private set; }
 
-        public static readonly string[] SetOutputs =
-            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "displayOwnership", "itm", "raw", "buttonAnimation" };
+        // The names validation accepts. Read-only, so no caller can change
+        // what every later scenario is checked against.
+        public static IReadOnlyList<string> SetOutputs { get; } = Array.AsReadOnly(new[]
+            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "displayOwnership", "itm", "raw", "buttonAnimation" });
 
-        public static readonly string[] BlankOutputs =
-            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "itm", "all" };
+        public static IReadOnlyList<string> BlankOutputs { get; } = Array.AsReadOnly(new[]
+            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "itm", "all" });
 
-        public static readonly string[] StandaloneActions =
-            { "usbRestart", "usbDisable", "usbEnable", "labDisconnect", "labReconnect" };
+        public static IReadOnlyList<string> StandaloneActions { get; } = Array.AsReadOnly(new[]
+            { "usbRestart", "usbDisable", "usbEnable", "labDisconnect", "labReconnect" });
 
-        public static readonly string[] SimHubActions =
-            { "usbRestart", "usbDisable", "usbEnable", "startSimHub", "stopSimHub", "restartSimHub" };
+        public static IReadOnlyList<string> SimHubActions { get; } = Array.AsReadOnly(new[]
+            { "usbRestart", "usbDisable", "usbEnable", "startSimHub", "stopSimHub", "restartSimHub" });
 
         private const int MaxTemplateDepth = 5;
 

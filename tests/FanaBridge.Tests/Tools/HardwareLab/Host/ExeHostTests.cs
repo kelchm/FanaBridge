@@ -19,6 +19,20 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Host
         }
 
         [Fact]
+        public void The_exe_offers_both_scenario_modes()
+        {
+            var host = new ExeHost(new LabOptions());
+            Assert.Equal(new[] { ScenarioMode.Standalone, ScenarioMode.SimHub }, host.Capabilities.Modes.OrderBy(m => m));
+        }
+
+        [Fact]
+        public void The_names_the_scenario_format_allows_cannot_be_changed_by_a_caller()
+        {
+            foreach (var names in new[] { Scenario.SetOutputs, Scenario.BlankOutputs, Scenario.StandaloneActions, Scenario.SimHubActions })
+                Assert.Throws<System.NotSupportedException>(() => ((System.Collections.Generic.IList<string>)names)[0] = "anything");
+        }
+
+        [Fact]
         public void The_exe_can_run_every_bundled_scenario()
         {
             var host = new ExeHost(new LabOptions());

@@ -1,8 +1,16 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 using FanaBridge.Core.Devices;
+using FanaBridge.HardwareLab.Host;
 using FanaBridge.HardwareLab.Rig;
+using FanaBridge.Lab.Engine;
+using FanaBridge.Lab.Rig;
+using FanaBridge.Lab.Scenarios;
+using FanaBridge.Tests.Lab.Hosting;
 using FanaBridge.Tests.TestDoubles;
 using Xunit;
 
@@ -12,7 +20,8 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
     /// What keeps the developer exe from leaving the hardware worse than it
     /// found it, in the parts only it has: a disabled base can always be found
     /// again, an ambiguous device is never picked, and the lab's own
-    /// connection is not closed with the ITM gate left off.
+    /// connection is not closed with the ITM gate left off or the base left
+    /// lit, however the session ended.
     /// </summary>
     public class HostSafetyTests : IDisposable
     {
@@ -73,6 +82,107 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
             Assert.True(gateOn >= 0, "no gate-on was sent");
             Assert.True(gateOn < io.Log.IndexOf("disconnect"), "the gate-on came after the handles closed");
             Assert.False(connection.LabRig.Gate.GatedOff);
+        }
+
+        private const string Json =
+            "{\"id\":\"s\",\"title\":\"T\",\"mode\":\"standalone\",\"steps\":[{\"type\":\"instruct\",\"id\":\"end\",\"text\":\"Done\"}]}";
+
+        private static readonly string[] ExitRules = { "FF010000", "01F80901", "FF050201" };
+
+        /// <summary>
+        /// A session on the EXE's own connection, with its rig thread running
+        /// around a fake transport: rev LEDs lit, the 7-segment taken, and a
+        /// gate cycle interrupted, so every exit rule has something to do.
+        /// </summary>
+        private async Task<(LabSession Session, StandaloneConnection Connection, RigTransport Io)> LitSession(int stopTimeoutMs, Func<long>? clock = null)
+        {
+            var io = new RigTransport();
+            var connection = new StandaloneConnection(_ => { }, () => new FanatecWheelbase(io, new OneBaseBus(), clock ?? (() => 0))) { StopTimeoutMs = stopTimeoutMs };
+            string root = Path.GetDirectoryName(_recoveryFile)!;
+            var host = new FakeLabHost(root) { Rig = connection.LabRig, OnDispose = connection.Dispose };
+            connection.Start();
+            var session = LabSession.Start(Scenario.Parse(Json), host, "", _ => { });
+
+            var rig = connection.LabRig;
+            Assert.True((await rig.SetAsync(new Step { Type = StepType.Set, Id = "rev", Output = "revLeds", Color = "#FF0000", Count = 9 }, CancellationToken.None)).Ok);
+            Assert.True((await rig.SetAsync(new Step { Type = StepType.Set, Id = "own", Output = "displayOwnership", Host = true }, CancellationToken.None)).Ok);
+            Assert.True((await rig.RunAsync(_ => rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)) ? StepResult.Success() : StepResult.Failure("not sent"),
+                CancellationToken.None, timeoutMs: 60000)).Ok);
+            return (session, connection, io);
+        }
+
+        private static bool WaitForClose(RigTransport io, int from) =>
+            SpinWait.SpinUntil(() => io.Sent().Skip(from).Contains("disconnect"), 10000);
+
+        [Fact]
+        public async Task Ending_a_session_runs_the_exit_rules_on_the_rig_thread_and_then_closes_the_base()
+        {
+            var (session, connection, io) = await LitSession(stopTimeoutMs: 10000);
+            await Task.Delay(100);   // the rig thread is idle, between ticks
+            int before = io.Sent().Length;
+
+            session.Dispose();
+
+            // Dispose waited for the rig thread, which ran the exit rules and
+            // only then closed the base.
+            Assert.False(connection.StillStopping);
+            Assert.Equal(ExitRules.Concat(new[] { "disconnect" }), io.Sent().Skip(before));
+            Assert.Null(ExeHostSession.ProblemFor(null, connection.StillStopping));
+        }
+
+        [Fact]
+        public async Task A_step_that_outlasts_the_end_of_the_session_is_still_followed_by_the_exit_rules_before_the_base_is_closed()
+        {
+            // The wheelbase's clock jumps a minute at every reading, so the
+            // identity keep-alive is due each time the connection is serviced.
+            // Had the rig thread serviced it once more between the stop and
+            // the exit rules, a keep-alive would show between them below.
+            long now = 0;
+            var (session, connection, io) = await LitSession(stopTimeoutMs: 50, clock: () => Interlocked.Add(ref now, 60000));
+            using (var started = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                // A step the rig thread cannot be hurried through, as a raw
+                // step with waits between its reports is.
+                var inFlight = connection.LabRig.RunAsync(_ =>
+                {
+                    started.Set();
+                    release.Wait();
+                    return StepResult.Success();
+                }, CancellationToken.None, timeoutMs: 60000);
+                int before;
+                try
+                {
+                    Assert.True(started.Wait(10000));
+                    before = io.Sent().Length;
+
+                    session.Dispose();   // gives up waiting for the rig thread after 50 ms
+
+                    Assert.True(connection.StillStopping);
+                    Assert.True(inFlight.IsCanceled, "the step in flight was left waiting");
+                    Assert.True(connection.LabRig.BlankAsync("all", CancellationToken.None).IsCanceled, "the rig still took work");
+                    Assert.Equal(before, io.Sent().Length);   // not tidied yet, and not closed over the step's head
+                    Assert.Equal("The lab is still finishing a step", ExeHostSession.ProblemFor(null, connection.StillStopping)!.Title);
+                }
+                finally
+                {
+                    release.Set();   // the step ends, whatever was found above
+                }
+
+                Assert.True(WaitForClose(io, before), "the base was never closed");
+                // Blanked, the 7-segment handed back and the gate turned on,
+                // all before the handles closed, and nothing else on the way:
+                // the rig thread went straight from the step to the rules.
+                Assert.Equal(ExitRules.Concat(new[] { "disconnect" }), io.Sent().Skip(before));
+                Assert.False(connection.LabRig.Gate!.GatedOff);
+            }
+        }
+
+        [Fact]
+        public void A_base_that_is_still_disabled_is_what_the_person_is_told_about_first()
+        {
+            Assert.Equal("The base is still disabled", ExeHostSession.ProblemFor("Run pnputil.", stillStopping: true)!.Title);
+            Assert.Equal("Run pnputil.", ExeHostSession.ProblemFor("Run pnputil.", stillStopping: false)!.Message);
         }
 
         private static byte[] Report(params byte[] head)

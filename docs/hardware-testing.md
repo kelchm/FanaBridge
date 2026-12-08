@@ -123,7 +123,7 @@ In an FF 08 report, byte `0x18` (characters 48–49 of `hex`, counting from zero
 
 The hardware lab is a developer tool in two projects:
 
-- `src/FanaBridge.Lab` is the part that runs a scenario: the scenario format and its validation, the step runner and its window, the output commands and the ITM handling. It does not open the base or start a trace itself. The program it runs in, its host, does that, and says which steps it can run. A scenario that needs a step its host cannot run is listed, with the reason, and cannot be started.
+- `src/FanaBridge.Lab` is the part that runs a scenario: the scenario format and its validation, the step runner and its window, the output commands and the ITM handling. It does not open the base or start a trace itself. The program it runs in, its host, does that, and says which modes it offers and which steps it can run. A scenario in a mode its host does not offer, or with a step its host cannot run, is listed, with the reason, and cannot be started.
 - `tools/FanaBridge.HardwareLab` is the EXE, the host described on this page. It can run every step. It adds its own connection to the base, the USB and SimHub steps, the SimHub mode, and the commands that compare and summarise sessions.
 
 Both are built with the solution and tested in CI. Nothing in the plugin references either, and neither is part of the plugin artifact.
@@ -148,7 +148,7 @@ Standalone sessions drive the base through FanaBridge.Core, so they send what th
 - The SRM query, `00 DE FA AD` on col03, which Core sends to identify an SRM kit. It is not documented by Fanatec.
 - `FF 05 02 01`, the ITM gate-on. The gate is persistent: it survives power cycles. The lifecycle's cold bring-up and its last recovery rung both send gate-off, a page set, and gate-on, so the lab remembers a gate-off it sent without a delivered gate-on and sends gate-on when it lets ITM go, at a timeout, a cancel, an abort or the end of the session. There is no command to read the gate's state, so the lab never changes a gate it did not turn off itself.
 
-On the way out of a standalone session (the end, an abort or closing the window), the lab also blanks every output it lit, as best it can, and hands the 7-segment back to the firmware.
+On the way out of a standalone session (the end, an abort or closing the window), the lab also blanks every output it lit, as best it can, and hands the 7-segment back to the firmware. These exit rules, the gate-on included, run on the thread that does the lab's hardware work, straight after its last pass and before the lab closes its connection to the base. A step that thread is in the middle of is finished first. If that takes more than three seconds, the lab stops waiting and says so; the exit rules still run when the step ends, provided the lab is still open, so leave it open for a few seconds.
 
 ### The runner
 

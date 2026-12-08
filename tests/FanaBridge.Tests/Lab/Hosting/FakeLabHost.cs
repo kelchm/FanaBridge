@@ -16,10 +16,16 @@ namespace FanaBridge.Tests.Lab.Hosting
         public readonly List<string> Actions = new List<string>();
         public LabSessionInfo? Opened;
 
+        /// <summary>A host that offers both modes and runs the given software actions.</summary>
         public FakeLabHost(string sessionRoot, params string[] softwareActions)
+            : this(sessionRoot, new[] { ScenarioMode.Standalone, ScenarioMode.SimHub }, softwareActions)
+        {
+        }
+
+        public FakeLabHost(string sessionRoot, ScenarioMode[] modes, params string[] softwareActions)
         {
             SessionRoot = sessionRoot;
-            Capabilities = new LabCapabilities(softwareActions);
+            Capabilities = new LabCapabilities(modes, softwareActions);
         }
 
         // ── ILabHost ─────────────────────────────────────────────────────
@@ -48,6 +54,9 @@ namespace FanaBridge.Tests.Lab.Hosting
         /// <summary>What <see cref="Dispose"/> leaves in <see cref="Problem"/>.</summary>
         public LabNotice? ProblemOnDispose { get; set; }
 
+        /// <summary>The host closing its side: run by <see cref="Dispose"/>.</summary>
+        public Action? OnDispose { get; set; }
+
         public Task<StepResult> RunActionAsync(string action, CancellationToken ct)
         {
             Actions.Add(action);
@@ -57,6 +66,7 @@ namespace FanaBridge.Tests.Lab.Hosting
         public void Dispose()
         {
             Events.Add("dispose");
+            OnDispose?.Invoke();
             Problem = ProblemOnDispose;
         }
 

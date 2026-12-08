@@ -1,5 +1,5 @@
 using System;
-using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Diagnostics;
 using System.Threading;
 using System.Threading.Tasks;
@@ -20,22 +20,35 @@ namespace FanaBridge.Lab.Rig
     /// time. Every report goes through FanaBridge.Core's transport, so the HID
     /// trace records it like the plugin's.
     ///
+    /// A session ends in two parts. <see cref="CloseToWork"/> can be called
+    /// from any thread and does not wait: it refuses new steps and settles
+    /// the ones outstanding. <see cref="RunExitRules"/> is the owner's to
+    /// call, on the hardware thread, once it has stopped ticking and before it
+    /// closes or takes back the connection: it leaves the base as the lab
+    /// should.
+    ///
     /// Steps are queued from any thread. Everything else here belongs to the
-    /// hardware thread, except <see cref="End"/>.
+    /// hardware thread, except <see cref="CloseToWork"/>.
     /// </summary>
     public sealed class LabRig
     {
         private readonly Action<string> _log;
-        private readonly BlockingCollection<RigJob> _jobs = new BlockingCollection<RigJob>();
         private readonly Stopwatch _clock = Stopwatch.StartNew();
-        private readonly ManualResetEventSlim _ended = new ManualResetEventSlim();
+
+        // Guards the queue, _closed and taking a job as the current one, so
+        // closing from another thread can never miss a job on its way from
+        // the queue to the hardware thread.
+        private readonly object _sync = new object();
+        private readonly Queue<RigJob> _jobs = new Queue<RigJob>();
+        private bool _closed;
+        private RigJob? _current;
+
         private FanatecWheelbase? _wheelbase;
         private OutputCommands? _outputs;
         private LabItm? _itm;
         private ItmGateGuard? _gate;
-        private volatile bool _attached;
-        private volatile bool _endRequested;
-        private RigJob? _current;
+        private int _wheelChanged;
+        private volatile bool _exited;
 
         public LabRig(Action<string> log)
         {
@@ -54,12 +67,12 @@ namespace FanaBridge.Lab.Rig
         public void Attach(FanatecWheelbase wheelbase)
         {
             if (_wheelbase != null) throw new InvalidOperationException("The rig already has a connection.");
+            if (_exited) throw new InvalidOperationException("The rig has finished.");
             _wheelbase = wheelbase ?? throw new ArgumentNullException(nameof(wheelbase));
             _wheelbase.WheelChanged += OnWheelChanged;
             _outputs = new OutputCommands(_wheelbase.Transport);
             _gate = new ItmGateGuard(_wheelbase.Transport);
             _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
-            _attached = true;
         }
 
         public Task<StepResult> SetAsync(Step step, CancellationToken ct)
@@ -85,8 +98,13 @@ namespace FanaBridge.Lab.Rig
         public Task<StepResult> RunAsync(Func<bool, StepResult?> tick, CancellationToken ct, int timeoutMs) =>
             Enqueue(new HostJob(tick ?? throw new ArgumentNullException(nameof(tick))), ct, timeoutMs);
 
-        /// <summary>A wheel change: the lab goes idle on ITM, and turns a gate it left off back on.</summary>
-        internal void OnWheelChanged() => ReleaseItm(_wheelbase?.IsConnected ?? false);
+        /// <summary>
+        /// A wheel change, on whatever thread the connection raises it. This
+        /// only records it. The next <see cref="Tick"/> acts on it before
+        /// anything else, on the hardware thread: the lab goes idle on ITM, and
+        /// turns a gate it left off back on.
+        /// </summary>
+        internal void OnWheelChanged() => Interlocked.Exchange(ref _wheelChanged, 1);
 
         /// <summary>
         /// The owner's connection monitor saw the base go. Nothing can be sent
@@ -97,9 +115,38 @@ namespace FanaBridge.Lab.Rig
         private Task<StepResult> Enqueue(RigJob job, CancellationToken ct, int timeoutMs)
         {
             job.TimeoutMs = timeoutMs;
+            lock (_sync)
+            {
+                if (_closed)
+                {
+                    job.Tcs.TrySetCanceled();
+                    return job.Tcs.Task;
+                }
+                _jobs.Enqueue(job);
+            }
             ct.Register(() => job.Tcs.TrySetCanceled());
-            _jobs.Add(job);
             return job.Tcs.Task;
+        }
+
+        /// <summary>
+        /// Closes the rig to work, from any thread, without waiting for the
+        /// hardware thread. From here on a step that is queued completes at
+        /// once as cancelled, and the step in progress and every step still
+        /// queued are cancelled too, so nothing is left waiting on a rig that
+        /// will not run it. A step the hardware thread is in the middle of
+        /// still runs to its end there; only its result is dropped.
+        ///
+        /// This sends nothing. Leaving the base tidy is
+        /// <see cref="RunExitRules"/>, which the connection's owner calls.
+        /// </summary>
+        public void CloseToWork()
+        {
+            lock (_sync)
+            {
+                _closed = true;
+                while (_jobs.Count > 0) _jobs.Dequeue().Tcs.TrySetCanceled();
+                _current?.Tcs.TrySetCanceled();
+            }
         }
 
         // ── Hardware thread ──────────────────────────────────────────────
@@ -107,16 +154,16 @@ namespace FanaBridge.Lab.Rig
         /// <summary>
         /// One pass of the hardware thread, after the owner has serviced its
         /// connection. <paramref name="connected"/> is the owner's word on
-        /// whether the base can be reached this tick.
+        /// whether the base can be reached this tick. Does nothing once
+        /// <see cref="RunExitRules"/> has run.
         /// </summary>
         public void Tick(bool connected)
         {
-            if (_ended.IsSet) return;
+            if (_exited) return;
             var wb = _wheelbase ?? throw new InvalidOperationException("The rig has no connection yet.");
             try
             {
-                if (_endRequested) Finish();
-                else Work(wb, connected);
+                Work(wb, connected);
             }
             catch (Exception ex)
             {
@@ -127,22 +174,32 @@ namespace FanaBridge.Lab.Rig
 
         private void Work(FanatecWheelbase wb, bool connected)
         {
+            if (Interlocked.Exchange(ref _wheelChanged, 0) != 0)
+                ReleaseItm(connected && wb.IsConnected);
+
             if (connected)
             {
                 wb.DrainItmReports(r => _itm!.OnReport(r));
                 _itm!.Tick();
             }
 
-            if (_current == null && _jobs.TryTake(out var next))
+            if (_current == null)
             {
-                _current = next;
-                _current.StartedMs = _clock.ElapsedMilliseconds;
+                lock (_sync)
+                {
+                    if (_jobs.Count > 0)
+                    {
+                        _current = _jobs.Dequeue();
+                        _current.StartedMs = _clock.ElapsedMilliseconds;
+                    }
+                }
             }
             if (_current == null) return;
 
             if (_current.Tcs.Task.IsCompleted)
             {
-                // Cancelled from the runner (abort, redo): undo what it started.
+                // Cancelled from the runner (abort, redo) or by closing the
+                // rig to work: undo what it started.
                 if (_current.Begun) _current.Abandon(this, connected);
                 _current = null;
                 return;
@@ -173,34 +230,30 @@ namespace FanaBridge.Lab.Rig
         }
 
         /// <summary>
-        /// Ends the session's use of the connection, from the thread closing
-        /// the session (not the hardware thread). The next <see cref="Tick"/>
-        /// leaves the base as the lab should: it blanks what the lab lit,
-        /// hands the 7-segment back to the firmware, and turns ITM back on if
-        /// the lab left it gated off. This waits for that tick, so the owner
-        /// can close or take back the connection straight after. Steps still
-        /// queued are cancelled. Returns false when the hardware thread did not
-        /// get to it in time.
+        /// The exit rules: what the lab owes the base when a session ends,
+        /// however it ended. Blanks what the lab lit, hands the 7-segment back
+        /// to the firmware, and turns ITM back on if the lab left it gated
+        /// off. The gate is kept by the device, so a gate-on that is missed
+        /// here stays missed. Then lets go of the connection.
+        ///
+        /// The connection's owner calls this on the hardware thread, after
+        /// its last <see cref="Tick"/> and before it closes or takes back the
+        /// connection, with nothing of its own sent in between. Calling it
+        /// again does nothing, and so does calling it for a rig that was never
+        /// attached. It also closes the rig to work, in case the session has
+        /// not.
         /// </summary>
-        public bool End(int timeoutMs = 3000)
+        public void RunExitRules()
         {
-            _endRequested = true;
-            // Never attached: nothing was sent, and nothing is ticking.
-            bool done = !_attached || _ended.Wait(timeoutMs);
-            while (_jobs.TryTake(out var job)) job.Tcs.TrySetCanceled();
-            return done;
-        }
+            CloseToWork();
+            if (_exited) return;
+            _exited = true;
+            var wb = _wheelbase;
+            if (wb == null) return;   // never attached: nothing was sent
 
-        /// <summary>
-        /// Best effort on the way out (session end, abort, close): blank what
-        /// the lab lit, hand the 7-segment back to the firmware, and make sure
-        /// ITM is not left gated off. Then let go of the connection.
-        /// </summary>
-        private void Finish()
-        {
             try
             {
-                bool connected = _wheelbase?.IsConnected ?? false;
+                bool connected = wb.IsConnected;
                 try
                 {
                     if (connected) DoBlank("all");
@@ -210,11 +263,10 @@ namespace FanaBridge.Lab.Rig
                     _log("Blanking on exit failed: " + ex.Message);
                 }
                 ReleaseItm(connected);
-                if (_wheelbase != null) _wheelbase.WheelChanged -= OnWheelChanged;
             }
             finally
             {
-                _ended.Set();
+                wb.WheelChanged -= OnWheelChanged;
             }
         }
 
@@ -261,7 +313,7 @@ namespace FanaBridge.Lab.Rig
             bool ok = true;
             if (output == "all")
             {
-                foreach (var o in new System.Collections.Generic.List<string>(_outputs!.Touched))
+                foreach (var o in new List<string>(_outputs!.Touched))
                     ok &= _outputs.Blank(o);
                 if (_itm!.Active) ok &= _itm.Reset();
             }
