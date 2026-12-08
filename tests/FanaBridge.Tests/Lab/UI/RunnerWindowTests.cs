@@ -113,6 +113,34 @@ namespace FanaBridge.Tests.Lab.UI
             Assert.False(Directory.Exists(root));
         }
 
+        // A base can be switched on, or swapped, while the list is showing.
+        [Fact]
+        public void The_list_follows_what_the_host_says_of_starting_a_scenario_without_asking_for_the_scenarios_again()
+        {
+            OnStaThread(() =>
+            {
+                string? why = "No wheel base is connected.";
+                int listed = 0;
+                var host = new FakeLabHost(Path.GetTempPath()) { NotNow = s => why };
+                host.Listed.Add(ScenarioEntry.FromText("podium.json", ForPodium));
+                host.OnScenarios = () => listed++;
+                var window = new RunnerWindow(host);
+                var list = (ListBox)window.FindName("ScenarioList");
+                Assert.Equal(-1, list.SelectedIndex);
+                Assert.Equal(1, listed);
+
+                window.RefreshScenarios();
+                Assert.Equal("No wheel base is connected.", Property(list.Items[0], "Problem"));
+
+                why = null;   // the right base is switched on
+                window.RefreshScenarios();
+
+                Assert.Equal(0, list.SelectedIndex);
+                Assert.Equal("", Property(list.Items[0], "Problem"));
+                Assert.Equal(1, listed);
+            });
+        }
+
         private static string Property(object item, string name) => (string)item.GetType().GetProperty(name)!.GetValue(item)!;
 
         private const string OneInstruction =

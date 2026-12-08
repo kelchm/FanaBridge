@@ -57,6 +57,7 @@ namespace FanaBridge.Lab.UI
         private readonly DispatcherTimer _statusTimer;
         private readonly DispatcherTimer _listTimer;
         private string _listedAs = "";
+        private IReadOnlyList<ScenarioEntry> _entries = new ScenarioEntry[0];
         private LabSession? _session;
         private readonly List<QuestionView> _questions = new List<QuestionView>();
         private int _activeQuestion;
@@ -155,8 +156,14 @@ namespace FanaBridge.Lab.UI
 
         private void LoadScenarios()
         {
+            _entries = _host.Scenarios();
+            ShowScenarios();
+        }
+
+        private void ShowScenarios()
+        {
             var items = new List<ScenarioItem>();
-            foreach (var entry in _host.Scenarios())
+            foreach (var entry in _entries)
             {
                 var s = entry.Scenario;
                 if (s == null)
@@ -209,37 +216,36 @@ namespace FanaBridge.Lab.UI
             ScenarioList.SelectedIndex = items.FindIndex(i => i.Scenario != null);
             if (items.Count == 0)
                 EnvironmentText.Text = _host.NoScenariosNotice;
-            _listedAs = string.Join("\n", items.Select(i => i.Title + "|" + (i.Scenario != null) + "|" + i.Problem));
+            _listedAs = Availability();
         }
 
+        // What the host says, right now, of starting each scenario it could
+        // run. The scenarios themselves are not asked for again.
+        private string Availability() =>
+            string.Join("\n", _entries.Select(entry =>
+                entry.Scenario == null || _host.Capabilities.Missing(entry.Scenario).Count > 0
+                    ? ""
+                    : _host.WhyNotNow(entry.Scenario) ?? "ok"));
+
         /// <summary>
-        /// Shows the list again when what it says has changed, keeping the
-        /// selection where it can. Only while the list is what is showing.
+        /// Shows the list again when what the host says of starting each
+        /// scenario has changed (a base was switched on, or swapped), keeping
+        /// the selection where it can. Only while the list is what is showing.
         /// </summary>
-        private void RefreshScenarios()
+        internal void RefreshScenarios()
         {
             if (_session != null || StartPanel.Visibility != Visibility.Visible) return;
-            string now;
             try
             {
-                now = string.Join("\n", _host.Scenarios().Select(entry =>
-                {
-                    var s = entry.Scenario;
-                    if (s == null) return entry.Name + "|False|" + (entry.Problem ?? "");
-                    var missing = _host.Capabilities.Missing(s);
-                    if (missing.Count > 0) return s.Title + "|False|" + string.Join("\n", missing.Take(5));
-                    string? notNow = _host.WhyNotNow(s);
-                    return s.Title + "|" + (notNow == null) + "|" + (notNow ?? "");
-                }));
+                if (Availability() == _listedAs) return;
             }
             catch (Exception)
             {
                 return;   // the list stays as it is; Start asks the host again
             }
-            if (now == _listedAs) return;
 
             string? selected = (ScenarioList.SelectedItem as ScenarioItem)?.Title;
-            LoadScenarios();
+            ShowScenarios();
             var items = (List<ScenarioItem>)ScenarioList.ItemsSource;
             int same = items.FindIndex(i => i.Scenario != null && i.Title == selected);
             if (same >= 0) ScenarioList.SelectedIndex = same;
