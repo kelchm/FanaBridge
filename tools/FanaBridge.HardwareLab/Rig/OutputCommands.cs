@@ -280,6 +280,8 @@ namespace FanaBridge.HardwareLab.Rig
                     break;
                 case "rumble":
                     RumbleLevels(s);
+                    if (s.Ms != null && (s.Ms < 100 || s.Ms > 60000))
+                        throw new ArgumentException("rumble takes ms from 100 to 60000, or none to leave the motors running.");
                     break;
                 case "raw":
                     var reports = RawReports(s).ToList();

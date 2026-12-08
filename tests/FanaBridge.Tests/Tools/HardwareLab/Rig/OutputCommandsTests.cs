@@ -159,6 +159,18 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
             Assert.Throws<ArgumentException>(() => OutputCommands.Validate(step));
         }
 
+        [Theory]
+        [InlineData(99, false)]
+        [InlineData(100, true)]
+        [InlineData(60000, true)]
+        [InlineData(60001, false)]
+        public void A_timed_rumble_step_runs_for_a_tenth_of_a_second_to_a_minute(int ms, bool valid)
+        {
+            var step = Set("rumble", s => { s.Levels = new List<int> { 255, 255 }; s.Ms = ms; });
+            if (valid) OutputCommands.Validate(step);
+            else Assert.Throws<ArgumentException>(() => OutputCommands.Validate(step));
+        }
+
         [Fact]
         public void A_raw_report_that_starts_a_motor_is_stopped_by_blank_all()
         {
