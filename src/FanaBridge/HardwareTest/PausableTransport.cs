@@ -14,9 +14,12 @@ namespace FanaBridge.HardwareTest
     /// through the wheelbase's transport, which this does not touch, and so
     /// does the wheelbase's own upkeep of the connection.
     ///
-    /// <see cref="Pause"/> returns only once no send or batch that began
+    /// <see cref="Pause()"/> returns only once no send or batch that began
     /// before it is still in progress, so from then on nothing of FanaBridge's
-    /// can land between two of the test's reports.
+    /// can land between two of the test's reports. <see cref="Pause(int)"/>
+    /// waits for that for a bounded time, and does not pause when it runs
+    /// out: a send or a batch that will not end must not hold a test's start
+    /// for ever.
     ///
     /// One thread can be let through while paused
     /// (<see cref="LetThisThreadThrough"/>): the hand-over's, which blanks
@@ -80,10 +83,31 @@ namespace FanaBridge.HardwareTest
             lock (_gate) _paused = true;
         }
 
-        /// <summary>Lets sends through again.</summary>
+        /// <summary>
+        /// As <see cref="Pause()"/>, waiting no longer than
+        /// <paramref name="timeoutMs"/> for a send or batch in progress.
+        /// </summary>
+        /// <returns>
+        /// False when one was still in progress at the end of the wait.
+        /// Nothing is paused then: what is in progress could still land, so
+        /// the caller cannot take the base, and gives it up.
+        /// </returns>
+        public bool Pause(int timeoutMs)
+        {
+            if (!Monitor.TryEnter(_gate, Math.Max(0, timeoutMs))) return false;
+            try { _paused = true; }
+            finally { Monitor.Exit(_gate); }
+            return true;
+        }
+
+        /// <summary>
+        /// Lets sends through again. Does not wait for a send or batch in
+        /// progress: there is nothing to order it against, and a hand-over
+        /// that gave up because one would not end must still be undone.
+        /// </summary>
         public void Resume()
         {
-            lock (_gate) _paused = false;
+            _paused = false;
         }
 
         /// <summary>
@@ -92,31 +116,61 @@ namespace FanaBridge.HardwareTest
         /// whatever this thread sends cannot be followed by a send that was
         /// already on its way when the pause began.
         /// </summary>
-        public IDisposable LetThisThreadThrough()
+        public IDisposable LetThisThreadThrough() => LetThisThreadThroughCounting();
+
+        /// <summary>
+        /// As <see cref="LetThisThreadThrough"/>, with a count of what the
+        /// thread sent meanwhile and how much of it was not delivered, for a
+        /// caller that has to say whether what it sent arrived.
+        /// </summary>
+        public Pass LetThisThreadThroughCounting()
         {
             lock (_gate)
             {
                 if (_letThrough != 0)
                     throw new InvalidOperationException("Another thread is already being let through the pause.");
+                var pass = new Pass(this);
+                _pass = pass;
                 _letThrough = Environment.CurrentManagedThreadId;
+                return pass;
             }
-            return new Pass(this);
         }
+
+        // The pass of the thread being let through, or null. Under _gate.
+        private Pass _pass;
 
         // Whether a send from the calling thread is refused right now.
         private bool Held => _paused && _letThrough != Environment.CurrentManagedThreadId;
 
-        private sealed class Pass : IDisposable
+        /// <summary>One thread's leave to send while paused, and what it sent with it.</summary>
+        internal sealed class Pass : IDisposable
         {
             private readonly PausableTransport _owner;
             private int _disposed;
+            private int _sent, _notDelivered;
 
             public Pass(PausableTransport owner) { _owner = owner; }
+
+            /// <summary>How many reports the thread sent through the pause.</summary>
+            public int Sent => Volatile.Read(ref _sent);
+
+            /// <summary>How many of them the connection did not take.</summary>
+            public int NotDelivered => Volatile.Read(ref _notDelivered);
+
+            internal void Count(bool delivered)
+            {
+                Interlocked.Increment(ref _sent);
+                if (!delivered) Interlocked.Increment(ref _notDelivered);
+            }
 
             public void Dispose()
             {
                 if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
-                lock (_owner._gate) _owner._letThrough = 0;
+                lock (_owner._gate)
+                {
+                    _owner._letThrough = 0;
+                    _owner._pass = null;
+                }
             }
         }
 
@@ -125,14 +179,31 @@ namespace FanaBridge.HardwareTest
         public bool SendCol03(byte[] data)
         {
             lock (_gate)
-                return Held ? Refuse(TraceChannel.Col03, data) : _inner.SendCol03(data);
+            {
+                if (Held) return Refuse(TraceChannel.Col03, data);
+                bool delivered = false;
+                try { delivered = _inner.SendCol03(data); }
+                finally { PassOfThisThread()?.Count(delivered); }
+                return delivered;
+            }
         }
 
         public bool SendCol01(byte[] data)
         {
             lock (_gate)
-                return Held ? Refuse(TraceChannel.Col01, data) : _inner.SendCol01(data);
+            {
+                if (Held) return Refuse(TraceChannel.Col01, data);
+                bool delivered = false;
+                try { delivered = _inner.SendCol01(data); }
+                finally { PassOfThisThread()?.Count(delivered); }
+                return delivered;
+            }
         }
+
+        // The pass this send is counted on: the calling thread's, when it is
+        // the one being let through a pause. Under _gate.
+        private Pass PassOfThisThread() =>
+            _paused && _letThrough == Environment.CurrentManagedThreadId ? _pass : null;
 
         private bool Refuse(TraceChannel channel, byte[] data)
         {

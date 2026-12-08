@@ -42,6 +42,9 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         /// <summary>Runs on the sending thread before a report is recorded, so a test can hold a send in flight.</summary>
         public Action<Report>? BeforeSend;
 
+        /// <summary>A report this returns true for is not taken: the send fails, as when the base declines it.</summary>
+        public Func<Report, bool>? Decline;
+
         /// <summary>A copy of everything sent so far.</summary>
         public Report[] Sent()
         {
@@ -78,6 +81,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             };
             BeforeSend?.Invoke(report);
             if (!Connected) return false;
+            if (Decline?.Invoke(report) == true) return false;
             lock (_sent) _sent.Add(report);
             return true;
         }
@@ -176,6 +180,20 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         {
             _clock += 16;
             Wheelbase.UpdateIdentity();
+        }
+
+        /// <summary>
+        /// The base drops off and the plugin's update thread connects again,
+        /// to whatever is on the wire now. The base has not yet said which
+        /// it is: the snapshot is a connected one with no base type, as it
+        /// is for the first moments after any reconnect.
+        /// </summary>
+        public void Reconnect()
+        {
+            _clock += 1000;
+            Assert.True(Wheelbase.AutoConnect());
+            Assert.True(Wheelbase.Snapshot.Connected);
+            Assert.False(Wheelbase.Snapshot.HasIdentity);
         }
 
         /// <summary>A FanaBridge device for this wheel, or hub and module, bound to the bench's plugin.</summary>
