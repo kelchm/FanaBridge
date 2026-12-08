@@ -1197,7 +1197,10 @@ namespace FanaBridge.Devices
             // Asked again when the debt is paid: by then the hand-over's own
             // blank may have sent the gate-on, or the wheel may have gone.
             var display = _itmDisplay;
-            return lender.TakeItmRestoreDebt(_drivenBase, () => display.ItmRestoreOwed && ItmSwitchIsStillOurs());
+            return lender.TakeItmRestoreDebt(
+                _drivenBase,
+                () => display.ItmRestoreOwed && ItmSwitchIsStillOurs(),
+                display.RestoreItmIfOwed);
         }
 
         private void LogCleanupFailure(string what, Exception ex)

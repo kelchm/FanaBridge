@@ -7,8 +7,11 @@ namespace FanaBridge.HardwareTest
 {
     /// <summary>
     /// The transport FanaBridge's own output goes through: the plugin builds
-    /// its LED, display, ITM and tuning encoders on this, not on the
-    /// wheelbase's transport itself. While a hardware test has the base it is
+    /// its LED, display and tuning encoders on this, not on the wheelbase's
+    /// transport itself, and has the connection's ITM session send its
+    /// displays' commands, and read their replies, through it
+    /// (<see cref="FanaBridge.Core.Display.Session.ItmSession.SendThrough"/>).
+    /// While a hardware test has the base it is
     /// paused, and every send through it is refused without reaching the
     /// hardware, whoever makes it and whenever it was started. The test sends
     /// through the wheelbase's transport, which this does not touch, and so
@@ -265,7 +268,9 @@ namespace FanaBridge.HardwareTest
             }
         }
 
-        private sealed class Reports : IReportStream
+        // Stamped, so a reader that asks when a report was read off the device
+        // is told what the wheelbase's transport would have told it.
+        private sealed class Reports : IStampedReportStream
         {
             private readonly PausableTransport _owner;
             private readonly IReportStream _inner;
@@ -278,6 +283,18 @@ namespace FanaBridge.HardwareTest
 
             public int TryRead(byte[] destination, int timeoutMs) =>
                 _owner._paused ? -1 : _inner.TryRead(destination, timeoutMs);
+
+            public int TryRead(byte[] destination, int timeoutMs, out long readAtMs)
+            {
+                readAtMs = 0;
+                if (_owner._paused) return -1;
+                if (_inner is IStampedReportStream stamped)
+                    return stamped.TryRead(destination, timeoutMs, out readAtMs);
+                // A stream that can't tell when a report was read is taken to have read it now.
+                int n = _inner.TryRead(destination, timeoutMs);
+                if (n > 0) readAtMs = ReportClock.NowMs;
+                return n;
+            }
 
             public void Flush()
             {
