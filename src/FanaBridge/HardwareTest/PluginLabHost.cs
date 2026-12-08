@@ -84,8 +84,9 @@ namespace FanaBridge.HardwareTest
         {
             WindowTitle = "FanaBridge hardware test",
             Heading = "Run a hardware test",
-            Intro = "A test sends a fixed set of commands to your wheel base and asks what you see. " +
-                    "What it records helps FanaBridge support hardware its developers don't have. Pick a test, then press Start.",
+            Intro = "A test sends a fixed set of commands to your wheel base and asks you what you see. " +
+                    "What it records helps FanaBridge support hardware its developers don't have. " +
+                    "FanaBridge stops driving your wheel while a test runs, so don't start one during a race.",
             LabelPrompt = null,
             // A scenario's mode says who drives the base, in the developer
             // lab's terms ("standalone: SimHub is closed"). Here there is one
