@@ -81,6 +81,9 @@ namespace FanaBridge.Tests.Contracts
             var host = new FanatecHapticsHost(root, new FanatecRumbleDriver(config, () => null), "test");
 
             host.Apply(new JObject { ["IsMuted"] = false }, false);
+            Assert.Null(host.Capture());
+            host.Apply(new JArray(1, 2, 3), false);   // not a form it reads: no defaults over it
+            Assert.Null(host.Capture());
             host.LoadDefaults();
 
             Assert.Null(host.Capture());

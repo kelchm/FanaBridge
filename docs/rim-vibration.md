@@ -34,21 +34,25 @@ Nothing reserves the motors for one program. The last report wins.
 
 A level is expected to stay in force until the next report, so a motor runs until it is told to stop. FanaBridge sends the stop:
 
-- in any frame in which SimHub's haptics set no level, or failed;
+- in any frame in which SimHub's haptics put no level in force, or failed;
 - when the wheel is taken off, the base disconnects, or the device is switched off in SimHub;
 - while the profile wizard is probing the wheel;
 - when the plugin is torn down, and when SimHub closes.
 
-A stop that the base did not take stays owed and is sent again by the next of these.
+Three things hold whatever a device does:
+
+- **A stop that the base did not take stays owed.** The plugin's own update thread, which keeps running when a device's does not, sends it again until it is delivered.
+- **A level nobody renews is stopped.** A device that is driving renews its level every frame. The same plugin thread stops a level that has gone half a second without being renewed, so a motor cannot outlive whatever was feeding it.
+- **After teardown nothing can start a motor.** The plugin stops the motors and retires the encoder before it lets go of the base, and a retired encoder refuses every level, so a device frame still in flight cannot switch a motor back on.
 
 What FanaBridge cannot do is stop a motor after SimHub has crashed or been killed. Whether the base then stops it by itself is one of the things the probe scenario measures. If it does not, the base's power switch does.
 
 ## How it is built
 
-`RumbleEncoder` (Core) owns the report. It belongs to the base, like the display encoder, and every device shares it. It sends a level only when it changes, at most about thirty times a second, and never holds a stop back.
+`RumbleEncoder` (Core) owns the report. It belongs to the base, like the display encoder, and every device shares it. It sends a level only when it changes, at most about thirty times a second, and never holds a stop back. Whoever sets a level names itself, and a stop from anyone else is ignored, so a device that is not driving cannot end what another one is.
 
 `FanatecRumbleDriver` is what SimHub's haptics hands levels to. It maps the first two motors' gain, in whole percent steps, onto the report, and only while its own wheel is the one attached. It looks up the plugin on every call, so a level cannot go to a transport from an earlier plugin generation.
 
-`FanatecHapticsHost` holds the device haptics part SimHub builds its own haptic devices from, and forwards the device's calls to it. That part is public but not a documented contract, so `HapticsSupport` looks it up by name before anything touches it, and `SimHubHapticsContractTests` pins what is used against the SimHub version the build pins.
+`FanatecHapticsHost` holds the device haptics part SimHub builds its own haptic devices from, and forwards the device's calls to it. That part is public but not a documented contract, so `HapticsSupport` looks it up by name before anything touches it, and `SimHubHapticsContractTests` pins what is used against the SimHub version the build pins. SimHub's haptics may wait on the UI thread, so the device calls it outside its output gate; see the [Threading Model](threading.md).
 
 The haptics settings are stored in the device's settings under `haptics`. See [Device Settings Lifecycle](device-settings-lifecycle.md#haptics-settings) for how they are kept apart from the rest.

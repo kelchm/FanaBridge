@@ -15,10 +15,10 @@ namespace FanaBridge.Rumble
     internal interface IFanatecHapticsHost
     {
         /// <summary>
-        /// Applies the stored haptics settings, or the defaults when
-        /// <paramref name="stored"/> is null. Never throws: settings it cannot
-        /// take leave it silent, and <see cref="Capture"/> then returns null so
-        /// the stored copy is kept.
+        /// Applies the stored haptics settings, or the defaults when there are
+        /// none. Never throws: settings it cannot take leave it silent, and
+        /// <see cref="Capture"/> then returns null so the caller keeps what was
+        /// stored.
         /// </summary>
         void Apply(JToken stored, bool isDefault);
 
@@ -27,13 +27,14 @@ namespace FanaBridge.Rumble
 
         /// <summary>
         /// The settings to store, or null when it has nothing to say and the
-        /// stored copy must be kept as it is.
+        /// caller must keep the last ones it knows of.
         /// </summary>
         JToken Capture();
 
         /// <summary>
-        /// One frame. Returns whether a motor level was set during it; when
-        /// none was, nothing vouches for a level still in force.
+        /// One frame. Returns whether a motor level was put in force during
+        /// it; when none was, nothing vouches for one still in force. May wait
+        /// on the UI thread, so it is never called under a FanaBridge lock.
         /// </summary>
         bool Update(PluginManager pluginManager, ref GameData data);
 

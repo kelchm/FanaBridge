@@ -17,14 +17,15 @@ namespace FanaBridge.Rumble
     /// Holds no encoder. Every call resolves the plugin that is published
     /// now, so a level can never go to a transport from an earlier plugin
     /// generation (issue #37). It writes only while this device's wheel is the
-    /// one attached: the encoder belongs to the base, and another device's
-    /// driver must not stop motors it is not driving.
+    /// one attached, and names the device's <see cref="DeviceConfig"/> as the
+    /// owner of what it sets: the encoder belongs to the base, and another
+    /// device must not stop motors it is not driving.
     /// </remarks>
     internal sealed class FanatecRumbleDriver : IMotorsDriver
     {
         private readonly DeviceConfig _config;
         private readonly Func<FanatecPlugin> _plugin;
-        private int _feeds;
+        private int _accepted;
 
         public FanatecRumbleDriver(DeviceConfig config, Func<FanatecPlugin> pluginResolver)
         {
@@ -32,8 +33,12 @@ namespace FanaBridge.Rumble
             _plugin = pluginResolver ?? throw new ArgumentNullException(nameof(pluginResolver));
         }
 
-        /// <summary>How many times SimHub has handed over levels.</summary>
-        public int FeedCount => Volatile.Read(ref _feeds);
+        /// <summary>
+        /// How many of the levels SimHub handed over are in force on the wheel.
+        /// One that was not delivered, or came while this device's wheel was
+        /// not attached, does not count.
+        /// </summary>
+        public int AcceptedCount => Volatile.Read(ref _accepted);
 
         public bool IsConnected
         {
@@ -50,8 +55,6 @@ namespace FanaBridge.Rumble
 
         public bool SendMotors(MotorStates states, bool forceRefresh)
         {
-            Interlocked.Increment(ref _feeds);
-
             var plugin = _plugin();
             var rumble = plugin?.Rumble;
             if (rumble == null || !FanatecWheelDeviceInstance.IsAttached(plugin, _config))
@@ -60,17 +63,24 @@ namespace FanaBridge.Rumble
             // The wizard owns the wheel while it probes, and a profile override
             // can take the motors away without the restart that removes the tabs.
             if (plugin.WizardActive || !plugin.ResolveCapsFor(_config).HasRumble)
-                return rumble.Stop();
+            {
+                rumble.Stop(_config);
+                return false;
+            }
 
             var motors = states?.States;
-            return rumble.Set(Level(motors, 0), Level(motors, 1));
+            if (!rumble.Set(_config, Level(motors, 0), Level(motors, 1)))
+                return false;
+
+            Interlocked.Increment(ref _accepted);
+            return true;
         }
 
         public void Clear()
         {
             var plugin = _plugin();
             if (plugin?.Rumble != null && FanatecWheelDeviceInstance.IsAttached(plugin, _config))
-                plugin.Rumble.Stop();
+                plugin.Rumble.Stop(_config);
         }
 
         // The encoder is the plugin's, not this driver's.

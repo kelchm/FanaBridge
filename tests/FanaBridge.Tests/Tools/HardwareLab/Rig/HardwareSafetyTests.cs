@@ -182,17 +182,57 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
             Assert.DoesNotContain("FF050201", io.Log);
         }
 
+        private static Step Rumble(int level) =>
+            new Step { Type = StepType.Set, Id = "on", Output = "rumble", Levels = new List<int> { level, level } };
+
+        private const string RumbleOn = "01F8090103FFFF00";
+        private const string RumbleOff = "01F8090103000000";
+
         [Fact]
         public void A_motor_left_running_behind_closed_handles_is_stopped_on_the_way_out()
         {
             var io = new RigTransport();
             var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new OneBase(), () => 0));
-            Assert.True(rig.DoSet(new Step { Type = StepType.Set, Id = "on", Output = "rumble", Levels = new List<int> { 255, 255 } }).Ok);
+            Assert.True(rig.DoSet(Rumble(255)).Ok);
             Assert.True(rig.DisconnectNow().Ok);
 
             rig.Cleanup();
 
-            Assert.True(io.Log.LastIndexOf("01F80901") > io.Log.LastIndexOf("disconnect"), "no stop was sent after the handles closed");
+            Assert.Equal(RumbleOff, io.Col01.Last());
+            Assert.True(io.Log.LastIndexOf("01F80901") > io.Log.LastIndexOf("disconnect"), "the stop came before the handles reopened");
+        }
+
+        [Fact]
+        public void A_motor_left_running_when_the_link_dropped_is_stopped_on_the_way_out()
+        {
+            var io = new RigTransport();
+            var rig = new StandaloneRig(_ => { }, new FanatecWheelbase(io, new OneBase(), () => 0));
+            Assert.True(rig.DoSet(Rumble(255)).Ok);
+            io.Connected = false;   // not the lab's doing
+
+            rig.Cleanup();
+
+            Assert.Equal(RumbleOff, io.Col01.Last());
+        }
+
+        [Fact]
+        public void A_stop_that_was_not_delivered_is_tried_again_on_the_way_out_and_reported_if_it_never_lands()
+        {
+            var io = new RigTransport();
+            var log = new List<string>();
+            var rig = new StandaloneRig(log.Add, new FanatecWheelbase(io, new OneBase(), () => 0));
+            Assert.True(rig.DoSet(Rumble(255)).Ok);
+
+            io.RefuseCol01 = true;
+            Assert.False(rig.DoBlank("rumble").Ok);   // the motor is still running
+            rig.Cleanup();
+            Assert.Contains(log, line => line.Contains("MAY STILL BE RUNNING"));
+
+            io.RefuseCol01 = false;
+            log.Clear();
+            rig.Cleanup();
+            Assert.Equal(RumbleOff, io.Col01.Last());
+            Assert.DoesNotContain(log, line => line.Contains("MAY STILL BE RUNNING"));
         }
 
         [Fact]
@@ -205,6 +245,7 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
             rig.Cleanup();
 
             Assert.Equal("disconnect", io.Log.Last());
+            Assert.Empty(io.Col01);
         }
 
         private sealed class NoBus : IHidBusEnumerator
@@ -237,7 +278,17 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
                 return Connected;
             }
 
-            public bool SendCol01(byte[] data) => SendCol03(data);
+            /// <summary>Every col01 report that was delivered, whole.</summary>
+            public readonly List<string> Col01 = new List<string>();
+            public bool RefuseCol01;
+
+            public bool SendCol01(byte[] data)
+            {
+                Log.Add(BitConverter.ToString(data, 0, 4).Replace("-", ""));
+                if (!Connected || RefuseCol01) return false;
+                Col01.Add(BitConverter.ToString(data).Replace("-", ""));
+                return true;
+            }
             public IReportStream IdentityReports => FakeReportStream.Empty;
             public IReportStream ItmReports => FakeReportStream.Empty;
             public IReportStream SrmReports => FakeReportStream.Empty;

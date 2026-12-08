@@ -38,6 +38,8 @@ namespace FanaBridge.HardwareLab.Rig
         private Thread? _thread;
         private volatile bool _stopping;
         private volatile bool _labDisconnected;
+        // The base last seen connected, so a reconnect on the way out opens the same one.
+        private volatile int _lastProductId;
         private volatile string _status = "Not started";
         private volatile int _productId;
         private RigJob? _current;
@@ -94,6 +96,8 @@ namespace FanaBridge.HardwareLab.Rig
         internal StepResult DisconnectNow()
         {
             ReleaseItm(!_labDisconnected && (_wheelbase?.IsConnected ?? false));
+            int productId = _wheelbase?.ConnectedProductId ?? 0;
+            if (productId != 0) _lastProductId = productId;
             _labDisconnected = true;
             _wheelbase?.Disconnect();
             return StepResult.Success("lab closed its HID handles");
@@ -178,30 +182,64 @@ namespace FanaBridge.HardwareLab.Rig
             {
                 _log("Blanking on exit failed: " + ex.Message);
             }
+            StopRumbleOrSaySo(connected);
             ReleaseItm(connected);
         }
 
         /// <summary>
         /// A vibration motor runs until it is told to stop, and nothing else
-        /// will tell it. If the lab closed its handles with one running, it
-        /// opens them again so the blank on the way out can send the stop.
+        /// will tell it. If the base is not open with one running (the lab
+        /// closed its handles, or the link dropped), the lab opens the same
+        /// base again so the blank on the way out can send the stop.
         /// </summary>
         private void ReconnectToStopRumble()
         {
-            if (!_labDisconnected || _outputs == null || !_outputs.Touched.Contains("rumble"))
+            if (_outputs == null || !_outputs.Touched.Contains("rumble"))
+                return;
+            if (!_labDisconnected && (_wheelbase?.IsConnected ?? false))
                 return;
 
             _log("A vibration motor may still be running; reopening the base to stop it.");
             _labDisconnected = false;
             try
             {
-                if (!(_wheelbase?.AutoConnect() ?? false))
-                    _log("Could not reopen the base. If a motor is still running, switch the base off.");
+                // The base it was started on, not whichever is found first.
+                bool open = _lastProductId != 0
+                    ? (_wheelbase?.Connect(_lastProductId) ?? false)
+                    : (_wheelbase?.AutoConnect() ?? false);
+                if (!open)
+                    _log("Could not reopen the base.");
             }
             catch (Exception ex)
             {
                 _log("Reopening the base failed: " + ex.Message);
             }
+        }
+
+        /// <summary>
+        /// The blank on the way out is best effort for everything else. For a
+        /// motor it is tried again, and when it still has not been delivered
+        /// the log says so in words nobody can miss.
+        /// </summary>
+        private void StopRumbleOrSaySo(bool connected)
+        {
+            if (_outputs == null || !_outputs.Touched.Contains("rumble"))
+                return;
+
+            for (int attempt = 0; connected && attempt < 3; attempt++)
+            {
+                try
+                {
+                    if (_outputs.Blank("rumble")) return;
+                }
+                catch (Exception ex)
+                {
+                    _log("Stopping the vibration motors failed: " + ex.Message);
+                }
+                Thread.Sleep(50);
+            }
+
+            _log("A VIBRATION MOTOR MAY STILL BE RUNNING: the stop was not delivered. Switch the base off.");
         }
 
         /// <summary>
@@ -237,6 +275,7 @@ namespace FanaBridge.HardwareLab.Rig
                 _itm!.Tick();
             }
             _productId = connected ? wb.ConnectedProductId : 0;
+            if (connected && _productId != 0) _lastProductId = _productId;
             _status = Describe(wb, connected);
 
             if (_current == null && _jobs.TryTake(out var next))
@@ -282,7 +321,7 @@ namespace FanaBridge.HardwareLab.Rig
             return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
         }
 
-        private StepResult DoBlank(string output)
+        internal StepResult DoBlank(string output)
         {
             if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
             bool ok = true;

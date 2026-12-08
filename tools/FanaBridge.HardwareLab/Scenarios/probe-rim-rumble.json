@@ -1,7 +1,7 @@
 {
   "id": "probe-rim-rumble",
   "title": "Probe: can a host drive the wheel rim's vibration motors?",
-  "description": "Sends the col01 wheel vibration report (01 F8 09 01 03) to a rim with vibration motors and asks what was felt: whether it works on this base at all, which byte is which motor, whether strength follows the value, whether a motor runs until it is told to stop, what happens when the host goes away, and whether SHO scales it. Nothing is saved to the wheel. Written for the ClubSport Steering Wheel Porsche 918 RSR; for another rim with motors, change the wheel code in the first readIdentity step. Before starting: SHO at 100 and BLI off in the tuning menu, SimHub and the Fanatec app closed. If a motor ever keeps running, switch the base off.",
+  "description": "Sends the col01 wheel vibration report (01 F8 09 01 03) to a rim with vibration motors and asks what was felt: whether it works on this base at all, which byte is which motor, whether strength follows the value, whether a motor runs until it is told to stop, what happens when the host goes away, and whether SHO scales it. Nothing is saved to the wheel. Written for the ClubSport Steering Wheel Porsche 918 RSR; for another rim with motors, change the wheel code in the first readIdentity step. Before starting: SHO at 100 and BLI off in the tuning menu, SimHub and the Fanatec app closed. No step leaves a motor running while it waits for an answer. If a motor ever keeps running, switch the base off.",
   "mode": "standalone",
   "estimatedMinutes": 8,
   "templates": {
@@ -89,46 +89,32 @@
     { "type": "use", "template": "strength", "prefix": "sff", "with": { "than": "compared with the one before it" } },
 
     { "type": "set", "id": "run.on", "output": "rumble", "levels": [128, 128], "title": "Left running for 20 seconds" },
-    { "type": "wait", "id": "run.hold", "ms": 20000, "detail": "One report was sent and nothing after it. Notice whether the vibration stops by itself." },
-    {
-      "type": "observe",
-      "id": "run.look",
-      "text": "Twenty seconds after a single report, with nothing sent since:",
-      "questions": [
-        { "id": "running", "prompt": "The vibration", "answers": ["Still running, as strong", "Still running, weaker", "Stopped by itself", "Never started"] }
-      ]
-    },
+    { "type": "wait", "id": "run.hold", "ms": 20000, "detail": "One report was sent and nothing follows it. Keep your hands on the rim and notice whether the vibration stops by itself. The lab stops it when the time is up." },
     { "type": "blank", "id": "run.off", "output": "rumble" },
     {
       "type": "observe",
-      "id": "run.stopped",
-      "text": "A stop report was just sent.",
+      "id": "run.look",
+      "text": "For twenty seconds one report was in force with nothing sent after it. Then the lab sent a stop.",
       "questions": [
-        { "id": "stopped", "prompt": "The vibration", "answers": ["Stopped", "Still running", "Was already stopped"] }
+        { "id": "running", "prompt": "During the twenty seconds", "answers": ["It ran the whole time, as strong", "It ran the whole time, weaker by the end", "It stopped by itself before the end", "It never started"] },
+        { "id": "stopped", "prompt": "When the stop was sent", "answers": ["It stopped", "It kept running", "It had already stopped"] }
       ]
     },
 
     { "type": "set", "id": "away.on", "output": "rumble", "levels": [128, 128], "title": "Running while the host goes away" },
     { "type": "wait", "id": "away.settle", "ms": 1000 },
     { "type": "software", "id": "away.close", "action": "labDisconnect", "title": "Host closes its handles", "detail": "As SimHub does when it exits or crashes, without sending a stop first." },
-    { "type": "wait", "id": "away.hold", "ms": 5000 },
+    { "type": "wait", "id": "away.hold", "ms": 8000, "detail": "No program is connected to the base now. Notice whether the vibration keeps running. The lab reconnects and stops it when the time is up." },
+    { "type": "software", "id": "away.open", "action": "labReconnect" },
+    { "type": "blank", "id": "away.off", "output": "rumble" },
+    { "type": "readIdentity", "id": "id-away", "expect": { "wheel": "CSSWPORSCHE" } },
     {
       "type": "observe",
       "id": "away.look",
-      "text": "No program is connected to the base now.",
+      "text": "For eight seconds no program was connected to the base. Then the lab reconnected and sent a stop.",
       "questions": [
-        { "id": "running", "prompt": "The vibration", "answers": ["Still running", "Stopped when the host went away", "Never started"] }
-      ]
-    },
-    { "type": "software", "id": "away.open", "action": "labReconnect" },
-    { "type": "readIdentity", "id": "id-away", "expect": { "wheel": "CSSWPORSCHE" } },
-    { "type": "blank", "id": "away.off", "output": "rumble" },
-    {
-      "type": "observe",
-      "id": "away.stopped",
-      "text": "The lab reconnected and sent a stop report.",
-      "questions": [
-        { "id": "stopped", "prompt": "The vibration", "answers": ["Stopped", "Still running", "Was already stopped"] }
+        { "id": "running", "prompt": "While nothing was connected", "answers": ["It kept running", "It stopped when the host went away", "It never started"] },
+        { "id": "stopped", "prompt": "When the stop was sent", "answers": ["It stopped", "It kept running", "It had already stopped"] }
       ]
     },
 

@@ -170,6 +170,39 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         }
 
         [Fact]
+        public void A_rumble_stop_that_was_not_delivered_stays_on_the_list_to_blank()
+        {
+            var io = new RefusingTransport();
+            var outputs = new OutputCommands(io);
+            outputs.Set(Set("rumble", s => s.Levels = new List<int> { 255, 255 }));
+
+            io.Refuse = true;
+            Assert.False(outputs.Blank("rumble"));
+            Assert.Contains("rumble", outputs.Touched);
+
+            io.Refuse = false;
+            Assert.True(outputs.Blank("rumble"));
+            Assert.DoesNotContain("rumble", outputs.Touched);
+        }
+
+        private sealed class RefusingTransport : FanaBridge.Core.Transport.IDeviceTransport
+        {
+            public bool Refuse;
+            public bool IsConnected => true;
+            public bool SendCol01(byte[] data) => !Refuse;
+            public bool SendCol03(byte[] data) => !Refuse;
+            public FanaBridge.Core.Transport.IReportStream IdentityReports => FakeReportStream.Empty;
+            public FanaBridge.Core.Transport.IReportStream ItmReports => FakeReportStream.Empty;
+            public FanaBridge.Core.Transport.IReportStream SrmReports => FakeReportStream.Empty;
+            public FanaBridge.Core.Transport.IReportStream TuningReports => FakeReportStream.Empty;
+            public int Col03MaxInputReportLength => 64;
+            public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
+            public int Col01MaxInputReportLength => 8;
+            public IDisposable BeginBatch() => new NoBatch();
+            private sealed class NoBatch : IDisposable { public void Dispose() { } }
+        }
+
+        [Fact]
         public void A_raw_stop_report_leaves_nothing_to_blank()
         {
             _out.Set(Set("raw", s => { s.Ch = "col01"; s.Hex = "01 F8 09 01 03 00 00 00"; }));

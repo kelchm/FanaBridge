@@ -54,13 +54,24 @@ namespace FanaBridge.Rumble
 
         public void Apply(JToken stored, bool isDefault)
         {
-            if (stored == null || stored.Type != JTokenType.Object)
+            if (stored == null || stored.Type == JTokenType.Null)
             {
                 LoadDefaults();
                 return;
             }
 
             _usable = false;
+
+            // Something this build cannot read as haptics settings. Defaults
+            // would be saved over it, so it is left alone and nothing is driven.
+            if (stored.Type != JTokenType.Object)
+            {
+                SimHub.Logging.Current.Warn(
+                    "FanatecHapticsHost[" + _name + "]: the stored haptics settings are not in a form this " +
+                    "version reads, so they are kept as they are and the motors stay off.");
+                return;
+            }
+
             try
             {
                 _part.SetSettings(stored, isDefault);
@@ -134,9 +145,9 @@ namespace FanaBridge.Rumble
             if (!ReferenceEquals(_part.DeviceDescriptor, _root.DeviceDescriptor))
                 _part.DeviceDescriptor = _root.DeviceDescriptor;
 
-            int before = _driver.FeedCount;
+            int before = _driver.AcceptedCount;
             _part.DataUpdate(pluginManager, ref data);
-            return _driver.FeedCount != before;
+            return _driver.AcceptedCount != before;
         }
 
         public IEnumerable<DeviceSettingControl> SettingsControls()
