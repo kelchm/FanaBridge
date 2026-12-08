@@ -87,8 +87,6 @@ namespace FanaBridge
         private LegacyLedEncoder _legacyLeds;
         private DisplayEncoder _display;
         private ItmSession _itmSession;
-        // For the ITM gate-on a removed device left with the plugin (PayItmRestoreDebts).
-        private ItmEncoder _itmGate;
 
         /// <summary>
         /// Experimental Control Mapper integration. Owns the bridge (created lazily
@@ -234,9 +232,17 @@ namespace FanaBridge
         private readonly object _loanLock = new object();
 
         // ITM gate-ons that devices owed and could not send because the base
-        // was lent: each with the device's own check that the switch is
-        // still its to turn. Under _loanLock.
-        private readonly List<Func<bool>> _itmRestoreDebts = new List<Func<bool>>();
+        // was lent. Under _loanLock.
+        private readonly List<ItmRestoreDebt> _itmRestoreDebts = new List<ItmRestoreDebt>();
+
+        // One removed device's gate-on. The debt itself is recorded for the
+        // device's display in the connection's ITM session, which is also
+        // where it is paid: these are the device's two ways into it.
+        private sealed class ItmRestoreDebt
+        {
+            public Func<bool> StillOwed;
+            public Func<bool> Pay;
+        }
 
         /// <summary>
         /// For a device that owes ITM its gate-on and may not send it because
@@ -247,71 +253,80 @@ namespace FanaBridge
         /// FanaBridge's own output resumes, and at teardown. A hand-over that
         /// gave up before it had paused the output pays nothing: the debt is
         /// kept for the next of those.
+        ///
+        /// The gate-on stays recorded where the device's display recorded
+        /// it, in the connection's ITM session, and is sent through the
+        /// session for that display. So it is sent once: whoever sends it
+        /// first, the device or the plugin, the session no longer has it as
+        /// owed afterwards.
         /// </summary>
-        /// <param name="switchIsStillTheirs">
+        /// <param name="stillOwed">
         /// The device's own check, made again when the debt is paid: false
-        /// when the wheel whose ITM it switched off is no longer the one
-        /// fitted, and the gate-on is then not sent.
+        /// when its display is no longer owed a gate-on, or when the wheel
+        /// whose ITM it switched off is no longer the one fitted. The gate-on
+        /// is then not sent.
+        /// </param>
+        /// <param name="pay">
+        /// Sends the gate-on for the device's display, through the session,
+        /// and returns whether it was taken.
         /// </param>
         /// <returns>
         /// False when the base is not lent (any more): the debt was not
         /// taken, and the device sends its gate-on itself, as it would
         /// outside a test.
         /// </returns>
-        internal bool TakeItmRestoreDebt(Func<bool> switchIsStillTheirs)
+        internal bool TakeItmRestoreDebt(Func<bool> stillOwed, Func<bool> pay)
         {
-            if (switchIsStillTheirs == null) throw new ArgumentNullException(nameof(switchIsStillTheirs));
+            if (stillOwed == null) throw new ArgumentNullException(nameof(stillOwed));
+            if (pay == null) throw new ArgumentNullException(nameof(pay));
             lock (_loanLock)
             {
                 if (!_hardwareTestActive) return false;
-                _itmRestoreDebts.Add(switchIsStillTheirs);
+                _itmRestoreDebts.Add(new ItmRestoreDebt { StillOwed = stillOwed, Pay = pay });
                 return true;
             }
         }
 
-        // Sends the gate-on devices handed over, if any is still owed. The
+        // Sends each gate-on a device handed over, if it is still owed. The
         // caller makes sure the send can pass: the output is not paused, or
         // this thread is let through the pause. A gate-on that is not
         // delivered stays owed.
         private void PayItmRestoreDebts()
         {
-            Func<bool>[] debts;
+            ItmRestoreDebt[] debts;
             lock (_loanLock)
             {
                 if (_itmRestoreDebts.Count == 0) return;
                 debts = _itmRestoreDebts.ToArray();
             }
 
-            bool owed = false;
-            foreach (var stillTheirs in debts)
+            foreach (var debt in debts)
             {
-                try { owed |= stillTheirs(); }
+                bool owed = false;
+                try { owed = debt.StillOwed(); }
                 catch (Exception ex)
                 {
                     SimHub.Logging.Current.Warn("FanaBridge: checking an ITM gate-on a removed device left: " + ex.Message);
                 }
-            }
 
-            bool settled = !owed;
-            if (owed)
-            {
-                try
+                bool settled = !owed;
+                if (owed)
                 {
-                    var wheelbase = _wheelbase;
-                    settled = wheelbase != null && wheelbase.IsConnected && _itmGate != null && _itmGate.SetItmMode(true);
+                    try
+                    {
+                        var wheelbase = _wheelbase;
+                        settled = wheelbase != null && wheelbase.IsConnected && debt.Pay();
+                    }
+                    catch (Exception ex)
+                    {
+                        SimHub.Logging.Current.Warn("FanaBridge: switching ITM back on for a removed device: " + ex.Message);
+                    }
+                    SimHub.Logging.Current.Info(settled
+                        ? "FanaBridge: a device removed while a hardware test had the wheel base owed ITM its gate-on; it has been sent."
+                        : "FanaBridge: a device removed while a hardware test had the wheel base owed ITM its gate-on, and it could not be sent yet.");
                 }
-                catch (Exception ex)
-                {
-                    SimHub.Logging.Current.Warn("FanaBridge: switching ITM back on for a removed device: " + ex.Message);
-                }
-                SimHub.Logging.Current.Info(settled
-                    ? "FanaBridge: a device removed while a hardware test had the wheel base owed ITM its gate-on; it has been sent."
-                    : "FanaBridge: a device removed while a hardware test had the wheel base owed ITM its gate-on, and it could not be sent yet.");
-            }
-            if (!settled) return;
-            lock (_loanLock)
-            {
-                foreach (var debt in debts) _itmRestoreDebts.Remove(debt);
+                if (!settled) continue;
+                lock (_loanLock) _itmRestoreDebts.Remove(debt);
             }
         }
 
@@ -322,6 +337,14 @@ namespace FanaBridge
         /// with any gate-on that is owed. The caller's first report is the
         /// next thing on the wire. The connection itself stays the plugin's,
         /// serviced on its update thread as always.
+        ///
+        /// ITM is let go through the connection's ITM session, which sends
+        /// through the pause like everything else of FanaBridge's: each
+        /// device's stop sends the gate-on its display is owed and takes the
+        /// display off the session, the session then stands down whatever
+        /// display is still on it, and the replies waiting are discarded.
+        /// From here until the base is back no display of FanaBridge's sends
+        /// an ITM command or reads an ITM reply: the test is the only reader.
         ///
         /// The order is what makes the blank the last thing of FanaBridge's on
         /// the wire. Everything that could still send is stopped first (frames
@@ -407,10 +430,18 @@ namespace FanaBridge
                 // over: afterwards the display is the device's to draw again.
                 _displayTestActive = false;
 
+                // Each device's stop took its display off the ITM session.
+                // One that is still on it (its device's stop threw part-way,
+                // or it was never this plugin's to blank) is stopped here, so
+                // no display holds a queue, a window or an expectation while
+                // the test has the base.
+                var itm = _wheelbase?.ItmSession;
+                itm?.StandDown();
+
                 // ITM replies the base sent before now answer FanaBridge's ITM
-                // traffic, not the test's: the ones already read off the
-                // connection and the ones still queued in the transport.
-                _wheelbase?.ItmSession.DiscardReplies();
+                // traffic, not the test's. They wait in the transport's queue,
+                // which is the test's to read from here on.
+                itm?.DiscardReplies();
             }
             catch
             {
@@ -434,6 +465,17 @@ namespace FanaBridge
         /// </summary>
         internal void TakeBackFromHardwareTest()
         {
+            // Every display starts from cold: none carries a queued command, a
+            // settle window, an expectation or the time of a page set from
+            // before the test. The hand-over already left them so, and
+            // nothing of FanaBridge's has run since; this is said again here
+            // because it is here that it has to be true. A gate-on a display
+            // is still owed is kept.
+            try { _wheelbase?.ItmSession.StandDown(); }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: standing the ITM displays down at hand-back: " + ex.Message);
+            }
             UndoLoan(discardItmReplies: true);
             NotifyStateChanged();
         }
@@ -446,13 +488,18 @@ namespace FanaBridge
             try
             {
                 // Replies to the test's ITM traffic are not for FanaBridge's
-                // driver, and nor are replies to a display the hand-over
+                // displays, and nor are replies to a display the hand-over
                 // stopped. A hand-over that failed before it stopped any
                 // display keeps them: they answer displays that are still
                 // waiting, and one that lost its answer would go through a
-                // recovery for nothing.
+                // recovery for nothing. Emptying the queue does not enter the
+                // ITM session, so it cannot wait behind a frame the hand-over
+                // gave up on.
                 if (discardItmReplies)
-                    _wheelbase?.ItmSession.DiscardReplies();
+                {
+                    try { _wheelbase?.ItmSession.DiscardReplies(); }
+                    catch { /* a stream that is closing has nothing left to drop */ }
+                }
 
                 // What the encoders remember sending is no longer what the wheel shows.
                 _leds?.ForceDirty();
@@ -652,6 +699,7 @@ namespace FanaBridge
         {
             _wheelbase = wheelbase;
             _output = wheelbase == null ? null : new PausableTransport(wheelbase.Transport);
+            wheelbase?.ItmSession.SendThrough(_output);
             if (wheelbase != null)
                 wheelbase.WheelChanged += () => StateChanged?.Invoke();
             // Real init builds the encoders in InitializeCore. Display tests opt in
@@ -671,7 +719,6 @@ namespace FanaBridge
             if (_wheelbase == null) return;
             _leds = new LedEncoder(_output);
             _legacyLeds = new LegacyLedEncoder(_output);
-            _itmGate = new ItmEncoder(_output);
             _itmSession = _wheelbase.ItmSession;
         }
 
@@ -1059,8 +1106,11 @@ namespace FanaBridge
             _leds = new LedEncoder(transport);
             _legacyLeds = new LegacyLedEncoder(transport);
             _display = new DisplayEncoder(transport);
-            _itmGate = new ItmEncoder(transport);
+            // The connection's ITM session is the wheelbase's. Its displays'
+            // commands and replies go through the pause with the rest; the
+            // wheelbase's own discards, and a hardware test's reads, do not.
             _itmSession = _wheelbase.ItmSession;
+            _itmSession.SendThrough(_output);
             _tuning = new FanatecTuningController(
                 transport,
                 msg => SimHub.Logging.Current.Warn(msg),
