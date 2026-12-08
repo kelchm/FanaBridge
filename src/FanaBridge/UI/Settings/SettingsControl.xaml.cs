@@ -1061,9 +1061,18 @@ namespace FanaBridge.UI.Settings
             catch (Exception ex)
             {
                 SimHub.Logging.Current.Warn("FanaBridge: the hardware test window failed: " + ex);
+                // Without this the link would seem to do nothing at all.
+                MessageBox.Show(
+                    HardwareTestWindowFailed + ex.Message,
+                    "Hardware test", MessageBoxButton.OK, MessageBoxImage.Error);
             }
             UpdateStatus();
         }
+
+        internal const string HardwareTestWindowFailed =
+            "The hardware test window could not be opened, or closed because of an error. " +
+            "If a test was running, it has been stopped and FanaBridge has taken your wheel back.\n\n" +
+            "The details are in SimHub's log. If it keeps happening, please open a GitHub issue and say what you did.\n\n";
 
         private const string CopyLinkLabel = "Copy Debug Info";
         private DispatcherTimer _copyFlashTimer;

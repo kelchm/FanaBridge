@@ -9,6 +9,7 @@ using System.Windows;
 using System.Windows.Threading;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using FanaBridge.Lab.Engine;
 using FanaBridge.Lab.Hosting;
 using FanaBridge.Lab.UI;
 using FanaBridge.Tests.Lab.Hosting;
@@ -278,6 +279,46 @@ namespace FanaBridge.Tests.Lab.UI
                 ready.SetResult(true);
                 Sta.Pump(() => false, TimeSpan.FromMilliseconds(200));
                 Assert.DoesNotContain("session.start", host.Events);
+            }));
+        }
+
+        // ── A host's own words for steps and failures ────────────────────
+
+        private const string OneSoftwareStep =
+            "{\"id\":\"t\",\"title\":\"One step\",\"mode\":\"standalone\",\"steps\":[{\"type\":\"software\",\"id\":\"s\",\"action\":\"labDisconnect\"},{\"type\":\"instruct\",\"id\":\"a\",\"text\":\"Do it\"}]}";
+
+        [Fact]
+        public void A_failed_step_is_shown_in_the_hosts_words_and_in_the_runners_own_when_the_host_has_none()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                foreach (bool hostHasWords in new[] { false, true })
+                {
+                    var host = new FakeLabHost(root, "labDisconnect")
+                    {
+                        Action = _ => StepResult.Failure("The transport did not deliver every report (see the trace).", "found PHUB").As(StepFailureKind.NotDelivered),
+                    };
+                    if (hostHasWords)
+                        host.Wording = new LabWording
+                        {
+                            FailureText = (kind, error) => kind == StepFailureKind.NotDelivered ? "The wheel base did not take a command. Press R." : error,
+                            StepKind = type => "A STEP",
+                            StepProgress = step => "Working…",
+                            ShowStepResults = false,
+                        };
+                    host.Listed.Add(ScenarioEntry.FromText("ok.json", OneSoftwareStep));
+                    var window = new RunnerWindow(host) { TellForTest = (text, caption, error) => { } };
+                    Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                    Sta.Pump(() => Text(window, "ErrorText").Length > 0);
+
+                    Assert.Equal(
+                        hostHasWords ? "The wheel base did not take a command. Press R." : "The transport did not deliver every report (see the trace).",
+                        Text(window, "ErrorText"));
+                    Assert.Equal(hostHasWords ? "A STEP" : "SOFTWARE EVENT", Text(window, "StepKind"));
+                    Assert.Equal(hostHasWords ? "Working…" : "Closing the lab's connection to the base…", Text(window, "StepText"));
+                    Assert.Equal(hostHasWords ? "" : "found PHUB", Text(window, "StepDetail"));
+                    window.EndWithoutAsking();
+                }
             }));
         }
 
