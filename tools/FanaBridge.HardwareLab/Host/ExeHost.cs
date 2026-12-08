@@ -70,6 +70,9 @@ namespace FanaBridge.HardwareLab.Host
 
         public string NoScenariosNotice => "No scenarios found in " + Program.ScenarioDirectory + ".";
 
+        /// <summary>The runner's own words: they were written for this program.</summary>
+        public LabWording Wording { get; } = new LabWording();
+
         public LabNotice? BeforeStart(Scenario scenario)
         {
             if (scenario.Mode == ScenarioMode.Standalone && Process.GetProcessesByName("SimHubWPF").Length > 0)

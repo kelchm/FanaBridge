@@ -31,6 +31,9 @@ namespace FanaBridge.Lab.Hosting
         /// <summary>Shown in place of <see cref="StartNotice"/> when the list comes back empty.</summary>
         string NoScenariosNotice { get; }
 
+        /// <summary>What the runner window says that depends on the program it runs in.</summary>
+        LabWording Wording { get; }
+
         /// <summary>
         /// Asked when the person presses Start. Returns null to go ahead, or
         /// what to tell them instead (something to close or connect first).
