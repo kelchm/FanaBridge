@@ -23,7 +23,25 @@ In wheel profiles, `"displayPanel": "oled"` alongside `"display": "basic"` marks
 
 ## ITM displays
 
-Graphical ITM displays are driven by two layers: `ItmLifecycleController` (a pure state machine that owns bring-up, page switches, recovery, and gate management) and `ItmDisplayDriver` (telemetry mapping, rate limiting, and `ParamDefs` suffixes).
+Graphical ITM displays are driven by three layers: `ItmSession` (one per wheelbase connection: everything that is the connection's rather than a display's), `ItmLifecycleController` (one per display: a pure state machine for bring-up, page switches and recovery) and `ItmDisplayDriver` (telemetry mapping, rate limiting, and `ParamDefs` suffixes).
+
+### What belongs to the connection
+
+Several ITM commands carry no display id: the gate (`FF 05 02`), `DisplayReset` (`FF 05 05`) and `FF 02 02`. A page set does, but has to keep its distance from the page set before it whichever display that was for. So those are sent by the session, and a display sends nothing itself. It says whether it is wanted, and asks the session for a cold start, a page set, a gate cycle, a field reset, or to be off.
+
+| The session (`ItmSession`) | Each display (`ItmLifecycleController`) |
+|---|---|
+| Sends every ITM command, from one queue, with the 100 ms page-set spacing | Page target and page requests |
+| The gate, and the gate-on owed at exit | Subscriptions, the push it expects, and accumulation |
+| `DisplayReset` and `FF 02 02` | Retries up to flip-away-and-back, and when to ask for a gate cycle |
+| When the windows after `FanatecService` resets the display open and close | Which page to restore after such a window, or whether to go off again |
+| Reads the firmware's ITM replies and routes them by display id | Tuning-menu button attribution |
+
+Each device instance driving an ITM display puts its display on the session of the wheelbase it is driven through, so two devices never interleave their commands. What is owed at exit is kept per display, because the gate setting lives on the wheel: a device whose wheel was taken off while gated off still owes that wheel a gate-on when it comes back.
+
+The session reads replies on the update thread of the device that is driving a display, not on the plugin update thread; see [Threading Model](threading.md). When a wheel change is committed, the replies still waiting are discarded first, since they are the previous wheel's. Behind an SRM converter the replies are left unread, as they always have been, so a display there is never confirmed; whether such a connection carries ITM at all is for the host model to say.
+
+`ItmLifecycleController` and `ItmDisplayDriver` can also be built around an `ItmEncoder` alone. That gives one display a session of its own that only sends, for a host that reads the replies and hands them over itself, as the hardware lab does.
 
 ### Lifecycle and sync
 
