@@ -59,11 +59,17 @@ jobs:
           echo "Created dist/${artifact_name}.zip"
           ls -lh "../dist/${artifact_name}.zip"
 
+      - name: Write release manifest
+        shell: pwsh
+        env:
+          ARTIFACT_NAME: ${{ needs.build.outputs.artifact-name }}
+        run: ./scripts/write-release-manifest.ps1 -ZipPath "dist/$env:ARTIFACT_NAME.zip"
+
       - name: Create GitHub Release
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/*.zip \
+          gh release create "${{ github.ref_name }}" dist/*.zip dist/*.json \
             --title "FanaBridge ${{ github.ref_name }}" \
             --generate-notes

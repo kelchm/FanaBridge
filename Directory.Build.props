@@ -26,6 +26,9 @@
 
     <!-- Default SimHub install path. Override in Directory.Build.props.user for your machine. -->
     <SimHubDir Condition="'$(SimHubDir)' == ''">C:\Program Files (x86)\SimHub\</SimHubDir>
+
+    <!-- Oldest SimHub this build supports. -->
+    <MinimumSimHubVersion>$([System.IO.File]::ReadAllText('$(MSBuildThisFileDirectory).simhub-min-version').Trim())</MinimumSimHubVersion>
   </PropertyGroup>
 
   <!-- ── Build metadata ──────────────────────────────────────────────
@@ -37,6 +40,10 @@
     <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
       <_Parameter1>BuildConfiguration</_Parameter1>
       <_Parameter2>$(Configuration)</_Parameter2>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+      <_Parameter1>MinimumSimHubVersion</_Parameter1>
+      <_Parameter2>$(MinimumSimHubVersion)</_Parameter2>
     </AssemblyAttribute>
   </ItemGroup>
 
