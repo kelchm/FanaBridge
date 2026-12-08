@@ -1105,6 +1105,8 @@ namespace FanaBridge.UI.Settings
         private void BtnCreateProfile_Click(object sender, RoutedEventArgs e)
         {
             var plugin = Plugin;
+            if (HeldForHardwareTest())
+                return;
             if (plugin == null || !plugin.IsDeviceConnected)
             {
                 MessageBox.Show(
@@ -1425,9 +1427,23 @@ namespace FanaBridge.UI.Settings
             return Math.Max(SCROLL_SPEED_MIN, Math.Min(SCROLL_SPEED_MAX, ms));
         }
 
+        // While a hardware test has the base, nothing on this page may send to
+        // it. The test's window is modal, so these are not normally reachable;
+        // the checks hold whatever is.
+        private bool HeldForHardwareTest()
+        {
+            if (Plugin?.HardwareTestActive != true)
+                return false;
+            MessageBox.Show(
+                "A hardware test is running, and it needs the wheel base to itself. Try again when it has finished.",
+                "Hardware test running", MessageBoxButton.OK, MessageBoxImage.Information);
+            return true;
+        }
+
         private void BtnSendDisplay_Click(object sender, RoutedEventArgs e)
         {
             if (Plugin == null || !Plugin.IsDeviceConnected) return;
+            if (HeldForHardwareTest()) return;
 
             StopScroll();
 
@@ -1460,14 +1476,14 @@ namespace FanaBridge.UI.Settings
         private void BtnStopScroll_Click(object sender, RoutedEventArgs e)
         {
             StopScroll();
-            if (Plugin != null && Plugin.IsDeviceConnected)
+            if (Plugin != null && Plugin.IsDeviceConnected && !Plugin.HardwareTestActive)
                 Plugin.Display.ClearDisplay();
         }
 
         private void BtnClearDisplay_Click(object sender, RoutedEventArgs e)
         {
             StopScroll();
-            if (Plugin == null || !Plugin.IsDeviceConnected) return;
+            if (Plugin == null || !Plugin.IsDeviceConnected || Plugin.HardwareTestActive) return;
             Plugin.Display.ClearDisplay();
         }
 
@@ -1498,7 +1514,8 @@ namespace FanaBridge.UI.Settings
         private void ScrollTick(object sender, System.Timers.ElapsedEventArgs e)
         {
             var frames = _scrollFrames;
-            if (Plugin == null || !Plugin.IsDeviceConnected || frames == null)
+            // A hardware test taking the base ends a scroll that was running.
+            if (Plugin == null || !Plugin.IsDeviceConnected || Plugin.HardwareTestActive || frames == null)
             {
                 Dispatcher.BeginInvoke(new Action(StopScroll));
                 return;
