@@ -123,7 +123,14 @@ namespace FanaBridge.Core.Devices.Profiles
         /// appropriate hardware channel based on <see cref="LedDefinition.Channel"/>.
         /// </summary>
         [JsonProperty("leds")]
-        public List<LedDefinition> Leds { get; set; } = new List<LedDefinition>();
+        public List<LedDefinition> Leds
+        {
+            get => _leds;
+            // "leds": null in a profile file means no LEDs.
+            set => _leds = value ?? new List<LedDefinition>();
+        }
+
+        private List<LedDefinition> _leds = new List<LedDefinition>();
 
         // ── Computed views ───────────────────────────────────────────────
 
