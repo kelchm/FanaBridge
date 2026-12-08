@@ -34,7 +34,7 @@
     "value": [
       { "type": "set", "id": "set", "output": "raw", "ch": "col03", "title": "FF 02 02, value {{n}}", "hex": "FF 02 02 0{{n}}" },
       { "type": "wait", "id": "settle", "ms": 1200 },
-      { "type": "use", "template": "base", "prefix": "seen", "with": { "what": "Value {{n}} of the FF 02 02 command was sent, with ITM {{itm}}." } }
+      { "type": "use", "template": "base", "prefix": "seen", "with": { "what": "A display command was sent (FF 02 02, value {{n}}), with ITM {{itm}}." } }
     ],
     "basePage1": [
       { "type": "set", "id": "set", "output": "raw", "ch": "col03", "title": "Base: asked for telemetry page 1", "hex": "FF 05 04 01 01|wait 150|FF 05 04 01 01|wait 150|FF 05 04 01 01" },
@@ -46,7 +46,7 @@
       "type": "instruct",
       "id": "start",
       "text": "Fit a ClubSport Formula V3, or a hub with a Button Module Endurance. Switch the base on in PC mode and wait until it has finished starting.",
-      "detail": "Close the Fanatec app and FanaLab. Fanatec's background service can change the displays by itself; if you know how to stop it, stop it for this test, and if not, carry on and say so in a note.\n\nThis test switches ITM off and on and changes pages on both displays. It changes no tuning setting. It leaves ITM switched on, whether it finishes or you stop it partway, and switching the base off and on does not undo that: if you had ITM off, switch it off again afterwards where you had switched it off.\n\nIf you stop partway, a display can also be left on a test page. Opening the Fanatec app afterwards is the surest way to get both displays back to normal.\n\nIf a step fails, press Retry once. If it fails again, press Abort and send what you have."
+      "detail": "Close the Fanatec app and FanaLab. Fanatec's background service can change the displays by itself; if you know how to stop it, stop it for this test, and if not, carry on and say so in a note.\n\nThis test switches ITM off and on and changes pages on both displays. It changes no tuning setting. It normally leaves ITM switched on, even if you stop it partway, and switching the base off and on does not undo that: if you had ITM off, switch it off again afterwards where you had switched it off.\n\nIf you stop partway, a display can also be left on a test page. Opening the Fanatec app afterwards is the surest way to get both displays back to normal.\n\nIf a step fails, press Retry once. If it fails again, stop the test and send what you have."
     },
     {
       "type": "observe",
@@ -60,7 +60,7 @@
       "type": "instruct",
       "id": "otherWheel",
       "when": { "answer": "wheel.fitted", "is": "Something else" },
-      "text": "This test is written for those two. With anything else fitted its results can't be read, so press Abort, and tell us what you have: we may be able to make a version for it."
+      "text": "This test is written for those two. With anything else fitted its results can't be read, so stop the test, and tell us what you have: we may be able to make a version for it."
     },
     {
       "type": "observe",
@@ -75,7 +75,7 @@
       "type": "instruct",
       "id": "offNote",
       "when": { "answer": "before.itm", "is": "Off" },
-      "text": "This test leaves ITM switched on, whether it finishes or you stop it. Afterwards, switch it off again where you had switched it off: the ITM switch in the Fanatec app, or the Screen tab in FanaBridge."
+      "text": "This test normally leaves ITM switched on, even if you stop it partway. Once it has finished and its window is closed, switch ITM off again where you had switched it off: the ITM switch in the Fanatec app, or the Screen tab in FanaBridge."
     },
     { "type": "readIdentity", "id": "who" },
     {
@@ -121,7 +121,7 @@
       "type": "observe",
       "id": "wheel1.look",
       "text": "The steering wheel's telemetry was started on page 1 and asked to show a speed of 123 and lap 42. What did each display do as that happened, and what does it show now?",
-      "detail": "Starting the wheel's telemetry is not only about the wheel: it resets ITM, switches ITM off and on again, and sends value 0 of the FF 02 02 command. Then keep watching both displays: the next command is sent as soon as you answer.",
+      "detail": "Starting the wheel's telemetry is not only about the wheel: it resets ITM, switches ITM off and on again, and sends a display command (FF 02 02, value 0). Then keep watching both displays: the next command is sent as soon as you answer.",
       "questions": [
         { "id": "baseDid", "prompt": "Wheel base display, as you watched", "answers": ["No change", "Changed and stayed changed", "Blinked or went blank, then came back as it was", "Didn't see it"] },
         { "id": "baseNow", "prompt": "Wheel base display now", "answers": ["The base's own screen", "A telemetry page", "Blank"] },
@@ -142,11 +142,11 @@
 
     { "type": "set", "id": "park.set", "output": "raw", "ch": "col03", "title": "FF 02 02, value 1", "hex": "FF 02 02 01" },
     { "type": "wait", "id": "park.settle", "ms": 1200 },
-    { "type": "use", "template": "both", "prefix": "park", "with": { "what": "Value 1 of the FF 02 02 command was sent." } },
+    { "type": "use", "template": "both", "prefix": "park", "with": { "what": "A display command was sent (FF 02 02, value 1)." } },
 
     { "type": "set", "id": "unpark.set", "output": "raw", "ch": "col03", "title": "FF 02 02, value 0", "hex": "FF 02 02 00" },
     { "type": "wait", "id": "unpark.settle", "ms": 1200 },
-    { "type": "use", "template": "both", "prefix": "unpark", "with": { "what": "Value 0 of the FF 02 02 command was sent, with no page asked for." } },
+    { "type": "use", "template": "both", "prefix": "unpark", "with": { "what": "A display command was sent (FF 02 02, value 0), with no page asked for." } },
 
     { "type": "use", "template": "basePage1", "prefix": "again" },
     { "type": "use", "template": "both", "prefix": "again", "with": { "what": "The base was asked for telemetry page 1 once more." } },
@@ -166,7 +166,7 @@
     { "type": "set", "id": "nowheel.on", "output": "raw", "ch": "col03", "title": "ITM on, then FF 02 02 value 0", "hex": "FF 05 02 01|wait 100|FF 02 02 00", "allowPersistent": true },
     { "type": "wait", "id": "nowheel.onsettle", "ms": 500 },
     { "type": "use", "template": "basePage1", "prefix": "nowheel.page" },
-    { "type": "use", "template": "base", "prefix": "nowheel.page", "with": { "what": "With no wheel fitted, ITM was switched on, value 0 of the FF 02 02 command was sent, and the base was asked for telemetry page 1." } },
+    { "type": "use", "template": "base", "prefix": "nowheel.page", "with": { "what": "With no wheel fitted, ITM was switched on, a display command was sent (FF 02 02, value 0), and the base was asked for telemetry page 1." } },
 
     { "type": "set", "id": "nowheel.cold", "output": "raw", "ch": "col03", "title": "ITM off, base asked for page 1, ITM on", "hex": "FF 05 02 00|wait 200|FF 05 04 01 01|wait 200|FF 05 02 01", "allowPersistent": true },
     { "type": "wait", "id": "nowheel.coldsettle", "ms": 1500 },
@@ -188,18 +188,18 @@
 
     { "type": "set", "id": "tidy.set", "output": "raw", "ch": "col03", "title": "FF 02 02, value 1", "hex": "FF 02 02 01" },
     { "type": "wait", "id": "tidy.settle", "ms": 1200 },
-    { "type": "use", "template": "both", "prefix": "end", "with": { "what": "Value 1 of the FF 02 02 command was sent. It is the last command this test sends." } },
+    { "type": "use", "template": "both", "prefix": "end", "with": { "what": "A display command was sent (FF 02 02, value 1). It is the last command this test sends." } },
 
     {
       "type": "instruct",
       "id": "wasOff",
       "when": { "answer": "before.itm", "is": "Off" },
-      "text": "You said ITM was off before this test. It is on now. Switch it off again where you had switched it off: the ITM switch in the Fanatec app, or the Screen tab in FanaBridge."
+      "text": "You said ITM was off before this test. It is on now. Once the test has finished and its window is closed, switch it off again where you had switched it off: the ITM switch in the Fanatec app, or the Screen tab in FanaBridge."
     },
     {
       "type": "instruct",
       "id": "done",
-      "text": "That is the end of the test. If you stopped Fanatec's background service for it, you can start it again now."
+      "text": "That is the last step. If you stopped Fanatec's background service for this test, start it again once the test says it has finished."
     }
   ]
 }
