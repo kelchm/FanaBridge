@@ -42,20 +42,25 @@ namespace FanaBridge.Lab.Rig
         /// </summary>
         public IDeviceTransport ForOutputs() => new Outputs(this);
 
-        // Only 01 is known to turn the gate on. Any other value counts as
-        // leaving it off, so the lab still sends its gate-on at the end.
         internal static bool IsGate(byte[] data, out bool on)
         {
             on = data != null && data.Length > 3 && data[3] == 0x01;
             return data != null && data.Length > 3 && data[0] == 0xFF && data[1] == 0x05 && data[2] == 0x02;
         }
 
+        /// <summary>
+        /// A gate report with a value the protocol documents: 00 is off and
+        /// 01 is on. Any other value is not known to do either, so it changes
+        /// nothing the guard remembers, and a raw step may not send one.
+        /// </summary>
+        internal static bool IsKnownGate(byte[] data) => IsGate(data, out _) && data[3] <= 0x01;
+
         public bool SendCol03(byte[] data) => Send(data, byScenario: false);
 
         private bool Send(byte[] data, bool byScenario)
         {
             bool ok = _inner.SendCol03(data);
-            if (ok && IsGate(data, out bool on))
+            if (ok && IsKnownGate(data) && IsGate(data, out bool on))
             {
                 GatedOff = !on;
                 HeldOff = byScenario && !on;

@@ -269,6 +269,8 @@ namespace FanaBridge.Lab.Rig
                         throw new ArgumentException("raw needs at least one report, not only waits.");
                     foreach (var raw in reports)
                     {
+                        if (s.Ch == "col03" && ItmGateGuard.IsGate(raw, out _) && !ItmGateGuard.IsKnownGate(raw))
+                            throw new ArgumentException("raw " + HexUtilShort(raw) + " is the ITM gate with a value that is neither 00 (off) nor 01 (on).");
                         string? persistent = PersistentWrite(s.Ch!, raw);
                         if (persistent != null && s.AllowPersistent != true)
                             throw new ArgumentException("raw " + HexUtilShort(raw) + " writes " + persistent +
