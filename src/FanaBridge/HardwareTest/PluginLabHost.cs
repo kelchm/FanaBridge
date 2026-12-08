@@ -263,6 +263,7 @@ namespace FanaBridge.HardwareTest
         private readonly SessionRecord _record;
         private readonly Thread _thread;
         private readonly string _startedOn;
+        private readonly BaseIdentity _base;
         private volatile bool _stopping;
         private volatile bool _forTeardown;
         private volatile bool _ended;
@@ -320,6 +321,10 @@ namespace FanaBridge.HardwareTest
                 ("base", snap.BaseCode), ("wheel", snap.WheelCode), ("module", snap.ModuleCode),
                 ("identity", _wheelbase.LastRawReport));
 
+            // The session is for this base and no other, whatever the plugin's
+            // connection finds itself on later.
+            _base = BaseIdentity.Of(_wheelbase);
+
             _record = new SessionRecord(new TraceSessionLog(_trace), info.Scenario);
             Rig = new LabRig(_log);
             _thread = new Thread(Loop) { IsBackground = true, Name = "FanaBridge hardware test" };
@@ -364,7 +369,7 @@ namespace FanaBridge.HardwareTest
                     _plugin.LendToHardwareTest();
                     lent = true;
                     _trace.Mark("lab.lent");
-                    Rig.Attach(_wheelbase);
+                    Rig.Attach(_wheelbase, OnTheBaseItStartedOn);
                 }
                 catch (Exception ex)
                 {
@@ -424,14 +429,22 @@ namespace FanaBridge.HardwareTest
         private bool TickOnce(bool wasConnected)
         {
             // The plugin's update thread owns the connection; this only asks
-            // whether the base can be reached right now.
-            bool connected = _plugin.BaseReachable;
+            // whether the base can be reached right now, and whether it is
+            // still the one the session started on. A different base is, to
+            // the rig, no base: its steps fail for Retry and it sends nothing.
+            bool reachable = _plugin.BaseReachable;
+            bool connected = reachable && OnTheBaseItStartedOn();
             if (wasConnected && !connected)
                 Rig.ConnectionLost();
-            _status = LabRig.Describe(_wheelbase, connected);
+            _status = reachable && !connected && _wheelbase.Snapshot.HasIdentity
+                ? new LabStatus("A different wheel base is connected. Connect the one this test started on", ok: false)
+                : LabRig.Describe(_wheelbase, connected);
             Rig.Tick(connected);
             return connected;
         }
+
+        /// <summary>Whether the plugin's connection is on the base this session started on.</summary>
+        internal bool OnTheBaseItStartedOn() => _base.IsStill(_wheelbase);
 
         /// <summary>
         /// Makes the folder complete: stops the trace this session started, so
@@ -496,7 +509,13 @@ namespace FanaBridge.HardwareTest
         /// <summary>
         /// Ends the session because the plugin is going away. As
         /// <see cref="Dispose"/>, except that the base is not handed back:
-        /// the plugin's teardown follows.
+        /// the plugin's teardown follows, and closes the connection.
+        ///
+        /// Whatever the wait for the rig thread comes to, the rig is then
+        /// sealed, so nothing more is sent through it from any thread, and
+        /// the one thing that would outlive the connection is settled here,
+        /// on the calling thread: if the test had left ITM switched off, the
+        /// gate-on is sent now, once, while the connection is still open.
         /// </summary>
         /// <returns>False when the rig thread was still in a step when the wait ended.</returns>
         public bool EndForTeardown()
@@ -507,8 +526,20 @@ namespace FanaBridge.HardwareTest
             bool stopped = Join(TeardownTimeoutMs);
             if (!stopped)
                 SimHub.Logging.Current.Warn(
-                    "FanaBridge: a hardware test was still in a step when FanaBridge shut down. What the test lit may be left on, " +
-                    "and ITM may be left switched off until FanaBridge next brings it up.");
+                    "FanaBridge: a hardware test was still in a step when FanaBridge shut down. What the test lit may be left on.");
+
+            switch (Rig.SealAndSettleGate())
+            {
+                case GateSettlement.TurnedBackOn:
+                    SimHub.Logging.Current.Info(
+                        "FanaBridge: the hardware test had left ITM switched off; it was switched back on before the connection was closed.");
+                    break;
+                case GateSettlement.LeftOff:
+                    SimHub.Logging.Current.Warn(
+                        "FanaBridge: the hardware test had left ITM switched off, and the wheel base it was switched off on could not be reached to switch it back on. " +
+                        "It stays off until FanaBridge next drives an ITM display on that base, or the ITM switch in the Fanatec app is used.");
+                    break;
+            }
             return stopped;
         }
 

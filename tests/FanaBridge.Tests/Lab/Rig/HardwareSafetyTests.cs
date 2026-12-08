@@ -268,6 +268,211 @@ namespace FanaBridge.Tests.Lab.Rig
             Assert.True(rig.GateLeftOff);
         }
 
+        // ── An owner that has to close the connection without waiting ────
+
+        [Fact]
+        public async Task An_owner_that_cannot_wait_seals_the_rig_and_pays_the_gate_itself_once()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+
+            Assert.Equal(GateSettlement.TurnedBackOn, rig.SealAndSettleGate(waitMs: 0));
+            Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());
+            Assert.False(rig.GateLeftOff);
+
+            // The hardware thread gets to its exit rules later. The debt is
+            // paid, and a sealed rig could not send it again if it were not.
+            var late = rig.SetAsync(new Step { Type = StepType.Set, Id = "t", Output = "display", Text = "ABC" }, CancellationToken.None);
+            rig.Tick(connected: true);
+            rig.RunExitRules();
+            Assert.True(late.IsCanceled);
+            Assert.Equal(GateSettlement.TurnedBackOn, rig.SealAndSettleGate(waitMs: 0));
+            Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());
+        }
+
+        [Fact]
+        public void A_sealed_rig_sends_nothing_from_any_of_its_paths()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            Assert.Equal(GateSettlement.NothingOwed, rig.SealAndSettleGate(waitMs: 0));
+
+            Assert.False(rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+            Assert.False(rig.Gate.SendCol01(new byte[8]));
+            Assert.False(rig.Gate.ForOutputs().SendCol03(Report(0xFF, 0x01, 0x00)));
+            Assert.False(rig.Gate.ForOutputs().SendCol01(new byte[8]));
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);
+            rig.RunExitRules();
+
+            Assert.Empty(io.Sent());
+            Assert.False(rig.GateLeftOff);
+        }
+
+        [Fact]
+        public void A_rig_sealed_before_it_had_a_connection_never_sends_through_the_one_it_gets()
+        {
+            var io = new RigTransport();
+            var rig = new LabRig(_ => { });
+            Assert.Equal(GateSettlement.NothingOwed, rig.SealAndSettleGate(waitMs: 0));
+
+            rig.Attach(new FanatecWheelbase(io, new NoBus(), () => 0));
+            Assert.False(rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+            rig.RunExitRules();
+
+            Assert.Empty(io.Sent());
+        }
+
+        [Fact]
+        public async Task Sealing_with_the_base_gone_leaves_the_gate_off_and_says_so()
+        {
+            var io = new RigTransport();
+            var said = new List<string>();
+            var rig = new LabRig(said.Add);
+            rig.Attach(new FanatecWheelbase(io, new NoBus(), () => 0));
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+
+            io.Connected = false;
+            Assert.Equal(GateSettlement.LeftOff, rig.SealAndSettleGate(waitMs: 0));
+
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+            Assert.True(rig.GateLeftOff);
+            Assert.Contains(said, line => line.Contains("could not be reached"));
+        }
+
+        // The hardware thread can be inside the very send that turns the
+        // gate off when the owner seals the rig. The owner counts it, and its
+        // gate-on goes out behind it on the connection's write lock.
+        [Fact]
+        public void A_gate_off_still_on_its_way_when_the_rig_is_sealed_is_turned_back_on_behind_it()
+        {
+            var io = new SlowTransport();
+            var guard = new ItmGateGuard(io);
+            using (var settled = new ManualResetEventSlim())
+            {
+                bool owed = false, paid = false;
+                var hardware = new Thread(() => guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+                hardware.Start();
+                Assert.True(io.Sending.Wait(TimeSpan.FromSeconds(10)));
+
+                var owner = new Thread(() =>
+                {
+                    owed = guard.Seal(waitMs: 50);
+                    paid = owed && guard.SendGateOnAfterSeal();
+                    settled.Set();
+                });
+                owner.Start();
+                Assert.False(settled.Wait(300), "the gate-on went out ahead of the gate-off it answers");
+
+                io.Finish.Set();
+                Assert.True(settled.Wait(TimeSpan.FromSeconds(10)));
+                hardware.Join();
+                owner.Join();
+
+                Assert.True(owed);
+                Assert.True(paid);
+                Assert.Equal(new[] { "FF050200", "FF050201" }, io.Landed.ToArray());
+                Assert.False(guard.GatedOff);
+                Assert.False(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+            }
+        }
+
+        // A transport with a write lock, whose first send stays in flight until released.
+        private sealed class SlowTransport : IDeviceTransport
+        {
+            private readonly object _writeLock = new object();
+            private int _sends;
+            public readonly ManualResetEventSlim Sending = new ManualResetEventSlim();
+            public readonly ManualResetEventSlim Finish = new ManualResetEventSlim();
+            public readonly List<string> Landed = new List<string>();
+
+            public bool IsConnected => true;
+
+            public bool SendCol03(byte[] data)
+            {
+                lock (_writeLock)
+                {
+                    if (Interlocked.Increment(ref _sends) == 1)
+                    {
+                        Sending.Set();
+                        Finish.Wait(TimeSpan.FromSeconds(10));
+                    }
+                    Landed.Add(BitConverter.ToString(data, 0, 4).Replace("-", ""));
+                    return true;
+                }
+            }
+
+            public bool SendCol01(byte[] data) => SendCol03(data);
+            public IReportStream IdentityReports => FakeReportStream.Empty;
+            public IReportStream ItmReports => FakeReportStream.Empty;
+            public IReportStream SrmReports => FakeReportStream.Empty;
+            public IReportStream TuningReports => FakeReportStream.Empty;
+            public int Col03MaxInputReportLength => 64;
+            public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
+            public int Col01MaxInputReportLength => 34;
+            public IDisposable BeginBatch() => new NoOp();
+            private sealed class NoOp : IDisposable { public void Dispose() { } }
+        }
+
+        // ── A connection that comes back as a different base ─────────────
+
+        [Fact]
+        public async Task While_the_owner_says_the_base_is_not_the_sessions_nothing_is_sent_to_it()
+        {
+            var io = new RigTransport();
+            bool sameBase = true;
+            var rig = new LabRig(_ => { });
+            rig.Attach(new FanatecWheelbase(io, new NoBus(), () => 0), () => sameBase);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            Assert.True((await off).Ok);
+
+            // The owner's connection is now on another base.
+            sameBase = false;
+            var show = rig.SetAsync(new Step { Type = StepType.Set, Id = "t", Output = "display", Text = "ABC" }, CancellationToken.None);
+            rig.Tick(connected: true);
+            var failed = await show;
+            Assert.False(failed.Ok);
+            Assert.Contains("not connected", failed.Error);
+
+            var blank = rig.BlankAsync("all", CancellationToken.None);
+            rig.Tick(connected: true);
+            Assert.False((await blank).Ok);
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);
+            Assert.False(rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x01)));
+
+            // Not even the exit rules: the gate-off is on the other base, and stays the person's to hear about.
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+            Assert.True(rig.GateLeftOff);
+        }
+
+        [Fact]
+        public async Task When_the_sessions_own_base_is_back_the_session_carries_on_and_tidies_up_on_it()
+        {
+            var io = new RigTransport();
+            bool sameBase = true;
+            var rig = new LabRig(_ => { });
+            rig.Attach(new FanatecWheelbase(io, new NoBus(), () => 0), () => sameBase);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+
+            sameBase = false;
+            rig.Tick(connected: true);
+            sameBase = true;
+            rig.RunExitRules();
+
+            Assert.Equal("FF050201", io.Sent().Last());
+            Assert.False(rig.GateLeftOff);
+        }
+
         private static Step RawGate(bool on) => new Step
         {
             Type = StepType.Set,
