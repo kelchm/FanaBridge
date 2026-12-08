@@ -279,6 +279,143 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             }
         }
 
+        // ── What a tester reads ──────────────────────────────────────────
+
+        // What FanaBridge does to the wheel around a test is said as it is:
+        // it stops driving it and takes it back. Not that lights go out
+        // (buttons keep the colours the wheel powers on with) or come back
+        // (there may be no device switched on to drive), and not how long
+        // anything takes.
+        [Fact]
+        public void Nothing_a_tester_reads_promises_what_the_code_cannot_keep()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = new PluginLabHost(bench.Plugin, _root, anyBase: false);
+            var words = host.Wording;
+            string idle = host.Summarize(_root);
+            bench.Plugin.LendToHardwareTest();
+            string busy = host.Summarize(_root);
+            bench.Plugin.TakeBackFromHardwareTest();
+
+            var everything = new[]
+            {
+                host.StartNotice, host.NoScenariosNotice, words.Intro, words.StopQuestion, words.PausedHint, words.ZipNotYet,
+                PluginLabHost.GateLeftOff, PluginLabHost.StillFinishing, PluginLabHost.StillFinishingBeforeStart,
+                PluginLabHost.WhatTheFolderHolds, idle, busy,
+                FanaBridge.UI.Settings.SettingsControl.HardwareTestWindowFailed,
+            };
+            foreach (string text in everything)
+            {
+                Assert.DoesNotContain("go blank", text);
+                Assert.DoesNotContain("come back", text);
+                Assert.DoesNotContain("driving your wheel again", text);
+                Assert.DoesNotContain("goes back to driving", text);
+                Assert.DoesNotContain("few seconds", text);
+                Assert.DoesNotContain("a moment", text);
+            }
+            Assert.Contains("stops driving your wheel, and takes it back when the test ends", host.StartNotice);
+            Assert.Contains("FanaBridge takes your wheel back", words.StopQuestion);
+            Assert.StartsWith("FanaBridge has taken your wheel back.", idle);
+            Assert.StartsWith("FanaBridge takes your wheel back as soon as the test has finished with the wheel base.", busy);
+            Assert.Contains(PluginLabHost.WhatTheFolderHolds, idle);
+        }
+
+        // An automated step in a bundled test has no words of its own, so the
+        // window makes some. They are a tester's: no output names, no "raw".
+        [Fact]
+        public void Steps_that_run_by_themselves_are_described_in_a_testers_words()
+        {
+            var words = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root, anyBase: false).Wording;
+            var scenario = BundledScenarios.Load().Single().Scenario!;
+
+            foreach (var step in scenario.Steps.Where(s => !s.IsHuman))
+            {
+                string shown = step.Text ?? words.StepProgress(step);
+                string kind = words.StepKind(step.Type);
+                Assert.False(string.IsNullOrWhiteSpace(shown), step.Id + " shows nothing while it runs");
+                Assert.False(string.IsNullOrWhiteSpace(kind), step.Id + " has no heading");
+                foreach (string developers in new[] { "raw", "itm", "identity", "Setting ", "Blanking", "KNOWN STATE" })
+                {
+                    Assert.DoesNotContain(developers, shown, StringComparison.OrdinalIgnoreCase);
+                    Assert.DoesNotContain(developers, kind, StringComparison.OrdinalIgnoreCase);
+                }
+            }
+            Assert.Equal("Sending a command to the wheel base…", words.StepProgress(new Step { Type = StepType.Set, Output = "raw" }));
+            Assert.False(words.ShowStepResults);
+        }
+
+        [Theory]
+        [InlineData(StepFailureKind.BaseNotConnected, "The base is not connected.")]
+        [InlineData(StepFailureKind.NotDelivered, "The transport did not deliver every report (see the trace).")]
+        [InlineData(StepFailureKind.TimedOut, "Timed out.")]
+        [InlineData(StepFailureKind.TimedOutWaitingForBase, "Timed out waiting for the base to connect.")]
+        [InlineData(StepFailureKind.ItmInterrupted, "ITM was stopped before the page was confirmed: the wheel changed or the base went away.")]
+        [InlineData(StepFailureKind.ItmNotConfirmed, "ITM did not confirm the page: Bringup rung 2 [h1:0x0101]")]
+        [InlineData(StepFailureKind.WrongAttachment, "Expected PHUB + PBME, but the base reports PSWBMW.")]
+        [InlineData(StepFailureKind.Other, "Object reference not set to an instance of an object.")]
+        public void A_failed_step_is_told_plainly_with_what_to_do_next(StepFailureKind kind, string runnersOwn)
+        {
+            var host = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root, anyBase: false);
+
+            string told = host.Wording.FailureText(kind, runnersOwn);
+
+            Assert.True(told.Contains("press R") || told.Contains("Press R"), "it does not say what to do next: " + told);
+            Assert.DoesNotContain("transport", told, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("see the trace", told);
+            Assert.DoesNotContain("rung", told);
+            if (kind != StepFailureKind.WrongAttachment && kind != StepFailureKind.Other)
+                Assert.DoesNotContain(runnersOwn, told);
+        }
+
+        [Fact]
+        public async Task A_step_that_fails_because_another_base_is_connected_says_so()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            using (var session = Start(host))
+            {
+                await session.Runner.StartAsync();
+                Until(() => session.Host.Status.Ok == true, "the session never saw the base");
+                bench.Wire.Path = "another port";
+                Until(() => session.Host.Status.Ok == false, "the session never noticed the base had changed");
+                await session.Runner.DoneAsync();
+                Assert.Equal(RunnerState.Failed, session.Runner.State);
+                Assert.Equal(StepFailureKind.BaseNotConnected, session.Runner.LastFailure);
+
+                string told = host.Wording.FailureText(session.Runner.LastFailure, session.Runner.LastError!);
+
+                Assert.StartsWith("A different wheel base is connected from the one this test started on", told);
+                Assert.Contains("press R", told);
+                session.Runner.Abort();
+            }
+        }
+
+        // The line at the top right, and the log line at the bottom, are read
+        // by the tester too.
+        [Fact]
+        public async Task The_connection_line_names_the_hardware_and_the_runners_log_line_stays_empty()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, GateOffThenShow);
+            var logged = new List<string>();
+
+            using (var session = LabSession.Start(host.Scenarios()[0].Scenario!, host, "", logged.Add))
+            {
+                await session.Runner.StartAsync();
+                Until(() => session.Host.Status.Ok == true, "the session never saw the base");
+                Assert.StartsWith("ClubSport DD+ · ", session.Host.Status.Text);
+                Assert.DoesNotContain(Gt3, session.Host.Status.Text);
+
+                bench.Wire.Connected = false;
+                Until(() => session.Host.Status.Ok == false, "the session never noticed the base had gone");
+                Assert.Equal("Wheel base not connected", session.Host.Status.Text);
+                session.Runner.Abort();
+            }
+
+            // The rig's remarks ("sending gate-on (FF 05 02 01)") are for SimHub's log, not for the window.
+            Assert.Empty(logged);
+        }
+
         // ── Where results go ─────────────────────────────────────────────
 
         [Fact]

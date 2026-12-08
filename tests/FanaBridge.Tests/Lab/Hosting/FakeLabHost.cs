@@ -68,10 +68,13 @@ namespace FanaBridge.Tests.Lab.Hosting
         /// <summary>The host closing its side: run by <see cref="Dispose"/>.</summary>
         public Action? OnDispose { get; set; }
 
+        /// <summary>What a software step comes to; success unless a test says otherwise.</summary>
+        public Func<string, StepResult> Action { get; set; } = _ => StepResult.Success();
+
         public Task<StepResult> RunActionAsync(string action, CancellationToken ct)
         {
             Actions.Add(action);
-            return Task.FromResult(StepResult.Success());
+            return Task.FromResult(Action(action));
         }
 
         public void Dispose()

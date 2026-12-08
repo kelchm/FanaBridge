@@ -1,4 +1,5 @@
 using System;
+using FanaBridge.Lab.Engine;
 using FanaBridge.Lab.Scenarios;
 
 namespace FanaBridge.Lab.Hosting
@@ -71,6 +72,70 @@ namespace FanaBridge.Lab.Hosting
         /// null for no such button.
         /// </summary>
         public string? ZipButton { get; set; }
+
+        /// <summary>
+        /// The small heading over a step, by its type: what kind of step the
+        /// person is looking at.
+        /// </summary>
+        public Func<StepType, string> StepKind { get; set; } = DefaultStepKind;
+
+        /// <summary>What is shown while an automated step with no text of its own runs.</summary>
+        public Func<Step, string> StepProgress { get; set; } = DefaultStepProgress;
+
+        /// <summary>
+        /// What the person is told when an automated step fails: given the
+        /// kind of failure and the runner's own message, which was written
+        /// for a developer. A host for anyone else says what happened in its
+        /// reader's words, and what to do next.
+        /// </summary>
+        public Func<StepFailureKind, string, string> FailureText { get; set; } = (kind, error) => error;
+
+        /// <summary>
+        /// True to show, under a step that has ended, what the runner found
+        /// ("found PHUB + PBME", the ITM lifecycle's state). False for a
+        /// reader those would mean nothing to; the trace has them either way.
+        /// </summary>
+        public bool ShowStepResults { get; set; } = true;
+
+        /// <summary>The developer EXE's step headings.</summary>
+        public static string DefaultStepKind(StepType type)
+        {
+            switch (type)
+            {
+                case StepType.Instruct: return "DO THIS";
+                case StepType.Observe: return "LOOK, THEN ANSWER";
+                case StepType.Set: return "SETTING A KNOWN STATE";
+                case StepType.Blank: return "BLANKING";
+                case StepType.Wait: return "WAITING";
+                case StepType.ReadIdentity: return "READING WHAT THE BASE REPORTS";
+                default: return "SOFTWARE EVENT";
+            }
+        }
+
+        /// <summary>The developer EXE's words for a running step.</summary>
+        public static string DefaultStepProgress(Step s)
+        {
+            switch (s.Type)
+            {
+                case StepType.Set: return "Setting " + s.Output + "…";
+                case StepType.Blank: return "Blanking " + s.Output + "…";
+                case StepType.Wait: return "Waiting…";
+                case StepType.ReadIdentity: return "Reading the identity…";
+                default:
+                    switch (s.Action)
+                    {
+                        case "usbRestart": return "Restarting the base's USB device…";
+                        case "usbDisable": return "Disabling the base's USB device…";
+                        case "usbEnable": return "Enabling the base's USB device…";
+                        case "startSimHub": return "Starting SimHub with the trace on…";
+                        case "stopSimHub": return "Closing SimHub…";
+                        case "restartSimHub": return "Restarting SimHub…";
+                        case "labDisconnect": return "Closing the lab's connection to the base…";
+                        case "labReconnect": return "Reconnecting to the base…";
+                        default: return s.Action ?? "";
+                    }
+            }
+        }
 
         /// <summary>Shown beside the zip button while the session's files are not yet closed.</summary>
         public string ZipNotYet { get; set; } = "The session is still finishing; the zip can be saved when it has.";
