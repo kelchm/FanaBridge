@@ -152,6 +152,121 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Equal(1, seen);
         }
 
+        // ── A hand-over that fails ───────────────────────────────────────
+
+        [Fact]
+        public void A_hand_over_that_fails_is_undone_and_fanabridge_goes_on_driving_the_wheel()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+
+            var failure = Assert.Throws<InvalidOperationException>(
+                () => bench.Plugin.LendToHardwareTest(() => throw new InvalidOperationException("the test could not start recording")));
+
+            Assert.Equal("the test could not start recording", failure.Message);
+            Assert.False(bench.Plugin.HardwareTestActive);
+            // Not left paused: the next frame draws, and the settings page can send.
+            int mark = bench.Wire.Count;
+            Bench.Frame(device, "4");
+            Assert.NotEmpty(Bench.Segments(bench.Wire.Sent().Skip(mark)));
+            Assert.True(bench.Plugin.Display.DisplayText("123"));
+        }
+
+        [Fact]
+        public void A_listener_that_throws_does_not_leave_the_base_half_lent()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            bench.Plugin.StateChanged += () => throw new InvalidOperationException("a page that has gone");
+
+            bench.Plugin.LendToHardwareTest();
+            Assert.True(bench.Plugin.HardwareTestActive);
+            Assert.False(bench.Plugin.Display.DisplayText("123"));
+
+            bench.Plugin.TakeBackFromHardwareTest();
+            Assert.False(bench.Plugin.HardwareTestActive);
+            Assert.True(bench.Plugin.Display.DisplayText("123"));
+        }
+
+        // ── Nothing after the blank ──────────────────────────────────────
+
+        // An LED write handed to the thread pool, or a timer's tick, can be
+        // past its own check when the base is lent. It must not land after
+        // its device was blanked: the blank is the last thing of FanaBridge's
+        // the base sees.
+        [Fact]
+        public void A_write_already_on_its_way_when_the_base_is_lent_cannot_land_after_the_blank()
+        {
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var leds = new FakeLedModuleHost();
+            var device = bench.Device("PHUB", "PBME", leds);
+            for (int i = 0; i < 5; i++) Bench.Frame(device);
+
+            var lit = Enumerable.Repeat((ushort)0xF800, 9).ToArray();
+            var dark = new ushort[9];
+            Assert.True(bench.Plugin.Leds.SetRevLedColors(lit));
+
+            using (var go = new ManualResetEventSlim())
+            using (var tried = new ManualResetEventSlim())
+            {
+                bool? landed = null;
+                int workerThread = 0;
+                // The write that is late: it waits on a pool thread until its
+                // device has been blanked, then sends.
+                var worker = new Thread(() =>
+                {
+                    workerThread = Environment.CurrentManagedThreadId;
+                    go.Wait(Wait);
+                    landed = bench.Plugin.Leds.SetRevLedColors(lit);
+                    tried.Set();
+                });
+                worker.Start();
+
+                // The device's stop: its blank, as the LED driver sends it,
+                // and then the late write gets its turn before anything else.
+                leds.OnStopDriving = () =>
+                {
+                    bench.Plugin.Leds.ForceDirty();
+                    bench.Plugin.Leds.SetRevLedColors(dark);
+                    go.Set();
+                    Assert.True(tried.Wait(Wait), "the late write never ran");
+                };
+
+                int mark = bench.Wire.Count;
+                bench.Plugin.LendToHardwareTest();
+                worker.Join();
+
+                Assert.Equal(1, leds.StopDrivingCount);
+                Assert.False(landed, "a write that was on its way landed after the hand-over's blank");
+                var after = bench.Wire.Sent().Skip(mark).ToArray();
+                Assert.DoesNotContain(after, r => r.Thread == workerThread);
+                // The rev LED report the base saw last is the blank.
+                var rev = after.Last(r => r.Channel == "col03" && r.Hex.StartsWith("FF0100", StringComparison.Ordinal));
+                Assert.Equal(new string('0', 18 * 2), rev.Hex.Substring(6, 18 * 2));
+            }
+        }
+
+        // SimHub can remove a device at any time. During a test its stop
+        // sends nothing, and does not try to.
+        [Fact]
+        public void A_device_removed_during_a_test_tries_to_send_nothing()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            // A display test seen running leaves its text to be cleared when the device ends.
+            bench.Plugin.DisplayTestActive = true;
+            Bench.Frame(device, "3");
+            bench.Plugin.LendToHardwareTest();
+            var output = (FanaBridge.HardwareTest.PausableTransport)bench.Plugin.Transport;
+            long refused = output.Refused;
+            int mark = bench.Wire.Count;
+
+            device.End();
+
+            Assert.Empty(bench.Wire.Since(mark));
+            Assert.Equal(refused, output.Refused);
+        }
+
         // The settings page's display test, the profile wizard, the Tuning
         // tab, the button lighting save and an LED write still on a pool
         // thread all send through these shared encoders.
