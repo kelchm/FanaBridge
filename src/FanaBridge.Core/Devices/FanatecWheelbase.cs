@@ -98,6 +98,10 @@ namespace FanaBridge.Core.Devices
         // params to display at which handles. Buffered here during the identity
         // drain and consumed by the ITM display driver each frame.
         private readonly object _itmLock = new object();
+        // Held while reports move from the transport's ITM queue into the buffer
+        // below, and while both are emptied, so a report is never between the two
+        // when DiscardItmReports empties them. Taken before _itmLock, never after.
+        private readonly object _itmIntakeLock = new object();
         // Each report with when it was read off the device, on ReportClock.
         private readonly List<KeyValuePair<byte[], long>> _itmReports = new List<KeyValuePair<byte[], long>>();
         private const int ItmReportBufferCap = 32;
@@ -509,7 +513,8 @@ namespace FanaBridge.Core.Devices
             // owner of all three, and reads never touch the write lock.
             _drainNow = now;
             _reportReader.DrainIdentity(_transport, _ingest);
-            DrainItmFamily(Transport.ItmReports);
+            lock (_itmIntakeLock)
+                DrainItmFamily(Transport.ItmReports);
             DrainFamily(Transport.SrmReports, _ingestSrm);
 
             // Commit a converter identity the drain routed to us — outside the drain,
@@ -680,6 +685,25 @@ namespace FanaBridge.Core.Devices
             if (batch != null)
                 foreach (var r in batch)
                     handler(r.Key, r.Value);
+        }
+
+        /// <summary>
+        /// Drops every ITM report the base has sent that nobody has taken yet:
+        /// the ones buffered here, and the ones still in the transport's own
+        /// queue, which the next <see cref="UpdateIdentity"/> would otherwise
+        /// buffer. For when the display changes hands: a reply to the previous
+        /// owner's traffic must not be read as an answer to the next owner's.
+        /// Safe from any thread.
+        /// </summary>
+        public void DiscardItmReports()
+        {
+            lock (_itmIntakeLock)
+            {
+                try { Transport.ItmReports.Flush(); }
+                catch { /* a stream that is closing has nothing left to drop */ }
+                lock (_itmLock)
+                    _itmReports.Clear();
+            }
         }
 
         // The buffered ITM reports, emptying the buffer; null when there are none.

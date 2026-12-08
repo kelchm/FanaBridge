@@ -219,9 +219,10 @@ namespace FanaBridge
             // display test tick, a tuning read) finishes or is refused here.
             _output?.Pause();
 
-            // ITM replies read before now answer FanaBridge's ITM traffic, not
-            // the test's.
-            _wheelbase?.DrainItmReports(DiscardItmReport);
+            // ITM replies the base sent before now answer FanaBridge's ITM
+            // traffic, not the test's: the ones already read off the
+            // connection and the ones still queued in the transport.
+            _wheelbase?.DiscardItmReports();
             StateChanged?.Invoke();
         }
 
@@ -234,7 +235,7 @@ namespace FanaBridge
         internal void TakeBackFromHardwareTest()
         {
             // Replies to the test's ITM traffic are not for FanaBridge's driver.
-            _wheelbase?.DrainItmReports(DiscardItmReport);
+            _wheelbase?.DiscardItmReports();
 
             // What the encoders remember sending is no longer what the wheel shows.
             _leds?.ForceDirty();
@@ -244,8 +245,6 @@ namespace FanaBridge
             _hardwareTestActive = false;
             StateChanged?.Invoke();
         }
-
-        private static readonly Action<byte[]> DiscardItmReport = _ => { };
 
         /// <summary>
         /// Whether the base can be reached right now: the connection monitor's
