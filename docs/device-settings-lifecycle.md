@@ -53,6 +53,14 @@ The promise covers whole roots. Settings nested *inside* the LED module's own da
 
 **A channel with no driver keeps its stored data.** SimHub reports every LED channel, using null for ones it has no driver for right now. Treating that as "delete" wiped stored data for hardware the current profile has no driver for. A null means "nothing to say", so the stored value stays.
 
+## Haptics settings
+
+A rim with vibration motors also stores SimHub's haptics settings, under `haptics` (see [Rim Vibration](rim-vibration.md)). They are kept out of the arrangement above on purpose.
+
+SimHub's haptics builds its settings on the UI thread and waits for it, so it cannot be asked for anything under the settings owner's lock. The owner therefore never hears of it. On a load, `haptics` is one more root this build does not interpret, so it lands in the residual, and the device hands the same root to the haptics host once the owner has finished. On a save, the device takes the owner's document, which already carries the stored `haptics` back out of the residual, and lays the host's current settings over it.
+
+The host may have nothing to say: the device has no motors, this SimHub cannot host haptics, the stored settings could not be applied, or the editor is mid-edit on another thread. Then nothing is laid over, and what was stored is written back as it was. A problem with haptics can neither block a save of the LED settings nor replace stored haptics settings with a partial copy.
+
 ## When something goes wrong
 
 The rule is that a device would rather save nothing than save something incomplete, because SimHub's file is the only copy.
