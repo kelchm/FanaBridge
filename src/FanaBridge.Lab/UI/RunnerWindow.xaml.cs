@@ -348,15 +348,17 @@ namespace FanaBridge.Lab.UI
 
             StepCounter.Text = "Step " + (runner.Index + 1) + " of " + runner.Count;
             Progress.Value = runner.Count == 0 ? 0 : (double)runner.Index / runner.Count;
-            StepKind.Text = KindLabel(step);
-            StepText.Text = step.Type == StepType.Observe || step.IsHuman ? step.Text ?? "" : step.Text ?? AutoText(step);
-            StepDetail.Text = runner.State == RunnerState.Working ? step.Detail ?? "" : runner.LastDetail ?? step.Detail ?? "";
+            StepKind.Text = _words.StepKind(step.Type);
+            StepText.Text = step.Type == StepType.Observe || step.IsHuman ? step.Text ?? "" : step.Text ?? _words.StepProgress(step);
+            StepDetail.Text = runner.State == RunnerState.Working || !_words.ShowStepResults
+                ? step.Detail ?? ""
+                : runner.LastDetail ?? step.Detail ?? "";
             StepDetail.Visibility = StepDetail.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
             WorkingBar.Visibility = runner.State == RunnerState.Working ? Visibility.Visible : Visibility.Collapsed;
             ErrorBox.Visibility = runner.State == RunnerState.Failed || (runner.State == RunnerState.Paused && runner.LastError != null)
                 ? Visibility.Visible : Visibility.Collapsed;
-            ErrorText.Text = runner.LastError ?? "";
+            ErrorText.Text = runner.LastError == null ? "" : _words.FailureText(runner.LastFailure, runner.LastError);
 
             bool human = runner.State == RunnerState.AwaitingHuman || (runner.State == RunnerState.Paused && step.IsHuman);
             DoneButton.Visibility = human ? Visibility.Visible : Visibility.Collapsed;
@@ -373,44 +375,6 @@ namespace FanaBridge.Lab.UI
                 : runner.PauseRequested ? "Pausing after this step…" : "Pause";
             if (step.Type != StepType.Observe) DoneLabel.Text = "Done";
             BackButton.IsEnabled = runner.State != RunnerState.Working && runner.PreviousHumanStep(runner.Index) >= 0;
-        }
-
-        private static string KindLabel(Step s)
-        {
-            switch (s.Type)
-            {
-                case StepType.Instruct: return "DO THIS";
-                case StepType.Observe: return "LOOK, THEN ANSWER";
-                case StepType.Set: return "SETTING A KNOWN STATE";
-                case StepType.Blank: return "BLANKING";
-                case StepType.Wait: return "WAITING";
-                case StepType.ReadIdentity: return "READING WHAT THE BASE REPORTS";
-                default: return "SOFTWARE EVENT";
-            }
-        }
-
-        private static string AutoText(Step s)
-        {
-            switch (s.Type)
-            {
-                case StepType.Set: return "Setting " + s.Output + "…";
-                case StepType.Blank: return "Blanking " + s.Output + "…";
-                case StepType.Wait: return "Waiting…";
-                case StepType.ReadIdentity: return "Reading the identity…";
-                default:
-                    switch (s.Action)
-                    {
-                        case "usbRestart": return "Restarting the base's USB device…";
-                        case "usbDisable": return "Disabling the base's USB device…";
-                        case "usbEnable": return "Enabling the base's USB device…";
-                        case "startSimHub": return "Starting SimHub with the trace on…";
-                        case "stopSimHub": return "Closing SimHub…";
-                        case "restartSimHub": return "Restarting SimHub…";
-                        case "labDisconnect": return "Closing the lab's connection to the base…";
-                        case "labReconnect": return "Reconnecting to the base…";
-                        default: return s.Action ?? "";
-                    }
-            }
         }
 
         private void UpdateStatus()

@@ -447,14 +447,14 @@ namespace FanaBridge.Lab.Rig
 
         private StepResult DoSet(Step step)
         {
-            if (_wheelbase == null || !Reachable(_wheelbase)) return StepResult.Failure("The base is not connected.");
+            if (_wheelbase == null || !Reachable(_wheelbase)) return NotConnected();
             bool ok = _outputs!.Set(step);
-            return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
+            return ok ? StepResult.Success() : NotDelivered();
         }
 
         private StepResult DoBlank(string output)
         {
-            if (_wheelbase == null || !Reachable(_wheelbase)) return StepResult.Failure("The base is not connected.");
+            if (_wheelbase == null || !Reachable(_wheelbase)) return NotConnected();
             bool ok = true;
             if (output == "all")
             {
@@ -467,8 +467,14 @@ namespace FanaBridge.Lab.Rig
             else
                 ok = _outputs!.Blank(output);
             if (output == "all") ok &= _outputs!.ReleaseDisplay();
-            return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
+            return ok ? StepResult.Success() : NotDelivered();
         }
+
+        private static StepResult NotConnected() =>
+            StepResult.Failure("The base is not connected.").As(StepFailureKind.BaseNotConnected);
+
+        private static StepResult NotDelivered() =>
+            StepResult.Failure("The transport did not deliver every report (see the trace).").As(StepFailureKind.NotDelivered);
 
         // ── Jobs: multi-tick operations run on the hardware thread ───────
 
@@ -487,7 +493,9 @@ namespace FanaBridge.Lab.Rig
             public abstract StepResult? Tick(LabRig rig, bool connected);
 
             public virtual StepResult TimedOut(LabRig rig, bool connected) =>
-                StepResult.Failure(connected ? "Timed out." : "Timed out waiting for the base to connect.");
+                connected
+                    ? StepResult.Failure("Timed out.").As(StepFailureKind.TimedOut)
+                    : StepResult.Failure("Timed out waiting for the base to connect.").As(StepFailureKind.TimedOutWaitingForBase);
         }
 
         private sealed class OnceJob : RigJob
@@ -520,7 +528,7 @@ namespace FanaBridge.Lab.Rig
 
             public override StepResult? Tick(LabRig rig, bool connected)
             {
-                if (!connected) return StepResult.Failure("The base is not connected.");
+                if (!connected) return NotConnected();
                 long now = rig._clock.ElapsedMilliseconds;
                 if (_startMs < 0) _startMs = now;
                 long elapsed = now - _startMs;
@@ -528,7 +536,7 @@ namespace FanaBridge.Lab.Rig
                 _frames++;
                 if (elapsed < _ms) return null;
                 string summary = _frames + " frames in " + elapsed + " ms, " + _failed + " not fully delivered";
-                return _failed == 0 ? StepResult.Success(summary) : StepResult.Failure(summary);
+                return _failed == 0 ? StepResult.Success(summary) : StepResult.Failure(summary).As(StepFailureKind.NotDelivered);
             }
         }
 
@@ -549,7 +557,8 @@ namespace FanaBridge.Lab.Rig
                     return null;
                 }
                 if (itm.Interrupted)
-                    return StepResult.Failure("ITM was stopped before the page was confirmed: the wheel changed or the base went away.");
+                    return StepResult.Failure("ITM was stopped before the page was confirmed: the wheel changed or the base went away.")
+                        .As(StepFailureKind.ItmInterrupted);
                 if (itm.Pending) return null;
                 return itm.NotOnPage.Count == 0
                     ? StepResult.Success(itm.Describe())
@@ -558,7 +567,9 @@ namespace FanaBridge.Lab.Rig
             }
 
             public override StepResult TimedOut(LabRig rig, bool connected) =>
-                StepResult.Failure("ITM did not confirm the page: " + rig._itm!.Describe());
+                connected
+                    ? StepResult.Failure("ITM did not confirm the page: " + rig._itm!.Describe()).As(StepFailureKind.ItmNotConfirmed)
+                    : StepResult.Failure("ITM did not confirm the page: " + rig._itm!.Describe()).As(StepFailureKind.TimedOutWaitingForBase);
 
             // A lifecycle left running would keep climbing its recovery ladder,
             // gate cycles included, through the steps that follow.
@@ -606,7 +617,7 @@ namespace FanaBridge.Lab.Rig
                 var expect = _step.Expect;
                 if (expect != null && (!Matches(expect.Wheel, id.Wheel) || !Matches(expect.Module, id.Module)))
                     return StepResult.Failure("Expected " + expect + ", but the base reports " + id.Attachment + ".",
-                        "found " + id.Attachment, fields);
+                        "found " + id.Attachment, fields).As(StepFailureKind.WrongAttachment);
                 return StepResult.Success("found " + id.Attachment, fields);
             }
 
