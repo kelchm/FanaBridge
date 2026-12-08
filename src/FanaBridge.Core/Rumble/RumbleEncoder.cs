@@ -11,7 +11,14 @@ namespace FanaBridge.Core.Rumble
     /// A level stays in force until the next report: nothing has to be resent
     /// to keep a motor running, and nothing but a zero report stops one. So
     /// this sends only changes, never holds a stop back, and remembers whether
-    /// it may have left a motor on.
+    /// a stop is still owed.
+    ///
+    /// It belongs to the base and every device shares it. Each caller names
+    /// itself when it sets a level, so that one device's stop cannot end what
+    /// another is driving. Three things do not depend on any caller behaving:
+    /// a stop that was not delivered stays owed, a level nobody has renewed is
+    /// stopped by <see cref="StopIfStale"/>, and after <see cref="Retire"/>
+    /// nothing can start a motor again.
     /// </remarks>
     public class RumbleEncoder
     {
@@ -28,7 +35,10 @@ namespace FanaBridge.Core.Rumble
         private byte _motor1;
         private byte _motor2;
         private bool _active;
+        private bool _retired;
+        private object _owner;
         private long _lastChangeMs;
+        private long _lastRenewedMs;
 
         public RumbleEncoder(IDeviceTransport transport, Func<long> clockMs = null)
         {
@@ -62,43 +72,93 @@ namespace FanaBridge.Core.Rumble
         }
 
         /// <summary>
-        /// Sets both motors. Returns false only when a report was not
-        /// delivered; a level held back by <see cref="MinChangeIntervalMs"/>
-        /// or equal to the one in force returns true.
+        /// Sets both motors for <paramref name="owner"/>, which takes them over
+        /// from whoever set them last. Returns true when the level is in force
+        /// or was held back by <see cref="MinChangeIntervalMs"/>; false when
+        /// the report was not delivered or the encoder is retired. A call that
+        /// returns true renews the level for <see cref="StopIfStale"/>.
         /// </summary>
-        public bool Set(byte motor1, byte motor2)
+        public bool Set(object owner, byte motor1, byte motor2)
         {
             lock (_sync)
             {
                 if (motor1 == 0 && motor2 == 0)
-                    return StopLocked();
+                    return StopFor(owner);
 
-                if (_active && motor1 == _motor1 && motor2 == _motor2)
-                    return true;
-
-                long now = _clockMs();
-                if (_active && now - _lastChangeMs < MinChangeIntervalMs)
-                    return true;
-
-                if (!Send(motor1, motor2))
+                if (_retired)
                     return false;
 
-                _motor1 = motor1;
-                _motor2 = motor2;
-                _active = true;
-                _lastChangeMs = now;
+                long now = _clockMs();
+                bool sameLevel = _active && motor1 == _motor1 && motor2 == _motor2;
+                bool heldBack = _active && now - _lastChangeMs < MinChangeIntervalMs;
+
+                if (!sameLevel && !heldBack)
+                {
+                    if (!Send(motor1, motor2))
+                        return false;
+
+                    _motor1 = motor1;
+                    _motor2 = motor2;
+                    _active = true;
+                    _lastChangeMs = now;
+                }
+
+                _owner = owner;
+                _lastRenewedMs = now;
                 return true;
             }
         }
 
         /// <summary>
-        /// Stops both motors if this encoder may have left one on. Returns
-        /// false when the stop was not delivered; it stays owed.
+        /// Stops both motors if <paramref name="owner"/> was the last to set
+        /// them. Another caller's level is left alone. Returns false when the
+        /// stop was not delivered; it stays owed.
         /// </summary>
-        public bool Stop()
+        public bool Stop(object owner)
         {
             lock (_sync)
+                return StopFor(owner);
+        }
+
+        private bool StopFor(object owner)
+        {
+            if (_active && !ReferenceEquals(_owner, owner))
+                return true;
+
+            return StopLocked();
+        }
+
+        /// <summary>
+        /// Stops both motors if a level is in force that nobody has renewed for
+        /// <paramref name="maxAgeMs"/>, whoever set it. Called on a thread that
+        /// keeps running when a device's own thread does not, so a level never
+        /// outlives whatever was feeding it, and a stop that failed is tried
+        /// again. Returns false when a stop was due and not delivered.
+        /// </summary>
+        public bool StopIfStale(int maxAgeMs)
+        {
+            lock (_sync)
+            {
+                if (!_active || _clockMs() - _lastRenewedMs <= maxAgeMs)
+                    return true;
+
                 return StopLocked();
+            }
+        }
+
+        /// <summary>
+        /// Stops both motors and refuses every later level. For teardown: a
+        /// frame still in flight on another thread cannot start a motor after
+        /// the stop that was meant to be last. Returns false when the stop was
+        /// not delivered.
+        /// </summary>
+        public bool Retire()
+        {
+            lock (_sync)
+            {
+                _retired = true;
+                return StopLocked();
+            }
         }
 
         private bool StopLocked()
@@ -112,6 +172,7 @@ namespace FanaBridge.Core.Rumble
             _motor1 = 0;
             _motor2 = 0;
             _active = false;
+            _owner = null;
             return true;
         }
 

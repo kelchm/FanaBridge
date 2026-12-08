@@ -2894,9 +2894,10 @@ namespace FanaBridge.Tests.Plugin.Devices
             var p = PluginWithWheel(RumbleWheel, out _, out transport);
             p.InstallEncodersForTest();
             plugin = p;
-            var host = new FakeHapticsHost { OnUpdate = () => p.Rumble.Set(0x40, 0x80) };
+            var config = BuiltInConfig(RumbleWheel);
+            var host = new FakeHapticsHost { OnUpdate = () => p.Rumble.Set(config, 0x40, 0x80) };
             haptics = host;
-            return new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), host)
+            return new FanatecWheelDeviceInstance(config, null, new FakeLedModuleHost(), host)
             {
                 PluginResolver = () => p,
             };
@@ -2999,6 +3000,74 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Contains(transport.Col01Sent, r => r.SequenceEqual(RumbleStop));
         }
 
+        // Switched off, a device gets no more frames and so no second chance of
+        // its own. The stop it could not deliver is still owed in the encoder,
+        // where the plugin's update thread finds it.
+        [Fact]
+        public void Rumble_AStopLostWhenTheDeviceIsSwitchedOff_StaysOwedForThePluginToSend()
+        {
+            var inst = RumblingDevice(out var plugin, out var transport, out _);
+            var data = RunningData("3");
+            inst.DataUpdate(null, ref data);
+
+            transport.AcceptCol01 = false;
+            ((DeviceInstance)inst).Enabled = false;
+            inst.DataUpdate(null, ref data);
+            transport.AcceptCol01 = true;
+
+            Assert.True(plugin.Rumble.IsActive);
+            Assert.True(plugin.Rumble.StopIfStale(-1));
+            Assert.Equal(RumbleStop, RumbleFrames(transport).Last());
+        }
+
+        [Fact]
+        public void Rumble_ADeviceThatIsNotDriving_DoesNotStopTheOneThatIs()
+        {
+            var driving = RumblingDevice(out var plugin, out var transport, out _);
+            var data = RunningData("3");
+            driving.DataUpdate(null, ref data);
+
+            // Another rim with motors, added in SimHub but not on the base.
+            var idle = new FanatecWheelDeviceInstance(
+                BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), new FakeHapticsHost())
+            {
+                PluginResolver = () => plugin,
+            };
+            idle.BlankOutput();
+            idle.End();
+
+            Assert.Single(RumbleFrames(transport));
+            Assert.True(plugin.Rumble.IsActive);
+        }
+
+        [Fact]
+        public void Rumble_AFrameWhoseLevelWasNotDelivered_DoesNotCountAsSet()
+        {
+            var plugin = PluginWithWheel(RumbleWheel, out _, out var transport);
+            plugin.InstallEncodersForTest();
+            var driver = new FanaBridge.Rumble.FanatecRumbleDriver(BuiltInConfig(RumbleWheel), () => plugin);
+
+            transport.AcceptCol01 = false;
+            Assert.False(driver.SendMotors(Motors(1.0, 1.0), false));
+
+            Assert.Equal(0, driver.AcceptedCount);
+        }
+
+        [Fact]
+        public void Rumble_AfterThePluginRetiresTheEncoder_AFrameStillInFlightStartsNothing()
+        {
+            var plugin = PluginWithWheel(RumbleWheel, out _, out var transport);
+            plugin.InstallEncodersForTest();
+            var driver = new FanaBridge.Rumble.FanatecRumbleDriver(BuiltInConfig(RumbleWheel), () => plugin);
+            driver.SendMotors(Motors(1.0, 1.0), false);
+
+            Assert.True(plugin.Rumble.Retire());
+            Assert.False(driver.SendMotors(Motors(1.0, 1.0), false));
+
+            Assert.Equal(RumbleStop, RumbleFrames(transport).Last());
+            Assert.Equal(2, RumbleFrames(transport).Count);
+        }
+
         [Fact]
         public void Rumble_ADeviceWithoutMotors_NeverRunsHaptics()
         {
@@ -3056,6 +3125,50 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(75, (int)saved["haptics"]!["GlobalGain"]!);
         }
 
+        // The stored copy is only as fresh as the last load. A save that falls
+        // back to it after the user's edits were saved would undo them.
+        [Fact]
+        public void HapticsSettings_ASaveTheHostCannotAnswer_KeepsWhatTheLastSaveWrote()
+        {
+            var haptics = new FakeHapticsHost();
+            var inst = new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), haptics);
+            inst.SetSettings(new JObject { ["haptics"] = new JObject { ["GlobalGain"] = 40 } }, false);
+            haptics.Live = new JObject { ["GlobalGain"] = 75 };
+            inst.GetSettings(false, false);
+
+            haptics.Live = null;   // the editor is mid-edit
+            var saved = (JObject)inst.GetSettings(false, false);
+
+            Assert.Equal(75, (int)saved["haptics"]!["GlobalGain"]!);
+        }
+
+        [Fact]
+        public void HapticsSettings_FirstSavedByThisBuild_AreNotDroppedByASaveTheHostCannotAnswer()
+        {
+            var haptics = new FakeHapticsHost();
+            var inst = new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), haptics);
+            inst.SetSettings(new JObject(), false);
+            haptics.Live = new JObject { ["GlobalGain"] = 75 };
+            inst.GetSettings(false, false);
+
+            haptics.Live = null;
+            var saved = (JObject)inst.GetSettings(false, false);
+
+            Assert.Equal(75, (int)saved["haptics"]!["GlobalGain"]!);
+        }
+
+        [Fact]
+        public void HapticsSettings_InAFormThisBuildCannotRead_AreWrittenBackUntouched()
+        {
+            var haptics = new FakeHapticsHost();
+            var inst = new FanatecWheelDeviceInstance(BuiltInConfig(RumbleWheel), null, new FakeLedModuleHost(), haptics);
+
+            inst.SetSettings(new JObject { ["haptics"] = new JArray(1, 2, 3) }, false);
+            var saved = (JObject)inst.GetSettings(false, false);
+
+            Assert.Equal("[1,2,3]", saved["haptics"]!.ToString(Newtonsoft.Json.Formatting.None));
+        }
+
         [Fact]
         public void HapticsSettings_AResetReachesTheHost_AndADeviceWithoutMotorsStoresNone()
         {
@@ -3105,7 +3218,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.True(driver.SendMotors(Motors(1.0, 0.5), false));
 
             Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x03, 0xFF, 0x7F, 0x00 }, RumbleFrames(transport).Single());
-            Assert.Equal(1, driver.FeedCount);
+            Assert.Equal(1, driver.AcceptedCount);
         }
 
         [Fact]
@@ -3113,7 +3226,7 @@ namespace FanaBridge.Tests.Plugin.Devices
         {
             var plugin = PluginWithWheel(RumbleWheel, out _, out var transport);
             plugin.InstallEncodersForTest();
-            plugin.Rumble.Set(0x40, 0x40);   // the attached wheel's device is driving
+            plugin.Rumble.Set(new object(), 0x40, 0x40);   // the attached wheel's device is driving
             var other = new FanaBridge.Rumble.FanatecRumbleDriver(BuiltInConfig("PSWBMW"), () => plugin);
 
             Assert.False(other.IsConnected);

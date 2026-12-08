@@ -550,6 +550,13 @@ namespace FanaBridge
         /// <summary>Shared rim vibration encoder (col01) — used by DeviceInstance rumble drivers.</summary>
         public RumbleEncoder Rumble => _rumble;
 
+        /// <summary>
+        /// How long a vibration level may go without being renewed before this
+        /// plugin's update thread stops it. A driving device renews it every
+        /// frame, so this is many frames even at SimHub's slowest update rate.
+        /// </summary>
+        internal const int RumbleStaleMs = 500;
+
         /// <summary>Shared ITM encoder (col03) — used by DeviceInstance ITM display drivers.</summary>
         public ItmEncoder Itm => _itm;
 
@@ -809,6 +816,11 @@ namespace FanaBridge
             // a running game), so it sits ahead of the early returns below.
             UpdateControlMapperIntegration();
 
+            // A vibration level stays in force on the wheel until the next
+            // report. This thread keeps running when a device's own does not, so
+            // it ends a level nothing has renewed and resends a stop that failed.
+            _rumble?.StopIfStale(RumbleStaleMs);
+
             if (!_connectionMonitor.Update())
                 return;
 
@@ -906,6 +918,23 @@ namespace FanaBridge
             // teardown, even if the bridge was never created.
             try { _controlMapper.Retire(); }
             catch (Exception ex) { SimHub.Logging.Current.Debug("FanaBridge: CM retire on finalize: " + ex.Message); }
+
+            // Stop the vibration motors and refuse any later level, while the
+            // transport is still alive. A device frame still in flight could
+            // otherwise start a motor after this, with nothing left to stop it.
+            try
+            {
+                if (_rumble != null && !_rumble.Retire())
+                {
+                    SimHub.Logging.Current.Warn(
+                        "FanaBridge: the stop for the rim's vibration motors was not delivered on teardown. " +
+                        "If a motor is still running, switch the base off.");
+                }
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: stopping the vibration motors on finalize: " + ex.Message);
+            }
 
             if (_connectionMonitor?.IsConnected == true)
             {

@@ -145,7 +145,12 @@ Standalone sessions drive the base through FanaBridge.Core, so they send what th
 
 On the way out of a standalone session (the end, an abort or closing the window), the lab also blanks every output it lit, as best it can, and hands the 7-segment back to the firmware.
 
-A vibration motor is the one output that keeps running until it is told to stop. A `raw` report that starts one counts as `rumble`, so it is stopped with the rest. If the lab closed its own handles (`labDisconnect`) with a motor running, it opens them again on the way out to send the stop; if that fails it says so, and the base's power switch is what is left.
+A vibration motor is the one output that keeps running until it is told to stop, so the lab treats it differently from the rest:
+
+- A `raw` report that starts a motor counts as `rumble`, and is stopped with it.
+- A stop that was not delivered leaves `rumble` on the list of what is lit, so `blank all` and the way out send it again.
+- If the base is not open on the way out with a motor running, because the lab closed its handles (`labDisconnect`) or the link dropped, the lab opens the same base again to send the stop.
+- If the stop still cannot be delivered, the log says in capitals that a motor may still be running. The base's power switch is what is left.
 
 ### The runner
 
@@ -308,7 +313,7 @@ Exit code 0 means the sessions are the same, 1 different, 2 an error, and 3 inva
 | `probe-pswbmw-button-report-timing` | Standalone | Whether saved reports show live, two brightness reports back to back, and brightness 3, 8 and 20 ms after colors. Leaves factory colors | DD+ base, PSWBMW |
 | `probe-pswbmw-ring-model` | Standalone | Twelve back-to-back sequences, from off, from one lit ring, from dim rings and from button brightness 0, telling apart explanations for lost brightness reports. Leaves factory colors | DD+ base, PSWBMW |
 | `probe-pswbmw-ring-model-2` | Standalone | The right encoder ring on its own, and pairs, saves and live reports 2 to 30 ms apart, to measure how long a brightness report stays at risk. Leaves factory colors | DD+ base, PSWBMW |
-| `probe-rim-rumble` | Standalone | Whether a host can drive the rim's vibration motors: each byte on its own, four levels, twenty seconds with nothing sent, the host closing its handles with a motor running, and SHO at 50. Needs SHO at 100 and BLI off to start. Saves nothing | A base with a rim that has vibration motors; written for the ClubSport Porsche 918 RSR |
+| `probe-rim-rumble` | Standalone | Whether a host can drive the rim's vibration motors: each byte on its own, four levels, twenty seconds with nothing sent, eight seconds with the host's handles closed and a motor running, and SHO at 50. No step leaves a motor running while it waits for an answer. Needs SHO at 100 and BLI off to start. Saves nothing | A base with a rim that has vibration motors; written for the ClubSport Porsche 918 RSR |
 | `parity-simhub` | SimHub | Cold connect, rim reseat and module hot-plug during output, a swap, a 7-segment value left showing while the wheel is pulled and another attached, Reconnect, USB restart, plugin disable and enable, an optional game exit, the wizard and the display test, SimHub exit | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
 
 The facts and parity scenarios each take about 20–25 minutes of the person's time; the probes take 5–15.

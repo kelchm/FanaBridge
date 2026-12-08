@@ -231,7 +231,9 @@ namespace FanaBridge.HardwareLab.Rig
                 default:
                     throw new ArgumentException("Output '" + output + "' cannot be blanked here.");
             }
-            _touched.Remove(output);
+            // A motor whose stop was not delivered is still running: it stays
+            // on the list, so blank all and the way out try again.
+            if (ok || output != "rumble") _touched.Remove(output);
             return ok;
         }
 
