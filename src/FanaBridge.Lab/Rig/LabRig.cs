@@ -48,6 +48,7 @@ namespace FanaBridge.Lab.Rig
         private LabItm? _itm;
         private ItmGateGuard? _gate;
         private int _wheelChanged;
+        private int _hardwareThread;
         private volatile bool _exited;
 
         public LabRig(Action<string> log)
@@ -69,6 +70,7 @@ namespace FanaBridge.Lab.Rig
             if (_wheelbase != null) throw new InvalidOperationException("The rig already has a connection.");
             if (_exited) throw new InvalidOperationException("The rig has finished.");
             _wheelbase = wheelbase ?? throw new ArgumentNullException(nameof(wheelbase));
+            Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
             _wheelbase.WheelChanged += OnWheelChanged;
             _outputs = new OutputCommands(_wheelbase.Transport);
             _gate = new ItmGateGuard(_wheelbase.Transport);
@@ -99,12 +101,22 @@ namespace FanaBridge.Lab.Rig
             Enqueue(new HostJob(tick ?? throw new ArgumentNullException(nameof(tick))), ct, timeoutMs);
 
         /// <summary>
-        /// A wheel change, on whatever thread the connection raises it. This
-        /// only records it. The next <see cref="Tick"/> acts on it before
-        /// anything else, on the hardware thread: the lab goes idle on ITM, and
-        /// turns a gate it left off back on.
+        /// A wheel change, on whatever thread the connection raises it: the
+        /// lab goes idle on ITM, and turns a gate it left off back on. Raised
+        /// on the hardware thread, which is where an owner servicing its own
+        /// connection raises it, that happens at once, ahead of whatever the
+        /// connection sends next. Raised on any other thread, this only
+        /// records it, and the next <see cref="Tick"/> acts on it before
+        /// anything else.
         /// </summary>
-        internal void OnWheelChanged() => Interlocked.Exchange(ref _wheelChanged, 1);
+        internal void OnWheelChanged()
+        {
+            var wb = _wheelbase;
+            if (wb != null && !_exited && Volatile.Read(ref _hardwareThread) == Environment.CurrentManagedThreadId)
+                ReleaseItm(wb.IsConnected);
+            else
+                Interlocked.Exchange(ref _wheelChanged, 1);
+        }
 
         /// <summary>
         /// The owner's connection monitor saw the base go. Nothing can be sent
@@ -115,16 +127,18 @@ namespace FanaBridge.Lab.Rig
         private Task<StepResult> Enqueue(RigJob job, CancellationToken ct, int timeoutMs)
         {
             job.TimeoutMs = timeoutMs;
+            // Cancellation is hooked up before the hardware thread can see the
+            // job, so one whose token is already cancelled is never run.
+            ct.Register(() => job.Tcs.TrySetCanceled());
             lock (_sync)
             {
-                if (_closed)
+                if (_closed || job.Tcs.Task.IsCompleted)
                 {
                     job.Tcs.TrySetCanceled();
                     return job.Tcs.Task;
                 }
                 _jobs.Enqueue(job);
             }
-            ct.Register(() => job.Tcs.TrySetCanceled());
             return job.Tcs.Task;
         }
 
@@ -161,6 +175,7 @@ namespace FanaBridge.Lab.Rig
         {
             if (_exited) return;
             var wb = _wheelbase ?? throw new InvalidOperationException("The rig has no connection yet.");
+            Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
             try
             {
                 Work(wb, connected);

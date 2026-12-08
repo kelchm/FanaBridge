@@ -30,7 +30,14 @@ namespace FanaBridge.HardwareLab.Host
             "usbRestart", "usbDisable", "usbEnable", "stopSimHub", "startSimHub", "restartSimHub", "labDisconnect", "labReconnect",
         };
 
+        /// <summary>How long a new session waits for the one before it to finish with the base.</summary>
+        internal const int LastSessionWaitMs = 15000;
+
         private readonly LabOptions _options;
+
+        // The connection of the session before, which can still be leaving
+        // the base tidy if that session ended in the middle of a step.
+        private StandaloneConnection? _last;
 
         public ExeHost(LabOptions options)
         {
@@ -79,6 +86,11 @@ namespace FanaBridge.HardwareLab.Host
             };
             bool standalone = session.Scenario.Mode == ScenarioMode.Standalone;
 
+            // Two sessions never have the base at once, and what the last one
+            // sends on its way out stays out of this one's trace.
+            WaitForLastSession(_last, LastSessionWaitMs);
+            _last = null;
+
             // The lab's own session must exist before Core builds a transport,
             // so FANABRIDGE_TRACE in the lab's environment cannot start another.
             var trace = HidTrace.Start(session.Directory, standalone ? "lab" : "lab-steps", header);
@@ -87,12 +99,24 @@ namespace FanaBridge.HardwareLab.Host
             {
                 connection = new StandaloneConnection(log);
                 connection.Start();
+                _last = connection;
             }
             var software = new SoftwareActions(_options.SimHubExe, session.Directory, () => connection?.ProductId ?? 0, log);
             return new ExeHostSession(connection, software, trace);
         }
 
         public string Summarize(string sessionDirectory) => SessionSummary.ToText(TraceSet.Load(sessionDirectory));
+
+        /// <summary>
+        /// Waits for the session before to finish with the base: a session
+        /// that ended in the middle of a step leaves the base tidy only when
+        /// that step ends. Refuses to start another over it.
+        /// </summary>
+        internal static void WaitForLastSession(StandaloneConnection? last, int timeoutMs)
+        {
+            if (last != null && !last.WaitUntilStopped(timeoutMs))
+                throw new InvalidOperationException("The last session is still finishing a step on the base. Wait a few seconds, then start again.");
+        }
     }
 
     /// <summary>
@@ -154,16 +178,17 @@ namespace FanaBridge.HardwareLab.Host
 
         /// <summary>
         /// What to tell the person after a session. A base that could not be
-        /// re-enabled comes first: nothing can be sent to it, so a rig thread
-        /// that is still stopping has nothing left to tidy.
+        /// re-enabled comes first, and a rig thread that is still stopping is
+        /// said as well: the two can be about different things.
         /// </summary>
         internal static LabNotice? ProblemFor(string? restoreProblem, bool stillStopping) =>
-            restoreProblem != null ? new LabNotice("The base is still disabled", restoreProblem)
-            : stillStopping ? StillStoppingNotice
+            restoreProblem != null
+                ? new LabNotice("The base is still disabled", stillStopping ? restoreProblem + "\n\n" + StillStoppingText : restoreProblem)
+            : stillStopping ? new LabNotice("The lab is still finishing a step", StillStoppingText)
             : null;
 
-        private static readonly LabNotice StillStoppingNotice = new LabNotice("The lab is still finishing a step",
+        private const string StillStoppingText =
             "A step was still running on the base when the session ended. When it finishes, the lab blanks what it lit, hands the display back and turns ITM back on if it had turned it off.\n\n" +
-            "Leave the lab open for a few seconds before closing it. If it is closed first, the wheel can be left as the step had it, and ITM can stay off until FanaBridge or the Fanatec app turns it on.");
+            "The lab keeps running until that is done, even if this window is closed. Wait a few seconds before starting another session.";
     }
 }
