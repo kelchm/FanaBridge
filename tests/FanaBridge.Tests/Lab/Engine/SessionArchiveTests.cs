@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.IO.Compression;
 using System.Linq;
+using FanaBridge.Core.Tracing;
 using FanaBridge.Lab.Engine;
 using Xunit;
 
@@ -122,6 +123,45 @@ namespace FanaBridge.Tests.Lab.Engine
 
             Assert.Equal(before, File.ReadAllBytes(zip));
             Assert.Empty(Directory.GetFiles(_root, "*.partial"));
+        }
+
+        // A session's folder can be offered with its trace still open, as an
+        // incomplete record, when the file would not close in time. The zip
+        // has to be writable then: here the trace is a real one, with its
+        // file held by its own writer.
+        [Fact]
+        public void A_folder_whose_trace_is_still_open_can_be_zipped_all_the_same()
+        {
+            string dir = Path.Combine(_root, "20261207-101500-probe");
+            Directory.CreateDirectory(dir);
+            File.WriteAllText(Path.Combine(dir, "scenario.json"), "{}");
+            var trace = HidTrace.Prepare(dir, "lab");
+            try
+            {
+                Assert.True(trace.WaitUntilOpen(TimeSpan.FromSeconds(10)), trace.FaultReason);
+                string file = Path.GetFileName(Assert.Single(Directory.GetFiles(dir, "*.jsonl")));
+                // The writer has it, and lets nobody else write to it: opened
+                // the way a zip of a whole folder opens its files, it is refused.
+                Assert.Throws<IOException>(() => new FileStream(trace.Path!, FileMode.Open, FileAccess.Read, FileShare.Read).Dispose());
+
+                string zip = SessionArchive.Write(dir);
+
+                using (var archive = ZipFile.OpenRead(zip))
+                    Assert.Equal(
+                        new[] { "20261207-101500-probe/" + file, "20261207-101500-probe/scenario.json" }.OrderBy(n => n, StringComparer.Ordinal).ToArray(),
+                        archive.Entries.Select(e => e.FullName).OrderBy(n => n, StringComparer.Ordinal).ToArray());
+                Assert.Empty(Directory.GetFiles(_root, "*.partial"));
+            }
+            finally
+            {
+                trace.Close(TimeSpan.FromSeconds(10));
+            }
+
+            // Zipped again once the trace is closed, it holds the whole file.
+            string again = SessionArchive.Write(dir);
+            using (var archive = ZipFile.OpenRead(again))
+            using (var reader = new StreamReader(archive.Entries.Single(e => e.Name.EndsWith(".jsonl", StringComparison.Ordinal)).Open()))
+                Assert.Contains("\"footer\"", reader.ReadToEnd());
         }
 
         [Fact]

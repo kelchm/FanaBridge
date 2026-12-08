@@ -597,7 +597,21 @@ namespace FanaBridge.Lab.UI
             else runner.Pause();
         }
 
+        // True from when a stop question is on its way to being asked until
+        // it has been answered: one question at a time, whoever asks. A
+        // second close, or Esc, while one is waiting or up asks nothing more.
+        private bool _stopAsked;
+
+        // Esc and the Stop button.
         private bool ConfirmAbort()
+        {
+            if (_stopAsked) return false;
+            _stopAsked = true;
+            try { return AskToStop(); }
+            finally { _stopAsked = false; }
+        }
+
+        private bool AskToStop()
         {
             var runner = Runner;
             if (runner == null || runner.State == RunnerState.Finished || runner.State == RunnerState.Aborted) return true;
@@ -894,15 +908,26 @@ namespace FanaBridge.Lab.UI
             // window "closing" for as long as it is up, and a host that had to
             // end the session meanwhile could not close it.
             e.Cancel = true;
+            // One question, however many times the window is closed before
+            // it is answered.
+            if (_stopAsked) return;
+            _stopAsked = true;
             Dispatcher.BeginInvoke(new Action(AskThenClose));
         }
 
         private void AskThenClose()
         {
-            if (_closed) return;
-            // Ended or closed while the question was up, or before it was
-            // asked: then there is nothing left to ask about.
-            if (_session != null && !ConfirmAbort()) return;
+            try
+            {
+                if (_closed) return;
+                // Ended or closed while the question was up, or before it was
+                // asked: then there is nothing left to ask about.
+                if (_session != null && !AskToStop()) return;
+            }
+            finally
+            {
+                _stopAsked = false;
+            }
             if (_closed) return;
             EndSession(tellProblem: true);
             if (!_closed) Close();

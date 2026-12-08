@@ -503,6 +503,74 @@ namespace FanaBridge.Tests.Lab.UI
             }));
         }
 
+        // A window can be told to close more than once before the person has
+        // answered: a second click on its close button, or a program closing
+        // it again. Each close used to put up a question of its own. There
+        // is one, and a no to it is a no to all of them.
+        [Fact]
+        public void Closing_the_window_twice_over_a_session_asks_once()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root);
+                var window = Started(host, new List<string>());
+                int asked = 0;
+                window.AskForTest = (text, caption) => { asked++; return false; };
+
+                window.Close();
+                window.Close();
+                Sta.Pump(() => asked > 1, TimeSpan.FromMilliseconds(500));
+
+                Assert.Equal(1, asked);
+                Assert.False(window.IsClosedForTest);
+                Assert.DoesNotContain("dispose", host.Events);
+
+                // Answered: a later close asks again.
+                window.Close();
+                Sta.Pump(() => asked > 1);
+                Assert.Equal(2, asked);
+            }));
+        }
+
+        // The same while the question is up, whether it was a close or Esc
+        // that asked it: the window's thread goes on taking closes and keys
+        // behind the dialog.
+        [Fact]
+        public void A_close_or_esc_while_the_stop_question_is_up_does_not_ask_again()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root);
+                var window = Started(host, new List<string>());
+                var abort = (Button)window.FindName("AbortButton");
+                int asked = 0;
+                window.AskForTest = (text, caption) =>
+                {
+                    // What reaches the window while the dialog is showing.
+                    if (++asked == 1)
+                    {
+                        window.Close();
+                        abort.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                        Sta.Pump(() => asked > 1, TimeSpan.FromMilliseconds(500));
+                    }
+                    return false;
+                };
+
+                Sta.Do(() => abort.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));   // Esc's question
+                Sta.Pump(() => asked > 1, TimeSpan.FromMilliseconds(200));
+                Assert.Equal(1, asked);
+
+                asked = 0;
+                window.Close();                                                               // a close's question
+                Sta.Pump(() => asked > 0);
+                Sta.Pump(() => asked > 1, TimeSpan.FromMilliseconds(200));
+                Assert.Equal(1, asked);
+
+                Assert.False(window.IsClosedForTest);
+                Assert.DoesNotContain("dispose", host.Events);
+            }));
+        }
+
         // The host can have to end the session at the very moment the person
         // is being asked whether to stop it. Nothing may throw, the session
         // ends at once, and the window goes whatever the answer.

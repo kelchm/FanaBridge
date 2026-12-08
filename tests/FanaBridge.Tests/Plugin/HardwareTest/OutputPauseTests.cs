@@ -498,6 +498,63 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.True(bench.Plugin.Display.DisplayText("123"));
         }
 
+        // A device removed during the hand-over leaves its ITM gate-on with
+        // the plugin. When the hand-over then gives up on a batch that does
+        // not end, that gate-on cannot be sent either: it would wait behind
+        // the same batch. Waiting for it there kept the base marked as lent
+        // and the start pending for as long as the batch lasted. The loan
+        // is undone at once, and the gate-on is sent at the next chance.
+        [Fact]
+        public void A_hand_over_that_gives_up_on_a_batch_is_undone_at_once_even_with_a_removed_devices_itm_gate_on_owed()
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+            bench.Plugin.HandOverWaitMs = 200;
+            bench.Plugin.HandOverBegunForTest = () => device.End();
+            int mark = bench.Wire.Count;
+
+            using (var held = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                var batch = new Thread(() =>
+                {
+                    using (bench.Plugin.Transport.BeginBatch())
+                    {
+                        held.Set();
+                        release.Wait(Wait);
+                    }
+                });
+                batch.Start();
+                Assert.True(held.Wait(Wait));
+
+                Exception? failure = null;
+                var handOver = new Thread(() =>
+                {
+                    try { bench.Plugin.LendToHardwareTest(); }
+                    catch (Exception ex) { failure = ex; }
+                });
+                handOver.Start();
+                bool inTime = handOver.Join(TimeSpan.FromSeconds(3));
+                bool stillLent = bench.Plugin.HardwareTestActive;
+                release.Set();
+                batch.Join();
+                handOver.Join();
+
+                Assert.True(inTime, "the failed hand-over waited for the batch it had given up on");
+                Assert.False(stillLent);
+                Assert.IsType<TimeoutException>(failure);
+            }
+            bench.Plugin.HandOverBegunForTest = null;
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(mark));
+
+            // Still owed, and paid by the next hand-over, with its blank.
+            bench.Plugin.LendToHardwareTest();
+            Assert.Single(bench.Wire.Since(mark), r => r == GateOn);
+            bench.Plugin.TakeBackFromHardwareTest();
+            Assert.Single(bench.Wire.Since(mark), r => r == GateOn);
+        }
+
         // What the hand-over's blank came to is the caller's to know: a test
         // that started with something still showing did not start clean.
         [Fact]
