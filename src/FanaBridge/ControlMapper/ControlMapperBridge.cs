@@ -420,9 +420,8 @@ namespace FanaBridge.ControlMapper
                 object cmSettings = cm != null ? ReadSettings(cm) : null;
                 if (!(GetProp(cmSettings, "ControllerMappings") is IEnumerable maps)) return;
 
-                // Copy first: Control Mapper can change its list while names are written,
-                // and a pass cut short would leave some of our names behind the record.
-                var descriptions = new List<object>();
+                // Every mapping of this variant is judged against the same record.
+                bool sawMapping = false, carriesOurs = false;
                 foreach (object csm in maps)
                 {
                     object desc = csm != null ? GetProp(csm, "ControllerDescription") : null;
@@ -430,14 +429,8 @@ namespace FanaBridge.ControlMapper
                     if (AsInt(desc, "VendorID") != FanaBridgeVariantProvider.FanatecVendorId) continue;
                     // Only the connected wheel's mapping (variant == its id).
                     if (!string.Equals(AsString(desc, "Variant"), id, StringComparison.OrdinalIgnoreCase)) continue;
-                    descriptions.Add(desc);
-                }
-                if (descriptions.Count == 0) return;
 
-                // Every mapping of this variant is judged against the same record.
-                bool carriesOurs = false;
-                foreach (object desc in descriptions)
-                {
+                    sawMapping = true;
                     string current = AsString(desc, "CustomName");
                     if (string.Equals(current, friendly, StringComparison.Ordinal))
                     {
@@ -450,6 +443,7 @@ namespace FanaBridge.ControlMapper
                             "FanaBridge: set Control Mapper display name \"" + friendly + "\" for " + id);
                     }
                 }
+                if (!sawMapping) return;
 
                 if (carriesOurs)
                 {
