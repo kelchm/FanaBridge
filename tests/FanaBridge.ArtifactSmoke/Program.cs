@@ -272,7 +272,10 @@ namespace FanaBridge.ArtifactSmoke
             // No base is connected here, and a scenario can be for some bases
             // only. Any base is allowed, so that what is checked is that each
             // one loads and needs nothing the plugin host does not offer.
-            object host = ctor.Invoke(new object?[] { PluginWithWheelbase(), null, null, true });
+            // A results folder of its own, never made: with none given the
+            // host would look for one under this account's Documents.
+            string results = Path.Combine(Path.GetTempPath(), "fanabridge-smoke-" + Guid.NewGuid().ToString("N"));
+            object host = ctor.Invoke(new object?[] { PluginWithWheelbase(), results, null, true });
 
             Type windowType = RequireType("FanaBridge.Lab.UI.RunnerWindow");
             var window = (System.Windows.Window)Activator.CreateInstance(windowType, host, "");
