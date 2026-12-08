@@ -11,7 +11,8 @@ namespace FanaBridge.Lab.Rig
     /// the base gated off for good, so the rig checks <see cref="GatedOff"/>
     /// and sends gate-on when it lets ITM go. A raw step can send a gate-off
     /// too. That one is the scenario's own doing, so it is left alone while the
-    /// session runs (<see cref="HeldOff"/>) and turned back on when it ends.
+    /// session runs (<see cref="HeldOff"/>), until a later gate report replaces
+    /// it, and turned back on when the session ends.
     /// There is no wire query for the gate, so this only tracks what the lab
     /// itself sent: it never touches a gate the session found off.
     /// </summary>
@@ -41,9 +42,11 @@ namespace FanaBridge.Lab.Rig
         /// </summary>
         public IDeviceTransport ForOutputs() => new Outputs(this);
 
+        // Only 01 is known to turn the gate on. Any other value counts as
+        // leaving it off, so the lab still sends its gate-on at the end.
         internal static bool IsGate(byte[] data, out bool on)
         {
-            on = data != null && data.Length > 3 && data[3] != 0;
+            on = data != null && data.Length > 3 && data[3] == 0x01;
             return data != null && data.Length > 3 && data[0] == 0xFF && data[1] == 0x05 && data[2] == 0x02;
         }
 

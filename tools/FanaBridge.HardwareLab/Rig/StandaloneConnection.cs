@@ -91,7 +91,7 @@ namespace FanaBridge.HardwareLab.Rig
         /// </summary>
         internal StepResult DisconnectNow()
         {
-            LabRig.ReleaseItm(!_labDisconnected && (_wheelbase?.IsConnected ?? false));
+            LabRig.ReleaseItmBeforeClosing(!_labDisconnected && (_wheelbase?.IsConnected ?? false));
             _labDisconnected = true;
             _wheelbase?.Disconnect();
             return StepResult.Success("lab closed its HID handles");
