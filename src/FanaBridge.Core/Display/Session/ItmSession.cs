@@ -1,0 +1,502 @@
+using System;
+using System.Collections.Generic;
+using FanaBridge.Core.Display.Protocol;
+using FanaBridge.Core.Transport;
+
+namespace FanaBridge.Core.Display.Session
+{
+    /// <summary>
+    /// The ITM channel of one wheelbase connection: the part of driving an ITM display that
+    /// belongs to the connection rather than to a display, because the commands carry no
+    /// display id or because every display on the connection shares their effect.
+    ///
+    /// - It is the only place ITM commands are sent from. The ITM gate (<c>FF 05 02</c>), the
+    ///   display reset (<c>FF 05 05</c>) and <c>FF 02 02</c> carry no display id, and a page set
+    ///   has to keep its distance from the one before it whichever display that was for. A
+    ///   display (<see cref="ItmLifecycleController"/>) asks for a cold start, a page set, a
+    ///   gate cycle, a field reset, or to be off; the commands queue here and go out in order,
+    ///   each kept until the transport accepts it.
+    /// - It keeps what is owed at exit. The gate setting persists on the wheel, so a gate-off
+    ///   that was not the user's own choice is owed a gate-on before leaving. The debt is kept
+    ///   per display: a device whose wheel has been taken off keeps its own until that wheel is
+    ///   back, as it always has.
+    /// - It times the windows in which Fanatec's background service may still be resetting the
+    ///   display. What a display does once a window has passed (bring a page back, or go off
+    ///   again) stays with the display.
+    /// - It reads the firmware's ITM replies from the transport and hands each display the
+    ///   entries that carry its display id.
+    ///
+    /// <b>Threading.</b> The session is a monitor: one lock (<see cref="Sync"/>), entered by
+    /// each device's update thread for its ITM work, and by whichever thread stops a device.
+    /// Every send happens under it, so two devices never interleave their commands or share
+    /// the encoder's buffer mid-report. It sits below a device's output gate and above the
+    /// transport: nothing that holds the transport's write lock calls in here. The plugin
+    /// update thread never enters it; <see cref="DiscardReplies"/>, the one call made from
+    /// there, takes only the reply queue's own lock.
+    /// </summary>
+    public sealed class ItmSession
+    {
+        private readonly object _lock = new object();
+        private readonly ItmEncoder _encoder;
+        // Where replies are read from; null when the caller hands them to its display itself.
+        private readonly IDeviceTransport _transport;
+        private readonly Func<bool> _repliesWithheld;
+        private Func<long> _now;
+
+        /// <summary>
+        /// A session over <paramref name="transport"/>, which it sends on and reads the
+        /// firmware's ITM replies from.
+        /// </summary>
+        /// <param name="repliesWithheld">While this says true, replies are left unread.</param>
+        /// <param name="nowMs">The clock every display on the session runs on.</param>
+        public ItmSession(IDeviceTransport transport, Func<bool> repliesWithheld = null, Func<long> nowMs = null)
+        {
+            _transport = transport ?? throw new ArgumentNullException(nameof(transport));
+            _encoder = new ItmEncoder(transport);
+            _repliesWithheld = repliesWithheld;
+            _now = nowMs ?? DefaultClock();
+            _route = Route;
+        }
+
+        /// <summary>
+        /// A session that only sends, through <paramref name="encoder"/>. Nothing is read: the
+        /// caller hands its display the firmware's pushes
+        /// (<see cref="ItmLifecycleController.OnPush"/>).
+        /// </summary>
+        public ItmSession(ItmEncoder encoder, Func<long> nowMs = null)
+        {
+            _encoder = encoder ?? throw new ArgumentNullException(nameof(encoder));
+            _now = nowMs ?? DefaultClock();
+            _route = Route;
+        }
+
+        private static Func<long> DefaultClock()
+        {
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            return () => sw.ElapsedMilliseconds;
+        }
+
+        /// <summary>
+        /// The session's one lock. A display takes it for each call into the session, and a
+        /// driver for the whole of its ITM work in a frame. Hold a device's output gate first
+        /// if both are held; never take it while holding the transport's write lock.
+        /// </summary>
+        public object Sync => _lock;
+
+        /// <summary>The time, in ms, on the clock every display on this session runs on.</summary>
+        public long NowMs() => _now();
+
+        /// <summary>Test seam: replaces the session's clock.</summary>
+        internal void UseClockForTest(Func<long> nowMs)
+        {
+            _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
+        }
+
+        // ── Tunables (ms). Session settings: every display on the session shares them. ──
+
+        /// <summary>Minimum spacing between PageSet commands (firmware reconfiguration time),
+        /// whichever display they are for.</summary>
+        public int PageSetSpacingMs { get; set; } = 100;
+
+        /// <summary>How long after the wheelbase connects, a wheel is attached, or Fanatec's
+        /// background service starts, the service may still be resetting the display. Its
+        /// bursts have been seen to end within 4 s of a wheel attach and 9 s of its start.</summary>
+        public int SettleWindowMs { get; set; } = 12_000;
+
+        /// <summary>How long ago Fanatec's background service started, in ms; long.MaxValue
+        /// when it is running but that cannot be told; null when it is not running. Unset means
+        /// unknown. Asked only when the display drops to legacy or goes off, since asking means
+        /// listing processes.</summary>
+        public Func<long?> VendorServiceAgeMs { get; set; }
+
+        // ── What the session keeps ───────────────────────────────────────
+
+        internal enum Cmd { GateOn, GateOff, Enable, PageSet, Reset }
+
+        private sealed class Step
+        {
+            public Seat Seat;
+            public Cmd Cmd;
+            public byte Page;   // PageSet only
+        }
+
+        /// <summary>
+        /// A display's place on the session: what the session keeps for that display. Written
+        /// only by the session, under its lock.
+        /// </summary>
+        internal sealed class Seat
+        {
+            internal readonly ItmLifecycleController Display;
+            internal readonly byte DeviceId;
+            // On the session: has started, gone off or asked for replies since it last stopped.
+            internal bool Present;
+            // Wanted on by the user, now or as soon as a game starts. An off made while it is
+            // wanted is owed a gate-on before leaving.
+            internal bool Wanted = true;
+            // The last gate command the transport accepted for this display was a gate-off.
+            // Kept after the display stops, so the way out can still put right an off that
+            // was never meant to last.
+            internal bool GatedOff;
+            // When to gate off again, once the window has passed (0 = not to).
+            internal long OffAgainAt;
+
+            internal Seat(ItmLifecycleController display, byte deviceId)
+            {
+                Display = display;
+                DeviceId = deviceId;
+            }
+        }
+
+        // The displays now on the session, in the order they came.
+        private readonly List<Seat> _present = new List<Seat>();
+
+        // The commands waiting to go out, oldest first. Each is sent in order and removed only
+        // when the transport accepts it (a declined write is retried on the next pump). A
+        // PageSet also waits out PageSetSpacingMs.
+        private readonly List<Step> _queue = new List<Step>();
+        private long _lastPageSetMs = -1_000_000_000;   // last accepted PageSet (spacing floor)
+
+        // Until when Fanatec's background service may still be resetting the display, and why.
+        private long _settleUntil;
+        private string _settleWhy;
+
+        private byte[] _replyBuf;
+        private readonly ReplyHandler _route;   // cached: replies are read every frame
+
+        // Most replies read in one pass: what the transport's reply queue holds.
+        private const int MaxRepliesPerPass = 64;
+
+        // ── Displays coming and going ────────────────────────────────────
+        // Everything from here to the reply section is for a display to call, holding Sync.
+
+        internal Seat SeatFor(ItmLifecycleController display, byte deviceId) => new Seat(display, deviceId);
+
+        /// <summary>The display is on the session: it has started, gone off, or asked for replies.</summary>
+        internal void Join(Seat seat)
+        {
+            if (seat.Present)
+                return;
+            seat.Present = true;
+            _present.Add(seat);
+        }
+
+        /// <summary>
+        /// The display has stopped: what it had queued is dropped and it gets no more replies.
+        /// With no display left, the window is closed. What it is owed at exit stays.
+        /// </summary>
+        internal void Leave(Seat seat)
+        {
+            Abandon(seat);
+            seat.OffAgainAt = 0;
+            if (!seat.Present)
+                return;
+            seat.Present = false;
+            _present.Remove(seat);
+            if (_present.Count == 0)
+                _settleUntil = 0;
+        }
+
+        // ── What a display asks for ──────────────────────────────────────
+
+        /// <summary>
+        /// The whole cold start: reset, gate-off, <c>FF 02 02</c>, the page set, gate-on. A
+        /// page set sent while gated off is applied by the gate-on, and that is the one
+        /// sequence a freshly seated or powered display answers every time.
+        /// </summary>
+        internal void RequestColdStart(Seat seat, byte page)
+        {
+            Enqueue(seat, Cmd.Reset);     // clear the firmware's stale field cache first, so the
+                                          // page comes up showing placeholders, not a previous
+                                          // session's values (gate-independent: safe before gate-on)
+            Enqueue(seat, Cmd.GateOff);
+            Enqueue(seat, Cmd.Enable);
+            Enqueue(seat, Cmd.PageSet, page);
+            Enqueue(seat, Cmd.GateOn);
+        }
+
+        /// <summary>One page set for the display.</summary>
+        internal void RequestPageSet(Seat seat, byte page) => Enqueue(seat, Cmd.PageSet, page);
+
+        /// <summary>Gate-off, the page set while off, gate-on: the display blanks briefly.</summary>
+        internal void RequestGateCycle(Seat seat, byte page)
+        {
+            Enqueue(seat, Cmd.GateOff);
+            Enqueue(seat, Cmd.PageSet, page);
+            Enqueue(seat, Cmd.GateOn);
+        }
+
+        /// <summary>Clears every field to its placeholder (<c>FF 05 05</c>).</summary>
+        internal void RequestFieldReset(Seat seat) => Enqueue(seat, Cmd.Reset);
+
+        /// <summary>
+        /// The display is to be off: whatever it had queued is dropped and the gate goes off.
+        /// </summary>
+        internal void TurnOff(Seat seat)
+        {
+            Abandon(seat);
+            Enqueue(seat, Cmd.GateOff);
+        }
+
+        /// <summary>Drops what the display has queued and not yet sent.</summary>
+        internal void Abandon(Seat seat)
+        {
+            for (int i = _queue.Count - 1; i >= 0; i--)
+                if (ReferenceEquals(_queue[i].Seat, seat))
+                    _queue.RemoveAt(i);
+        }
+
+        /// <summary>Whether any command the display asked for is still waiting to go out.</summary>
+        internal bool Busy(Seat seat)
+        {
+            for (int i = 0; i < _queue.Count; i++)
+                if (ReferenceEquals(_queue[i].Seat, seat))
+                    return true;
+            return false;
+        }
+
+        private void Enqueue(Seat seat, Cmd cmd, byte page = 0)
+        {
+            _queue.Add(new Step { Seat = seat, Cmd = cmd, Page = page });
+        }
+
+        /// <summary>
+        /// Sends what is queued, in order, until the queue is empty, a write is declined, or a
+        /// page set has to wait for its distance from the last one. The only place a queued
+        /// command is sent from.
+        /// </summary>
+        internal void Pump(long now)
+        {
+            while (_queue.Count > 0)
+            {
+                var step = _queue[0];
+                bool ok;
+                switch (step.Cmd)
+                {
+                    case Cmd.GateOn:
+                        ok = _encoder.SetItmMode(true);
+                        if (ok) step.Seat.GatedOff = false;
+                        break;
+                    case Cmd.GateOff:
+                        ok = _encoder.SetItmMode(false);
+                        if (ok) step.Seat.GatedOff = true;
+                        break;
+                    case Cmd.Enable:
+                        ok = _encoder.EnableItm();
+                        break;
+                    case Cmd.Reset:
+                        ok = _encoder.ResetDisplay();   // FF 05 05 01 — clear cached field values
+                        break;
+                    default:   // PageSet
+                        if (now - _lastPageSetMs < PageSetSpacingMs)
+                            return;   // spacing floor — resume on the next pump
+                        ok = _encoder.SetPage(step.Seat.DeviceId, step.Page);
+                        if (ok)
+                            _lastPageSetMs = now;
+                        break;
+                }
+                if (!ok)
+                    return;   // declined — retry this step on the next pump
+                // Still the head unless the queue was dropped while it was being sent.
+                if (_queue.Count > 0 && ReferenceEquals(_queue[0], step))
+                    _queue.RemoveAt(0);
+            }
+        }
+
+        // ── The gate-on owed at exit ─────────────────────────────────────
+
+        /// <summary>Says whether the display is wanted on, now or as soon as a game starts.</summary>
+        internal void SetWanted(Seat seat, bool wanted) => seat.Wanted = wanted;
+
+        /// <summary>
+        /// True while ITM is gated off for this display for any reason but the user's own
+        /// ITM-off: until a gate-on is accepted, leaving would leave it off on the wheel.
+        /// </summary>
+        internal bool GateOnOwed(Seat seat) => seat.GatedOff && seat.Wanted;
+
+        /// <summary>
+        /// Gates ITM back on, at once, if that is owed for this display. Returns whether a
+        /// gate-on was accepted; a declined one stays owed, after the display has stopped too.
+        /// </summary>
+        internal bool RestoreGateIfOwed(Seat seat)
+        {
+            if (!GateOnOwed(seat) || !_encoder.SetItmMode(true))
+                return false;
+            seat.GatedOff = false;
+            return true;
+        }
+
+        // ── Windows after Fanatec's service resets the display ───────────
+
+        /// <summary>Until when the service may still be resetting the display (0 = no window).</summary>
+        internal long SettleUntil => _settleUntil;
+
+        /// <summary>What opened the window that <see cref="SettleUntil"/> ends.</summary>
+        internal string SettleWhy => _settleWhy;
+
+        /// <summary>
+        /// Records that the service may be resetting the display until
+        /// <see cref="SettleWindowMs"/> after <paramref name="start"/>. A later window extends
+        /// an earlier one.
+        /// </summary>
+        internal void OpenSettleWindow(long start, string why)
+        {
+            long until = start + SettleWindowMs;
+            if (until > _settleUntil)
+            {
+                _settleUntil = until;
+                _settleWhy = why;
+            }
+        }
+
+        /// <summary>
+        /// What the service may have been doing to the display at <paramref name="at"/>, or
+        /// null when it is not known to be doing anything. With the service known not to be
+        /// running, nothing is waited out.
+        /// </summary>
+        internal string OutsideCause(long at)
+        {
+            if (VendorServiceAgeMs != null)
+            {
+                long? age;
+                try { age = VendorServiceAgeMs(); }
+                catch { age = long.MaxValue; }   // can't tell: the other windows still apply
+                if (age == null)
+                    return null;
+                if (age.Value >= 0 && age.Value < SettleWindowMs)
+                    OpenSettleWindow(_now() - age.Value, "Fanatec's background service started");
+            }
+            return at < _settleUntil ? _settleWhy : null;
+        }
+
+        /// <summary>
+        /// The service may switch ITM back on while it greets a wheel, without a push to show
+        /// it: has the display told (<see cref="OffAgainDue"/>) once the window has passed, so
+        /// it can say off again.
+        /// </summary>
+        internal void TurnOffAgainAfterTheWindow(Seat seat, long now)
+        {
+            OutsideCause(now);
+            seat.OffAgainAt = _settleUntil > now ? _settleUntil : 0;
+        }
+
+        /// <summary>Whether the window the display was waiting out before going off again has
+        /// passed. True once.</summary>
+        internal bool OffAgainDue(Seat seat, long now)
+        {
+            if (seat.OffAgainAt == 0 || now < seat.OffAgainAt)
+                return false;
+            seat.OffAgainAt = 0;
+            return true;
+        }
+
+        // ── Replies ──────────────────────────────────────────────────────
+
+        /// <summary>
+        /// Reads what the firmware has sent since the last pass and hands each display on the
+        /// session the entries that carry its display id. <paramref name="asking"/> joins the
+        /// session if it is not on it yet. The caller holds <see cref="Sync"/>.
+        /// </summary>
+        internal void ReadReplies(Seat asking)
+        {
+            Join(asking);
+            ReadEach(_route);
+        }
+
+        // Routing by display id: a report can carry entries for more than one display.
+        private void Route(byte[] report, int length, long readAtMs)
+        {
+            for (int i = 0; i < _present.Count; i++)
+            {
+                var seat = _present[i];
+                var entries = ItmTelemetry.ParseSubscriptionReport(report, length, seat.DeviceId);
+                if (entries.Count > 0)
+                    seat.Display.OnReply(entries, readAtMs);
+            }
+        }
+
+        /// <summary>
+        /// Reads what the firmware has sent since the last pass and hands each report, whole,
+        /// to <paramref name="handler"/> with when it was read off the device (on
+        /// <see cref="ReportClock"/>). For a host that feeds a display itself; a display that
+        /// is on the session gets its replies from the session.
+        /// </summary>
+        public void ReadReplies(Action<byte[], long> handler)
+        {
+            if (handler == null)
+                return;
+            lock (_lock)
+            {
+                ReadEach((report, length, readAtMs) =>
+                {
+                    var copy = new byte[length];
+                    Array.Copy(report, copy, length);
+                    handler(copy, readAtMs);
+                });
+            }
+        }
+
+        /// <summary>
+        /// Drops every reply read off the device and not yet handed on. The explicit step for
+        /// a wheel change: what the wheel that has gone had pushed must not be taken as the new
+        /// wheel's answer. Safe from any thread, and does not enter the session: the replies
+        /// wait in the transport's queue until a pass reads them, so emptying that is all of it.
+        /// </summary>
+        public void DiscardReplies()
+        {
+            _transport?.ItmReports.Flush();
+        }
+
+        private delegate void ReplyHandler(byte[] report, int length, long readAtMs);
+
+        // One bounded, non-blocking pass over the transport's ITM replies, oldest first.
+        private void ReadEach(ReplyHandler handler)
+        {
+            if (_transport == null)
+                return;
+            // See the wheelbase, which supplies this: replies behind an SRM converter have
+            // never been read, and are not until the host model says what is there.
+            if (_repliesWithheld != null && _repliesWithheld())
+                return;
+
+            var stream = _transport.ItmReports;
+            if (stream == null)
+                return;
+            int bufLen = _transport.Col03MaxInputReportLength;
+            if (bufLen < 64) bufLen = 64;
+            if (_replyBuf == null || _replyBuf.Length < bufLen)
+                _replyBuf = new byte[bufLen];
+            // A stream that can't tell when a report was read is taken to have read it now.
+            var stamped = stream as IStampedReportStream;
+
+            for (int i = 0; i < MaxRepliesPerPass; i++)
+            {
+                long readAt = 0;
+                int n = stamped != null
+                    ? stamped.TryRead(_replyBuf, 0, out readAt)
+                    : stream.TryRead(_replyBuf, 0);
+                if (n <= 0) break;
+                if (stamped == null) readAt = ReportClock.NowMs;
+                handler(_replyBuf, n, readAt);
+            }
+        }
+
+        // ── Values and suffixes ──────────────────────────────────────────
+
+        /// <summary>
+        /// Sends one display's telemetry values (<c>FF 05 01</c>). The display's driver decides
+        /// when; the send is made here so it cannot interleave with another device's commands.
+        /// </summary>
+        public bool SendValues(IReadOnlyList<ItmValue> values, byte deviceId)
+        {
+            lock (_lock)
+                return _encoder.SendValues(values, deviceId);
+        }
+
+        /// <summary>Sends one display's field suffixes (<c>FF 05 03</c>). As <see cref="SendValues"/>.</summary>
+        public bool SetParamDefs(IReadOnlyList<ItmParamDef> defs, byte deviceId)
+        {
+            lock (_lock)
+                return _encoder.SetParamDefs(defs, deviceId);
+        }
+    }
+}

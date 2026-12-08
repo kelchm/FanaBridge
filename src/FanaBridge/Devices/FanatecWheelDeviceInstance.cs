@@ -60,7 +60,7 @@ namespace FanaBridge.Devices
         // Follows the tuning-menu button for ITM Recovery, on an input reader thread of its own.
         private readonly DisplayButtonFollower _displayButton;
         private readonly Func<bool?> _displayButtonTouched;
-        private readonly Action<byte[], long> _handleItmPushWithButton;
+        private readonly Action<long> _displayButtonPushRead;
 
         // Follows the tuning menu on basic OLED wheels using built-in logo screens
         // so periodic 0x50 refreshes pause while the menu is open and repaint on close.
@@ -116,16 +116,12 @@ namespace FanaBridge.Devices
         // drive the null→A, A→A, A→B, and connected→scanning transitions.
         internal Func<FanatecPlugin> PluginResolver = () => FanatecPlugin.Instance;
 
-        // Test seam for deterministic ITM lifecycle timing in end-to-end device tests.
-        internal Func<long> ItmClockForTest;
-
         // Test seams for deterministic basic-OLED tuning-menu tracking without hardware.
         internal Func<object, Core.Transport.ButtonPlace?> LocateTuningButtonForTest;
         internal Func<object, Core.Transport.AxisPlace?> LocateClutchAxisForTest;
         internal Func<object, Action<byte[], int>, Core.Transport.IInputWatch> WatchCol01ForTest;
         internal Func<long> TuningClockForTest;
         internal Func<DateTime> DisplayClockForTest;
-
         /// <summary>Test hook: the generation the cached drivers were built against.</summary>
         internal FanatecPlugin BoundPluginForTest => _boundPlugin;
 
@@ -227,11 +223,7 @@ namespace FanaBridge.Devices
                 () => Core.Transport.ReportClock.NowMs,
                 message => SimHub.Logging.Current.Info("FanaBridge: " + message));
             _displayButtonTouched = _displayButton.Touched;
-            _handleItmPushWithButton = (report, readAtMs) =>
-            {
-                _displayButton.OnPushHandling(readAtMs);
-                _itmDisplay?.OnSubscriptionReport(report);
-            };
+            _displayButtonPushRead = _displayButton.OnPushHandling;
 
             _tuningMenu = new TuningMenuFollower(
                 transport => LocateTuningButtonForTest != null
@@ -800,8 +792,9 @@ namespace FanaBridge.Devices
                 if (_itmDisplay == null)
                 {
                     _itmDeviceId = frameCaps.ItmDeviceId;
-                    _itmDisplay = new ItmDisplayDriver(plugin.Itm,
-                        nowMs: ItmClockForTest,
+                    // On the connection's ITM session: every device driving a display
+                    // through this wheelbase shares its gate, queue and replies.
+                    _itmDisplay = new ItmDisplayDriver(plugin.ItmSession,
                         log: msg => SimHub.Logging.Current.Info("FanaBridge: " + msg),
                         deviceId: _itmDeviceId);
                     _itmDisplay.Lifecycle.VendorServiceAgeMs = plugin.FanatecServiceAgeMs;
@@ -835,6 +828,7 @@ namespace FanaBridge.Devices
                         display.ItmKeepOnDuringGame && frameCaps.ItmDeviceId == 3,
                         device, snap.WheelCode + "/" + snap.ModuleCode);
                     _itmDisplay.Lifecycle.DisplayButtonTouched = followButton ? _displayButtonTouched : null;
+                    _itmDisplay.Lifecycle.PushReadAt = followButton ? _displayButtonPushRead : null;
                     _itmDisplay.IdleDisplayMode = display.IdleDisplayMode;
                     _itmDisplay.IdleDisplayMinutes = display.IdleDisplayMinutes;
 
@@ -852,12 +846,11 @@ namespace FanaBridge.Devices
                         _itmWasRunning = false;
                     }
 
-                    // Feed the firmware's pushed ITM subscription reports (col03-IN) to the
-                    // driver so it follows the page the wheel button selects.
-                    if (followButton)
-                        wheelbase.DrainItmReports(_handleItmPushWithButton);
-                    else
-                        wheelbase.DrainItmReports(_itmDisplay.OnSubscriptionReport);
+                    // Have the session read the firmware's pushed ITM subscription reports
+                    // (col03-IN) and hand this display its own, so it follows the page the
+                    // wheel button selects. Read here, on this device's thread: the plugin
+                    // update thread does no ITM work.
+                    _itmDisplay.ReadReplies();
 
                     if (!_itmDisplay.WaitingForGame)
                         _itmIdleRevealNoted = false;

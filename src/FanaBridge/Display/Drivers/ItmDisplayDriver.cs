@@ -19,13 +19,14 @@ namespace FanaBridge.Display.Drivers
     /// First values after a sync are double-tapped (~20 ms apart, matching official-software
     /// post-switch behavior), and ParamDefs go out <i>after</i> the value double-tap.
     ///
-    /// Sits above <see cref="ItmEncoder"/> (framing) and <see cref="ItmTelemetry"/>
-    /// (value encoding + subscription parsing). The clock is injectable so the timing is
-    /// unit testable.
+    /// Sits above <see cref="ItmSession"/> (the connection's ITM channel, which makes every
+    /// send) and <see cref="ItmTelemetry"/> (value encoding + subscription parsing). The clock
+    /// is the session's, and injectable there, so the timing is unit testable. A frame's work
+    /// is done holding the session's lock, so it cannot interleave with another device's.
     /// </summary>
     public class ItmDisplayDriver
     {
-        private readonly ItmEncoder _encoder;
+        private readonly ItmSession _session;
         private readonly byte _deviceId;   // which display this driver targets (PageSet + per-entry id)
         private readonly Func<long> _now;
         private readonly Action<string> _log;
@@ -134,20 +135,27 @@ namespace FanaBridge.Display.Drivers
         // Subscribed paramIds we've already warned have no encoder — log each once.
         private readonly HashSet<ushort> _unencodableWarned = new HashSet<ushort>();
 
+        /// <summary>
+        /// One display on a session of its own, which sends through <paramref name="encoder"/>
+        /// and reads nothing: the caller hands over the firmware's pushes
+        /// (<see cref="OnSubscriptionReport"/>).
+        /// </summary>
         public ItmDisplayDriver(ItmEncoder encoder, Func<long> nowMs = null, Action<string> log = null,
             byte deviceId = ItmEncoder.DefaultDeviceId)
+            : this(new ItmSession(encoder ?? throw new ArgumentNullException(nameof(encoder)), nowMs),
+                  log, deviceId)
         {
-            _encoder = encoder ?? throw new ArgumentNullException(nameof(encoder));
-            _now = nowMs ?? DefaultClock();
-            _log = log ?? (_ => { });
-            _deviceId = deviceId;
-            _lifecycle = new ItmLifecycleController(encoder, deviceId, _now, _log);
         }
 
-        private static Func<long> DefaultClock()
+        /// <summary>A display on <paramref name="session"/>, the connection's ITM channel.</summary>
+        public ItmDisplayDriver(ItmSession session, Action<string> log = null,
+            byte deviceId = ItmEncoder.DefaultDeviceId)
         {
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            return () => sw.ElapsedMilliseconds;
+            _session = session ?? throw new ArgumentNullException(nameof(session));
+            _now = session.NowMs;
+            _log = log ?? (_ => { });
+            _deviceId = deviceId;
+            _lifecycle = new ItmLifecycleController(session, deviceId, _log);
         }
 
         /// <summary>The lifecycle state machine — exposed for status surfacing and tuning.</summary>
@@ -295,8 +303,16 @@ namespace FanaBridge.Display.Drivers
         }
 
         /// <summary>
-        /// Applies a firmware ITM subscription report (col03-IN push): parsed and handed to the
-        /// lifecycle, which adopts the entries in every state and judges the accumulated set.
+        /// Has the session read the firmware's ITM replies and hand this display its own. Call
+        /// once per frame while the display is driven, before <see cref="Update"/>.
+        /// </summary>
+        public void ReadReplies() => _lifecycle.ReadReplies();
+
+        /// <summary>
+        /// Applies a firmware ITM subscription report (col03-IN push) handed over by the
+        /// caller: parsed and given to the lifecycle, which adopts the entries in every state
+        /// and judges the accumulated set. A display on a connection's session gets its
+        /// replies from <see cref="ReadReplies"/> instead.
         /// </summary>
         public void OnSubscriptionReport(byte[] report)
         {
@@ -308,6 +324,12 @@ namespace FanaBridge.Display.Drivers
 
         /// <summary>Drives the lifecycle and the value/defs pipeline one tick. Call once per frame while connected.</summary>
         public void Update(GameData data)
+        {
+            lock (_session.Sync)
+                UpdateCore(data);
+        }
+
+        private void UpdateCore(GameData data)
         {
             long now = _now();
             bool telemetryLive = data != null && data.GameRunning && data.NewData != null;
@@ -415,7 +437,7 @@ namespace FanaBridge.Display.Drivers
             // A declined tap keeps its due time so it retries next tick.
             if (_defTap2DueMs != 0 && now >= _defTap2DueMs)
             {
-                if (_defTap2Defs == null || _encoder.SetParamDefs(_defTap2Defs, _deviceId))
+                if (_defTap2Defs == null || _session.SetParamDefs(_defTap2Defs, _deviceId))
                     _defTap2DueMs = 0;
             }
 
@@ -467,7 +489,7 @@ namespace FanaBridge.Display.Drivers
             // Latch the signature only when the transport accepts the write — otherwise a
             // declined ParamDefs send would never be retried until the suffix set happens
             // to change again, leaving the display undecorated (blank/wrong suffixes).
-            if (!_encoder.SetParamDefs(defs, _deviceId))
+            if (!_session.SetParamDefs(defs, _deviceId))
                 return;
             _lastSlotDefsSig = s;
             _defTap2Defs = defs;                  // schedule the tight second tap
@@ -517,7 +539,7 @@ namespace FanaBridge.Display.Drivers
             // Only record the values as last-sent (and log the first update) when the send
             // actually succeeded — a transport failure must not suppress the retry, or the
             // display would stay stale until a value changes.
-            if (!_encoder.SendValues(_valueBuf, _deviceId))
+            if (!_session.SendValues(_valueBuf, _deviceId))
                 return SendOutcome.Declined;
 
             _lastSendOkMs = now;
