@@ -103,7 +103,7 @@ namespace FanaBridge.Tests.Core.Tracing
 
                 var lines = TraceSessionTests.Lines(File.ReadAllText(prepared.Path!));
                 Assert.Contains(lines, l => (string?)l["name"] == "before");
-                var sent = Assert.Single(lines.Where(l => (string?)l["kind"] == "out"));
+                var sent = Assert.Single(lines, l => (string?)l["kind"] == "out");
                 Assert.StartsWith("FF0102", (string?)sent["hex"]);
                 Assert.Equal("footer", (string?)lines.Last()["kind"]);
             }
