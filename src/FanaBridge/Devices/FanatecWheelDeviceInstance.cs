@@ -118,6 +118,13 @@ namespace FanaBridge.Devices
 
         internal ItmDisplayDriver ItmDisplayForTest => _itmDisplay;
 
+        /// <summary>
+        /// For tests: runs in <see cref="End"/> once it has looked for a
+        /// hardware test and before it sends anything, so a test can have one
+        /// start in between.
+        /// </summary>
+        internal Action EndLookedForALoanForTest { get; set; }
+
         // ITM status snapshot for the Device Status panel / diagnostics. Composed on the
         // DataUpdate thread (the only thread that mutates the lifecycle) and read from the
         // UI's DispatcherTimer — a volatile string hand-off instead of cross-thread reads
@@ -1012,17 +1019,9 @@ namespace FanaBridge.Devices
             // this device, and the wheel is the test's until it is handed back.
             lock (_outputGate)
             {
-                // The generation this device's drivers send through. Asked
-                // of the bound one first: End must get through its cleanup
-                // even when the current generation cannot be resolved.
-                FanatecPlugin lender = _boundPlugin?.HardwareTestActive == true ? _boundPlugin : null;
-                try
-                {
-                    var current = PluginResolver();
-                    if (lender == null && current?.HardwareTestActive == true) lender = current;
-                }
-                catch (Exception ex) { LogCleanupFailure("checking for a hardware test", ex); }
+                FanatecPlugin lender = HardwareTestLender();
                 bool lentToTest = lender != null;
+                EndLookedForALoanForTest?.Invoke();
 
                 // The ITM gate-on this device owes cannot be sent while the
                 // test has the base, and after this nothing of the device is
@@ -1034,12 +1033,7 @@ namespace FanaBridge.Devices
                 {
                     try
                     {
-                        // Asked again when the debt is paid: by then the
-                        // hand-over's own blank may have sent the gate-on, or
-                        // the wheel may have gone.
-                        var display = _itmDisplay;
-                        if (display != null && display.ItmRestoreOwed && ItmSwitchIsStillOurs()
-                            && !lender.TakeItmRestoreDebt(() => display.ItmRestoreOwed && ItmSwitchIsStillOurs()))
+                        if (ItmGateOnIsOwed() && !HandItmGateOnTo(lender))
                             lentToTest = false;
                     }
                     catch (Exception ex) { LogCleanupFailure("handing over the ITM gate-on", ex); }
@@ -1057,7 +1051,23 @@ namespace FanaBridge.Devices
                 try
                 {
                     if (!lentToTest && ItmSwitchIsStillOurs())
+                    {
                         _itmDisplay?.RestoreItmIfOwed();
+
+                        // A hardware test can have taken the base since the
+                        // look above. Its pause then refused that gate-on,
+                        // and its hand-over neither waited for nor blanked a
+                        // device that was already unregistered. The plugin
+                        // that lent the base takes the debt, as it would
+                        // have had the loan been seen. If that loan is over
+                        // already, the gate-on is sent from here after all.
+                        if (ItmGateOnIsOwed())
+                        {
+                            lender = HardwareTestLender();
+                            if (lender != null && !HandItmGateOnTo(lender))
+                                _itmDisplay?.RestoreItmIfOwed();
+                        }
+                    }
                     _itmDisplay?.Stop();
                     _displayButton.Stop();
                 }
@@ -1073,6 +1083,39 @@ namespace FanaBridge.Devices
             PropertyChanged = null;
 
             _ledHost.Dispose();
+        }
+
+        // The plugin generation that has lent the base to a hardware test, or
+        // null. Asked of the bound one first: End must get through its
+        // cleanup even when the current generation cannot be resolved.
+        private FanatecPlugin HardwareTestLender()
+        {
+            if (_boundPlugin?.HardwareTestActive == true) return _boundPlugin;
+            try
+            {
+                var current = PluginResolver();
+                if (current?.HardwareTestActive == true) return current;
+            }
+            catch (Exception ex) { LogCleanupFailure("checking for a hardware test", ex); }
+            return null;
+        }
+
+        // True while this device has ITM switched off on a wheel that is
+        // still the one fitted.
+        private bool ItmGateOnIsOwed()
+        {
+            var display = _itmDisplay;
+            return display != null && display.ItmRestoreOwed && ItmSwitchIsStillOurs();
+        }
+
+        // Leaves the ITM gate-on this device owes with the plugin that lent
+        // the base. False when the base is not lent (any more).
+        private bool HandItmGateOnTo(FanatecPlugin lender)
+        {
+            // Asked again when the debt is paid: by then the hand-over's own
+            // blank may have sent the gate-on, or the wheel may have gone.
+            var display = _itmDisplay;
+            return lender.TakeItmRestoreDebt(() => display.ItmRestoreOwed && ItmSwitchIsStillOurs());
         }
 
         private void LogCleanupFailure(string what, Exception ex)
