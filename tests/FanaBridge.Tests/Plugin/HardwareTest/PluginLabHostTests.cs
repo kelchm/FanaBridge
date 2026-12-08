@@ -244,6 +244,14 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Contains(outs, l => (string?)l["result"] == "refused" && (string?)l["error"] == PausableTransport.RefusedReason);
             Assert.Null(HidTrace.Session);
 
+            // A tester's folder is read with the developer EXE, as any session is.
+            var loaded = FanaBridge.HardwareLab.Traces.TraceSet.Load(directory);
+            string summary = FanaBridge.HardwareLab.Traces.SessionSummary.ToText(loaded);
+            Assert.Empty(loaded.Problems);
+            Assert.Equal("probe", loaded.ScenarioId);
+            Assert.Contains("look", summary);
+            Assert.Contains("ABC", summary);
+
             string answers = File.ReadAllText(Path.Combine(directory, "answers.txt"));
             Assert.Contains("A probe (probe)", answers);
             Assert.Contains("The display: ABC  (note: bright)", answers);
