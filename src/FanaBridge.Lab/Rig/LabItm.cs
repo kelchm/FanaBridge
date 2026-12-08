@@ -40,6 +40,13 @@ namespace FanaBridge.Lab.Rig
 
         public bool Active => _running;
         public bool Pending => _pending;
+
+        /// <summary>
+        /// The lifecycle was stopped (a wheel change, the base going away)
+        /// while a step was still waiting for its page, so that step's page and
+        /// values never went out.
+        /// </summary>
+        public bool Interrupted { get; private set; }
         public string Describe() => _lifecycle.Describe() + " " + _lifecycle.DescribeMap();
 
         /// <summary>Parameters that the last write could not place on the page.</summary>
@@ -52,6 +59,7 @@ namespace FanaBridge.Lab.Rig
             _page = (byte)(s.Page ?? 1);
             _values = s.Values ?? new Dictionary<string, JToken>();
             _pending = true;
+            Interrupted = false;
             _lifecycle.DefaultPage = _page;
             if (!_running)
                 _lifecycle.Start();
@@ -64,6 +72,7 @@ namespace FanaBridge.Lab.Rig
         public void Stop()
         {
             _lifecycle.Stop();
+            Interrupted = _pending;
             _pending = false;
             _running = false;
         }

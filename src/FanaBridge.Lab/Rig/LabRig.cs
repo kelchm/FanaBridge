@@ -242,8 +242,15 @@ namespace FanaBridge.Lab.Rig
         /// </summary>
         public void FailCurrent(string error)
         {
-            _current?.Tcs.TrySetResult(StepResult.Failure(error));
+            var job = _current;
+            if (job == null) return;
             _current = null;
+            job.Tcs.TrySetResult(StepResult.Failure(error));
+            // What the step had started must not carry on behind a failed
+            // step: an ITM lifecycle would keep climbing its recovery ladder.
+            if (!job.Begun) return;
+            try { job.Abandon(this, _wheelbase?.IsConnected ?? false); }
+            catch (Exception ex) { _log("Stopping the failed step's work failed: " + ex.Message); }
         }
 
         /// <summary>
@@ -449,6 +456,8 @@ namespace FanaBridge.Lab.Rig
                     itm.Begin(_step);
                     return null;
                 }
+                if (itm.Interrupted)
+                    return StepResult.Failure("ITM was stopped before the page was confirmed: the wheel changed or the base went away.");
                 if (itm.Pending) return null;
                 return itm.NotOnPage.Count == 0
                     ? StepResult.Success(itm.Describe())

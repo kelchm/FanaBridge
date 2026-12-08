@@ -195,20 +195,44 @@ namespace FanaBridge.Tests.Lab.Rig
         }
 
         [Fact]
-        public async Task A_gate_report_with_a_value_nothing_documents_is_not_taken_for_a_gate_on()
+        public async Task A_gate_report_with_a_value_nothing_documents_neither_settles_a_gate_off_nor_makes_one()
         {
+            // A scenario cannot send one at all.
+            var odd = new Step { Type = StepType.Set, Id = "odd", Output = "raw", Ch = "col03", Hex = "FF 05 02 02", AllowPersistent = true };
+            Assert.Contains("neither 00", Assert.Throws<ArgumentException>(() => OutputCommands.Validate(odd)).Message);
+
+            // And if one went out by another road, the guard would take it for neither.
             var io = new RigTransport();
             var rig = Attached(io);
+            rig.Gate!.ForOutputs().SendCol03(Report(0xFF, 0x05, 0x02, 0x02));
+            Assert.False(rig.Gate.GatedOff);   // no gate-on is owed for a gate-off that was never sent
+
             var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
             rig.Tick(connected: true);
             await off;
-            var odd = rig.SetAsync(new Step { Type = StepType.Set, Id = "odd", Output = "raw", Ch = "col03", Hex = "FF 05 02 02", AllowPersistent = true }, CancellationToken.None);
-            rig.Tick(connected: true);
-            await odd;
-            Assert.True(rig.Gate!.GatedOff);
+            rig.Gate.ForOutputs().SendCol03(Report(0xFF, 0x05, 0x02, 0x02));
+            Assert.True(rig.Gate.GatedOff);    // and the one that is owed stays owed
 
             rig.RunExitRules();
             Assert.Equal("FF050201", io.Sent().Last());
+        }
+
+        [Fact]
+        public async Task A_step_that_fails_under_the_rig_takes_its_ITM_lifecycle_with_it()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var page = rig.SetAsync(new Step { Type = StepType.Set, Id = "itm", Output = "itm", Page = 1 }, CancellationToken.None);
+            Assert.True(SpinWait.SpinUntil(() => { rig.Tick(connected: true); return io.Sent().Length >= 5; }, 5000));
+
+            rig.FailCurrent("the connection threw");
+            Assert.False((await page).Ok);
+
+            // Nothing more from a lifecycle that would otherwise keep retrying.
+            int after = io.Sent().Length;
+            Thread.Sleep(300);
+            for (int i = 0; i < 20; i++) rig.Tick(connected: true);
+            Assert.Equal(after, io.Sent().Length);
         }
 
         [Fact]
@@ -342,7 +366,10 @@ namespace FanaBridge.Tests.Lab.Rig
             // nothing more from a lifecycle that has been stopped.
             Assert.Equal(new[] { "FF050201" }, io.Sent().Skip(before.Length));
             Assert.False(rig.Gate.GatedOff);
-            Assert.True((await page).Ok);   // the step ends, as it does for a wheel change on the hardware thread
+            // The step ends, and says its page never went out.
+            var ended = await page;
+            Assert.False(ended.Ok);
+            Assert.Contains("stopped before the page was confirmed", ended.Error);
 
             // Acted on once: a gate-off after it is not undone by a change
             // that was already dealt with.

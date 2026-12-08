@@ -106,6 +106,9 @@ namespace FanaBridge.HardwareLab.Rig
                 if (!requested)
                 {
                     requested = true;
+                    // Reconnecting closes handles that are still open, so this
+                    // is also a last moment to turn a gated-off ITM back on.
+                    LabRig.ReleaseItmBeforeClosing(!_labDisconnected && (_wheelbase?.IsConnected ?? false));
                     _labDisconnected = false;
                     _monitor!.ForceReconnect();
                     return null;
