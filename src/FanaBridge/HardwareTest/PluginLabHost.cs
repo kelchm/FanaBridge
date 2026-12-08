@@ -122,6 +122,10 @@ namespace FanaBridge.HardwareTest
             return null;
         }
 
+        internal const string GateLeftOff =
+            "The test switched ITM off and did not get it switched back on before it ended: the wheel base could not be reached, or did not take the command.\n\n" +
+            "FanaBridge sets ITM again, the way your Screen tab has it, the next time it drives the wheel. If you don't use FanaBridge for that display, use the ITM switch in the Fanatec app. Switching the wheel base off and on does not bring ITM back.";
+
         internal const string StillFinishing =
             "A step was still running on the wheel base when the test ended. When it finishes, the test switches off what it lit and FanaBridge goes back to driving your wheel.\n\n" +
             "That takes a few seconds. Wait before you start another test or save the results as a zip.";
@@ -163,8 +167,8 @@ namespace FanaBridge.HardwareTest
                 "1. Press \"" + Wording.ZipButton + "\" below. It puts one zip file next to the results folder and shows it to you.\n" +
                 "2. Attach that zip to the GitHub issue you were asked to run this test for. " +
                 "If nobody asked, open a new issue from FanaBridge's settings page and attach it there.\n\n" +
-                "The folder holds the test's steps, your answers and notes, and a record of every report exchanged with the wheel base while the test ran. " +
-                "Nothing else from your PC is in it.\n\n" +
+                "The folder holds the test's steps, your answers and notes, a record of every report exchanged with the wheel base while the test ran, " +
+                "and which versions of FanaBridge and SimHub ran it. Nothing else from your PC is in it.\n\n" +
                 (answers.Length > 0 ? "What was saved:\n\n" + answers : "");
         }
 
@@ -477,10 +481,15 @@ namespace FanaBridge.HardwareTest
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             Rig.CloseToWork();
             _stopping = true;
-            if (!Join(StopTimeoutMs) && !_forTeardown)
+            if (!Join(StopTimeoutMs))
             {
+                if (_forTeardown) return;
                 Problem = new LabNotice("The test is still finishing", PluginLabHost.StillFinishing);
                 _log("The test is still in the middle of a step; it leaves the wheel base tidy when the step ends.");
+            }
+            else if (Rig.GateLeftOff && !_forTeardown)
+            {
+                Problem = new LabNotice("ITM was left switched off", PluginLabHost.GateLeftOff);
             }
         }
 
