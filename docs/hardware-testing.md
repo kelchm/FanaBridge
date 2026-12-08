@@ -2,7 +2,7 @@
 
 How to record exactly what FanaBridge sends to the hardware and receives from it, so that two builds can be compared without anyone watching the wheel, and how to measure what the hardware itself keeps across physical events.
 
-Two tools do this. The [HID trace](#the-hid-trace) is built into FanaBridge and records every report. The [hardware lab](#the-hardware-lab) is a developer tool: it walks the person at the rig through a scenario one step at a time, drives the hardware itself when SimHub is closed, and compares two sessions.
+Two tools do this. The [HID trace](#the-hid-trace) is built into FanaBridge and records every report. The [hardware lab](#the-hardware-lab) walks the person at the rig through a scenario one step at a time and drives the hardware itself. It runs in two places: a developer EXE, which runs with SimHub closed and also compares two sessions, and [the plugin](#running-a-scenario-from-the-plugin), where someone who has only FanaBridge installed can run a scenario on hardware the project does not own. [Running a Hardware Test](hardware-test.md) is the page to point a tester at.
 
 ## The HID trace
 
@@ -121,12 +121,13 @@ In an FF 08 report, byte `0x18` (characters 48–49 of `hex`, counting from zero
 
 ## The hardware lab
 
-The hardware lab is a developer tool in two projects:
+The hardware lab is one runner with two hosts:
 
-- `src/FanaBridge.Lab` is the part that runs a scenario: the scenario format and its validation, the step runner and its window, the output commands and the ITM handling. It does not open the base or start a trace itself. The program it runs in, its host, does that, and says which modes it offers and which steps it can run. A scenario in a mode its host does not offer, or with a step its host cannot run, is listed, with the reason, and cannot be started.
-- `tools/FanaBridge.HardwareLab` is the EXE, the host described on this page. It can run every step. It adds its own connection to the base, the USB and SimHub steps, the SimHub mode, and the commands that compare and summarise sessions.
+- `src/FanaBridge.Lab` is the part that runs a scenario: the scenario format and its validation, the step runner and its window, the output commands and the ITM handling. It does not open the base or start a trace itself. The program it runs in, its host, does that, and says which modes it offers, which steps it can run, and what the window calls things. A scenario in a mode its host does not offer, or with a step its host cannot run, is listed, with the reason, and cannot be started.
+- `tools/FanaBridge.HardwareLab` is the developer EXE, the host most of this page describes. It can run every step. It adds its own connection to the base, the USB and SimHub steps, the SimHub mode, and the commands that compare and summarise sessions. It is never shipped.
+- `src/FanaBridge/HardwareTest` is the plugin as a host. It runs the scenarios built into the plugin against the connection the plugin already holds; see [Running a scenario from the plugin](#running-a-scenario-from-the-plugin).
 
-Both are built with the solution and tested in CI. Nothing in the plugin references either, and neither is part of the plugin artifact.
+All three are built with the solution and tested in CI. `FanaBridge.Lab` is merged into the shipped `FanaBridge.dll`; the EXE is not part of any artifact.
 
 ```powershell
 dotnet build FanaBridge.sln
@@ -178,9 +179,66 @@ FanaBridge.HardwareLab.exe summary <session>
 FanaBridge.HardwareLab.exe validate [scenario.json ...]
 ```
 
+### Running a scenario from the plugin
+
+The plugin's settings page has a **Run a Hardware Test** link beside Copy Debug Info. It opens the same runner window, hosted by the plugin, with a tester's words in place of a developer's ("test" for scenario and session, no build label, no mode badge). The tester picks a scenario, follows the steps, and ends with a folder and a zip of it to attach to an issue. [Running a Hardware Test](hardware-test.md) is written for them.
+
+What is different from the EXE:
+
+| | Developer EXE | Plugin |
+|---|---|---|
+| Scenarios | Every JSON file next to the EXE, or one named on the command line | Only those embedded in the build: `probe-podium-dd-base-display` for now. No file, setting or download can add one |
+| Modes | Standalone and SimHub | Standalone only: the lab drives the base |
+| `software` steps | All | None. SimHub and the USB device cannot be restarted from inside SimHub, and `labDisconnect` and `labReconnect` are not offered because the connection is the plugin's, not the lab's, to close |
+| Connection | Its own: it opens the base, and its rig thread runs the connection monitor | The plugin's. The plugin's update thread keeps connecting, reconnecting and reading identity; the lab only sends through it |
+| Other senders | None: SimHub is closed | FanaBridge's own output, which is paused for the session, and the connection's upkeep, which is not (below) |
+| Trace | Started before the base is opened | Started when the session opens, on a transport that already exists |
+| Sessions | `Documents\FanaBridge Lab\sessions\<time>-<scenario>-<label>` | `Documents\FanaBridge\Hardware tests\<time>-<scenario>` |
+| `diff`, `summary`, `validate` | Yes | No. A tester's folder is read with the EXE: `summary <folder>` works on it as on any session |
+
+Scenarios are bundled because a scenario can send raw reports, including ones that change settings a base keeps. Each one in the plugin is reviewed for running on someone else's hardware. They are embedded from the files in `tools/FanaBridge.HardwareLab/Scenarios/` (see the `EmbeddedResource` items in `FanaBridge.csproj`), so the EXE and the plugin run the same text, and a unit test checks every embedded scenario parses and needs nothing the plugin host does not offer.
+
+#### Lending the base
+
+A session borrows the base, and nothing of FanaBridge's own may be sent between the session's first report and its last. The session's rig thread does all of it, in this order:
+
+1. **Hand-over.** `FanatecPlugin.HardwareTestActive` is set. Every FanaBridge device is stopped the way plugin shutdown stops it: outputs blanked (button LEDs to what the wheel powers on with), the 7-segment blanked if FanaBridge wrote it, ITM let go with any gate-on FanaBridge owes. Then the plugin's output transport is paused, which waits for any send still in flight, and ITM replies read so far are dropped. So a scenario starts from a quiet base, as it does with SimHub closed.
+2. **The session.** The rig is attached to the plugin's wheelbase and ticked every 15 ms, the EXE's rate. Only the rig reads the firmware's ITM replies.
+3. **Exit rules.** After the last tick, on the same thread: blank what the lab lit, hand the 7-segment back to the firmware, send gate-on if the lab left ITM gated off.
+4. **The files.** The session's trace is stopped, so its file has its footer, and `answers.txt` is written.
+5. **Hand-back.** ITM replies left unread are dropped, the pause is lifted, and each device starts again on its next frame as it does after a reconnect: LEDs repainted in full, the display redrawn, ITM brought up from cold.
+
+Two layers hold FanaBridge's output off while the base is lent. Device instances, the ITM page actions, the display test, the wizard, the Tuning tab and Copy Debug Info's probe check `HardwareTestActive` and do nothing. Under them, every encoder the plugin owns sends through `PausableTransport`, which refuses each send while paused and records it in the HID trace as `refused` with the reason `paused: a hardware test has the base`. A refused line in a tester's trace therefore means something tried to write during the test and was stopped. The runner window is modal, so nothing else in SimHub can be clicked while it is open: a profile save (which raises the wheelbase's `WheelChanged` and would stop an ITM step in progress), Reconnect and the display test are out of reach.
+
+What is still sent besides the scenario is the connection's own upkeep, from the plugin's update thread: the identity enable every 10 s, and the connect sequence if the base reconnects. The EXE's standalone sessions carry the same traffic from its own connection monitor.
+
+#### When the session is not ended by the person
+
+- **The plugin is disabled, or SimHub exits.** `FinalizePlugin` ends the session before its own teardown: the rig is closed to work, the rig thread runs the exit rules while the connection is still open, and teardown waits for it, for at most three seconds, without asking anything. FanaBridge's output stays paused through the teardown that follows, so its devices are not started up only to be stopped again. If the rig thread is still in a step when the wait ends, teardown goes ahead and closes the connection; what the lab lit may then stay lit, and a gate-off it sent stays until FanaBridge next brings ITM up. SimHub's log says so.
+- **The window is closed by something other than the person** (Windows shutting down, Task Manager). The session ends without the "Stop this test?" question. Only the window's own close command asks.
+- **The session ends while a step is still running on the rig thread.** The window stops waiting after three seconds and says so. FanaBridge stays paused until the step ends and the exit rules have run, and another session cannot start until then.
+- **The base disconnects.** The rig is told, stops its ITM lifecycle and sends nothing. A step that needs the base fails with "The base is not connected", for Retry or Skip, and `readIdentity` waits. The plugin's update thread reconnects as usual; nothing of FanaBridge's restarts, because the base is still lent. The session is not ended automatically: a power cycle can be part of a scenario, and a base that is gone for good cannot be told from one. When the person stops the session with the base gone, the exit rules have nothing to send to and FanaBridge takes the base back at once.
+- **The wheel is swapped.** The rig handles the wheelbase's `WheelChanged` at its next tick, as in the EXE. FanaBridge's devices stay stopped.
+- **SimHub restarts its plugin manager** (a game starts or exits). The connection and the session carry on; the rig thread does not depend on SimHub's update callbacks. While SimHub is not calling the plugin, identity and ITM replies are not read off the connection, so an `itm` step running at that moment can time out, for Retry.
+
+#### The session folder
+
+| File | Holds |
+|------|-------|
+| `scenario.json` | The scenario as it was run |
+| `fanabridge-lab-<UTC start>-<pid>.jsonl` | The session's trace: HID traffic and step events in one file, as in a standalone session of the EXE. Its header has `"labHost":"plugin"`. A `lab.connection` marker gives what was connected when the session opened (product, base, wheel, module and the last identity report), since the transport was built, and the identity read, before this trace existed. `lab.lent` and `lab.done` mark the hand-over and the end of the exit rules |
+| `answers.txt` | The steps with their outcomes, answers and notes, as text |
+| `trace-location.txt` | Only when a trace was already running (`FANABRIDGE_TRACE`): there is one trace per process, so the session is recorded into that one, with a `lab.session` marker carrying what would have been the header, and this file says where it is. No `.jsonl` is written to the folder |
+
+The zip written from the last screen holds the folder under its own name and no path above it.
+
+Compared with Copy Debug Info, a session folder adds every report sent and received during the session with its timing, the tester's answers and notes, the scenario, and SimHub's version and process id in the trace header. It leaves out what only Copy Debug Info has: the Windows version, the HID interface list with device paths and USB serial number, the report descriptors, the DirectInput controller list and the Control Mapper section. Neither holds a user name, a computer name or anything from a game.
+
+The plugin host has been run only against a fake transport in the unit suite, and the window constructed, not shown, from the merged DLL. It has not yet been run in SimHub on a real base.
+
 ### Scenarios
 
-Scenarios are JSON files in `tools/FanaBridge.HardwareLab/Scenarios/`, so a new one needs no code. `validate` checks them, and so does the unit suite.
+Scenarios are JSON files in `tools/FanaBridge.HardwareLab/Scenarios/`, so a new one needs no code. `validate` checks them, and so does the unit suite. A scenario is offered in the plugin only once it is added to the embedded list in `FanaBridge.csproj`.
 
 ```json
 {
@@ -310,7 +368,7 @@ Exit code 0 means the sessions are the same, 1 different, 2 an error, and 3 inva
 | `probe-pswbmw-button-report-timing` | Standalone | Whether saved reports show live, two brightness reports back to back, and brightness 3, 8 and 20 ms after colors. Leaves factory colors | DD+ base, PSWBMW |
 | `probe-pswbmw-ring-model` | Standalone | Twelve back-to-back sequences, from off, from one lit ring, from dim rings and from button brightness 0, telling apart explanations for lost brightness reports. Leaves factory colors | DD+ base, PSWBMW |
 | `probe-pswbmw-ring-model-2` | Standalone | The right encoder ring on its own, and pairs, saves and live reports 2 to 30 ms apart, to measure how long a brightness report stays at risk. Leaves factory colors | DD+ base, PSWBMW |
-| `probe-podium-dd-base-display` | Standalone | About 11 screens and 6 minutes. What a Podium DD's own display shows with ITM off and when ITM comes back on, whether a page set on the base display disturbs the wheel's telemetry page and the other way round, what `FF 02 02` with the values 1 and 0 does to each display, and whether the base display takes a page with no wheel fitted. Switches ITM off and on, and leaves it on | Podium DD1 or DD2, with a ClubSport Formula V3 or a hub with a Button Module Endurance |
+| `probe-podium-dd-base-display` (also in the plugin) | Standalone | About 11 screens and 6 minutes. What a Podium DD's own display shows with ITM off and when ITM comes back on, whether a page set on the base display disturbs the wheel's telemetry page and the other way round, what `FF 02 02` with the values 1 and 0 does to each display, and whether the base display takes a page with no wheel fitted. Switches ITM off and on, and leaves it on | Podium DD1 or DD2, with a ClubSport Formula V3 or a hub with a Button Module Endurance |
 | `parity-simhub` | SimHub | Cold connect, rim reseat and module hot-plug during output, a swap, a 7-segment value left showing while the wheel is pulled and another attached, Reconnect, USB restart, plugin disable and enable, an optional game exit, the wizard and the display test, SimHub exit | DD+ base, Podium Hub with PBME and PBMR, PSWBMW |
 
 The facts and parity scenarios each take about 20–25 minutes of the person's time; the probes take 5–15.
