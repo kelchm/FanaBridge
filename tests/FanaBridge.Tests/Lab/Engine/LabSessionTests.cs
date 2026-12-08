@@ -42,6 +42,39 @@ namespace FanaBridge.Tests.Lab.Engine
             }
         }
 
+        // Folders are named to the second. Two sessions in one second, or a
+        // folder or zip left under that name, must not end up sharing one:
+        // each would be sent with the other's files in it.
+        [Fact]
+        public void Two_sessions_started_in_the_same_second_get_folders_of_their_own()
+        {
+            var host = new FakeLabHost(_root, "usbRestart");
+            var at = new DateTime(2026, 12, 7, 10, 15, 0);
+
+            using (var first = LabSession.Start(Scenario.Parse(Json), host, "a", _ => { }, () => at))
+            using (var second = LabSession.Start(Scenario.Parse(Json), host, "a", _ => { }, () => at))
+            using (var third = LabSession.Start(Scenario.Parse(Json), host, "a", _ => { }, () => at))
+            {
+                Assert.Equal(Path.Combine(_root, "20261207-101500-my-scenario-a"), first.Directory);
+                Assert.Equal(Path.Combine(_root, "20261207-101500-my-scenario-a-2"), second.Directory);
+                Assert.Equal(Path.Combine(_root, "20261207-101500-my-scenario-a-3"), third.Directory);
+                Assert.All(new[] { first, second, third }, s => Assert.Single(Directory.GetFiles(s.Directory)));
+            }
+        }
+
+        [Fact]
+        public void A_name_whose_zip_is_already_there_is_not_used_again()
+        {
+            var host = new FakeLabHost(_root, "usbRestart");
+            var at = new DateTime(2026, 12, 7, 10, 15, 0);
+            Directory.CreateDirectory(_root);
+            // The folder was deleted; its zip was kept.
+            File.WriteAllText(Path.Combine(_root, "20261207-101500-my-scenario-a.zip"), "an earlier session");
+
+            using (var session = LabSession.Start(Scenario.Parse(Json), host, "a", _ => { }, () => at))
+                Assert.Equal(Path.Combine(_root, "20261207-101500-my-scenario-a-2"), session.Directory);
+        }
+
         [Fact]
         public void A_scenario_from_a_file_is_copied_as_it_is_on_disk()
         {

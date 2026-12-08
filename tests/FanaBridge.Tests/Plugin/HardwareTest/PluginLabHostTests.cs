@@ -279,12 +279,60 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             }
         }
 
+        // ── Where results go ─────────────────────────────────────────────
+
         [Fact]
-        public void Results_go_under_documents_unless_told_otherwise()
+        public void Results_go_under_documents_when_it_can_be_written_to()
         {
-            Assert.Equal(
-                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FanaBridge", "Hardware tests"),
-                PluginLabHost.DefaultSessionRoot);
+            string documents = Path.Combine(_root, "Documents"), local = Path.Combine(_root, "Local");
+
+            string root = PluginLabHost.ResolveSessionRoot(documents, local, PluginLabHost.CanKeepFilesIn);
+
+            Assert.Equal(Path.Combine(documents, "FanaBridge", "Hardware tests"), root);
+            Assert.True(Directory.Exists(root));
+            Assert.Empty(Directory.GetFiles(root));   // the write test leaves nothing
+            Assert.False(Directory.Exists(local));
+        }
+
+        // An account with no Documents folder gives an empty path, and a
+        // folder built on it would be relative to wherever SimHub was started.
+        [Theory]
+        [InlineData("")]
+        [InlineData(null)]
+        [InlineData("Documents")]
+        [InlineData("C:Documents")]
+        public void With_no_documents_folder_results_go_under_local_application_data_and_never_to_a_relative_path(string? documents)
+        {
+            string local = Path.Combine(_root, "Local");
+
+            string root = PluginLabHost.ResolveSessionRoot(documents, local, PluginLabHost.CanKeepFilesIn);
+
+            Assert.Equal(Path.Combine(local, "FanaBridge", "Hardware tests"), root);
+            Assert.True(Path.IsPathRooted(root));
+        }
+
+        [Fact]
+        public void When_documents_cannot_be_written_to_results_go_under_local_application_data()
+        {
+            Directory.CreateDirectory(_root);
+            // A file where the Documents folder should be: nothing can be made inside it.
+            string documents = Path.Combine(_root, "Documents");
+            File.WriteAllText(documents, "not a folder");
+            string local = Path.Combine(_root, "Local");
+
+            Assert.False(PluginLabHost.CanKeepFilesIn(Path.Combine(documents, "FanaBridge", "Hardware tests")));
+            string root = PluginLabHost.ResolveSessionRoot(documents, local, PluginLabHost.CanKeepFilesIn);
+
+            Assert.Equal(Path.Combine(local, "FanaBridge", "Hardware tests"), root);
+        }
+
+        [Fact]
+        public void With_neither_folder_usable_results_still_have_somewhere_real_to_go()
+        {
+            string root = PluginLabHost.ResolveSessionRoot("", "", _ => false);
+
+            Assert.True(Path.IsPathRooted(root));
+            Assert.StartsWith(Path.GetTempPath().TrimEnd('\\'), root);
         }
 
         // ── The order around a session ───────────────────────────────────

@@ -114,10 +114,68 @@ namespace FanaBridge.HardwareTest
         /// <summary>
         /// Documents\FanaBridge\Hardware tests. A tester has to find the
         /// result again to attach it, so it goes where a file dialog opens,
-        /// not under SimHub's program folder or a hidden application data one.
+        /// not under SimHub's program folder. When Documents cannot be found
+        /// or written to (no such folder for this account, a redirected one
+        /// that is offline, or Windows refusing SimHub the right to write
+        /// there), it is the same folder under the local application data
+        /// folder, and failing that the temporary folder. The window says
+        /// which. Looking makes the folder.
         /// </summary>
-        internal static string DefaultSessionRoot =>
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FanaBridge", "Hardware tests");
+        internal static string DefaultSessionRoot => ResolveSessionRoot(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            CanKeepFilesIn);
+
+        internal const string SessionFolder = "Hardware tests";
+
+        /// <summary>
+        /// The first of Documents and local application data that is a real
+        /// place and can be written to. Never a relative path: an empty
+        /// Documents path would otherwise put results under whatever folder
+        /// SimHub happened to be started from.
+        /// </summary>
+        internal static string ResolveSessionRoot(string? documents, string? localApplicationData, Func<string, bool> usable)
+        {
+            foreach (string? parent in new[] { documents, localApplicationData })
+            {
+                if (!IsRealPlace(parent)) continue;
+                string root = Path.Combine(parent!, "FanaBridge", SessionFolder);
+                if (usable(root)) return root;
+            }
+            return Path.Combine(Path.GetTempPath(), "FanaBridge", SessionFolder);
+        }
+
+        // An absolute path with a drive or a share in front of it.
+        private static bool IsRealPlace(string? path)
+        {
+            if (string.IsNullOrWhiteSpace(path)) return false;
+            try
+            {
+                string? root = Path.GetPathRoot(path);
+                return !string.IsNullOrEmpty(root) && (root!.EndsWith("\\", StringComparison.Ordinal) || root.EndsWith("/", StringComparison.Ordinal));
+            }
+            catch (ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        /// <summary>Whether folders and files can be kept there, found out by making the folder and a file in it.</summary>
+        internal static bool CanKeepFilesIn(string root)
+        {
+            try
+            {
+                Directory.CreateDirectory(root);
+                string probe = Path.Combine(root, "write-test-" + Guid.NewGuid().ToString("N") + ".tmp");
+                using (new FileStream(probe, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1, FileOptions.DeleteOnClose)) { }
+                return true;
+            }
+            catch (IOException) { return false; }
+            catch (UnauthorizedAccessException) { return false; }
+            catch (System.Security.SecurityException) { return false; }
+            catch (NotSupportedException) { return false; }
+            catch (ArgumentException) { return false; }
+        }
 
         /// <summary>
         /// The mode in which the lab drives the base, and no software step:

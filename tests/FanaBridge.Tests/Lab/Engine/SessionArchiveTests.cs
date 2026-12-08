@@ -45,7 +45,7 @@ namespace FanaBridge.Tests.Lab.Engine
                 using (var reader = new StreamReader(archive.Entries.Single(e => e.Name == "scenario.json").Open()))
                     Assert.Equal("{}", reader.ReadToEnd());
             }
-            Assert.False(File.Exists(zip + ".partial"));
+            Assert.Empty(Directory.GetFiles(_root, "*.partial"));
         }
 
         [Fact]
@@ -59,6 +59,69 @@ namespace FanaBridge.Tests.Lab.Engine
 
             using (var archive = ZipFile.OpenRead(zip))
                 Assert.Contains(archive.Entries, e => e.Name == "answers.txt");
+        }
+
+        // The earlier zip is the tester's only copy until the new one is
+        // whole and in its place. It was deleted first, so a zip that then
+        // could not be moved into place left them with none.
+        [Fact]
+        public void An_earlier_zip_that_something_has_open_is_still_there_whatever_becomes_of_the_new_one()
+        {
+            string dir = SessionFolder();
+            string zip = SessionArchive.Write(dir);
+            File.WriteAllText(Path.Combine(dir, "answers.txt"), "later");
+
+            // Open in something that lets the file be deleted under it, as a
+            // preview pane or a sync client does.
+            using (new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete))
+            {
+                try { SessionArchive.Write(dir); }
+                catch (IOException) { }
+                catch (UnauthorizedAccessException) { }
+            }
+
+            Assert.True(File.Exists(zip), "the tester was left with no zip at all");
+            using (var archive = ZipFile.OpenRead(zip))
+                Assert.Contains(archive.Entries, e => e.Name == "scenario.json");
+            Assert.Empty(Directory.GetFiles(_root, "*.partial"));
+        }
+
+        [Fact]
+        public void Nothing_touches_the_earlier_zip_before_the_new_one_is_finished_and_being_put_in_its_place()
+        {
+            string dir = SessionFolder();
+            string zip = SessionArchive.Write(dir);
+            byte[] before = File.ReadAllBytes(zip);
+            File.WriteAllText(Path.Combine(dir, "answers.txt"), "later");
+
+            bool earlierStillThere = false, newOneWhole = false;
+            Assert.Throws<IOException>(() => SessionArchive.Write(dir, (finished, target) =>
+            {
+                earlierStillThere = File.Exists(target) && File.ReadAllBytes(target).SequenceEqual(before);
+                using (var archive = ZipFile.OpenRead(finished))
+                    newOneWhole = archive.Entries.Any(e => e.Name == "answers.txt");
+                throw new IOException("it could not be put in place");
+            }));
+
+            Assert.True(earlierStillThere, "the earlier zip was gone before the new one was in place");
+            Assert.True(newOneWhole);
+            Assert.Equal(before, File.ReadAllBytes(zip));
+            Assert.Empty(Directory.GetFiles(_root, "*.partial"));
+        }
+
+        [Fact]
+        public void An_earlier_zip_that_cannot_be_replaced_is_left_as_it_was()
+        {
+            string dir = SessionFolder();
+            string zip = SessionArchive.Write(dir);
+            byte[] before = File.ReadAllBytes(zip);
+            File.WriteAllText(Path.Combine(dir, "answers.txt"), "later");
+
+            using (new FileStream(zip, FileMode.Open, FileAccess.Read, FileShare.Read))   // held: it cannot be replaced
+                Assert.ThrowsAny<Exception>(() => SessionArchive.Write(dir));
+
+            Assert.Equal(before, File.ReadAllBytes(zip));
+            Assert.Empty(Directory.GetFiles(_root, "*.partial"));
         }
 
         [Fact]
