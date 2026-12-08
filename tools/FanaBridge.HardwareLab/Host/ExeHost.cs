@@ -30,8 +30,13 @@ namespace FanaBridge.HardwareLab.Host
             "usbRestart", "usbDisable", "usbEnable", "stopSimHub", "startSimHub", "restartSimHub", "labDisconnect", "labReconnect",
         };
 
-        /// <summary>How long a new session waits for the one before it to finish with the base.</summary>
-        internal const int LastSessionWaitMs = 15000;
+        /// <summary>
+        /// How long a new session waits for the one before it to finish with
+        /// the base. Short, because this runs on the window's thread: if the
+        /// last session is still in a step, the start is refused at once and
+        /// the person tries again.
+        /// </summary>
+        internal const int LastSessionWaitMs = 250;
 
         private readonly LabOptions _options;
 
@@ -189,6 +194,6 @@ namespace FanaBridge.HardwareLab.Host
 
         private const string StillStoppingText =
             "A step was still running on the base when the session ended. When it finishes, the lab blanks what it lit, hands the display back and turns ITM back on if it had turned it off.\n\n" +
-            "The lab keeps running until that is done, even if this window is closed. Wait a few seconds before starting another session.";
+            "The lab keeps running until that is done, for up to half a minute, even if this window is closed. Wait a few seconds before starting another session.";
     }
 }

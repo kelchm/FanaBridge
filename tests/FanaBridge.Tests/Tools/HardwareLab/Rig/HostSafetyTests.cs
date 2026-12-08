@@ -166,7 +166,7 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
 
                     // The program cannot exit under the rig thread now, and
                     // another session cannot open the base over it.
-                    Assert.False(connection.RigThreadIsBackground, "the rig thread would die with the program before tidying up");
+                    Assert.True(connection.HoldsProgramOpen, "the program could exit before the rig thread had tidied up");
                     Assert.Throws<InvalidOperationException>(() => ExeHost.WaitForLastSession(connection, timeoutMs: 50));
                 }
                 finally
@@ -177,11 +177,48 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
                 Assert.True(WaitForClose(io, before), "the base was never closed");
                 ExeHost.WaitForLastSession(connection, timeoutMs: 10000);   // the next session may start now
                 Assert.False(connection.StillStopping);
+                Assert.True(SpinWait.SpinUntil(() => !connection.HoldsProgramOpen, 10000), "the program was still held open after the base was closed");
                 // Blanked, the 7-segment handed back and the gate turned on,
                 // all before the handles closed, and nothing else on the way:
                 // the rig thread went straight from the step to the rules.
                 Assert.Equal(ExitRules.Concat(new[] { "disconnect" }), io.Sent().Skip(before));
                 Assert.False(connection.LabRig.Gate!.GatedOff);
+            }
+        }
+
+        [Fact]
+        public async Task A_step_that_never_ends_does_not_hold_the_program_open_for_ever()
+        {
+            var (session, connection, io) = await LitSession(stopTimeoutMs: 50);
+            connection.HoldOpenMs = 200;
+            using (var started = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                // As a write to the base that does not return.
+                var stuck = connection.LabRig.RunAsync(_ =>
+                {
+                    started.Set();
+                    release.Wait();
+                    return StepResult.Success();
+                }, CancellationToken.None, timeoutMs: 60000);
+                int before = io.Sent().Length;
+                try
+                {
+                    Assert.True(started.Wait(10000));
+                    session.Dispose();
+                    Assert.True(connection.HoldsProgramOpen);
+
+                    // Held open for a while, then let go, with the rig thread
+                    // still where it was.
+                    Assert.True(SpinWait.SpinUntil(() => !connection.HoldsProgramOpen, 10000), "the program would never exit");
+                    Assert.True(connection.StillStopping);
+                    Assert.True(stuck.IsCanceled);
+                }
+                finally
+                {
+                    release.Set();
+                }
+                Assert.True(WaitForClose(io, before), "the base was never closed");
             }
         }
 
@@ -196,14 +233,14 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         }
 
         [Fact]
-        public async Task A_rig_thread_that_cannot_start_leaves_no_step_waiting_and_takes_no_more_work()
+        public void A_rig_thread_that_cannot_start_leaves_no_step_waiting_and_takes_no_more_work()
         {
             var connection = new StandaloneConnection(_ => { }, () => throw new InvalidOperationException("no HID access"));
             var queued = connection.LabRig.BlankAsync("all", CancellationToken.None);
             connection.Start();
 
             Assert.True(connection.WaitUntilStopped(10000), "the rig thread never ended");
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => queued);
+            Assert.True(queued.IsCanceled, "the step queued before the start failed was left waiting");
             Assert.True(connection.LabRig.BlankAsync("all", CancellationToken.None).IsCanceled);
             Assert.Contains("Could not start", connection.Status.Text);
             connection.Dispose();

@@ -29,6 +29,7 @@ namespace FanaBridge.HardwareLab.Rig
         private FanatecWheelbase? _wheelbase;
         private ConnectionMonitor? _monitor;
         private Thread? _thread;
+        private Thread? _keeper;
         private volatile bool _stopping;
         private volatile bool _stopTimedOut;
         private volatile bool _labDisconnected;
@@ -197,8 +198,9 @@ namespace FanaBridge.HardwareLab.Rig
         /// 7-segment back, turn a gated-off ITM back on) and then closes the
         /// connection. This waits for that, but not for ever: a step that
         /// takes longer leaves <see cref="StillStopping"/> true until the rig
-        /// thread has done the same when the step ends. From then on the
-        /// program stays alive until it has, even if its window is closed.
+        /// thread has done the same when the step ends. The program is held
+        /// open for that, for up to <see cref="HoldOpenMs"/>, even if its
+        /// window is closed.
         /// </summary>
         public void Dispose()
         {
@@ -208,10 +210,12 @@ namespace FanaBridge.HardwareLab.Rig
             if (thread == null || thread.Join(StopTimeoutMs)) return;
             _stopTimedOut = true;
             // A background thread dies with the program, and the exit rules
-            // with it. As a foreground thread it keeps the program alive until
-            // the step has ended and the base is tidy.
-            try { thread.IsBackground = false; }
-            catch (ThreadStateException) { /* it ended just now */ }
+            // with it. So the program is held open until the step has ended
+            // and the base is tidy, but not for ever: a write that never
+            // returns must not leave the program running with no window.
+            var keeper = new Thread(() => thread.Join(HoldOpenMs)) { IsBackground = false, Name = "HardwareLab rig (finishing)" };
+            keeper.Start();
+            _keeper = keeper;
             _log("The rig thread is still in the middle of a step; it leaves the base tidy when the step ends.");
         }
 
@@ -225,7 +229,13 @@ namespace FanaBridge.HardwareLab.Rig
             return thread == null || thread.Join(timeoutMs);
         }
 
-        /// <summary>Tests: whether the rig thread would die with the program.</summary>
-        internal bool RigThreadIsBackground => _thread != null && _thread.IsAlive && _thread.IsBackground;
+        /// <summary>
+        /// How long the program is held open for a rig thread that was still
+        /// in a step when <see cref="Dispose"/> stopped waiting for it.
+        /// </summary>
+        internal int HoldOpenMs { get; set; } = 30000;
+
+        /// <summary>Whether the program is being held open for the rig thread to finish.</summary>
+        internal bool HoldsProgramOpen => _keeper != null && _keeper.IsAlive;
     }
 }
