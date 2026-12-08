@@ -23,7 +23,44 @@ In wheel profiles, `"displayPanel": "oled"` alongside `"display": "basic"` marks
 
 ## ITM displays
 
-Graphical ITM displays are driven by two layers: `ItmLifecycleController` (a pure state machine that owns bring-up, page switches, recovery, and gate management) and `ItmDisplayDriver` (telemetry mapping, rate limiting, and `ParamDefs` suffixes).
+Graphical ITM displays are driven by three layers: `ItmSession` (one per wheelbase connection: everything that is the connection's rather than a display's), `ItmLifecycleController` (one per display: a pure state machine for bring-up, page switches and recovery) and `ItmDisplayDriver` (telemetry mapping, rate limiting, and `ParamDefs` suffixes).
+
+### What belongs to the connection
+
+Several ITM commands carry no display id: the gate (`FF 05 02`), `DisplayReset` (`FF 05 05`) and `FF 02 02`. A page set does, but it goes out in order with the ones that don't, inside a cold start or a gate cycle. So every ITM command is sent by the session, and a display sends nothing itself. It says whether it is wanted, and asks the session for a cold start, a page set, a gate cycle, a field reset, or to be off.
+
+| The session (`ItmSession`) | Each display (`ItmLifecycleController`) |
+|---|---|
+| Sends every ITM command: each display's from that display's own queue, with 100 ms between one display's page sets | Page target and page requests |
+| The gate, and the gate-on owed at exit | Subscriptions, the push it expects, and accumulation |
+| `DisplayReset` and `FF 02 02` | Retries up to flip-away-and-back, and when to ask for a gate cycle |
+| When each display's window after `FanatecService` resets it opens and closes | Which page to restore after such a window, or whether to go off again |
+| Reads the firmware's ITM replies and hands each display id's to one display | Tuning-menu button attribution |
+
+Each device instance driving an ITM display puts its display on the session of the wheelbase it is driven through. Inside the session, four things are kept per display and not per connection: the commands the display has asked for and that have not gone out yet, the time of its last page set, what it is owed at exit, and the window it is waiting out after `FanatecService` resets the display.
+
+- A display's queued commands go out only on that display's own update. After a wheel swap the arriving wheel's device can update before the departing wheel's device has been stopped, and the new wheel must then be sent its own bring-up and nothing the old wheel's device still had queued.
+- A display that stops takes its queued commands with it. A new one starts with none, and with no earlier page set to keep its distance from, so a driver replaced on the same connection (a profile override that changes the display id) sends its whole bring-up at once. A display that stops and starts again still keeps the 100 ms from its own last page set.
+- What is owed at exit is per display because the gate setting lives on the wheel: a device whose wheel was taken off while gated off still owes that wheel a gate-on when it comes back. Only a gate command sent for that display changes what it is owed, so another wheel's bring-up never pays it.
+
+- The window is per display because each display opens it when its own device notices the wheelbase connecting or a wheel being attached. The departing wheel's device can still do that on its last frame after a swap, and that must not move the time the arriving wheel's display is waiting for. Opening or extending one display's window never changes another's, a display that stops takes its window with it, and the question "was this drop the service's doing?" is answered from the window of the display that asks. Only how long `FanatecService` has been running is asked once for the connection.
+
+A reply names a display id and nothing else. While a wheel is swapped for another whose display has the same id, two displays with that id are on the session for a frame or so: the departing wheel's, whose device has not been stopped yet, and the arriving wheel's. The replies are then handed to one of them only: the one that joined the session last, which is the arriving wheel's. The earlier display is handed none, its own update reads none (they wait for the update of the display they are for), and it goes on with its own queued commands and its own gate-on owed until its device stops it. If the later display stops first, the earlier one is handed that id's replies again. A display joins when it starts, is told to be off, or first asks for replies, and joining again while already on the session changes nothing.
+
+The session reads replies on the update thread of the device that is driving a display, not on the plugin update thread; see [Threading Model](threading.md). When a wheel change is committed, the replies still waiting are discarded first, since they are the previous wheel's. Behind an SRM converter the replies are left unread, as they always have been, so a display there is never confirmed; whether such a connection carries ITM at all is for the host model to say.
+
+`ItmLifecycleController` and `ItmDisplayDriver` can also be built around an `ItmEncoder` alone. That gives one display a session of its own that only sends, for a host that reads the replies and hands them over itself, as the hardware lab does.
+
+### While a hardware test has the base
+
+The plugin keeps a pause between its own output and the connection, which a [hardware test](hardware-testing.md#lending-the-base) closes for as long as it has the base. The session is the wheelbase's and is built on the wheelbase's transport, so the plugin has it send its displays' commands, and read their replies, through the pause instead (`ItmSession.SendThrough`). With no test running the pause passes everything on, and what reaches the base is the same. During a test:
+
+- **Nothing is sent.** A display's command is refused by the pause like any other send of FanaBridge's, and recorded in the test's trace as refused. To the session it is a declined write.
+- **Nothing is read.** A display reads its replies through the pause, which hands over none while it is closed, so no display reads, routes or acts on a reply, whichever thread asks. The replies are the test's: its rig reads them off the connection (`FanatecWheelbase.DrainItmReports`), and what it reads is handed to the rig and to no display. The wheelbase's discard at a wheel change empties the connection's queue as it always does.
+- **The displays are stood down.** At hand-over each device stops its display as it does at shutdown, sending the gate-on it is owed through the session. The plugin then stands down any display still on the session (`ItmSession.StandDown`) and discards the replies waiting, and does both again at hand-back. Standing down stops each display as its own `Stop` does, and also has every display forget the time of its last page set. So after a test no display has a queued command, a window, a push it is waiting for, or a page set to keep its distance from: each starts from cold on its device's next frame, as after a fresh connection.
+- **A gate-on still owed is kept**, and nothing else. One the wheel did not take at hand-over stays owed for that display. A device SimHub removes during the test leaves its gate-on with the plugin; it stays recorded in the session for that display, and the plugin pays it through the session, so it is sent once whoever gets to it first.
+
+The lab's own ITM lifecycle is one built around an `ItmEncoder` alone: a session of its own, which sends through the lab's gate guard and reads nothing. Between hand-over and hand-back it is the only one of the two that sends, and the replies it acts on are the ones the rig reads off the connection.
 
 ### Lifecycle and sync
 

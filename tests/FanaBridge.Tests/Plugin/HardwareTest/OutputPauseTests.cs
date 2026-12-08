@@ -450,7 +450,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             using var noSettings = NoPersistedSettings();
             var bench = Bench.WithHub("PHUB", "PBME");
             var device = ItmSwitchedOffUntilAGame(bench);
-            Assert.False(bench.Plugin.TakeItmRestoreDebt(() => true));   // not lent: nothing is taken
+            Assert.False(bench.Plugin.TakeItmRestoreDebt(() => true, () => true));   // not lent: nothing is taken
             int mark = bench.Wire.Count;
 
             device.End();
@@ -638,7 +638,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
         // The settings page's display test, the profile wizard, the Tuning
         // tab, the button lighting save and an LED write still on a pool
-        // thread all send through these shared encoders.
+        // thread all send through these shared encoders, and every ITM
+        // display through the connection's ITM session.
         [Fact]
         public void The_shared_encoders_send_nothing_while_lent()
         {
@@ -653,7 +654,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.False(plugin.Leds.SetRevLedColors(new ushort[9]));
             Assert.False(plugin.Leds.SetButtonLedState(new ushort[12], new byte[15]));
             Assert.False(plugin.LegacyLeds.SetLegacyRevOnOff(new bool[9]));
-            Assert.False(plugin.Itm.SetItmMode(true));
+            Assert.False(plugin.ItmSession.SendValues(new[] { ItmValue.Int32(0, ItmParam.Speed, 123) }, 3));
             Assert.Null(tuning.ReadTuningStateRaw());
             Assert.False(tuning.SetEncoderMode(EncoderMode.Encoder));
 

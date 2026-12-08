@@ -59,7 +59,7 @@ namespace FanaBridge.Devices
         // Follows the tuning-menu button for ITM Recovery, on an input reader thread of its own.
         private readonly DisplayButtonFollower _displayButton;
         private readonly Func<bool?> _displayButtonTouched;
-        private readonly Action<byte[], long> _handleItmPushWithButton;
+        private readonly Action<long> _displayButtonPushRead;
         // The display id the ITM driver was built against; an override changing
         // it hot-swaps the driver (deviceId is a ctor-fixed value).
         private byte _itmDeviceId;
@@ -106,9 +106,6 @@ namespace FanaBridge.Devices
         // Production keeps the default; tests substitute plugin generations to
         // drive the null→A, A→A, A→B, and connected→scanning transitions.
         internal Func<FanatecPlugin> PluginResolver = () => FanatecPlugin.Instance;
-
-        // Test seam for deterministic ITM lifecycle timing in end-to-end device tests.
-        internal Func<long> ItmClockForTest;
 
         /// <summary>Test hook: the generation the cached drivers were built against.</summary>
         internal FanatecPlugin BoundPluginForTest => _boundPlugin;
@@ -211,11 +208,7 @@ namespace FanaBridge.Devices
                 () => Core.Transport.ReportClock.NowMs,
                 message => SimHub.Logging.Current.Info("FanaBridge: " + message));
             _displayButtonTouched = _displayButton.Touched;
-            _handleItmPushWithButton = (report, readAtMs) =>
-            {
-                _displayButton.OnPushHandling(readAtMs);
-                _itmDisplay?.OnSubscriptionReport(report);
-            };
+            _displayButtonPushRead = _displayButton.OnPushHandling;
 
             // Everything SimHub raises has to reach subscribers of the hiding
             // event, or a device that hides one property would go quiet on all
@@ -727,8 +720,10 @@ namespace FanaBridge.Devices
                 if (_itmDisplay == null)
                 {
                     _itmDeviceId = frameCaps.ItmDeviceId;
-                    _itmDisplay = new ItmDisplayDriver(plugin.Itm,
-                        nowMs: ItmClockForTest,
+                    // On the connection's ITM session: every device driving a display
+                    // through this wheelbase sends through it and gets its replies from
+                    // it. What this display queues there is sent only on its own update.
+                    _itmDisplay = new ItmDisplayDriver(plugin.ItmSession,
                         log: msg => SimHub.Logging.Current.Info("FanaBridge: " + msg),
                         deviceId: _itmDeviceId);
                     _itmDisplay.Lifecycle.VendorServiceAgeMs = plugin.FanatecServiceAgeMs;
@@ -762,6 +757,7 @@ namespace FanaBridge.Devices
                         display.ItmKeepOnDuringGame && frameCaps.ItmDeviceId == 3,
                         device, snap.WheelCode + "/" + snap.ModuleCode);
                     _itmDisplay.Lifecycle.DisplayButtonTouched = followButton ? _displayButtonTouched : null;
+                    _itmDisplay.Lifecycle.PushReadAt = followButton ? _displayButtonPushRead : null;
                     _itmDisplay.IdleDisplayMode = display.IdleDisplayMode;
                     _itmDisplay.IdleDisplayMinutes = display.IdleDisplayMinutes;
 
@@ -779,12 +775,11 @@ namespace FanaBridge.Devices
                         _itmWasRunning = false;
                     }
 
-                    // Feed the firmware's pushed ITM subscription reports (col03-IN) to the
-                    // driver so it follows the page the wheel button selects.
-                    if (followButton)
-                        wheelbase.DrainItmReports(_handleItmPushWithButton);
-                    else
-                        wheelbase.DrainItmReports(_itmDisplay.OnSubscriptionReport);
+                    // Have the session read the firmware's pushed ITM subscription reports
+                    // (col03-IN) and hand this display its own, so it follows the page the
+                    // wheel button selects. Read here, on this device's thread: the plugin
+                    // update thread does no ITM work.
+                    _itmDisplay.ReadReplies();
 
                     if (!_itmDisplay.WaitingForGame)
                         _itmIdleRevealNoted = false;
@@ -1115,7 +1110,9 @@ namespace FanaBridge.Devices
             // Asked again when the debt is paid: by then the hand-over's own
             // blank may have sent the gate-on, or the wheel may have gone.
             var display = _itmDisplay;
-            return lender.TakeItmRestoreDebt(() => display.ItmRestoreOwed && ItmSwitchIsStillOurs());
+            return lender.TakeItmRestoreDebt(
+                () => display.ItmRestoreOwed && ItmSwitchIsStillOurs(),
+                display.RestoreItmIfOwed);
         }
 
         private void LogCleanupFailure(string what, Exception ex)

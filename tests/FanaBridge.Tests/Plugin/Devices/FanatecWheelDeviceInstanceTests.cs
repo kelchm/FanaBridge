@@ -2,6 +2,7 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using FanaBridge;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Identity;
@@ -56,10 +57,24 @@ namespace FanaBridge.Tests.Plugin.Devices
             public List<byte[]> Col03Sent { get; } = new List<byte[]>();
             public bool AcceptCol01 = true;
             public bool AcceptCol03 = true;
+            // When set, decides each col03 write by its bytes instead of AcceptCol03.
+            public Func<byte[], bool>? DecideCol03;
             public bool Connect(int productId) { Connected = true; return true; }
             public void Disconnect() => Connected = false;
             public void Dispose() => Disconnect();
-            public bool IsConnected => Connected;
+            // Called each time the transport is asked whether it is connected, on the
+            // asking thread, before it answers. A device's frame asks once at its top and
+            // once more as its output work begins, after it has captured the wheelbase's
+            // snapshot, so a test can hold a frame at that point (see WithAFrameInFlight).
+            public Action? OnIsConnected;
+            public bool IsConnected
+            {
+                get
+                {
+                    OnIsConnected?.Invoke();
+                    return Connected;
+                }
+            }
             public bool IsDevicePresent => Connected;
             public FanatecTransport.TransportConnectStatus LastConnectStatus =>
                 FanatecTransport.TransportConnectStatus.Connected;
@@ -68,7 +83,7 @@ namespace FanaBridge.Tests.Plugin.Devices
                 var copy = new byte[data.Length];
                 Array.Copy(data, copy, data.Length);
                 Col03Sent.Add(copy);
-                return AcceptCol03;
+                return DecideCol03?.Invoke(copy) ?? AcceptCol03;
             }
             public bool SendCol01(byte[] data)
             {
@@ -1697,7 +1712,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.NotNull(profile);
             var inst = new FanatecWheelDeviceInstance(
                 new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) });
-            var plugin = PluginWithHub("WHEELHUB", out _, out var transport,
+            var plugin = PluginWithHub("WHEELHUB", out var wheelbase, out var transport,
                 withDisplayEncoder: true, withAllEncoders: true);
             inst.PluginResolver = () => plugin;
 
@@ -1708,7 +1723,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             var clock = new Clock();
             bool applyDuringThisFrame = false;
             bool? appliedDuringTheFrame = null;
-            inst.ItmClockForTest = () =>
+            wheelbase.ItmSession.UseClockForTest(() =>
             {
                 if (applyDuringThisFrame)
                 {
@@ -1719,7 +1734,7 @@ namespace FanaBridge.Tests.Plugin.Devices
                     appliedDuringTheFrame = apply.Join(TimeSpan.FromSeconds(10));
                 }
                 return clock.T;
-            };
+            });
 
             inst.SetSettings(ItmHubDocument(first: true), isDefault: false);
             var data = RunningData("2");
@@ -2815,10 +2830,10 @@ namespace FanaBridge.Tests.Plugin.Devices
             var config = new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) };
             var inst = new FanatecWheelDeviceInstance(config, null, new FakeLedModuleHost());
             var clock = new Clock();
-            inst.ItmClockForTest = clock.Now;
 
             var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
             plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
             inst.PluginResolver = () => plugin;
             inst.SetSettings(new JObject
             {
@@ -2854,6 +2869,462 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
+        public void ItmReplies_AreReadOnTheDevicesOwnFrame_NotByTheIdentityPass()
+        {
+            using var noSettings = NoPersistedSettings();
+            var profile = WheelProfileStore.FindByWheelType("GTSWX");
+            Assert.NotNull(profile);
+            var config = new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) };
+            var inst = new FanatecWheelDeviceInstance(config, null, new FakeLedModuleHost());
+            var clock = new Clock();
+
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "GTSWX",
+                ["itmEnabled"] = true,
+                ["itmDefaultPage"] = 1,
+            }, isDefault: false);
+
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);   // starts ITM bring-up
+
+            // The page 1 push arrives. The identity pass (the plugin update thread) leaves
+            // it where it is; the device's next frame reads it through the session.
+            transport.Itm.Enqueue(ItmLapInfoPushDev3);
+            wheelbase.UpdateIdentity();
+            Assert.Equal(1, transport.Itm.PendingCount);
+
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(0, transport.Itm.PendingCount);
+            clock.T += 50;
+            inst.DataUpdate(null, ref data);   // accumulation window closes → Synced
+            Assert.Contains("Synced", inst.ItmStatusDescription);
+        }
+
+        // ── Two device instances, or two drivers, on one connection's ITM session ──
+
+        // The ITM commands in a col03 trace, by name: "page 3:2" is a page set for display 3
+        // to page 2. Value and LED traffic is left out.
+        private static string[] ItmCommands(FakeTransport t) =>
+            t.Col03Sent.Where(r => r[0] == 0xFF && (r[1] == 0x02 || (r[1] == 0x05 && r[2] != 0x01)))
+                .Select(r =>
+                    r[1] == 0x02 ? "enable"
+                    : r[2] == 0x02 ? (r[3] == 1 ? "gate-on" : "gate-off")
+                    : r[2] == 0x04 ? "page " + r[3] + ":" + r[4]
+                    : r[2] == 0x05 ? "reset"
+                    : BitConverter.ToString(r, 0, 4))
+                .ToArray();
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void WheelSwap_TheArrivingWheelIsSentOnlyItsOwnBringUp_WhicheverDeviceUpdatesFirst(
+            bool arrivingFirst)
+        {
+            using var noSettings = NoPersistedSettings();
+            var transport = new FakeTransport();
+            var clock = new Clock();
+            using var wheelbase = new FanatecWheelbase(transport, new FakeBus(), clock.Now);
+            Assert.True(wheelbase.AutoConnect());
+
+            void Attach(string wheel)
+            {
+                transport.Identity.Enqueue(Ff08(0x0C, WheelWire(wheel)));
+                clock.T += 10;
+                wheelbase.UpdateIdentity();
+                clock.T += 250;
+                Assert.True(wheelbase.UpdateIdentity());
+            }
+
+            Attach("GTSWX");
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
+            var departing = InstanceWithHost("GTSWX", new FakeLedModuleHost());
+            var arriving = InstanceWithHost("CSSWFORMV3", new FakeLedModuleHost());
+            departing.PluginResolver = () => plugin;
+            arriving.PluginResolver = () => plugin;
+            departing.SetSettings(new JObject
+            {
+                ["wheelType"] = "GTSWX", ["itmEnabled"] = true, ["itmDefaultPage"] = 2,
+            }, isDefault: false);
+            arriving.SetSettings(new JObject
+            {
+                ["wheelType"] = "CSSWFORMV3", ["itmEnabled"] = true, ["itmDefaultPage"] = 1,
+            }, isDefault: false);
+
+            // The GT Extreme's bring-up stops after its gate-off, FF 02 02 declined: its
+            // enable, page set and gate-on are still queued, and it is owed a gate-on.
+            var data = RunningData("2");
+            transport.DecideCol03 = r => !(r[0] == 0xFF && r[1] == 0x02 && r[2] == 0x02);
+            departing.DataUpdate(null, ref data);
+            Assert.Equal(new[] { "reset", "gate-off", "enable" }, ItmCommands(transport));
+            Assert.True(departing.ItmDisplayForTest!.ItmRestoreOwed);
+
+            // The wheel is swapped for a Formula V3.
+            Attach("CSSWFORMV3");
+            transport.DecideCol03 = null;
+            transport.Col03Sent.Clear();
+            long swappedAt = clock.T;
+
+            string[] ownBringUp = { "reset", "gate-off", "enable", "page 3:1", "gate-on" };
+            if (arrivingFirst)
+            {
+                // The Formula V3's device updates before the GT Extreme's has been stopped.
+                // It is sent its own bring-up, whole and at once, and none of the three
+                // commands the GT Extreme's device still has queued.
+                arriving.DataUpdate(null, ref data);
+                Assert.Equal(ownBringUp, ItmCommands(transport));
+                Assert.True(departing.ItmDisplayForTest.ItmRestoreOwed);
+
+                // The GT Extreme's device then stops, sending nothing: the wheel on the base
+                // is not its own. What it was owed is not paid by the Formula V3's gate-on.
+                departing.DataUpdate(null, ref data);
+                Assert.Equal(ownBringUp, ItmCommands(transport));
+            }
+            else
+            {
+                departing.DataUpdate(null, ref data);
+                Assert.Empty(ItmCommands(transport));
+                arriving.DataUpdate(null, ref data);
+                Assert.Equal(ownBringUp, ItmCommands(transport));
+            }
+            Assert.Equal(swappedAt, clock.T);
+            Assert.Equal(FanaBridge.Core.Display.Session.ItmLifecycleState.AwaitPush,
+                arriving.ItmDisplayForTest!.Lifecycle.State);
+            Assert.True(departing.ItmDisplayForTest.ItmRestoreOwed);
+
+            // Nothing was held back for the page-set spacing, and nothing more follows.
+            clock.T += 100;
+            arriving.DataUpdate(null, ref data);
+            departing.DataUpdate(null, ref data);
+            Assert.Equal(ownBringUp, ItmCommands(transport));
+            Assert.True(departing.ItmDisplayForTest.ItmRestoreOwed);
+        }
+
+        [Fact]
+        public void ProfileOverrideRetargetingTheDisplay_WithinThePageSetSpacing_BringsTheNewDriverUpAtOnce()
+        {
+            using var profiles = new TempUserProfiles();
+            using var noSettings = NoPersistedSettings();
+            profiles.WriteJson("gtswx-other-display.json",
+                "{ \"schemaVersion\": 2, \"id\": \"GTSWX_OTHER_DISPLAY\", \"name\": \"GTSWX other display\", " +
+                "\"match\": { \"wheelType\": \"GTSWX\" }, \"display\": \"itm\", \"itmDeviceId\": 4, \"leds\": [] }");
+            profiles.Reload();
+
+            var profile = WheelProfileStore.FindByWheelType("GTSWX");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) },
+                null, new FakeLedModuleHost());
+            var clock = new Clock();
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "GTSWX", ["itmEnabled"] = true, ["itmDefaultPage"] = 1,
+            }, isDefault: false);
+
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 3:1", "gate-on" }, ItmCommands(transport));
+            var first = inst.ItmDisplayForTest;
+
+            // 10 ms after that page set, an override points the wheel at a profile with
+            // another display id. The driver is replaced, and the new one's bring-up goes
+            // out whole in the same frame: its page set has no earlier one of its own.
+            clock.T = 10;
+            wheelbase.SetProfileOverrides(new Dictionary<string, string> { { "GTSWX", "GTSWX_OTHER_DISPLAY" } });
+            wheelbase.RefreshCapabilities();
+            transport.Col03Sent.Clear();
+            inst.DataUpdate(null, ref data);
+            Assert.NotSame(first, inst.ItmDisplayForTest);
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 4:1", "gate-on" }, ItmCommands(transport));
+
+            clock.T = 100;
+            inst.DataUpdate(null, ref data);
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 4:1", "gate-on" }, ItmCommands(transport));
+        }
+
+        // ── A departing device's frame in flight across a wheel swap ─────
+
+        // Everything it was sent by the display: the ITM commands by name, and "values" /
+        // "suffixes" for the per-frame sends.
+        private static string[] ItmTraffic(FakeTransport t) =>
+            t.Col03Sent.Where(r => r[0] == 0xFF && (r[1] == 0x02 || r[1] == 0x05))
+                .Select(r =>
+                    r[1] == 0x02 ? "enable"
+                    : r[2] == 0x01 ? "values"
+                    : r[2] == 0x02 ? (r[3] == 1 ? "gate-on" : "gate-off")
+                    : r[2] == 0x03 ? "suffixes"
+                    : r[2] == 0x04 ? "page " + r[3] + ":" + r[4]
+                    : r[2] == 0x05 ? "reset"
+                    : BitConverter.ToString(r, 0, 4))
+                .ToArray();
+
+        // The display drops everything it had subscribed: what a move to the legacy page pushes.
+        private static byte[] ItmUnsubscribeAllDev3()
+        {
+            var r = new byte[64];
+            r[0] = 0xFF; r[1] = 0x05; r[2] = 0x01;
+            for (int handle = 0; handle < 6; handle++)
+            {
+                int at = 3 + handle * 5;
+                r[at] = 3;
+                r[at + 1] = (byte)handle;
+                r[at + 2] = 0xFF;
+                r[at + 3] = 0xFF;
+            }
+            return r;
+        }
+
+        // Two device instances on one wheelbase, the GT Extreme attached: the rig for a
+        // swap to the Formula V3, both of whose displays have id 3.
+        private sealed class SwapRig : IDisposable
+        {
+            public readonly FakeTransport Transport = new FakeTransport();
+            public readonly Clock Clock = new Clock();
+            public readonly FanatecWheelbase Wheelbase;
+            public readonly FanatecPlugin Plugin;
+            public readonly FanatecWheelDeviceInstance Departing;
+            public readonly FanatecWheelDeviceInstance Arriving;
+
+            public SwapRig(bool arrivingKeepsItmOn = false)
+            {
+                Wheelbase = new FanatecWheelbase(Transport, new FakeBus(), Clock.Now);
+                Assert.True(Wheelbase.AutoConnect());
+                Attach("GTSWX");
+                Plugin = new FanatecPlugin();
+                Plugin.InstallWheelbaseForTest(Wheelbase, withDisplayEncoder: true);
+                Plugin.InstallEncodersForTest();
+                Wheelbase.ItmSession.UseClockForTest(Clock.Now);
+                Departing = InstanceWithHost("GTSWX", new FakeLedModuleHost());
+                Arriving = InstanceWithHost("CSSWFORMV3", new FakeLedModuleHost());
+                Departing.PluginResolver = () => Plugin;
+                Arriving.PluginResolver = () => Plugin;
+                Departing.SetSettings(new JObject
+                {
+                    ["wheelType"] = "GTSWX", ["itmEnabled"] = true, ["itmDefaultPage"] = 1,
+                }, isDefault: false);
+                Arriving.SetSettings(new JObject
+                {
+                    ["wheelType"] = "CSSWFORMV3", ["itmEnabled"] = true, ["itmDefaultPage"] = 1,
+                    ["itmKeepOnDuringGame"] = arrivingKeepsItmOn,
+                }, isDefault: false);
+            }
+
+            // Commits an identity change the way the plugin update thread does: the report
+            // arrives, and the change is committed once it has held for the settle time.
+            // An empty code is the wheel coming off.
+            public void Attach(string wheel)
+            {
+                Transport.Identity.Enqueue(Ff08(0x0C, wheel.Length == 0 ? (byte)0 : WheelWire(wheel)));
+                Clock.T += 10;
+                Wheelbase.UpdateIdentity();
+                Clock.T += 250;
+                Assert.True(Wheelbase.UpdateIdentity());
+            }
+
+            public void Frame(FanatecWheelDeviceInstance device, GameData data) =>
+                device.DataUpdate(null, ref data);
+
+            // A reply arrives and the plugin update thread makes its pass.
+            public void Reply(byte[] report)
+            {
+                Transport.Itm.Enqueue(report);
+                Wheelbase.UpdateIdentity();
+            }
+
+            public FanaBridge.Core.Display.Session.ItmLifecycleController Lifecycle(
+                FanatecWheelDeviceInstance device) => device.ItmDisplayForTest!.Lifecycle;
+
+            public void Dispose() => Wheelbase.Dispose();
+        }
+
+        // Runs one update of <paramref name="device"/> on a thread of its own and holds it
+        // where it has captured the wheelbase's snapshot, holds its output gate, and is about
+        // to start its display work: the second time that frame asks the transport whether
+        // it is connected. <paramref name="meanwhile"/> runs on the calling thread with the
+        // frame held there, and then the frame finishes. This is a frame that was already
+        // running when the wheel changed, which no order of whole updates can produce.
+        private static void WithAFrameInFlight(
+            FakeTransport transport, FanatecWheelDeviceInstance device, GameData data, Action meanwhile)
+        {
+            var wait = TimeSpan.FromSeconds(30);
+            using var held = new ManualResetEventSlim();
+            using var release = new ManualResetEventSlim();
+            Exception? failure = null;
+            int asked = 0;
+            Thread? frame = null;
+            frame = new Thread(() =>
+            {
+                try { device.DataUpdate(null, ref data); }
+                catch (Exception ex) { failure = ex; }
+            });
+            transport.OnIsConnected = () =>
+            {
+                if (Thread.CurrentThread != frame || ++asked != 2)
+                    return;
+                held.Set();
+                if (!release.Wait(wait))
+                    throw new TimeoutException("the held frame was never let go");
+            };
+            bool finished;
+            frame.Start();
+            try
+            {
+                Assert.True(held.Wait(wait), "the frame never reached its output work");
+                meanwhile();
+            }
+            finally
+            {
+                release.Set();
+                finished = frame.Join(wait);
+                transport.OnIsConnected = null;
+            }
+            Assert.True(finished, "the held frame never finished");
+            if (failure != null)
+                throw new InvalidOperationException("the held frame threw", failure);
+        }
+
+        [Theory]
+        [InlineData(true, true)]
+        [InlineData(true, false)]
+        [InlineData(false, true)]
+        [InlineData(false, false)]
+        public void WheelSwap_ADepartingDevicesFrameInFlight_ActsOnNoneOfTheArrivingWheelsReplies(
+            bool gameRunning, bool arrivingReadsFirst)
+        {
+            using var noSettings = NoPersistedSettings();
+            using var r = new SwapRig();
+            var data = gameRunning ? RunningData("2") : new GameData();
+
+            // The GT Extreme's display has sent its bring-up for page 1 and is waiting for
+            // the push that confirms it.
+            r.Frame(r.Departing, data);
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 3:1", "gate-on" }, ItmTraffic(r.Transport));
+            var departing = r.Lifecycle(r.Departing);
+            Assert.Equal(FanaBridge.Core.Display.Session.ItmLifecycleState.AwaitPush, departing.State);
+            r.Transport.Col03Sent.Clear();
+
+            string[] sentByTheHeldFrame = Array.Empty<string>();
+            WithAFrameInFlight(r.Transport, r.Departing, data, () =>
+            {
+                // With the GT Extreme's frame held, the wheel is swapped for a Formula V3,
+                // whose device brings its own display up, also on page 1.
+                r.Attach("CSSWFORMV3");
+                r.Frame(r.Arriving, data);
+                Assert.Equal(new[] { "reset", "gate-off", "enable", "page 3:1", "gate-on" }, ItmTraffic(r.Transport));
+
+                // The Formula V3 answers: display 3, page 1's parameters. That is exactly
+                // what the GT Extreme's display is waiting for.
+                r.Clock.T += 10;
+                r.Reply(ItmLapInfoPushDev3);
+                if (arrivingReadsFirst)
+                    r.Frame(r.Arriving, data);
+                r.Clock.T += 50;
+                r.Transport.Col03Sent.Clear();
+            });
+            sentByTheHeldFrame = ItmTraffic(r.Transport);
+
+            // The held frame finished with the GT Extreme still attached as far as it knew,
+            // so it did its display work. It was handed nothing of the Formula V3's: no
+            // subscriptions, not confirmed, and it sent neither values nor a field reset.
+            // Its own wait for a push ran out, as it does for a display that hears nothing.
+            Assert.Empty(sentByTheHeldFrame);
+            Assert.Equal(0, departing.SubscriptionCount);
+            Assert.Equal(0, departing.SyncGeneration);
+            Assert.Equal(FanaBridge.Core.Display.Session.ItmLifecycleState.Recovery, departing.State);
+            Assert.Equal(arrivingReadsFirst ? 0 : 1, r.Transport.Itm.PendingCount);
+
+            // Its next frame sees the swap and stops it, sending nothing. The reply is the
+            // Formula V3's, read on its own frame, and confirms its page.
+            r.Frame(r.Departing, data);
+            Assert.Equal(FanaBridge.Core.Display.Session.ItmLifecycleState.Idle, departing.State);
+            Assert.Empty(ItmTraffic(r.Transport));
+            r.Frame(r.Arriving, data);
+            r.Clock.T += 50;
+            r.Frame(r.Arriving, data);
+            var arriving = r.Lifecycle(r.Arriving);
+            Assert.Equal(FanaBridge.Core.Display.Session.ItmLifecycleState.Synced, arriving.State);
+            Assert.Equal(1, arriving.CurrentPage);
+            Assert.Equal(6, arriving.SubscriptionCount);
+        }
+
+        [Fact]
+        public void WheelSwap_ADepartingDevicesFrameInFlight_DoesNotMoveTheArrivingWheelsSettleWindow()
+        {
+            using var noSettings = NoPersistedSettings();
+            using var r = new SwapRig(arrivingKeepsItmOn: true);
+            var data = RunningData("2");
+            r.Frame(r.Departing, data);
+
+            // The GT Extreme comes off and goes back on before its device has run a frame,
+            // so that device still has a wheel change to act on.
+            r.Attach("");
+            r.Attach("GTSWX");
+
+            long joinedAt = 0;
+            WithAFrameInFlight(r.Transport, r.Departing, data, () =>
+            {
+                // Its next frame is held with that re-attachment captured. Meanwhile the
+                // wheel is swapped for a Formula V3, whose device starts its display: the
+                // window it waits out for Fanatec's service starts here.
+                r.Attach("CSSWFORMV3");
+                joinedAt = r.Clock.T;
+                r.Frame(r.Arriving, data);
+                r.Clock.T += 200;
+                r.Transport.Col03Sent.Clear();
+            });
+
+            // The held frame finishes 200 ms later. It acts on the GT Extreme's
+            // re-attachment with a bring-up of its own, which opens a window of its own,
+            // 200 ms later than the Formula V3's. Then its device stops it.
+            Assert.Equal(new[] { "reset", "gate-off", "enable", "page 3:1", "gate-on" }, ItmTraffic(r.Transport));
+            r.Frame(r.Departing, data);
+
+            // The Formula V3's display syncs, and drops to the legacy page inside its
+            // window with Fanatec's service running: a drop to bring back after the window.
+            var arriving = r.Lifecycle(r.Arriving);
+            arriving.VendorServiceAgeMs = () => long.MaxValue;
+            r.Clock.T += 10;
+            r.Reply(ItmLapInfoPushDev3);
+            r.Frame(r.Arriving, data);
+            r.Clock.T += 50;
+            r.Frame(r.Arriving, data);
+            Assert.Equal(FanaBridge.Core.Display.Session.ItmLifecycleState.Synced, arriving.State);
+            r.Clock.T += 10;
+            r.Reply(ItmUnsubscribeAllDev3());
+            r.Frame(r.Arriving, data);
+            r.Clock.T += 50;
+            r.Frame(r.Arriving, data);
+            r.Clock.T += 100;
+            r.Frame(r.Arriving, data);
+            Assert.Contains("bringing page 1 back", arriving.Describe());
+
+            // The page comes back when the Formula V3's own window has passed: 12 s after
+            // its display started, and the 50 ms quiet before a page set. The window the
+            // departing device opened 200 ms later does not hold it back.
+            r.Transport.Col03Sent.Clear();
+            var pageSetAt = new List<long>();
+            for (r.Clock.T = joinedAt + 11_900; r.Clock.T <= joinedAt + 12_290; r.Clock.T += 10)
+            {
+                int before = r.Transport.Col03Sent.Count;
+                r.Frame(r.Arriving, data);
+                if (r.Transport.Col03Sent.Skip(before).Any(f => IsItmPageSetTo(f, 3, 1)))
+                    pageSetAt.Add(r.Clock.T);
+            }
+            Assert.Equal(new[] { joinedAt + 12_050 }, pageSetAt);
+        }
+
+        [Fact]
         public void PluginItmActions_IgnoredWhileDisconnectedOrWizardActive_AndNotReplayed()
         {
             using var noSettings = NoPersistedSettings();
@@ -2862,10 +3333,10 @@ namespace FanaBridge.Tests.Plugin.Devices
             var config = new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) };
             var inst = new FanatecWheelDeviceInstance(config, null, new FakeLedModuleHost());
             var clock = new Clock();
-            inst.ItmClockForTest = clock.Now;
 
             var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
             plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
             inst.PluginResolver = () => plugin;
 
             // Connect and sync on page 1.
@@ -2926,11 +3397,10 @@ namespace FanaBridge.Tests.Plugin.Devices
                 new DeviceConfig { Profile = bentleyProfile, Capabilities = new WheelCapabilities(bentleyProfile) },
                 null, new FakeLedModuleHost());
             var clock = new Clock();
-            gtswx.ItmClockForTest = clock.Now;
-            bentley.ItmClockForTest = clock.Now;
 
             var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
             plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
             gtswx.PluginResolver = () => plugin;
             bentley.PluginResolver = () => plugin;
 
