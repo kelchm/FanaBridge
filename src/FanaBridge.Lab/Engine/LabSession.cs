@@ -20,6 +20,18 @@ namespace FanaBridge.Lab.Engine
     }
 
     /// <summary>
+    /// A session that was not started, for a reason whose message is written
+    /// for the person at the rig: a host shows it as it is. Anything else
+    /// thrown while a session starts is an error, with a message written for
+    /// a developer.
+    /// </summary>
+    public sealed class LabRefusal : InvalidOperationException
+    {
+        public LabRefusal(string message) : base(message) { }
+        public LabRefusal(string message, Exception inner) : base(message, inner) { }
+    }
+
+    /// <summary>
     /// One run of one scenario: its folder, its runner, and the host's side of
     /// it (the trace, the rig, the software steps). The folder and the copy of
     /// the scenario in it are made here; the host starts the trace, so each
@@ -49,7 +61,7 @@ namespace FanaBridge.Lab.Engine
                 throw new InvalidOperationException("This scenario cannot run here. " + string.Join(" ", missing));
             string? notNow = host.WhyNotNow(scenario);
             if (notNow != null)
-                throw new InvalidOperationException(notNow);
+                throw new LabRefusal(notNow);
 
             // A host that asks for no label names the folder by time and
             // scenario alone, and its trace header carries no label.

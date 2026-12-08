@@ -1,11 +1,28 @@
 using System;
-using System.Diagnostics;
 using System.Threading;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Core.Transport;
 
 namespace FanaBridge.Lab.Rig
 {
+    /// <summary>What an owner found when it sealed the guard (<see cref="ItmGateGuard.Seal"/>).</summary>
+    internal enum SealOutcome
+    {
+        /// <summary>Nothing of the lab's is on its way, and the lab has not left the gate off.</summary>
+        NothingOwed,
+
+        /// <summary>Nothing of the lab's is on its way, and the lab left the gate off: the owner owes the gate-on.</summary>
+        GateOwed,
+
+        /// <summary>
+        /// A report of the lab's was still being written when the wait ran
+        /// out. It holds the connection, so nothing can be sent behind it,
+        /// and what the gate will be once it lands is not the owner's to
+        /// settle.
+        /// </summary>
+        WriteStuck,
+    }
+
     /// <summary>
     /// Passes what the lab sends through and remembers the ITM gate. The
     /// gate (<c>FF 05 02 00</c> off, <c>FF 05 02 01</c> on) is persistent: it
@@ -25,22 +42,30 @@ namespace FanaBridge.Lab.Rig
     /// nothing at all once the owner has sealed it (<see cref="Seal"/>),
     /// which it does when it has to close the connection without waiting any
     /// longer for the hardware thread.
+    ///
+    /// One lock orders all of it. A send holds it from the moment it is let
+    /// in until its report has been written, and sealing takes it. So once a
+    /// seal has the lock, no report let in earlier can still be on its way to
+    /// the connection, and what is remembered of the gate is what the base
+    /// was last sent.
     /// </summary>
     internal sealed class ItmGateGuard : IDeviceTransport
     {
         private readonly IDeviceTransport _inner;
         private readonly Func<bool>? _stillThisBase;
 
-        // Guards _sealed, the count of sends on their way, and the gate's
-        // state changing with a send's result. Never held across a send: a
-        // send that hangs must not hang whoever seals the guard.
-        private readonly object _state = new object();
-        private bool _sealed;
-        private bool _settledByOwner;
-        private int _sending;
-        private int _sendingGateOff;
+        // Held by a send from its check of _sealed through the write, and by
+        // Seal. A write that hangs therefore holds it, which is why Seal
+        // waits for it with a bound and never without one.
+        private readonly object _wire = new object();
+        private volatile bool _sealed;              // set under _wire
+        // Set by Seal before it waits for _wire, and never cleared: a send
+        // that gets the lock after a seal gave up waiting is still refused.
+        private volatile bool _sealing;
         private volatile bool _gatedOff;
         private volatile bool _heldOff;
+        // A gate-off has been let in and its write has not returned.
+        private volatile bool _gateOffOnItsWay;
 
         /// <param name="inner">The connection.</param>
         /// <param name="stillThisBase">
@@ -54,8 +79,12 @@ namespace FanaBridge.Lab.Rig
             _stillThisBase = stillThisBase;
         }
 
-        /// <summary>A gate-off was delivered and no gate-on has been delivered since.</summary>
-        public bool GatedOff => _gatedOff;
+        /// <summary>
+        /// A gate-off was delivered and no gate-on has been delivered since,
+        /// or a gate-off is being written right now and may yet land. Never
+        /// false while the lab could still leave the gate off.
+        /// </summary>
+        public bool GatedOff => _gatedOff || _gateOffOnItsWay;
 
         /// <summary>
         /// The gate-off that is outstanding was sent by a raw step. The
@@ -64,11 +93,8 @@ namespace FanaBridge.Lab.Rig
         /// </summary>
         public bool HeldOff => _heldOff;
 
-        /// <summary>True once <see cref="Seal"/> has been called: nothing more is sent through here.</summary>
-        public bool IsSealed
-        {
-            get { lock (_state) return _sealed; }
-        }
+        /// <summary>True once <see cref="Seal"/> has been called: nothing more is let through here.</summary>
+        public bool IsSealed => _sealing;
 
         /// <summary>
         /// What raw steps and the other outputs send through: the same
@@ -96,52 +122,28 @@ namespace FanaBridge.Lab.Rig
         {
             bool on = false;
             bool gate = IsKnownGate(data) && IsGate(data, out on);
-            if (!Begin(gateOff: gate && !on)) return false;
-            bool ok = false;
-            try
+            // Letting the report in, writing it and noting what it did to the
+            // gate are one step as far as Seal is concerned.
+            lock (_wire)
             {
-                ok = BaseIsStillTheOne() && _inner.SendCol03(data);
-            }
-            finally
-            {
-                lock (_state)
+                if (_sealed || _sealing) return false;
+                if (!BaseIsStillTheOne()) return false;
+                bool ok = false;
+                if (gate && !on) _gateOffOnItsWay = true;
+                try
                 {
-                    // A gate report still on its way when the owner settled
-                    // the gate was counted by the owner, whose gate-on went
-                    // out after it.
-                    if (ok && gate && !_settledByOwner)
+                    ok = _inner.SendCol03(data);
+                }
+                finally
+                {
+                    if (ok && gate)
                     {
                         _gatedOff = !on;
                         _heldOff = byScenario && !on;
                     }
-                    _sending--;
-                    if (gate && !on) _sendingGateOff--;
-                    Monitor.PulseAll(_state);
+                    _gateOffOnItsWay = false;
                 }
-            }
-            return ok;
-        }
-
-        // Admits a send, or refuses it once the guard is sealed. Admitting and
-        // sealing are decided under one lock, so after Seal has returned no
-        // send can begin.
-        private bool Begin(bool gateOff)
-        {
-            lock (_state)
-            {
-                if (_sealed) return false;
-                _sending++;
-                if (gateOff) _sendingGateOff++;
-                return true;
-            }
-        }
-
-        private void End()
-        {
-            lock (_state)
-            {
-                _sending--;
-                Monitor.PulseAll(_state);
+                return ok;
             }
         }
 
@@ -149,52 +151,53 @@ namespace FanaBridge.Lab.Rig
 
         /// <summary>
         /// Stops everything: from here on no send through this guard, by any
-        /// thread, reaches the connection. A send already on its way is given
-        /// <paramref name="waitMs"/> to finish, so that what it did to the
-        /// gate is known. For an owner about to close the connection while
-        /// the hardware thread may still be in a step. Any thread.
+        /// thread, is let in. A report already being written is given
+        /// <paramref name="waitMs"/> to finish. For an owner about to close
+        /// the connection while the hardware thread may still be in a step.
+        /// Any thread.
         /// </summary>
         /// <returns>
-        /// True when a gate-off is outstanding, or one was still on its way
-        /// when the wait ended: the owner now owes the gate-on, and sends it
-        /// with <see cref="SendGateOnAfterSeal"/>.
+        /// <see cref="SealOutcome.GateOwed"/> when the lab left the gate off:
+        /// the owner sends the gate-on with <see cref="SendGateOnAfterSeal"/>,
+        /// and nothing of the lab's can land after it.
+        /// <see cref="SealOutcome.WriteStuck"/> when a report was still being
+        /// written at the end of the wait: the owner sends nothing, since a
+        /// report still on its way could land after it.
         /// </returns>
-        public bool Seal(int waitMs)
+        public SealOutcome Seal(int waitMs)
         {
-            lock (_state)
+            _sealing = true;
+            if (!Monitor.TryEnter(_wire, Math.Max(0, waitMs))) return SealOutcome.WriteStuck;
+            try
             {
                 _sealed = true;
-                var waited = Stopwatch.StartNew();
-                while (_sending > 0)
-                {
-                    long left = waitMs - waited.ElapsedMilliseconds;
-                    if (left <= 0) break;
-                    Monitor.Wait(_state, (int)left);
-                }
-                return _gatedOff || _sendingGateOff > 0;
+                return _gatedOff ? SealOutcome.GateOwed : SealOutcome.NothingOwed;
+            }
+            finally
+            {
+                Monitor.Exit(_wire);
             }
         }
 
         /// <summary>
-        /// The owner's own gate-on, after <see cref="Seal"/>: sent straight to
-        /// the connection, on the calling thread, since nothing goes through
-        /// a sealed guard. A gate-off that was still on its way holds the
-        /// connection's write lock, or is about to, so this goes out after it.
-        /// Not sent when the base on the connection is not the session's.
+        /// The owner's own gate-on, after a <see cref="Seal"/> that returned
+        /// <see cref="SealOutcome.GateOwed"/>: sent straight to the
+        /// connection, on the calling thread, since nothing goes through a
+        /// sealed guard. Not sent when the base on the connection is not the
+        /// session's, nor when the guard could not be sealed.
         /// </summary>
         /// <returns>Whether the gate-on was delivered.</returns>
         public bool SendGateOnAfterSeal()
         {
+            // Without the lock: a guard that could not be sealed has a write
+            // stuck inside it, and this must not wait behind that.
+            if (!_sealed) return false;
             if (!BaseIsStillTheOne() || !_inner.IsConnected) return false;
             bool ok = new ItmEncoder(_inner).SetItmMode(true);
             if (ok)
             {
-                lock (_state)
-                {
-                    _settledByOwner = true;
-                    _gatedOff = false;
-                    _heldOff = false;
-                }
+                _gatedOff = false;
+                _heldOff = false;
             }
             return ok;
         }
@@ -208,9 +211,11 @@ namespace FanaBridge.Lab.Rig
 
         public bool SendCol01(byte[] data)
         {
-            if (!Begin(gateOff: false)) return false;
-            try { return BaseIsStillTheOne() && _inner.SendCol01(data); }
-            finally { End(); }
+            lock (_wire)
+            {
+                if (_sealed || _sealing) return false;
+                return BaseIsStillTheOne() && _inner.SendCol01(data);
+            }
         }
 
         public int ReadCol01(byte[] buffer, int timeoutMs) => _inner.ReadCol01(buffer, timeoutMs);
