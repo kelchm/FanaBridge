@@ -1,0 +1,499 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FanaBridge.Core.Devices.Identity;
+using FanaBridge.Core.Tracing;
+using FanaBridge.Core.Transport;
+using FanaBridge.Devices;
+using FanaBridge.HardwareTest;
+using FanaBridge.Lab.Engine;
+using FanaBridge.Lab.Hosting;
+using FanaBridge.Lab.Scenarios;
+using FanaBridge.Tests.Core.Tracing;
+using FanaBridge.Tests.Lab.Scenarios;
+using Newtonsoft.Json.Linq;
+using Xunit;
+
+namespace FanaBridge.Tests.Plugin.HardwareTest
+{
+    /// <summary>
+    /// The plugin as a host of the hardware lab's runner: what it offers, the
+    /// order in which the base changes hands around a session, how a session
+    /// ends when the plugin goes away or the base does, and what is left in
+    /// the session folder. Everything runs against a fake transport; the
+    /// runner's window is not involved.
+    /// </summary>
+    public class PluginLabHostTests : IDisposable
+    {
+        private static readonly TimeSpan Wait = TimeSpan.FromSeconds(10);
+        private const string Gt3 = "CSLSWGT3";
+        private const string GateOff = "col03 FF050200";
+        private const string GateOn = "col03 FF050201";
+
+        private readonly string _root = Path.Combine(Path.GetTempPath(), "fanabridge-hwtest-" + Guid.NewGuid().ToString("N"));
+
+        public PluginLabHostTests()
+        {
+            HidTrace.ResetForTest();
+        }
+
+        public void Dispose()
+        {
+            HidTrace.ResetForTest();
+            try { Directory.Delete(_root, recursive: true); } catch (IOException) { } catch (UnauthorizedAccessException) { }
+        }
+
+        // Shows text on the 7-segment, switches ITM off with a raw report (so
+        // the exit rules owe a gate-on), then waits for the person.
+        private const string ShowThenWait =
+            "{\"id\":\"probe\",\"title\":\"A probe\",\"mode\":\"standalone\",\"steps\":[" +
+            "{\"type\":\"set\",\"id\":\"show\",\"output\":\"display\",\"text\":\"ABC\"}," +
+            "{\"type\":\"set\",\"id\":\"gate\",\"output\":\"raw\",\"ch\":\"col03\",\"hex\":\"FF 05 02 00\",\"allowPersistent\":true}," +
+            "{\"type\":\"observe\",\"id\":\"look\",\"text\":\"Look\",\"questions\":[{\"id\":\"q\",\"prompt\":\"The display\",\"answers\":[\"ABC\",\"Blank\"]}]}," +
+            "{\"type\":\"instruct\",\"id\":\"end\",\"text\":\"Finish\"}]}";
+
+        private const string WaitThenShow =
+            "{\"id\":\"probe\",\"title\":\"A probe\",\"mode\":\"standalone\",\"steps\":[" +
+            "{\"type\":\"instruct\",\"id\":\"first\",\"text\":\"Go\"}," +
+            "{\"type\":\"set\",\"id\":\"show\",\"output\":\"display\",\"text\":\"ABC\"}," +
+            "{\"type\":\"instruct\",\"id\":\"end\",\"text\":\"Finish\"}]}";
+
+        private PluginLabHost Host(Bench bench, string json)
+        {
+            var host = new PluginLabHost(bench.Plugin, _root, () => new[] { ScenarioEntry.FromText("probe.json", json) });
+            bench.Plugin.UseHardwareTestHostForTest(host);
+            return host;
+        }
+
+        private static LabSession Start(PluginLabHost host) =>
+            LabSession.Start(host.Scenarios()[0].Scenario!, host, "", _ => { });
+
+        private static PluginLabSession Hosted(LabSession session) => (PluginLabSession)session.Host;
+
+        private static void Until(Func<bool> condition, string what) =>
+            Assert.True(SpinWait.SpinUntil(condition, Wait), what);
+
+        private static List<JObject> Trace(string directory)
+        {
+            string file = Assert.Single(Directory.GetFiles(directory, "*.jsonl"));
+            return TraceSessionTests.Lines(File.ReadAllText(file));
+        }
+
+        // ── What the host offers ─────────────────────────────────────────
+
+        [Fact]
+        public void It_offers_the_mode_where_the_lab_drives_the_base_and_no_software_step()
+        {
+            var host = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root);
+
+            Assert.Equal(new[] { ScenarioMode.Standalone }, host.Capabilities.Modes.ToArray());
+            Assert.Empty(host.Capabilities.SoftwareActions);
+        }
+
+        [Fact]
+        public void Every_bundled_scenario_parses_and_can_be_run_from_the_plugin()
+        {
+            var host = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root);
+
+            var bundled = host.Scenarios();
+
+            Assert.NotEmpty(bundled);
+            foreach (var entry in bundled)
+            {
+                Assert.True(entry.Scenario != null, entry.Name + " did not parse: " + entry.Problem);
+                Assert.Empty(host.Capabilities.Missing(entry.Scenario!));
+            }
+            // One for now: the Podium DD's own display. Adding another is a deliberate edit here.
+            Assert.Equal(new[] { "probe-podium-dd-base-display.json" }, bundled.Select(e => e.Name).ToArray());
+        }
+
+        [Fact]
+        public void A_bundled_scenario_is_the_developer_labs_own_file()
+        {
+            string scenarios = Path.Combine(ScenarioTests.RepoRoot(), "tools", "FanaBridge.HardwareLab", "Scenarios");
+            foreach (var entry in BundledScenarios.Load())
+            {
+                string file = Path.Combine(scenarios, entry.Name);
+                Assert.True(File.Exists(file), entry.Name + " is bundled but is not in " + scenarios);
+                Assert.Equal(File.ReadAllText(file), entry.Scenario!.SourceText);
+            }
+        }
+
+        [Fact]
+        public void The_developer_scenarios_that_need_simhub_or_usb_steps_cannot_be_run_from_the_plugin()
+        {
+            var host = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root);
+            string scenarios = Path.Combine(ScenarioTests.RepoRoot(), "tools", "FanaBridge.HardwareLab", "Scenarios");
+
+            Assert.NotEmpty(host.Capabilities.Missing(Scenario.Load(Path.Combine(scenarios, "parity-simhub.json"))));
+            Assert.NotEmpty(host.Capabilities.Missing(Scenario.Load(Path.Combine(scenarios, "facts-2-usb-and-power.json"))));
+        }
+
+        [Fact]
+        public void Its_words_are_a_testers_not_the_developer_labs()
+        {
+            var host = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root);
+            var words = host.Wording;
+
+            Assert.Null(words.LabelPrompt);
+            Assert.Null(words.ModeName(ScenarioMode.Standalone));
+            Assert.NotNull(words.ZipButton);
+            Assert.True(words.SummaryIsProse);
+            Assert.Contains("stops driving your wheel", host.StartNotice);
+            Assert.Contains("during a race", host.StartNotice);
+            Assert.Contains(_root, host.StartNotice);
+            foreach (string text in new[] { words.WindowTitle, words.Heading, words.Intro, words.StopQuestion, words.CompleteTitle, words.StoppedTitle, host.StartNotice })
+            {
+                Assert.DoesNotContain("Standalone", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("SimHub is closed", text, StringComparison.OrdinalIgnoreCase);
+                Assert.DoesNotContain("Hardware Lab", text, StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        [Fact]
+        public void Results_go_under_documents_unless_told_otherwise()
+        {
+            Assert.Equal(
+                Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments), "FanaBridge", "Hardware tests"),
+                PluginLabHost.DefaultSessionRoot);
+        }
+
+        // ── The order around a session ───────────────────────────────────
+
+        [Fact]
+        public async Task Devices_go_quiet_then_the_lab_sends_then_its_exit_rules_then_devices_restart()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            string gear = Bench.Segments(bench.Wire.Sent()).Last();
+            var host = Host(bench, ShowThenWait);
+
+            string directory;
+            int rig;
+            using (var session = Start(host))
+            {
+                directory = session.Directory;
+                rig = Hosted(session).RigThreadId;
+                await session.Runner.StartAsync();
+                Assert.Equal(RunnerState.AwaitingHuman, session.Runner.State);
+                Assert.True(bench.Plugin.HardwareTestActive);
+
+                // While the person looks, SimHub keeps calling the device, and
+                // the settings page is poked at: none of it may reach the base.
+                for (int i = 0; i < 20; i++)
+                {
+                    Bench.Frame(device, (i % 5 + 1).ToString());
+                    bench.Plugin.Display.DisplayText("XYZ");
+                }
+                await session.Runner.AnswerAsync(new Dictionary<string, Answer> { ["q"] = new Answer("ABC", "bright") });
+            }
+            Until(() => !bench.Plugin.HardwareTestActive, "the base was not handed back");
+            Bench.Frame(device, "3");
+
+            var sent = bench.Wire.Sent();
+            int first = Array.FindIndex(sent, r => r.Thread == rig);
+            int last = Array.FindLastIndex(sent, r => r.Thread == rig);
+            Assert.True(first > 0 && last > first);
+
+            // One unbroken run from the session's thread: nothing of FanaBridge's own inside it.
+            Assert.All(sent.Skip(first).Take(last - first + 1), r => Assert.Equal(rig, r.Thread));
+
+            var block = sent.Skip(first).Take(last - first + 1).ToList();
+            var run = bench.Wire.Since(first).Take(last - first + 1).ToList();
+            var segments = Bench.Segments(block);
+            // Hand-over: the device's gear is blanked before anything of the lab's.
+            Assert.Equal(Bench.BlankSegments, segments[0]);
+            // The lab's steps, in order: text on the 7-segment, then the raw gate-off.
+            int text = block.FindIndex(r => r.Hex.StartsWith("01F8090102", StringComparison.Ordinal)
+                                            && !r.Hex.StartsWith("01F8090102" + Bench.BlankSegments, StringComparison.Ordinal));
+            int gateOff = run.IndexOf(GateOff);
+            Assert.True(text > 0, "the lab's text never reached the display");
+            Assert.True(gateOff > text);
+            // Exit rules: what the lab lit is blanked, and the gate it left off is turned back on.
+            Assert.Equal(Bench.BlankSegments, segments.Last());
+            Assert.True(block.FindLastIndex(r => r.Hex.StartsWith("01F8090102" + Bench.BlankSegments, StringComparison.Ordinal)) > gateOff);
+            Assert.Equal(GateOn, run.Last());
+
+            // Hand-back: the device draws the same gear again, as after a fresh connection.
+            var after = sent.Skip(last + 1).ToArray();
+            Assert.NotEmpty(after);
+            Assert.Equal(gear, Bench.Segments(after).Last());
+
+            // The folder is complete in itself.
+            Assert.Equal(
+                new[] { "answers.txt", "scenario.json" },
+                Directory.GetFiles(directory).Select(Path.GetFileName).Where(n => !n!.EndsWith(".jsonl", StringComparison.Ordinal)).OrderBy(n => n).ToArray());
+            Assert.EndsWith("-probe", directory);
+            var trace = Trace(directory);
+            Assert.Equal("lab", (string?)trace[0]["source"]);
+            Assert.Equal("plugin", (string?)trace[0]["labHost"]);
+            Assert.Equal("probe", (string?)trace[0]["scenario"]);
+            Assert.Equal("footer", (string?)trace.Last()["kind"]);
+            var marks = trace.Where(l => (string?)l["kind"] == "mark").Select(l => (string?)l["name"]).ToList();
+            Assert.True(marks.IndexOf("lab.lent") < marks.IndexOf("session.start") || marks.IndexOf("lab.lent") < marks.IndexOf("step.end"));
+            Assert.Contains("lab.connection", marks);
+            Assert.Equal("lab.done", marks.Last());
+            // The fake transport records nothing itself (the real one's reports
+            // are covered in HidTraceTests). What was poked at during the test
+            // went through the pause, and is in the session's trace as refused.
+            var outs = trace.Where(l => (string?)l["kind"] == "out").ToList();
+            Assert.Contains(outs, l => (string?)l["result"] == "refused" && (string?)l["error"] == PausableTransport.RefusedReason);
+            Assert.Null(HidTrace.Session);
+
+            string answers = File.ReadAllText(Path.Combine(directory, "answers.txt"));
+            Assert.Contains("A probe (probe)", answers);
+            Assert.Contains("The display: ABC  (note: bright)", answers);
+            Assert.Contains("Wheel base: Test base · CSLSWGT3", answers);
+            // The window was closed on the last step without pressing Done.
+            Assert.Contains("stopped before the end, 4 of 4 steps started", answers);
+            Assert.Contains(answers, host.Summarize(directory));
+        }
+
+        [Fact]
+        public async Task A_wheel_swap_or_a_saved_profile_during_a_session_restarts_nothing_of_fanabridges()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            var host = Host(bench, WaitThenShow);
+
+            using (var session = Start(host))
+            {
+                int rig = Hosted(session).RigThreadId;
+                await session.Runner.StartAsync();
+                Until(() => bench.Plugin.HardwareTestActive, "the base was not lent");
+                int mark = bench.Wire.Count;
+
+                // The plugin's update thread commits a wheel change, and a
+                // profile save refreshes capabilities; both raise WheelChanged.
+                bench.Attach(Bench.Ff08(0x00));
+                bench.Attach(Bench.Ff08(FanatecDeviceTables.Wheels.First(kv => kv.Value == Gt3).Key));
+                bench.Wheelbase.RefreshCapabilities();
+                for (int i = 0; i < 10; i++) Bench.Frame(device, "4");
+
+                await session.Runner.DoneAsync();
+                Assert.Equal(RunnerState.AwaitingHuman, session.Runner.State);   // the set step ran
+
+                Assert.All(bench.Wire.Sent().Skip(mark), r => Assert.Equal(rig, r.Thread));
+            }
+        }
+
+        // ── Ending when the plugin goes away ─────────────────────────────
+
+        [Fact]
+        public async Task Plugin_teardown_ends_the_session_first_and_its_exit_rules_go_out_while_the_connection_is_open()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            var host = Host(bench, ShowThenWait);
+            var session = Start(host);
+            int rig = Hosted(session).RigThreadId;
+            await session.Runner.StartAsync();
+            Assert.Equal(RunnerState.AwaitingHuman, session.Runner.State);
+
+            // The plugin is disabled, or SimHub exits. Nobody is asked anything.
+            bench.Plugin.FinalizePlugin();
+
+            Assert.True(Hosted(session).Ended);
+            var sent = bench.Wire.Sent();
+            // The lab's last word is its exit rules, sent before the transport was closed
+            // (a closed transport records nothing), and nothing of FanaBridge's follows.
+            Assert.Equal(GateOn, bench.Wire.Since(0).Last());
+            Assert.Equal(rig, sent.Last().Thread);
+            Assert.False(bench.Wire.Connected);
+            // The devices are not started up again on the way out.
+            Assert.True(bench.Plugin.HardwareTestActive);
+            Bench.Frame(device, "3");
+            Assert.Equal(sent.Length, bench.Wire.Count);
+
+            // The folder is still complete, and the trace it started is closed.
+            Assert.True(File.Exists(Path.Combine(session.Directory, "answers.txt")));
+            Assert.Equal("footer", (string?)Trace(session.Directory).Last()["kind"]);
+            Assert.Null(HidTrace.Session);
+
+            // No new session starts on a plugin that has gone.
+            Assert.NotNull(host.BeforeStart(host.Scenarios()[0].Scenario!));
+            Assert.Throws<InvalidOperationException>(() => Start(host));
+
+            // The window gets round to closing later: ending twice is harmless.
+            session.Dispose();
+            Assert.Null(session.Problem);
+        }
+
+        [Fact]
+        public async Task Teardown_waits_for_a_step_in_flight_but_not_for_ever()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, WaitThenShow);
+            var session = Start(host);
+            var hosted = Hosted(session);
+            hosted.TeardownTimeoutMs = 200;
+            await session.Runner.StartAsync();
+            Until(() => bench.Plugin.HardwareTestActive, "the base was not lent");
+
+            using (var sending = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                bench.Wire.BeforeSend = _ =>
+                {
+                    if (Environment.CurrentManagedThreadId != hosted.RigThreadId) return;
+                    sending.Set();
+                    release.Wait(Wait);
+                };
+                var step = session.Runner.DoneAsync();   // the set step: its send hangs
+                Assert.True(sending.Wait(Wait));
+
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.False(host.EndForTeardown());
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "teardown waited " + watch.Elapsed);
+                Assert.False(hosted.Ended);
+
+                release.Set();
+                Until(() => hosted.Ended, "the rig thread never finished");
+                bench.Wire.BeforeSend = null;
+                await step;
+            }
+            Assert.True(bench.Plugin.HardwareTestActive);
+        }
+
+        [Fact]
+        public async Task A_session_closed_in_the_middle_of_a_step_keeps_fanabridge_paused_until_the_step_ends()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            var host = Host(bench, WaitThenShow);
+            var session = Start(host);
+            var hosted = Hosted(session);
+            hosted.StopTimeoutMs = 200;
+            await session.Runner.StartAsync();
+            Until(() => bench.Plugin.HardwareTestActive, "the base was not lent");
+
+            using (var sending = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                bench.Wire.BeforeSend = _ =>
+                {
+                    if (Environment.CurrentManagedThreadId != hosted.RigThreadId) return;
+                    sending.Set();
+                    release.Wait(Wait);
+                };
+                var step = session.Runner.DoneAsync();
+                Assert.True(sending.Wait(Wait));
+
+                session.Runner.Abort();
+                session.Dispose();
+
+                Assert.NotNull(session.Problem);
+                Assert.True(bench.Plugin.HardwareTestActive);
+                // Another test cannot start over it.
+                Assert.NotNull(host.BeforeStart(host.Scenarios()[0].Scenario!));
+                Assert.Throws<InvalidOperationException>(() => Start(host));
+                int mark = bench.Wire.Count;
+                Bench.Frame(device, "3");
+                Assert.Equal(mark, bench.Wire.Count);
+
+                release.Set();
+                Until(() => hosted.Ended, "the rig thread never finished");
+                bench.Wire.BeforeSend = null;
+                await step;
+            }
+            Assert.False(bench.Plugin.HardwareTestActive);
+            Assert.Null(host.BeforeStart(host.Scenarios()[0].Scenario!));
+        }
+
+        // ── The base going away ──────────────────────────────────────────
+
+        [Fact]
+        public async Task The_base_disconnecting_mid_session_fails_the_step_and_the_session_carries_on_when_it_is_back()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var device = bench.Device(Gt3);
+            Bench.Frame(device, "3");
+            var host = Host(bench, WaitThenShow);
+
+            using (var session = Start(host))
+            {
+                await session.Runner.StartAsync();
+                Until(() => session.Host.Status.Ok == true, "the session never saw the base");
+
+                bench.Wire.Connected = false;   // power off, or the cable
+                Until(() => session.Host.Status.Ok == false, "the session never noticed the base had gone");
+                await session.Runner.DoneAsync();
+                Assert.Equal(RunnerState.Failed, session.Runner.State);
+                Assert.Contains("not connected", session.Runner.LastError);
+                // FanaBridge is still paused: the session is not over.
+                Assert.True(bench.Plugin.HardwareTestActive);
+
+                bench.Wire.Connected = true;    // the plugin's update thread reconnects it
+                Until(() => session.Host.Status.Ok == true, "the session never saw the base come back");
+                int mark = bench.Wire.Count;
+                await session.Runner.RetryAsync();
+                Assert.Equal(RunnerState.AwaitingHuman, session.Runner.State);
+                Assert.NotEmpty(bench.Wire.Since(mark));
+            }
+            Until(() => !bench.Plugin.HardwareTestActive, "the base was not handed back");
+        }
+
+        [Fact]
+        public async Task A_session_that_ends_with_the_base_gone_still_hands_back()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, ShowThenWait);
+
+            using (var session = Start(host))
+            {
+                await session.Runner.StartAsync();
+                bench.Wire.Connected = false;
+                Until(() => session.Host.Status.Ok == false, "the session never noticed the base had gone");
+            }
+
+            Until(() => !bench.Plugin.HardwareTestActive, "the base was not handed back");
+        }
+
+        // ── A trace that was already running ─────────────────────────────
+
+        [Fact]
+        public async Task With_a_trace_already_running_the_session_is_recorded_into_it_and_the_folder_says_where()
+        {
+            string developer = Path.Combine(_root, "developer-trace");
+            HidTrace.StartFromEnvironment(developer);
+            var running = HidTrace.Session;
+            Assert.NotNull(running);
+            // The plugin's own transport, built while the trace was on, is what opens its file.
+            using (var transport = new FanatecTransport())
+            {
+                Until(() => running!.Path != null, "the developer's trace never opened its file");
+
+                var bench = Bench.WithWheel(Gt3);
+                var host = Host(bench, ShowThenWait);
+                string directory;
+                using (var session = Start(host))
+                {
+                    directory = session.Directory;
+                    await session.Runner.StartAsync();
+                }
+                Until(() => !bench.Plugin.HardwareTestActive, "the base was not handed back");
+
+                // No second trace was started, and the one running was left running.
+                Assert.Empty(Directory.GetFiles(directory, "*.jsonl"));
+                Assert.Same(running, HidTrace.Session);
+                string note = File.ReadAllText(Path.Combine(directory, "trace-location.txt"));
+                Assert.Contains(running!.Path!, note);
+                Assert.True(File.Exists(Path.Combine(directory, "answers.txt")));
+            }
+
+            Assert.True(HidTrace.Stop(Wait));
+            var lines = TraceSessionTests.Lines(File.ReadAllText(running!.Path!));
+            var session1 = Assert.Single(lines.Where(l => (string?)l["name"] == "lab.session"));
+            Assert.Equal("probe", (string?)session1["fields"]!["scenario"]);
+            Assert.Equal("plugin", (string?)session1["fields"]!["labHost"]);
+            Assert.Contains(lines, l => (string?)l["name"] == "step.start");
+            Assert.Contains(lines, l => (string?)l["name"] == "lab.done");
+        }
+    }
+}
