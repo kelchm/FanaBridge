@@ -631,6 +631,100 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Equal(new[] { GateOn }, again.Wire.Since(mark));
         }
 
+        // ── A session something else is in ───────────────────────────────
+
+        // Another thread in the session and staying there until disposed, as
+        // a frame of a device held up inside its ITM work would be.
+        private sealed class HeldSession : IDisposable
+        {
+            private readonly ManualResetEventSlim _release = new ManualResetEventSlim();
+            private readonly Thread _holder;
+
+            public HeldSession(ItmSession session)
+            {
+                using (var held = new ManualResetEventSlim())
+                {
+                    _holder = new Thread(() =>
+                    {
+                        lock (session.Sync)
+                        {
+                            held.Set();
+                            _release.Wait(Wait);
+                        }
+                    });
+                    _holder.Start();
+                    Assert.True(held.Wait(Wait));
+                }
+            }
+
+            public void Dispose()
+            {
+                _release.Set();
+                _holder.Join();
+                _release.Dispose();
+            }
+        }
+
+        // SimHub can remove a device a moment before the hand-over, with a
+        // frame of its still in the session. The hand-over no longer waits
+        // for that device, so its own wait for the session has a limit too:
+        // the start fails in time, and FanaBridge is not left paused.
+        [Fact]
+        public void A_hand_over_that_cannot_get_into_the_session_fails_in_bounded_time_and_leaves_nothing_paused()
+        {
+            var b = new ItmBench().Synced();
+            // Removed: the hand-over neither waits for this device nor blanks it.
+            b.Plugin.UnregisterDeviceInstance(b.Device);
+            b.Plugin.HandOverWaitMs = 200;
+            int failures = 0;
+
+            using (new HeldSession(b.Session))
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                Assert.Throws<TimeoutException>(() => b.Plugin.LendToHardwareTest(null, () => failures++));
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "the hand-over waited " + watch.Elapsed);
+            }
+
+            Assert.Equal(1, failures);
+            Assert.False(b.Plugin.HardwareTestActive);
+            Assert.False(((PausableTransport)b.Plugin.Transport).IsPaused);
+        }
+
+        // The hand-back has the same limit, so nothing in the session can
+        // keep FanaBridge paused. A removed device's gate-on is sent through
+        // the session, so it is not attempted then either: it stays owed,
+        // and is paid the next time.
+        [Fact]
+        public void A_hand_back_that_cannot_get_into_the_session_still_ends_the_loan_and_keeps_a_removed_devices_gate_on_for_later()
+        {
+            var b = new ItmBench(blankWithoutAGame: true).SwitchedOffUntilAGame();
+            var display = b.Display;
+            b.Wire.Decline = report => report.Hex.StartsWith("FF050201", StringComparison.Ordinal);
+            b.Plugin.LendToHardwareTest();
+            b.Wire.Decline = null;
+            b.Device.End();
+            Assert.True(display.ItmRestoreOwed);
+            b.Plugin.HandOverWaitMs = 200;
+            int mark = b.Wire.Count;
+
+            using (new HeldSession(b.Session))
+            {
+                var watch = System.Diagnostics.Stopwatch.StartNew();
+                b.Plugin.TakeBackFromHardwareTest();
+                Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "the hand-back waited " + watch.Elapsed);
+                Assert.False(b.Plugin.HardwareTestActive);
+                Assert.False(((PausableTransport)b.Plugin.Transport).IsPaused);
+                Assert.Empty(b.Wire.Since(mark));
+            }
+            Assert.True(display.ItmRestoreOwed);
+
+            // Paid with the next hand-over's blank, and once.
+            b.Plugin.LendToHardwareTest();
+            Assert.Equal(new[] { GateOn }, Itm(b.Wire.Since(mark)));
+            b.Plugin.TakeBackFromHardwareTest();
+            Assert.Single(Itm(b.Wire.Since(mark)));
+        }
+
         // ── 6. The lab's own session and the plugin's ────────────────────
 
         // The lab's ITM lifecycle is built the old way, on an encoder, which
