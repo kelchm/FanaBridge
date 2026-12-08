@@ -16,21 +16,28 @@ namespace FanaBridge.Core.Display.Session
     ///   cycle, a field reset, or to be off; the commands queue here and go out in order, each
     ///   kept until the transport accepts it.
     /// - What a display has asked for is kept for that display alone (its <see cref="Seat"/>):
-    ///   its queued commands, the distance its page sets keep from each other, and what it is
-    ///   owed at exit. A display's commands go out only when that display is pumped, so
-    ///   nothing one display queued is ever sent on behalf of another, whichever is updated
-    ///   first. A display that stops takes its queued commands with it, and one that joins
-    ///   starts with none and with no page set to keep its distance from.
+    ///   its queued commands, the distance its page sets keep from each other, what it is
+    ///   owed at exit, and the window it is waiting out. A display's commands go out only
+    ///   when that display is pumped, so nothing one display queued is ever sent on behalf of
+    ///   another, whichever is updated first. A display that stops takes its queued commands
+    ///   and its window with it, and one that joins starts with none and with no page set to
+    ///   keep its distance from.
     /// - It keeps what is owed at exit. The gate setting persists on the wheel, so a gate-off
     ///   that was not the user's own choice is owed a gate-on before leaving. Only a gate
     ///   command sent for a display changes what that display is owed: a device whose wheel
     ///   has been taken off keeps its own debt until that wheel is back, as it always has,
     ///   whatever the next wheel's bring-up sends.
-    /// - It times the windows in which Fanatec's background service may still be resetting the
-    ///   display. What a display does once a window has passed (bring a page back, or go off
-    ///   again) stays with the display.
-    /// - It reads the firmware's ITM replies from the transport and hands each display the
-    ///   entries that carry its display id.
+    /// - It times the windows in which Fanatec's background service may still be resetting a
+    ///   display, one window per display: opening or extending one display's never moves
+    ///   another's. Only the question of how long the service has been running is shared.
+    ///   What a display does once its window has passed (bring a page back, or go off again)
+    ///   stays with the display.
+    /// - It reads the firmware's ITM replies from the transport and hands the entries that
+    ///   carry a display id to one display: the one that joined last among those now on the
+    ///   session with that id. While a wheel is swapped for another, two displays with the
+    ///   same id are briefly on the session, the departing wheel's and the arriving wheel's.
+    ///   The replies are the arriving wheel's, so the departing display is handed none, and
+    ///   its own pass reads nothing, until its device stops it.
     ///
     /// <b>Threading.</b> The session is a monitor: one lock (<see cref="Sync"/>), entered by
     /// each device's update thread for its ITM work, and by whichever thread stops a device.
@@ -155,6 +162,13 @@ namespace FanaBridge.Core.Display.Session
             // display has none. Kept while the display is stopped, as its controller always
             // kept it: one that stops and starts again within the spacing still waits.
             internal long LastPageSetMs = -1_000_000_000;
+            // Until when Fanatec's background service may still be resetting this display
+            // (0 = no window), and what opened that window. The wheelbase connecting, a wheel
+            // being attached and the service starting are each noticed by a display on its
+            // own update, so each display times its own window from when it noticed. Closed
+            // when the display stops.
+            internal long SettleUntil;
+            internal string SettleWhy;
 
             internal Seat(ItmLifecycleController display, byte deviceId)
             {
@@ -163,16 +177,9 @@ namespace FanaBridge.Core.Display.Session
             }
         }
 
-        // The displays now on the session, in the order they came.
+        // The displays now on the session, in the order they joined. The order decides who is
+        // handed the replies for a display id that more than one of them has (see Superseded).
         private readonly List<Seat> _present = new List<Seat>();
-
-        // Until when Fanatec's background service may still be resetting the display, and why.
-        // The connection's, not a display's: the wheelbase connecting, a wheel being attached
-        // and the service starting happen to every display on it. A display opens a window
-        // of its own as it joins, and that ends no sooner than one already open, so a display
-        // that joins waits out what it would have waited out alone.
-        private long _settleUntil;
-        private string _settleWhy;
 
         private byte[] _replyBuf;
         private readonly ReplyHandler _route;   // cached: replies are read every frame
@@ -185,7 +192,11 @@ namespace FanaBridge.Core.Display.Session
 
         internal Seat SeatFor(ItmLifecycleController display, byte deviceId) => new Seat(display, deviceId);
 
-        /// <summary>The display is on the session: it has started, gone off, or asked for replies.</summary>
+        /// <summary>
+        /// The display is on the session: it has started, gone off, or asked for replies. It
+        /// joins behind every display already there, so from now on the replies for its
+        /// display id are its own. Nothing changes for a display that is already on.
+        /// </summary>
         internal void Join(Seat seat)
         {
             if (seat.Present)
@@ -195,20 +206,41 @@ namespace FanaBridge.Core.Display.Session
         }
 
         /// <summary>
-        /// The display has stopped: what it had queued is dropped, never to be sent, and it
-        /// gets no more replies. With no display left, the window is closed. What it is owed
-        /// at exit stays, and so does its distance from its own last page set.
+        /// The display has stopped: what it had queued is dropped, never to be sent, its
+        /// window is closed, and it gets no more replies. A display with the same id that
+        /// joined before it, and is still on, is handed that id's replies again. What it is
+        /// owed at exit stays, and so does its distance from its own last page set.
         /// </summary>
         internal void Leave(Seat seat)
         {
             Abandon(seat);
             seat.OffAgainAt = 0;
+            seat.SettleUntil = 0;
             if (!seat.Present)
                 return;
             seat.Present = false;
             _present.Remove(seat);
-            if (_present.Count == 0)
-                _settleUntil = 0;
+        }
+
+        /// <summary>
+        /// Whether a display that joined later, with the same display id, is on the session.
+        /// The firmware's replies name a display id and nothing else, so they cannot be told
+        /// apart between two displays that share one; they go to the later of the two. That
+        /// is the arriving wheel's display in a wheel swap, where the departing wheel's device
+        /// may run one more frame before it is stopped. A display that is not on the session
+        /// is not superseded: it is handed nothing either way.
+        /// </summary>
+        internal bool Superseded(Seat seat)
+        {
+            for (int i = _present.Count - 1; i >= 0; i--)
+            {
+                var other = _present[i];
+                if (ReferenceEquals(other, seat))
+                    return false;
+                if (other.DeviceId == seat.DeviceId)
+                    return true;
+            }
+            return false;
         }
 
         // ── What a display asks for ──────────────────────────────────────
@@ -333,33 +365,39 @@ namespace FanaBridge.Core.Display.Session
 
         // ── Windows after Fanatec's service resets the display ───────────
 
-        /// <summary>Until when the service may still be resetting the display (0 = no window).</summary>
-        internal long SettleUntil => _settleUntil;
+        // Each display has its own window (on its seat). Two displays with the same id are on
+        // the session together while a wheel is swapped, and the departing one may still open
+        // a window on its last frame; that must not move the deadline the arriving one waits
+        // out. Only how long the service has been running is asked for the whole connection.
 
-        /// <summary>What opened the window that <see cref="SettleUntil"/> ends.</summary>
-        internal string SettleWhy => _settleWhy;
+        /// <summary>Until when the service may still be resetting this display (0 = no window).</summary>
+        internal long SettleUntil(Seat seat) => seat.SettleUntil;
+
+        /// <summary>What opened the window that <see cref="SettleUntil"/> ends for this display.</summary>
+        internal string SettleWhy(Seat seat) => seat.SettleWhy;
 
         /// <summary>
-        /// Records that the service may be resetting the display until
+        /// Records that the service may be resetting this display until
         /// <see cref="SettleWindowMs"/> after <paramref name="start"/>. A later window extends
-        /// an earlier one.
+        /// this display's earlier one, and no other display's.
         /// </summary>
-        internal void OpenSettleWindow(long start, string why)
+        internal void OpenSettleWindow(Seat seat, long start, string why)
         {
             long until = start + SettleWindowMs;
-            if (until > _settleUntil)
+            if (until > seat.SettleUntil)
             {
-                _settleUntil = until;
-                _settleWhy = why;
+                seat.SettleUntil = until;
+                seat.SettleWhy = why;
             }
         }
 
         /// <summary>
-        /// What the service may have been doing to the display at <paramref name="at"/>, or
+        /// What the service may have been doing to this display at <paramref name="at"/>, or
         /// null when it is not known to be doing anything. With the service known not to be
-        /// running, nothing is waited out.
+        /// running, nothing is waited out. A service found to have started lately opens a
+        /// window for the display that asked.
         /// </summary>
-        internal string OutsideCause(long at)
+        internal string OutsideCause(Seat seat, long at)
         {
             if (VendorServiceAgeMs != null)
             {
@@ -369,20 +407,20 @@ namespace FanaBridge.Core.Display.Session
                 if (age == null)
                     return null;
                 if (age.Value >= 0 && age.Value < SettleWindowMs)
-                    OpenSettleWindow(_now() - age.Value, "Fanatec's background service started");
+                    OpenSettleWindow(seat, _now() - age.Value, "Fanatec's background service started");
             }
-            return at < _settleUntil ? _settleWhy : null;
+            return at < seat.SettleUntil ? seat.SettleWhy : null;
         }
 
         /// <summary>
         /// The service may switch ITM back on while it greets a wheel, without a push to show
-        /// it: has the display told (<see cref="OffAgainDue"/>) once the window has passed, so
+        /// it: has the display told (<see cref="OffAgainDue"/>) once its window has passed, so
         /// it can say off again.
         /// </summary>
         internal void TurnOffAgainAfterTheWindow(Seat seat, long now)
         {
-            OutsideCause(now);
-            seat.OffAgainAt = _settleUntil > now ? _settleUntil : 0;
+            OutsideCause(seat, now);
+            seat.OffAgainAt = seat.SettleUntil > now ? seat.SettleUntil : 0;
         }
 
         /// <summary>Whether the window the display was waiting out before going off again has
@@ -398,22 +436,31 @@ namespace FanaBridge.Core.Display.Session
         // ── Replies ──────────────────────────────────────────────────────
 
         /// <summary>
-        /// Reads what the firmware has sent since the last pass and hands each display on the
-        /// session the entries that carry its display id. <paramref name="asking"/> joins the
-        /// session if it is not on it yet. The caller holds <see cref="Sync"/>.
+        /// Reads what the firmware has sent since the last pass and hands the entries that
+        /// carry a display id to the one display that receives for that id (see
+        /// <see cref="Superseded"/>). <paramref name="asking"/> joins the session if it is not
+        /// on it yet. A superseded display's pass reads nothing: the replies wait in the
+        /// transport's queue for the pass of the display they are for, so that display acts
+        /// on them on its own device's update and at no other time. The caller holds
+        /// <see cref="Sync"/>.
         /// </summary>
         internal void ReadReplies(Seat asking)
         {
             Join(asking);
+            if (Superseded(asking))
+                return;
             ReadEach(_route);
         }
 
-        // Routing by display id: a report can carry entries for more than one display.
+        // Routing by display id: a report can carry entries for more than one display, and
+        // each id's entries go to one display only.
         private void Route(byte[] report, int length, long readAtMs)
         {
             for (int i = 0; i < _present.Count; i++)
             {
                 var seat = _present[i];
+                if (Superseded(seat))
+                    continue;
                 var entries = ItmTelemetry.ParseSubscriptionReport(report, length, seat.DeviceId);
                 if (entries.Count > 0)
                     seat.Display.OnReply(entries, readAtMs);
