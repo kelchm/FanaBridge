@@ -29,7 +29,8 @@ namespace FanaBridge.Core.Tuning
         internal const int STALE_GRACE_MS = 50;
 
         // A payload field at offset n is byte n+2 of a READ reply and byte n+3
-        // of a WRITE. Byte 2 of a reply names the setup it describes.
+        // of a WRITE. Byte 2 of a reply names the setup it describes; each
+        // setup holds its own values, encoder mode included.
         internal const int READ_SETUP_OFFSET = 2;
         internal const int WRITE_SETUP_OFFSET = 3;
         internal const int READ_ENCODER_MODE_OFFSET = 18;

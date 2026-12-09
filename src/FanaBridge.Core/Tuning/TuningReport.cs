@@ -23,8 +23,8 @@ namespace FanaBridge.Core.Tuning
 
         /// <summary>
         /// Whether the report describes Auto Setup, where the game sets the
-        /// values. The value used (1, in either tuning menu) is not yet
-        /// confirmed on hardware, so use this to inform, never to refuse.
+        /// values: 0x01 in the Advanced menu and 0x81 in the Standard menu,
+        /// both observed on hardware.
         /// </summary>
         public static bool IsAutoSetup(byte[] report) =>
             (SetupByte(report) & 0x7F) == 0x01;
