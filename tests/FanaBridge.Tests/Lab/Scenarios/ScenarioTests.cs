@@ -51,6 +51,37 @@ namespace FanaBridge.Tests.Lab.Scenarios
             Assert.Equal("after the swap", s.Steps[3].Detail);
         }
 
+        // A template that calls another can pass on its own values. The inner
+        // template sees them filled in, not as "{{n}}".
+        [Fact]
+        public void A_template_passes_its_own_values_on_to_a_template_it_uses()
+        {
+            var s = Parse(@"[
+                {""type"":""use"",""template"":""value"",""prefix"":""v1"",""with"":{""n"":""1"",""itm"":""off""}},
+                {""type"":""use"",""template"":""value"",""prefix"":""v2"",""with"":{""n"":""2"",""itm"":""on""}}
+            ]", templates: @"{""value"":[
+                {""type"":""use"",""template"":""look"",""prefix"":""seen"",""with"":{""what"":""value {{n}}, with ITM {{itm}}""}}
+            ], ""look"":[ {""type"":""instruct"",""id"":""i"",""text"":""Sent {{what}}.""} ]}");
+
+            Assert.Equal(new[] { "v1.seen.i", "v2.seen.i" }, s.Steps.Select(x => x.Id).ToArray());
+            Assert.Equal("Sent value 1, with ITM off.", s.Steps[0].Text);
+            Assert.Equal("Sent value 2, with ITM on.", s.Steps[1].Text);
+        }
+
+        // A placeholder nothing fills in would reach the person as "{{n}}".
+        [Fact]
+        public void A_placeholder_no_template_call_fills_in_is_an_error()
+        {
+            var ex = Fails(@"[
+                {""type"":""use"",""template"":""look"",""with"":{""when"":""now""}},
+                {""type"":""instruct"",""id"":""top"",""text"":""Look {{where}}.""}
+            ]", templates: @"{""look"":[ {""type"":""instruct"",""id"":""i"",""text"":""Look {{when}} at {{what}}.""} ]}");
+
+            Assert.Contains(ex.Errors, e => e.Contains("Step 1") && e.Contains("{{what}} is never given a value"));
+            Assert.Contains(ex.Errors, e => e.Contains("Step 2") && e.Contains("{{where}} is never given a value"));
+            Assert.DoesNotContain(ex.Errors, e => e.Contains("{{when}}"));
+        }
+
         [Fact]
         public void Reports_every_problem_at_once()
         {
