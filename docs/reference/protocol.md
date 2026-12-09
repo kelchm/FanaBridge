@@ -657,7 +657,7 @@ The tuning data starts at **byte[3]** in WRITE commands, with the [setup byte](#
 
 A WRITE carries the whole payload, so build it from a fresh READ response and change only the fields you mean to: always use the [Read-Modify-Write Pattern](#read-modify-write-pattern). How the base treats a WRITE whose setup byte is not the active setup has not yet been confirmed on hardware.
 
-When a WRITE changes a value, the base sends a tuning report in the [READ response](#0x02--read) format a few milliseconds later, carrying the new state. A WRITE that changes nothing draws no report (observed on hardware). The official software follows each WRITE with the col01 sequence in [CBP in Tuning Context](#cbp-in-tuning-context); whether a WRITE takes effect without it has not yet been confirmed on hardware.
+When a WRITE changes a value, the base sends a tuning report in the [READ response](#0x02--read) format a few milliseconds later, carrying the new state. A WRITE that changes nothing draws no report (observed on hardware). Values written via WRITE followed by the col01 trigger pair persist across a wheelbase power cycle with no [SAVE](#0x03--save) command (observed on hardware). The official software follows each WRITE with the col01 sequence in [CBP in Tuning Context](#cbp-in-tuning-context); whether a WRITE takes effect or persists without that follow-up has not yet been confirmed on hardware.
 
 > **Subcmd `0x06` disambiguation:** Two unrelated commands share the number `0x06`. Neither is part of the WRITE flow:
 > - [TOGGLE](#0x06--toggle) (`FF 03 06`) — col03 tuning subcmd that switches between the standard and advanced tuning menu.
@@ -665,11 +665,13 @@ When a WRITE changes a value, the base sends a tuning report in the [READ respon
 
 #### 0x01 — SELECT SETUP
 
-Switches the active setup. `setup` takes the [setup byte](#setup-byte) values `0x01`–`0x06`.
+Switches the active setup and emits a tuning report in the [READ response](#0x02--read) format for the new setup (observed on hardware). `setup` takes the low-bit [setup byte](#setup-byte) values `0x01`–`0x06`.
 
 ```
 [FF 03 01 setup 00 ... 00]
 ```
+
+While the base is in the standard tuning menu (bit 7 set), `SELECT SETUP` keeps bit 7 set and applies `setup` directly to the low bits — for example, sending `0x03` from `0x81` selects `0x83`, even though the wheel's standard-menu UI only exposes `0x81` and `0x82` (observed on hardware).
 
 #### 0x02 — READ
 
@@ -689,7 +691,7 @@ The response has no subcmd byte: tuning data starts at **byte[2]**, one byte ear
 
 #### 0x03 — SAVE
 
-Persists current tuning state to device flash.
+Persists current tuning state to device flash. On hardware observed so far, [WRITE](#0x00--write) changes already survive a wheelbase power cycle without sending `SAVE`.
 
 ```
 [FF 03 03 00 ... 00]
@@ -703,15 +705,17 @@ Restores factory defaults for tuning parameters.
 [FF 03 04 00 ... 00]
 ```
 
+> SAVE and RESET have not yet been confirmed on hardware.
+
 #### 0x06 — TOGGLE
 
-Toggles between the standard and advanced tuning menu.
+Toggles between the standard and advanced tuning menu and emits a tuning report in the [READ response](#0x02--read) format (observed on hardware).
 
 ```
 [FF 03 06 00 ... 00]
 ```
 
-> SELECT SETUP, SAVE, RESET and TOGGLE have not yet been confirmed on hardware.
+> **Warning — not side-effect-free:** Entering the standard tuning menu via `TOGGLE` resets Setup 1 (`0x02`/`0x82`) to standard defaults (`FF` = 60, `LIN`/`FFS` = 1, `NDP` = 50, `MPS` = 3, `INT` = 11, and offsets 21–22 = `01 01`), and those defaults remain on Setup 1 after toggling back to the advanced menu (observed on hardware).
 
 #### Setup Byte
 
@@ -719,10 +723,10 @@ The first payload byte, `data[0]`, names the setup the report is about and carri
 
 | Bits | Meaning |
 |------|---------|
-| 0–6 | Setup: `1` = Auto Setup, `2`–`6` = Setup 1–5. The standard tuning menu has Auto Setup and one custom setup, `2`. |
+| 0–6 | Setup: `1` = Auto Setup, `2`–`6` = Setup 1–5. The standard tuning menu UI exposes Auto Setup (`1`) and one custom setup (`2`). |
 | 7 | Set while the base is in the standard tuning menu, clear in the advanced one. |
 
-Seen on hardware so far: `0x02`, `0x81` and `0x82`. The other values, and which setup and menu each value stands for, have not yet been confirmed on hardware.
+Confirmed on hardware: `0x01` (Advanced Auto Setup), `0x02`–`0x06` (Advanced Setup 1–5), `0x81` (Standard Auto Setup), and `0x82` (Standard Custom). `0x83` has also been observed after sending [SELECT SETUP](#0x01--select-setup) `0x03` while in the standard menu.
 
 #### Tuning Payload Structure
 
@@ -757,12 +761,13 @@ The tuning payload is embedded in both READ responses and WRITE commands at diff
 
 **Notes:**
 
-- **What is confirmed.** The position of MPS is hardware-verified: changing the mode in the official software changes that byte alone, through the values `0`–`3`. The positions of the other fields through offset 20 agree with every report observed on hardware. Their value ranges, and the names and purposes of DEA, BRG, BIL and ROT, have not yet been confirmed on hardware.
-- **SEN (offset 1)** is not in degrees. On bases that turn more than 1080°, the byte is `0x8A` + (degrees − 90) / 10, wrapping past `0xFF`: 90° is `0x8A`, 1080° is `0xED`, 2520° is `0x7D`, and `0x7E` is AUTO. On bases limited to 1080° or less it is degrees / 10. `0xED` and `0x7E` have been seen on hardware; the formula has not yet been confirmed on hardware.
+- **What is confirmed.** The positions and encodings of Setup (offset 0), SEN (offset 1, on > 1080° bases), FF (offset 2, raw percent `0x50`–`0x64` stepped 1% at a time), MPS (offset 16, values `0`–`3`, stored per setup), and APM (offset 17, toggling between `0x01` and `0x02`) are hardware-verified. The positions of the other fields through offset 20 agree with every report observed on hardware; their full value ranges, and the names and purposes of DEA, BRG, BIL and ROT, have not yet been confirmed on hardware.
+- **SEN (offset 1)** is not in degrees. On bases that turn more than 1080°, the byte is `0x8A` + (degrees − 90) / 10, wrapping past `0xFF`: 90° is `0x8A`, 900° is `0xDB`, 1080° is `0xED`, 2520° is `0x7D`, and `0x7E` is AUTO. This formula is confirmed on hardware across `0x7E` (AUTO), `0x7D` (2520°) down in 90° steps (`−9`) through wraparound to `0xED` (1080°), and in 10° steps (`−1`) down to `0xDB` (900°). On bases limited to 1080° or less it is degrees / 10 (not yet confirmed on hardware).
 - **DRI (offset 7)** is the only signed byte in the structure.
 - **LIN vs FFS**: Two variants of this data structure exist in the official software — one names offset 5 `LIN`, the other calls it `FFS`. Same byte position, same semantics.
-- **BRF and BRG (offsets 13 and 14)** both read 50 in every report observed, so which of the two is the Brake Force the tuning menu shows (0–100, in steps of 10) has not yet been confirmed on hardware.
-- **APM (offset 17)** reads `0x01` in every report observed, including with wheels outside the [APM-capable wheels](#apm-capable-wheels) list.
+- **BRF and BRG (offsets 13 and 14)** both read 50 (`0x32`) in every report observed, so which of the two is the Brake Force the tuning menu shows (0–100, in steps of 10) has not yet been confirmed on hardware.
+- **MPS (offset 16)** is stored per setup (observed on hardware: Setup 1 held `0x02` Constant while Setup 2 independently held `0x03` Auto).
+- **APM (offset 17)** is active outside the [APM-capable wheels](#apm-capable-wheels) list: on a Podium Hub with PBME, changing the tuning menu's analogue paddle setting toggles offset 17 alone (`0x01` ↔ `0x02`, observed on hardware). Values `3` and `4` have not yet been confirmed on hardware.
 - **Offsets 23–25** are zero in some reports and non-zero in others: `01 01 01` in WRITEs from the official software, `03 03 03` in some READ responses. Offsets 26 onward are zero in every report observed. A WRITE holds payload offsets 0–60 (HID bytes 3–63), a READ response offsets 0–61 (HID bytes 2–63).
 
 #### READ vs WRITE Report Layout
@@ -811,7 +816,7 @@ MPS is at payload offset 16. In the WRITE buffer: `writeBuf[3 + 16] = writeBuf[1
 writeBuf[19] = 2;    // Set MPS to Constant
 ```
 
-**Example — Changing Force Feedback Strength:**
+**Example — Changing Force Feedback Strength** (hardware-verified):
 
 FF is at payload offset 2. In the WRITE buffer: `writeBuf[3 + 2] = writeBuf[5]`:
 
@@ -858,7 +863,7 @@ Quick reference mapping HID byte positions to tuning fields. A READ response hol
 
 #### Live Change Notifications
 
-The base has been seen to send a tuning report in the [READ response](#0x02--read) format with no READ request before it, as well as after a WRITE that changes a value.
+Wheel-side parameter edits (each increment), wheel-side setup switches, host-sent [SELECT SETUP](#0x01--select-setup) and [TOGGLE](#0x06--toggle) commands, and [WRITE](#0x00--write) commands that change a value all emit an unsolicited 64-byte tuning report in the exact [READ response](#0x02--read) layout and setup byte (observed on hardware).
 
 The firmware supports event-driven tuning change notification — no polling required:
 
@@ -1504,4 +1509,4 @@ Only these steering wheels report APM (Advanced Paddle Mode) via the tuning menu
 | CSLSWGT3 |
 | CSSWFORMV3 |
 
-On hardware observed so far, offset 17 reads `0x01` even with setups outside this list.
+On hardware observed so far, offset 17 is active even outside this list: on a Podium Hub with PBME it reads `0x01` and changes to `0x02` when the tuning menu's analogue paddle setting is changed.
