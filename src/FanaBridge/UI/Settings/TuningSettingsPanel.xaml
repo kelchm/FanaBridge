@@ -6,7 +6,7 @@
         <StackPanel Margin="8">
 
             <Border Background="#332200" BorderBrush="#886600" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,12">
-                <TextBlock Text="&#x26A0;  Tuning features are experimental. They write directly to device firmware settings via USB HID. Use at your own risk."
+                <TextBlock Text="&#x26A0;  Tuning features are a prototype. They change the wheel base's own tuning settings over USB, and the base keeps them after it is switched off. Use at your own risk."
                            TextWrapping="Wrap" Foreground="#FFDDAA" />
             </Border>
 
@@ -20,13 +20,45 @@
             <!-- Shown when tuning is enabled -->
             <StackPanel x:Name="panelEnabled" Visibility="Collapsed">
 
-                <styles:SHButtonPrimary x:Name="btnRefresh" Click="BtnRefresh_Click"
-                                        HorizontalAlignment="Left" Margin="0,0,0,12"
-                                        Content="Refresh from device" />
+                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                    <styles:SHButtonPrimary x:Name="btnRefresh" Click="BtnRefresh_Click" Content="Refresh from device" />
+                    <TextBlock x:Name="txtSource" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" Opacity="0.7" />
+                </StackPanel>
+
+                <Border x:Name="panelProblem" Visibility="Collapsed"
+                        Background="#332200" BorderBrush="#886600" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
+                    <TextBlock x:Name="txtProblem" TextWrapping="Wrap" Foreground="#FFDDAA" />
+                </Border>
+
+                <styles:SHSubSection Title="Setup">
+                    <StackPanel Orientation="Vertical">
+                        <TextBlock x:Name="txtSetup" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,6" />
+                        <TextBlock Text="The base keeps a separate set of values for each setup. Everything below reads and changes the setup the base is using now. Switch setups here or at the wheel."
+                                   TextWrapping="Wrap" Margin="0,0,0,6" Opacity="0.7" />
+                        <WrapPanel x:Name="panelSetupButtons" />
+                        <!-- PROVISIONAL (issue 201): on Auto Setup the change is still sent, with this note. -->
+                        <TextBlock x:Name="txtAutoSetup" Visibility="Collapsed"
+                                   Text="The base is on Auto Setup, where the game sets the tuning values. A change made here is still sent, but it may not last."
+                                   TextWrapping="Wrap" Margin="0,6,0,0" Foreground="#FFDDAA" />
+                    </StackPanel>
+                </styles:SHSubSection>
+
+                <styles:SHSubSection Title="Force Feedback">
+                    <StackPanel Orientation="Vertical">
+                        <StackPanel Orientation="Horizontal">
+                            <Slider x:Name="sldForceFeedback" Width="260" Minimum="0" Maximum="100"
+                                    SmallChange="1" LargeChange="10" IsSnapToTickEnabled="True" TickFrequency="1"
+                                    VerticalAlignment="Center" ValueChanged="SldForceFeedback_ValueChanged" />
+                            <TextBlock x:Name="txtForceFeedback" Width="50" Margin="10,0,0,0" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <TextBlock Text="Sent to the base when you let go of the slider."
+                                   TextWrapping="Wrap" Margin="0,6,0,0" Opacity="0.7" />
+                    </StackPanel>
+                </styles:SHSubSection>
 
                 <styles:SHSubSection Title="Encoder Mode">
                     <StackPanel Orientation="Vertical">
-                        <TextBlock Text="Changes encoder behavior on the button module. Each tuning setup keeps its own encoder mode, so this reads and changes the setup the base is using now. Press Refresh from device after switching setups."
+                        <TextBlock Text="How the button module's rotary switches behave."
                                    TextWrapping="Wrap" Margin="0,0,0,6" Opacity="0.7" />
                         <ComboBox x:Name="cmbEncoderMode"
                                   SelectionChanged="CmbEncoderMode_SelectionChanged"
@@ -36,15 +68,33 @@
                             <ComboBoxItem Content="Constant (Absolute)" Tag="Constant" />
                             <ComboBoxItem Content="Auto" Tag="Auto" />
                         </ComboBox>
-                        <TextBlock x:Name="txtSource" TextWrapping="Wrap" Margin="0,6,0,0" Opacity="0.7" />
-                        <!-- PROVISIONAL (issue 201): on Auto Setup the change is still sent, with this note. -->
-                        <TextBlock x:Name="txtAutoSetup" Visibility="Collapsed"
-                                   Text="The base appears to be on Auto Setup, where the game sets the tuning values. A change made here is still sent, but it may not last."
-                                   TextWrapping="Wrap" Margin="0,6,0,0" Foreground="#FFDDAA" />
-                        <Border x:Name="panelProblem" Visibility="Collapsed"
-                                Background="#332200" BorderBrush="#886600" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,8,0,0">
-                            <TextBlock x:Name="txtProblem" TextWrapping="Wrap" Foreground="#FFDDAA" />
-                        </Border>
+                    </StackPanel>
+                </styles:SHSubSection>
+
+                <styles:SHSubSection Title="All Values on This Setup">
+                    <StackPanel Orientation="Vertical">
+                        <TextBlock Text="Read-only. Values marked unconfirmed are read from where they appear to be, but their meaning or scale hasn't been checked on hardware."
+                                   TextWrapping="Wrap" Margin="0,0,0,6" Opacity="0.7" />
+                        <ItemsControl x:Name="lstFields" Grid.IsSharedSizeScope="True">
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Grid Margin="0,1">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition SharedSizeGroup="Name" />
+                                            <ColumnDefinition SharedSizeGroup="Description" />
+                                            <ColumnDefinition SharedSizeGroup="Value" />
+                                            <ColumnDefinition SharedSizeGroup="Raw" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <TextBlock Grid.Column="0" Text="{Binding Name}" FontWeight="SemiBold" Margin="0,0,12,0" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Description}" Margin="0,0,12,0" Opacity="0.8" />
+                                        <TextBlock Grid.Column="2" Text="{Binding Value}" Margin="0,0,12,0" />
+                                        <TextBlock Grid.Column="3" Text="{Binding Raw}" FontFamily="Consolas" Margin="0,0,12,0" Opacity="0.6" />
+                                        <TextBlock Grid.Column="4" Text="{Binding Note}" Opacity="0.6" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
                     </StackPanel>
                 </styles:SHSubSection>
 
