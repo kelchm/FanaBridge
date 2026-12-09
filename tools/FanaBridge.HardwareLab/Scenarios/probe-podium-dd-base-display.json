@@ -1,205 +1,120 @@
 {
   "id": "probe-podium-dd-base-display",
   "title": "Podium DD1 / DD2: what the wheel base's own display does",
-  "description": "A Podium DD1 or DD2 has a display on the base, and it can show the same telemetry pages as a steering wheel's display. This finds out what the base shows with ITM off and on, what each value of the FF 02 02 command does to it, whether changing page on one display disturbs the other, whether the base goes back to its own screens while the wheel keeps its telemetry, and whether the base display works with no wheel fitted. Needs a Podium DD1 or DD2, and a ClubSport Formula V3 or a hub with a Button Module Endurance.",
+  "description": "A Podium DD1 or DD2 has a display on the base, and it can show the same telemetry pages as a steering wheel's display. This finds out what the base shows with ITM off and when ITM comes back on, whether a page change on one display disturbs the other, what the display command FF 02 02 does with the values 0 and 1, and whether the base display works with no wheel fitted. Needs a Podium DD1 or DD2, and a ClubSport Formula V3 or a hub with a Button Module Endurance.",
   "mode": "standalone",
-  "estimatedMinutes": 15,
+  "estimatedMinutes": 6,
   "templates": {
-    "both": [
+    "look": [
       {
         "type": "observe",
         "id": "look",
-        "text": "{{what}} What did each display do as that happened, and what does it show now?",
-        "detail": "A telemetry page has several boxes (speed, gear, lap times and so on), even when they are empty or show dashes. Add a note for anything that doesn't fit. Then keep watching both displays: the next command is sent as soon as you answer.",
+        "text": "{{what}} What did each display do, and what does it show now?",
+        "detail": "A telemetry page has several boxes (speed, gear, lap times), even when they are empty. Add a note for anything else; a phone photo is welcome.",
         "questions": [
-          { "id": "baseDid", "prompt": "Wheel base display, as you watched", "answers": ["No change", "Changed and stayed changed", "Blinked or went blank, then came back as it was", "Didn't see it"] },
-          { "id": "baseNow", "prompt": "Wheel base display now", "answers": ["The base's own screen", "A telemetry page", "Blank"] },
-          { "id": "wheelDid", "prompt": "Steering wheel display, as you watched", "answers": ["No change", "Changed and stayed changed", "Blinked or went blank, then came back as it was", "Didn't see it"] },
-          { "id": "wheelNow", "prompt": "Steering wheel display now", "answers": ["A telemetry page", "A simple gear or speed page, or a logo", "Blank"] }
-        ]
-      }
-    ],
-    "base": [
-      {
-        "type": "observe",
-        "id": "look",
-        "text": "{{what}} What did the wheel base display do as that happened, and what does it show now?",
-        "detail": "Add a note saying what the screen shows, in a few words. A phone photo is welcome too. Then keep watching: the next command is sent as soon as you answer.",
-        "questions": [
-          { "id": "baseDid", "prompt": "Wheel base display, as you watched", "answers": ["No change", "Changed and stayed changed", "Blinked or went blank, then came back as it was", "Didn't see it"] },
-          { "id": "baseNow", "prompt": "Wheel base display now", "answers": ["The base's own screen", "A telemetry page", "Blank"] }
+          { "id": "baseDid", "prompt": "Base display, as it was sent", "answers": ["No change", "Changed", "Flickered, then as before", "Didn't see"] },
+          { "id": "baseNow", "prompt": "Base display, now", "answers": ["Its own screen", "Telemetry page", "Blank"] },
+          { "id": "wheelDid", "prompt": "Wheel display, as it was sent", "answers": ["No change", "Changed", "Flickered, then as before", "Didn't see"] },
+          { "id": "wheelNow", "prompt": "Wheel display, now", "answers": ["Telemetry page", "Simple page or logo", "Blank"] }
         ]
       }
     ],
     "value": [
       { "type": "set", "id": "set", "output": "raw", "ch": "col03", "title": "FF 02 02, value {{n}}", "hex": "FF 02 02 0{{n}}" },
       { "type": "wait", "id": "settle", "ms": 1200 },
-      { "type": "use", "template": "base", "prefix": "seen", "with": { "what": "A display command was sent (FF 02 02, value {{n}}), with ITM {{itm}}." } }
-    ],
-    "basePage1": [
-      { "type": "set", "id": "set", "output": "raw", "ch": "col03", "title": "Base: asked for telemetry page 1", "hex": "FF 05 04 01 01|wait 150|FF 05 04 01 01|wait 150|FF 05 04 01 01" },
-      { "type": "wait", "id": "settle", "ms": 1200 }
+      { "type": "use", "template": "look", "with": { "what": "A display command was sent (FF 02 02, value {{n}})." } }
     ]
   },
   "steps": [
     {
-      "type": "instruct",
-      "id": "start",
-      "text": "Fit a ClubSport Formula V3, or a hub with a Button Module Endurance. Switch the base on in PC mode and wait until it has finished starting.",
-      "detail": "Close the Fanatec app and FanaLab. Fanatec's background service can change the displays by itself; if you know how to stop it, stop it for this test, and if not, carry on and say so in a note.\n\nThis test switches ITM off and on and changes pages on both displays. It changes no tuning setting. It normally leaves ITM switched on, even if you stop it partway, and switching the base off and on does not undo that: if you had ITM off, switch it off again afterwards where you had switched it off.\n\nIf you stop partway, a display can also be left on a test page. Opening the Fanatec app afterwards is the surest way to get both displays back to normal.\n\nIf a step fails, press Retry once. If it fails again, stop the test and send what you have."
-    },
-    {
       "type": "observe",
-      "id": "wheel",
-      "text": "What is fitted to the base?",
+      "id": "setup",
+      "text": "Which steering wheel is on the base, and how did you have ITM set before this test?",
+      "detail": "Go by how ITM is set in the Fanatec app or in FanaBridge, not by what the display shows.",
       "questions": [
-        { "id": "fitted", "prompt": "Fitted to the base", "answers": ["ClubSport Formula V3", "A hub with a Button Module Endurance"] }
-      ]
-    },
-    {
-      "type": "instruct",
-      "id": "otherWheel",
-      "when": { "answer": "wheel.fitted", "is": "Something else" },
-      "text": "This test is written for those two. With anything else fitted its results can't be read, so stop the test, and tell us what you have: we may be able to make a version for it."
-    },
-    {
-      "type": "observe",
-      "id": "before",
-      "text": "Before this test, how was ITM set for your steering wheel's display?",
-      "detail": "What the display shows right now doesn't settle it: go by how you have it set in the Fanatec app or in FanaBridge.",
-      "questions": [
+        { "id": "fitted", "prompt": "Fitted to the base", "answers": ["ClubSport Formula V3", "Hub with Button Module Endurance"] },
         { "id": "itm", "prompt": "ITM, before this test", "answers": ["On", "Off", "Not sure"], "allowOther": false }
       ]
     },
     {
       "type": "instruct",
-      "id": "offNote",
-      "when": { "answer": "before.itm", "is": "Off" },
-      "text": "This test normally leaves ITM switched on, even if you stop it partway. Once it has finished and its window is closed, switch ITM off again where you had switched it off: the ITM switch in the Fanatec app, or the Screen tab in FanaBridge."
+      "id": "otherWheel",
+      "when": { "answer": "setup.fitted", "is": "Something else" },
+      "text": "This test is written for those two. With anything else fitted its results can't be read, so stop the test, and tell us what you have: we may be able to make a version for it."
+    },
+    {
+      "type": "instruct",
+      "id": "start",
+      "when": { "answer": "setup.itm", "not": "Off" },
+      "text": "Switch the base on in PC mode and wait until it has finished starting. Then watch both displays: commands start when you press Done.",
+      "detail": "Close the Fanatec app and FanaLab. Fanatec's background service can change the displays by itself: if you know how, stop it for this test and start it again afterwards; if not, carry on and say so in a note.\n\nThis test switches ITM off and on and changes pages on both displays. It changes no tuning setting. It leaves ITM switched on, whether it finishes or you stop it. If a display is left on a test page, opening the Fanatec app afterwards puts both back to normal.\n\nIf a step fails, press Retry once. If it fails again, stop the test and send what you have."
+    },
+    {
+      "type": "instruct",
+      "id": "startWasOff",
+      "when": { "answer": "setup.itm", "is": "Off" },
+      "text": "Switch the base on in PC mode and wait until it has finished starting. Then watch both displays: commands start when you press Done.",
+      "detail": "This test leaves ITM switched on, whether it finishes or you stop it, and switching the base off and on does not undo that. Once its window is closed, switch ITM off again where you had switched it off: the ITM switch in the Fanatec app, or the Screen tab in FanaBridge.\n\nClose the Fanatec app and FanaLab. Fanatec's background service can change the displays by itself: if you know how, stop it for this test and start it again afterwards; if not, carry on and say so in a note.\n\nThis test switches ITM off and on and changes pages on both displays. It changes no tuning setting. If a display is left on a test page, opening the Fanatec app afterwards puts both back to normal.\n\nIf a step fails, press Retry once. If it fails again, stop the test and send what you have."
     },
     { "type": "readIdentity", "id": "who" },
-    {
-      "type": "observe",
-      "id": "first",
-      "text": "Look at both displays, before the first display command is sent.",
-      "detail": "A telemetry page has several boxes (speed, gear, lap times and so on), even when they are empty or show dashes. Then keep watching both displays: the next command is sent as soon as you answer.",
-      "questions": [
-        { "id": "baseNow", "prompt": "Wheel base display now", "answers": ["The base's own screen", "A telemetry page", "Blank"] },
-        { "id": "wheelNow", "prompt": "Steering wheel display now", "answers": ["A telemetry page", "A simple gear or speed page, or a logo", "Blank"] }
-      ]
-    },
 
     { "type": "set", "id": "off.gate", "output": "raw", "ch": "col03", "title": "ITM off", "hex": "FF 05 02 00", "allowPersistent": true },
     { "type": "wait", "id": "off.settle", "ms": 1500 },
-    { "type": "use", "template": "both", "prefix": "off", "with": { "what": "ITM was switched off." } },
-
-    { "type": "use", "template": "value", "prefix": "off1", "with": { "n": "1", "itm": "off" } },
-    { "type": "use", "template": "value", "prefix": "off2", "with": { "n": "2", "itm": "off" } },
-    { "type": "use", "template": "value", "prefix": "off0", "with": { "n": "0", "itm": "off" } },
+    { "type": "use", "template": "look", "prefix": "off", "with": { "what": "ITM was switched off." } },
 
     { "type": "set", "id": "on.gate", "output": "raw", "ch": "col03", "title": "ITM on", "hex": "FF 05 02 01", "allowPersistent": true },
     { "type": "wait", "id": "on.settle", "ms": 1500 },
-    { "type": "use", "template": "both", "prefix": "on", "with": { "what": "ITM was switched back on, with no page asked for." } },
+    { "type": "use", "template": "look", "prefix": "on", "with": { "what": "ITM was switched on, with no page set." } },
 
-    { "type": "use", "template": "value", "prefix": "on1", "with": { "n": "1", "itm": "on" } },
-    { "type": "use", "template": "value", "prefix": "on2", "with": { "n": "2", "itm": "on" } },
-    { "type": "use", "template": "value", "prefix": "on3", "with": { "n": "3", "itm": "on" } },
-    { "type": "use", "template": "value", "prefix": "on4", "with": { "n": "4", "itm": "on" } },
-    { "type": "use", "template": "value", "prefix": "on5", "with": { "n": "5", "itm": "on" } },
-    { "type": "use", "template": "value", "prefix": "on6", "with": { "n": "6", "itm": "on" } },
-    { "type": "use", "template": "value", "prefix": "on0", "with": { "n": "0", "itm": "on" } },
-
-    { "type": "use", "template": "basePage1", "prefix": "base1" },
-    { "type": "use", "template": "both", "prefix": "base1", "with": { "what": "The base was asked for telemetry page 1." } },
-
-    { "type": "set", "id": "base2.set", "output": "raw", "ch": "col03", "title": "Base: asked for telemetry page 2", "hex": "FF 05 04 01 02" },
-    { "type": "wait", "id": "base2.settle", "ms": 1200 },
-    { "type": "use", "template": "both", "prefix": "base2", "with": { "what": "The base was asked for telemetry page 2." } },
-
-    { "type": "set", "id": "wheel1.set", "output": "itm", "title": "Wheel: telemetry started, page 1, asked to show speed 123 and lap 42", "page": 1, "values": { "Speed": 123, "Lap": 42 } },
+    { "type": "set", "id": "wheel1.set", "output": "itm", "title": "Wheel: telemetry started, page 1, speed 123 and lap 42", "page": 1, "values": { "Speed": 123, "Lap": 42 } },
     {
       "type": "observe",
       "id": "wheel1.look",
-      "text": "The steering wheel's telemetry was started on page 1 and asked to show a speed of 123 and lap 42. What did each display do as that happened, and what does it show now?",
-      "detail": "Starting the wheel's telemetry is not only about the wheel: it resets ITM, switches ITM off and on again, and sends a display command (FF 02 02, value 0). Then keep watching both displays: the next command is sent as soon as you answer.",
+      "text": "The wheel's telemetry was started on page 1, with speed 123 and lap 42. What did each display do, and what does it show now?",
+      "detail": "Starting the wheel's telemetry resets ITM, switches it off and on, sends a display command (FF 02 02, value 0) and sets the wheel display (3) to page 1.",
       "questions": [
-        { "id": "baseDid", "prompt": "Wheel base display, as you watched", "answers": ["No change", "Changed and stayed changed", "Blinked or went blank, then came back as it was", "Didn't see it"] },
-        { "id": "baseNow", "prompt": "Wheel base display now", "answers": ["The base's own screen", "A telemetry page", "Blank"] },
-        { "id": "wheelDid", "prompt": "Steering wheel display, as you watched", "answers": ["No change", "Changed and stayed changed", "Blinked or went blank, then came back as it was", "Didn't see it"] },
-        { "id": "wheelNow", "prompt": "Steering wheel display now", "answers": ["A telemetry page with both 123 and 42 on it", "A telemetry page with only one of them", "A telemetry page with neither", "A simple gear or speed page, or a logo", "Blank"] }
+        { "id": "baseDid", "prompt": "Base display, as it was sent", "answers": ["No change", "Changed", "Flickered, then as before", "Didn't see"] },
+        { "id": "baseNow", "prompt": "Base display, now", "answers": ["Its own screen", "Telemetry page", "Blank"] },
+        { "id": "wheelNow", "prompt": "Wheel display, now", "answers": ["Telemetry page with 123 and 42", "Telemetry page without them", "Simple page or logo", "Blank"] }
       ]
     },
 
-    { "type": "use", "template": "basePage1", "prefix": "both" },
-    { "type": "use", "template": "both", "prefix": "both", "with": { "what": "The base was asked for telemetry page 1 again." } },
+    { "type": "set", "id": "base1.set", "output": "raw", "ch": "col03", "title": "Base display (1): page 1", "hex": "FF 05 04 01 01|wait 150|FF 05 04 01 01|wait 150|FF 05 04 01 01" },
+    { "type": "wait", "id": "base1.settle", "ms": 1200 },
+    { "type": "use", "template": "look", "prefix": "base1", "with": { "what": "The base display (1) was set to telemetry page 1." } },
 
-    { "type": "set", "id": "wheel2.set", "output": "itm", "title": "Wheel: asked for telemetry page 2", "page": 2 },
-    { "type": "use", "template": "both", "prefix": "wheel2", "with": { "what": "The steering wheel was asked for telemetry page 2." } },
+    { "type": "set", "id": "wheel2.set", "output": "itm", "title": "Wheel display (3): page 2", "page": 2 },
+    { "type": "use", "template": "look", "prefix": "wheel2", "with": { "what": "The wheel display (3) was set to telemetry page 2." } },
 
-    { "type": "set", "id": "base3.set", "output": "raw", "ch": "col03", "title": "Base: asked for telemetry page 3", "hex": "FF 05 04 01 03" },
-    { "type": "wait", "id": "base3.settle", "ms": 1200 },
-    { "type": "use", "template": "both", "prefix": "base3", "with": { "what": "The base was asked for telemetry page 3." } },
-
-    { "type": "set", "id": "park.set", "output": "raw", "ch": "col03", "title": "FF 02 02, value 1", "hex": "FF 02 02 01" },
-    { "type": "wait", "id": "park.settle", "ms": 1200 },
-    { "type": "use", "template": "both", "prefix": "park", "with": { "what": "A display command was sent (FF 02 02, value 1)." } },
-
-    { "type": "set", "id": "unpark.set", "output": "raw", "ch": "col03", "title": "FF 02 02, value 0", "hex": "FF 02 02 00" },
-    { "type": "wait", "id": "unpark.settle", "ms": 1200 },
-    { "type": "use", "template": "both", "prefix": "unpark", "with": { "what": "A display command was sent (FF 02 02, value 0), with no page asked for." } },
-
-    { "type": "use", "template": "basePage1", "prefix": "again" },
-    { "type": "use", "template": "both", "prefix": "again", "with": { "what": "The base was asked for telemetry page 1 once more." } },
-
-    { "type": "set", "id": "legacy.set", "output": "itm", "title": "Wheel: asked for page 6, its simple page", "page": 6 },
-    { "type": "use", "template": "both", "prefix": "legacy", "with": { "what": "The steering wheel was asked for page 6, its simple page." } },
+    { "type": "use", "template": "value", "prefix": "v1", "with": { "n": "1" } },
+    { "type": "use", "template": "value", "prefix": "v0", "with": { "n": "0" } },
 
     {
       "type": "instruct",
       "id": "remove",
-      "text": "Watch the wheel base display, and take the steering wheel off the base. Leave the base switched on.",
-      "detail": "If you stop the test before it asks you to put the wheel back, just put it back."
+      "text": "Watch the base display, and take the steering wheel off the base. Leave the base switched on.",
+      "detail": "If you stop the test before the end, just put the wheel back."
     },
-    { "type": "wait", "id": "nowheel.settle", "ms": 3000 },
-    { "type": "use", "template": "base", "prefix": "nowheel", "with": { "what": "The steering wheel was taken off." } },
-
-    { "type": "set", "id": "nowheel.on", "output": "raw", "ch": "col03", "title": "ITM on, then FF 02 02 value 0", "hex": "FF 05 02 01|wait 100|FF 02 02 00", "allowPersistent": true },
-    { "type": "wait", "id": "nowheel.onsettle", "ms": 500 },
-    { "type": "use", "template": "basePage1", "prefix": "nowheel.page" },
-    { "type": "use", "template": "base", "prefix": "nowheel.page", "with": { "what": "With no wheel fitted, ITM was switched on, a display command was sent (FF 02 02, value 0), and the base was asked for telemetry page 1." } },
-
-    { "type": "set", "id": "nowheel.cold", "output": "raw", "ch": "col03", "title": "ITM off, base asked for page 1, ITM on", "hex": "FF 05 02 00|wait 200|FF 05 04 01 01|wait 200|FF 05 02 01", "allowPersistent": true },
-    { "type": "wait", "id": "nowheel.coldsettle", "ms": 1500 },
-    { "type": "use", "template": "base", "prefix": "nowheel.cold", "with": { "what": "With no wheel fitted, the base was asked for telemetry page 1 again, this time between switching ITM off and on." } },
-
-    { "type": "instruct", "id": "refit", "text": "Watch both displays, put the steering wheel back on the base, and wait until the wheel has finished starting." },
-    { "type": "readIdentity", "id": "back" },
+    { "type": "wait", "id": "nowheel.wait", "ms": 3000 },
+    { "type": "set", "id": "nowheel.set", "output": "raw", "ch": "col03", "title": "No wheel: ITM off, base display (1) page 1, ITM on", "hex": "FF 05 02 00|wait 200|FF 05 04 01 01|wait 200|FF 05 02 01", "allowPersistent": true },
+    { "type": "wait", "id": "nowheel.settle", "ms": 1500 },
     {
       "type": "observe",
-      "id": "refit.look",
-      "text": "The steering wheel was put back on. What did the wheel base display do as that happened, and what does each display show now?",
-      "detail": "Then keep watching both displays: the next command is sent as soon as you answer.",
+      "id": "nowheel.look",
+      "text": "The wheel was taken off. A few seconds later ITM was switched off, the base display (1) was set to telemetry page 1, and ITM was switched on. What did the base display do, and what does it show now?",
+      "detail": "That was the last command. Once you have answered, put the steering wheel back on.",
       "questions": [
-        { "id": "baseDid", "prompt": "Wheel base display, as you watched", "answers": ["No change", "Changed and stayed changed", "Blinked or went blank, then came back as it was", "Didn't see it"] },
-        { "id": "baseNow", "prompt": "Wheel base display now", "answers": ["The base's own screen", "A telemetry page", "Blank"] },
-        { "id": "wheelNow", "prompt": "Steering wheel display now", "answers": ["A telemetry page", "A simple gear or speed page, or a logo", "Blank"] }
+        { "id": "removed", "prompt": "Base display, as the wheel came off", "answers": ["No change", "Changed", "Flickered, then as before", "Didn't see"] },
+        { "id": "baseDid", "prompt": "Base display, as the commands were sent", "answers": ["No change", "Changed", "Flickered, then as before", "Didn't see"] },
+        { "id": "baseNow", "prompt": "Base display, now", "answers": ["Its own screen", "Telemetry page", "Blank"] }
       ]
     },
-
-    { "type": "set", "id": "tidy.set", "output": "raw", "ch": "col03", "title": "FF 02 02, value 1", "hex": "FF 02 02 01" },
-    { "type": "wait", "id": "tidy.settle", "ms": 1200 },
-    { "type": "use", "template": "both", "prefix": "end", "with": { "what": "A display command was sent (FF 02 02, value 1). It is the last command this test sends." } },
 
     {
       "type": "instruct",
       "id": "wasOff",
-      "when": { "answer": "before.itm", "is": "Off" },
+      "when": { "answer": "setup.itm", "is": "Off" },
       "text": "You said ITM was off before this test. It is on now. Once the test has finished and its window is closed, switch it off again where you had switched it off: the ITM switch in the Fanatec app, or the Screen tab in FanaBridge."
-    },
-    {
-      "type": "instruct",
-      "id": "done",
-      "text": "That is the last step. If you stopped Fanatec's background service for this test, start it again once the test says it has finished."
     }
   ]
 }
