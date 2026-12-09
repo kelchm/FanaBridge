@@ -472,8 +472,13 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Contains("S to skip it", words.FailureText(OnlyWaiting, StepFailureKind.TimedOut, "x"));
 
             // Every step of the bundled test that can fail is one that sends, and its own instruction agrees.
+            // The advice is on the start screen, which comes in two versions: one
+            // for a person who had ITM on before the test and one for a person who had it off.
             var scenario = BundledScenarios.Load().Single().Scenario!;
-            Assert.Contains("If a step fails, press Retry once. If it fails again, stop the test and send what you have.", scenario.Steps[0].Detail);
+            var firstSend = scenario.Steps.FindIndex(st => st.Type == StepType.Set);
+            var starts = scenario.Steps.Take(firstSend).Where(st => st.Type == StepType.Instruct && st.Id.StartsWith("start", StringComparison.Ordinal)).ToList();
+            Assert.Equal(2, starts.Count);
+            Assert.All(starts, st => Assert.Contains("If a step fails, press Retry once. If it fails again, stop the test and send what you have.", st.Detail));
             Assert.All(scenario.Steps.Where(st => st.Type == StepType.Set || st.Type == StepType.Blank || st.Type == StepType.ReadIdentity),
                 st => Assert.False(words.CanSkip(st)));
         }
