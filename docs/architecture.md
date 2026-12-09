@@ -10,7 +10,7 @@ Three source projects, layered by dependency:
 |---------|------|
 | **FanaBridge.Core** | SimHub-free device stack: HID transport, Fanatec protocol, profiles, LEDs, display encoding, tuning, diagnostics. References only non-SimHub libraries (HidSharp, Newtonsoft.Json). |
 | **FanaBridge** (plugin) | SimHub / WPF shell: plugin entrypoint, device registry, Control Mapper bridge, settings, UI, display drivers. References Core and Updater. |
-| **FanaBridge.Updater** | Isolated self-updater (release feed, download, file swap). References neither Core nor the plugin — audit boundary for code that rewrites files next to SimHub. |
+| **FanaBridge.Updater** | Isolated self-updater (release feed and manifest, download, file swap). References neither Core nor the plugin — audit boundary for code that rewrites files next to SimHub. |
 
 One developer tool sits outside the shipped layers: **`tools/FanaBridge.HardwareLab`**, the hardware lab ([Hardware Testing](hardware-testing.md)). It references Core only, nothing in `src/` references it, and it is never merged into the plugin.
 

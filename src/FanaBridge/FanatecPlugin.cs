@@ -630,8 +630,19 @@ namespace FanaBridge
             if (!_updaterInitialized)
             {
                 _updaterInitialized = true;
+                LogSimHubVersion();
                 InitializeUpdater();
             }
+        }
+
+        private static void LogSimHubVersion()
+        {
+            string running = SimHubHost.Version ?? "unknown";
+            if (SimHubHost.IsTooOld)
+                SimHub.Logging.Current.Warn("FanaBridge: requires SimHub "
+                    + BuildIdentity.MinimumSimHubVersion + " or later, running in " + running);
+            else
+                SimHub.Logging.Current.Info("FanaBridge: running in SimHub " + running);
         }
 
         /// <summary>
@@ -749,7 +760,8 @@ namespace FanaBridge
                     GitHubHttpClient.GetBytesAsync,
                     GitHubHttpClient.LatestReleaseUrl,
                     msg => SimHub.Logging.Current.Info(msg),
-                    msg => SimHub.Logging.Current.Warn(msg));
+                    msg => SimHub.Logging.Current.Warn(msg),
+                    simHubVersion: SimHubHost.Version);
                 _updateService.Changed += _ => UpdateStateChanged?.Invoke();
 
                 // One CTS for the updater's whole lifetime — it also covers

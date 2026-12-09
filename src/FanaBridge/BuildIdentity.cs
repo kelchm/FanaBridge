@@ -27,6 +27,9 @@ namespace FanaBridge
         /// <summary>Short git commit hash, or null if not embedded (e.g. built without git).</summary>
         public static string CommitHash => Metadata("CommitHash");
 
+        /// <summary>Oldest SimHub this build supports, from <c>.simhub-min-version</c>.</summary>
+        public static string MinimumSimHubVersion => Metadata("MinimumSimHubVersion");
+
         /// <summary>
         /// Full build identity, e.g. "0.4.0 · Debug · a6d7872", omitting the
         /// configuration and/or commit when they aren't embedded.

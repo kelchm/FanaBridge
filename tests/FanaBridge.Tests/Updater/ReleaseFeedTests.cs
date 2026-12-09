@@ -41,6 +41,53 @@ namespace FanaBridge.Tests.Updater
             Assert.Equal("9715efce0123456789abcdef0123456789abcdef0123456789abcdef01234567", info.DigestHex);
             Assert.True(info.CanSelfInstall);
             Assert.Null(info.InstallBlockedReason);
+            Assert.Null(info.ManifestUrl);
+        }
+
+        [Theory]
+        [InlineData("FanaBridge-0.7.0.json", "https://example.com/m.json", "https://example.com/m.json")]
+        [InlineData("FanaBridge-0.7.1.json", "https://example.com/m.json", null)]
+        [InlineData("manifest.json", "https://example.com/m.json", null)]
+        public void Parse_Manifest_FoundOnlyUnderTheZipsName(string assetName, string assetUrl, string? expected)
+        {
+            string manifest = @"{ ""name"": """ + assetName + @""", ""browser_download_url"": """ + assetUrl + @""" }";
+            string zip = @"{
+    ""name"": ""FanaBridge-0.7.0.zip"",
+    ""browser_download_url"": ""https://example.com/z.zip"",
+    ""size"": 1,
+    ""digest"": ""sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""
+  }";
+
+            // Asset order must not matter.
+            foreach (string assets in new[] { zip + ", " + manifest, manifest + ", " + zip })
+            {
+                string json = @"{ ""tag_name"": ""v0.7.0"", ""html_url"": ""https://example.com/r"", ""assets"": ["
+                    + assets + "] }";
+                ReleaseInfo? info = ReleaseFeed.Parse(json, out string? error);
+                Assert.Null(error);
+                Assert.Equal(expected, info!.ManifestUrl);
+                Assert.True(info.CanSelfInstall);
+            }
+        }
+
+        [Fact]
+        public void Parse_ManifestWithoutDownloadUrl_IsNotifyOnly()
+        {
+            string json = @"{ ""tag_name"": ""v0.7.0"", ""html_url"": ""https://example.com/r"", ""assets"": [
+  { ""name"": ""FanaBridge-0.7.0.json"", ""browser_download_url"": """" },
+  {
+    ""name"": ""FanaBridge-0.7.0.zip"",
+    ""browser_download_url"": ""https://example.com/z.zip"",
+    ""size"": 1,
+    ""digest"": ""sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""
+  } ] }";
+
+            ReleaseInfo? info = ReleaseFeed.Parse(json, out string? error);
+
+            Assert.Null(error);
+            Assert.Null(info!.ManifestUrl);
+            Assert.False(info.CanSelfInstall);
+            Assert.Contains("manifest", info.InstallBlockedReason);
         }
 
         [Fact]
