@@ -2944,21 +2944,35 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(2, transport.Col01Sent.Count);
             Assert.Equal(0x50, transport.Col01Sent[1][4]);
 
+            // Open + close completing entirely between two frames still repaints on next frame.
+            displayNow = displayNow.AddSeconds(1);
+            tuningNowMs += 1_000;
+            feedInput!(pressed, 34);
+            tuningNowMs += 100;
+            feedInput!(released, 34);
+            tuningNowMs += 100;
+            feedInput!(pressed, 34);
+            tuningNowMs += 100;
+            feedInput!(released, 34);
+            inst.DataUpdate(null, ref idleData);
+            Assert.Equal(3, transport.Col01Sent.Count);
+            Assert.Equal(0x50, transport.Col01Sent[2][4]);
+
             // Unsolicited FF 03 past connect grace recovers from desync and pauses 0x50.
             var ff03 = new byte[64]; ff03[0] = 0xFF; ff03[1] = 0x03; ff03[2] = 0x02;
             transport.Tuning.Enqueue(ff03);
             displayNow = displayNow.AddSeconds(20);
             tuningNowMs += 20_000;
             inst.DataUpdate(null, ref idleData);
-            Assert.Equal(2, transport.Col01Sent.Count);
+            Assert.Equal(3, transport.Col01Sent.Count);
 
             // Display test ending resets stale open state so logo resumes cleanly.
             plugin.DisplayTestActive = true;
             inst.DataUpdate(null, ref idleData);
             plugin.DisplayTestActive = false;
             inst.DataUpdate(null, ref idleData);
-            Assert.Equal(3, transport.Col01Sent.Count);
-            Assert.Equal(0x50, transport.Col01Sent[2][4]);
+            Assert.Equal(4, transport.Col01Sent.Count);
+            Assert.Equal(0x50, transport.Col01Sent[3][4]);
 
             // Leaving logo modes disposes the watch cleanly.
             inst.DisplaySettingsForTest.IdleDisplayMode = DisplaySettings.IdleModeBlank;

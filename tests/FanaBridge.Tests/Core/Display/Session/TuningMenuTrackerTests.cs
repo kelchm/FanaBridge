@@ -12,12 +12,13 @@ namespace FanaBridge.Tests.Core.Display.Session
 
         private static byte[] InputReport(bool held) => DisplayButtonTrackerTests.Report(held);
 
-        private static byte[] TuningReport()
+        private static byte[] TuningReport(byte ff = 0x64)
         {
             var r = new byte[64];
             r[0] = 0xFF;
             r[1] = 0x03;
             r[2] = 0x02;
+            r[4] = ff;
             return r;
         }
 
@@ -72,8 +73,15 @@ namespace FanaBridge.Tests.Core.Display.Session
             Tap(t, clock);
             Assert.False(t.IsOpen);
 
-            // Long hold from closed also leaves menu open.
+            // Long hold from closed leaves latched state closed (so a closed-menu hold
+            // that does not open the menu never wedges logo resends paused).
             Tap(t, clock, holdMs: 2_500);
+            Assert.False(t.IsOpen);
+
+            // If a closed-menu long hold DOES switch Standard ↔ Advanced on hardware,
+            // the base emits a changed FF 03 report, which marks the menu open.
+            clock.T += TuningMenuTracker.DefaultConnectGraceMs;
+            t.OnTuningReport(TuningReport(ff: 0x3C));
             Assert.True(t.IsOpen);
 
             // Short tap closes again.
@@ -82,24 +90,30 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
-        public void UnsolicitedTuningReport_IgnoredDuringConnectGrace_MarksOpenAfterwards()
+        public void UnsolicitedTuningReport_IgnoredDuringConnectGrace_AndIdenticalPollsIgnored()
         {
             var clock = new Clock();
             var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
 
-            // Connect-time FF 03 push (~100 ms to <2 s after start) is ignored.
+            // Connect-time FF 03 push (~100 ms to <2 s after start) is ignored,
+            // and seeds the baseline payload for read-poll deduplication.
             clock.T += 100;
-            t.OnTuningReport(TuningReport());
+            t.OnTuningReport(TuningReport(ff: 0x64));
             Assert.False(t.IsOpen);
 
             clock.T += TuningMenuTracker.DefaultConnectGraceMs - 101;
-            t.OnTuningReport(TuningReport());
+            t.OnTuningReport(TuningReport(ff: 0x64));
             Assert.False(t.IsOpen);
 
-            // Once past connect grace, an unsolicited FF 03 recovers from desync
-            // (e.g. tuning menu was already open before watching began).
+            // Once past connect grace, an identical report (e.g. an external FF 03 02 read poll)
+            // must not falsely mark the tuning menu open.
             clock.T += 1;
-            t.OnTuningReport(TuningReport());
+            t.OnTuningReport(TuningReport(ff: 0x64));
+            Assert.False(t.IsOpen);
+
+            // A changed payload recovers from desync (e.g. tuning menu was already open
+            // before watching began and the user nudged a setting).
+            t.OnTuningReport(TuningReport(ff: 0x63));
             Assert.True(t.IsOpen);
 
             // Closing via Button 28 clears it cleanly.
@@ -265,15 +279,16 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
-        public void DeadWatch_ClearsIsOpenImmediately_AndRestartsFreshAfterRetry()
+        public void DeadWatch_FailsOpenWhileDown_AndPreservesOpenStateOnSameAttachmentRestart()
         {
             var r = new Rig();
             r.F.Follow(true, TransportA, "PHUB/PBMR#1");
             r.TapButton28();
             Assert.True(r.F.IsOpen);
+            int transitionsBeforeDrop = r.F.TransitionCount;
+            Assert.True(transitionsBeforeDrop > 0);
 
-            // If the watch dies while menu looked open, IsOpen drops to false immediately
-            // (never stuck paused without a live Button 28 reader).
+            // While the watch is dead, IsOpen fails open (never stuck paused if recovery fails).
             r.Watches[0].IsAlive = false;
             Assert.False(r.F.IsOpen);
 
@@ -282,13 +297,21 @@ namespace FanaBridge.Tests.Core.Display.Session
             r.F.Follow(true, TransportA, "PHUB/PBMR#1");
             Assert.Single(r.Watches);
 
+            // Same transport + same attachment restart preserves the latched open state and
+            // keeps TransitionCount monotonic, so the user's closing tap closes cleanly
+            // instead of inverting the toggle.
             r.Clock.T += 1;
             r.F.Follow(true, TransportA, "PHUB/PBMR#1");
             Assert.Equal(2, r.Watches.Count);
             Assert.Equal(2, r.Taps.Count);
             Assert.True(r.Watches[0].Disposed);
             Assert.True(r.Taps[0].Disposed);
+            Assert.True(r.F.IsOpen);
+            Assert.True(r.F.TransitionCount >= transitionsBeforeDrop);
+
+            r.TapButton28();
             Assert.False(r.F.IsOpen);
+            Assert.True(r.F.TransitionCount > transitionsBeforeDrop);
         }
 
         [Fact]

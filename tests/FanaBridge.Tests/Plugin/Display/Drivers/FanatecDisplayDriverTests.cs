@@ -1302,5 +1302,45 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             Assert.Equal(2, transport.SentCol01Reports.Count);
             Assert.Equal(BlankFrame(), transport.SentCol01Reports[1]);
         }
+
+        [Fact]
+        public void BuiltInScreen_OpenAndCloseBetweenFrames_StillRepaintsOnNextFrame()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            bool menuOpen = false;
+            int transitions = 0;
+            var settings = new DisplaySettings
+            {
+                DisplayMode = "Gear",
+                IdleDisplayMode = DisplaySettings.IdleModeLogo,
+                IdleDisplayMinutes = 0,
+            };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true,
+                clock: () => clock.Now,
+                isTuningMenuOpen: () => menuOpen,
+                tuningMenuTransitionCount: () => transitions);
+
+            driver.Update(NotRunningData());
+            Assert.Single(transport.SentCol01Reports);
+
+            // Menu opens and closes completely between two display frames (driver never
+            // observes menuOpen == true), well inside the 15 s resend interval.
+            clock.Advance(TimeSpan.FromSeconds(1));
+            transitions += 2;
+
+            driver.Update(NotRunningData());
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogo), transport.SentCol01Reports[1]);
+
+            // Normal 15 s throttling holds when no further transitions occur.
+            clock.Advance(TimeSpan.FromSeconds(14));
+            driver.Update(NotRunningData());
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            driver.Update(NotRunningData());
+            Assert.Equal(3, transport.SentCol01Reports.Count);
+        }
     }
 }

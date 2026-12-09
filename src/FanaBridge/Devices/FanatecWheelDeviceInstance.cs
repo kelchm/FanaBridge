@@ -1000,7 +1000,8 @@ namespace FanaBridge.Devices
                 _displayManager = new FanatecDisplayDriver(
                     plugin.Display, _displaySettings, hasLogoScreens,
                     clock: DisplayClockForTest,
-                    isTuningMenuOpen: () => _tuningMenu.IsOpen);
+                    isTuningMenuOpen: () => _tuningMenu.IsOpen,
+                    tuningMenuTransitionCount: () => _tuningMenu.TransitionCount);
                 SimHub.Logging.Current.Info(
                     "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: Created display manager");
             }

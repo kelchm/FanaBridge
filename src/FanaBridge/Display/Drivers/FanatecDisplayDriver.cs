@@ -18,6 +18,8 @@ namespace FanaBridge.Display.Drivers
         private readonly DisplayEncoder _display;
         private readonly Func<DateTime> _clock;
         private readonly Func<bool> _isTuningMenuOpen;
+        private readonly Func<int> _tuningMenuTransitionCount;
+        private int _knownTuningTransitions;
         private volatile DisplaySettings _settings;
 
         private string _currentText = "";
@@ -62,13 +64,16 @@ namespace FanaBridge.Display.Drivers
             DisplaySettings settings,
             bool hasLogoScreens = false,
             Func<DateTime> clock = null,
-            Func<bool> isTuningMenuOpen = null)
+            Func<bool> isTuningMenuOpen = null,
+            Func<int> tuningMenuTransitionCount = null)
         {
             _display = display ?? throw new ArgumentNullException(nameof(display));
             _settings = settings ?? new DisplaySettings();
             HasLogoScreens = hasLogoScreens;
             _clock = clock ?? (() => DateTime.UtcNow);
             _isTuningMenuOpen = isTuningMenuOpen;
+            _tuningMenuTransitionCount = tuningMenuTransitionCount;
+            _knownTuningTransitions = tuningMenuTransitionCount != null ? tuningMenuTransitionCount() : 0;
             _knownWrites = display.WriteCount;
             _noGame = new NoGameTimer(_settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode,
                 _settings.IdleDisplayMinutes);
@@ -150,6 +155,20 @@ namespace FanaBridge.Display.Drivers
             {
                 _knownWrites = writes;
                 ResetRenderedState();
+            }
+
+            // A tuning-menu open+close cycle may complete entirely between two display
+            // frames, leaving the OLED dark without Update ever seeing IsTuningMenuOpen()
+            // true. Drop the built-in screen latch so the logo repaints on this frame.
+            if (_tuningMenuTransitionCount != null)
+            {
+                int tuningTransitions = _tuningMenuTransitionCount();
+                if (tuningTransitions != _knownTuningTransitions)
+                {
+                    _knownTuningTransitions = tuningTransitions;
+                    _shownBuiltInScreen = null;
+                    _lastScreenSentAt = DateTime.MinValue;
+                }
             }
 
             DisplayContent content = DisplayDecision.Decide(

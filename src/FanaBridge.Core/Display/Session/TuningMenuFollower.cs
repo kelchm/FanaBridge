@@ -1,4 +1,5 @@
 using System;
+using System.Threading;
 using FanaBridge.Core.Transport;
 
 namespace FanaBridge.Core.Display.Session
@@ -30,6 +31,9 @@ namespace FanaBridge.Core.Display.Session
         private volatile IInputWatch _watch;
         private IDisposable _tuningTap;
         private long _nextTryAt = long.MinValue / 2;
+        private bool _hasStartedForAttachment;
+        private bool _preservedOpen;
+        private int _baseTransitions;
 
         /// <param name="locate">Where HID Button 28 sits in the transport's col01 input report; null when absent.</param>
         /// <param name="startInputWatch">Starts reading col01 input reports on the transport; null when it can't.</param>
@@ -91,16 +95,27 @@ namespace FanaBridge.Core.Display.Session
                 var watch = _watch;
                 if ((watch == null || !watch.IsAlive) && now >= _nextTryAt)
                 {
-                    StopWatchLocked();
+                    bool restart = _hasStartedForAttachment;
+                    StopWatchLocked(preserveOpen: restart);
                     _nextTryAt = now + RetryMs;
-                    // Fresh tracker: anything pressed while the watch was down was unseen.
-                    var tracker = new TuningMenuTracker(_place.Value, _now);
+                    // On a transient col01 watch restart for the same transport and
+                    // attachment, keep the last latched open state (and skip connect
+                    // grace) so closing the menu after watch recovery does not invert
+                    // the toggle. A disconnect, reseat, or Stop() clears _preservedOpen.
+                    var tracker = new TuningMenuTracker(
+                        _place.Value,
+                        _now,
+                        initialOpen: restart && _preservedOpen,
+                        connectGraceMs: restart ? 0 : TuningMenuTracker.DefaultConnectGraceMs,
+                        initialTransitionCount: Volatile.Read(ref _baseTransitions));
                     IInputWatch started = null;
                     try { started = _startInputWatch(transport, tracker.OnInputReport); }
                     catch { }
 
                     if (started != null && started.IsAlive)
                     {
+                        _hasStartedForAttachment = true;
+                        _preservedOpen = false;
                         _watch = started;
                         _tracker = tracker;
                         // Only tap FF 03 while the Button 28 watch is alive: without Button 28
@@ -147,8 +162,29 @@ namespace FanaBridge.Core.Display.Session
             }
         }
 
+        /// <summary>
+        /// Monotonic count of tuning-menu state transitions across the follower's
+        /// lifetime, lock-free so the display driver can detect an open+close cycle
+        /// that finished between two frames.
+        /// </summary>
+        public int TransitionCount
+        {
+            get
+            {
+                var tracker = _tracker;
+                return tracker != null ? tracker.TransitionCount : Volatile.Read(ref _baseTransitions);
+            }
+        }
+
         /// <summary>Clears any open state on the active tracker without restarting the watch.</summary>
-        public void Reset() => _tracker?.Reset();
+        public void Reset()
+        {
+            lock (_lock)
+            {
+                _preservedOpen = false;
+                _tracker?.Reset();
+            }
+        }
 
         /// <summary>Stops following until the next <see cref="Follow"/>.</summary>
         public void Stop()
@@ -161,7 +197,9 @@ namespace FanaBridge.Core.Display.Session
 
         private void StopLocked()
         {
-            StopWatchLocked();
+            StopWatchLocked(preserveOpen: false);
+            _hasStartedForAttachment = false;
+            _preservedOpen = false;
             _place = null;
             _located = false;
             _watchFailLogged = false;
@@ -170,13 +208,22 @@ namespace FanaBridge.Core.Display.Session
             _nextTryAt = long.MinValue / 2;
         }
 
-        private void StopWatchLocked()
+        private void StopWatchLocked(bool preserveOpen)
         {
             try { _tuningTap?.Dispose(); } catch { }
             _tuningTap = null;
             try { _watch?.Dispose(); } catch { }
             _watch = null;
-            _tracker = null;
+            var old = _tracker;
+            if (old != null)
+            {
+                if (preserveOpen)
+                    _preservedOpen = old.LatchedOpen;
+                // Record the tracker's transition count before clearing _tracker so
+                // TransitionCount stays monotonic for concurrent lock-free readers.
+                Volatile.Write(ref _baseTransitions, old.TransitionCount);
+                _tracker = null;
+            }
         }
     }
 }
