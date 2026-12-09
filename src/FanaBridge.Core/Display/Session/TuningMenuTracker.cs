@@ -1,0 +1,144 @@
+using System;
+using FanaBridge.Core.Transport;
+
+namespace FanaBridge.Core.Display.Session
+{
+    /// <summary>
+    /// Tracks whether the wheel's on-screen tuning/setup menu is open so a basic
+    /// OLED display's periodic built-in logo refresh (<c>0x50</c>) does not
+    /// overwrite it. Fed from the col01 input watch thread (HID Button 28) and
+    /// optionally from the col03 reader thread (unsolicited <c>FF 03</c> tuning
+    /// pushes); asked from the device update thread.
+    ///
+    /// Hardware-grounded on CS DD+ + Podium Hub + PBMR:
+    /// - HID Button 28 fires cleanly on every tuning-menu press and release.
+    /// - The PBMR tuning menu does NOT auto-close (observed >50 s with hands off),
+    ///   so there is no short inactivity timeout.
+    /// - Holding Button 28 (~2–3 s) toggles Standard ↔ Advanced menu mode without
+    ///   closing the menu; a release after <see cref="LongHoldMs"/> keeps the menu
+    ///   marked open instead of inverting the toggle.
+    /// - In-menu navigation inputs are swallowed by firmware; editing a value emits
+    ///   an unsolicited col03 <c>FF 03</c> report, which recovers from desync if the
+    ///   menu was already open before watching started (after the initial connect-time
+    ///   <c>FF 03</c> push window).
+    /// </summary>
+    public sealed class TuningMenuTracker
+    {
+        /// <summary>
+        /// Holding the tuning-menu button at least this long switches between
+        /// Standard and Advanced tuning mode rather than closing the menu.
+        /// </summary>
+        public const int DefaultLongHoldMs = 1_500;
+
+        /// <summary>
+        /// Grace window after tracker creation during which an unsolicited
+        /// <c>FF 03</c> report is ignored: wheelbases push one tuning report
+        /// ~0.1–1 s after connect/power-on without the tuning menu being open.
+        /// </summary>
+        public const int DefaultConnectGraceMs = 2_000;
+
+        private readonly byte _reportId;
+        private readonly int _index;
+        private readonly byte _mask;
+        private readonly Func<long> _now;
+        private readonly long _startedAtMs;
+        private readonly object _lock = new object();
+
+        // Under _lock:
+        private bool _open;
+        private bool _held;
+        private long _pressStartMs;
+
+        /// <summary>Minimum hold duration (ms) treated as a Standard/Advanced mode hold rather than a close tap.</summary>
+        public int LongHoldMs { get; set; } = DefaultLongHoldMs;
+
+        /// <summary>Initial window (ms) after creation in which <c>FF 03</c> reports are ignored as connect-time pushes.</summary>
+        public int ConnectGraceMs { get; set; } = DefaultConnectGraceMs;
+
+        /// <param name="place">Where HID Button 28 sits in the col01 input report.</param>
+        /// <param name="nowMs">Monotonic millisecond clock.</param>
+        public TuningMenuTracker(ButtonPlace place, Func<long> nowMs)
+        {
+            _reportId = place.ReportId;
+            _index = place.ByteIndex;
+            _mask = place.Mask;
+            _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
+            _startedAtMs = _now();
+        }
+
+        /// <summary>
+        /// True while the tuning menu is believed to be open, or while the
+        /// tuning-menu button is currently held down.
+        /// </summary>
+        public bool IsOpen
+        {
+            get
+            {
+                lock (_lock)
+                    return _open || _held;
+            }
+        }
+
+        /// <summary>Takes one col01 input report, report id first.</summary>
+        public void OnInputReport(byte[] report, int length)
+        {
+            if (report == null || length <= _index || (_reportId != 0 && report[0] != _reportId))
+                return;
+
+            long now = _now();
+            bool held = (report[_index] & _mask) != 0;
+
+            lock (_lock)
+            {
+                if (held && !_held)
+                {
+                    _held = true;
+                    _pressStartMs = now;
+                }
+                else if (!held && _held)
+                {
+                    _held = false;
+                    long heldMs = now - _pressStartMs;
+                    if (heldMs < LongHoldMs)
+                        _open = !_open;
+                    else
+                        _open = true;
+                }
+            }
+        }
+
+        /// <summary>
+        /// Notifies the tracker of an unsolicited col03 <c>FF 03</c> tuning report
+        /// (after filtering out FanaBridge's own tuning reads). Outside the initial
+        /// connect grace window, this marks the menu open to recover from desync
+        /// when the menu was already open before watching started.
+        /// </summary>
+        public void OnTuningReport(byte[] report)
+        {
+            if (report == null || report.Length == 0)
+                return;
+
+            long now = _now();
+            lock (_lock)
+            {
+                if (now - _startedAtMs < ConnectGraceMs)
+                    return;
+
+                _open = true;
+            }
+        }
+
+        /// <summary>
+        /// Clears the open/held state (e.g. after a display test overwrote the
+        /// screen) without restarting the initial connect grace window.
+        /// </summary>
+        public void Reset()
+        {
+            lock (_lock)
+            {
+                _open = false;
+                _held = false;
+            }
+        }
+    }
+}

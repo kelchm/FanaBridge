@@ -1157,5 +1157,150 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             driver.Update(MakeData(gear: "3"));
             Assert.Equal(3, transport.SentCol01Reports.Count);
         }
+
+        // ── Tuning menu suppression (issue #214) ─────────────────────────
+
+        [Fact]
+        public void BuiltInScreen_PausesWhileTuningMenuOpen_AndRepaintsImmediatelyOnClose()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            bool menuOpen = false;
+            var settings = new DisplaySettings
+            {
+                DisplayMode = "Gear",
+                IdleDisplayMode = DisplaySettings.IdleModeLogo,
+            };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true,
+                clock: () => clock.Now,
+                isTuningMenuOpen: () => menuOpen);
+
+            // Initial logo sent when idle.
+            driver.Update(NotRunningData());
+            Assert.Single(transport.SentCol01Reports);
+            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogo), transport.SentCol01Reports[0]);
+
+            // User opens tuning menu 5 s later and leaves it open >60 s (PBMR has no auto-close).
+            clock.Advance(TimeSpan.FromSeconds(5));
+            menuOpen = true;
+            for (int i = 0; i < 6; i++)
+            {
+                driver.Update(NotRunningData());
+                clock.Advance(TimeSpan.FromSeconds(15));
+            }
+            // Zero 0x50 resends while menu is open.
+            Assert.Single(transport.SentCol01Reports);
+
+            // User closes tuning menu via Button 28 (leaves PBMR OLED blank):
+            // next frame must immediately repaint 0x50 rather than waiting 15 s.
+            menuOpen = false;
+            driver.Update(NotRunningData());
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogo), transport.SentCol01Reports[1]);
+
+            // Normal 15 s keepalive cadence resumes from the repaint.
+            clock.Advance(TimeSpan.FromSeconds(14));
+            driver.Update(NotRunningData());
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+            clock.Advance(TimeSpan.FromSeconds(1));
+            driver.Update(NotRunningData());
+            Assert.Equal(3, transport.SentCol01Reports.Count);
+        }
+
+        [Fact]
+        public void BuiltInScreen_OpenedAndClosedWithinResendInterval_StillRepaintsImmediately()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            bool menuOpen = false;
+            var settings = new DisplaySettings { DisplayMode = DisplaySettings.ModeLogoInverted };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true,
+                clock: () => clock.Now,
+                isTuningMenuOpen: () => menuOpen);
+
+            driver.Update(MakeData(gear: "1"));
+            Assert.Single(transport.SentCol01Reports);
+
+            // Open menu at +2 s, close at +4 s (still well inside the 15 s interval).
+            clock.Advance(TimeSpan.FromSeconds(2));
+            menuOpen = true;
+            driver.Update(MakeData(gear: "1"));
+            Assert.Single(transport.SentCol01Reports);
+
+            clock.Advance(TimeSpan.FromSeconds(2));
+            menuOpen = false;
+            driver.Update(MakeData(gear: "1"));
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+            Assert.Equal(ScreenFrame(DisplayEncoder.ScreenLogoInverted), transport.SentCol01Reports[1]);
+        }
+
+        [Fact]
+        public void IdleLogoExpiry_WhileTuningMenuOpen_DefersBlankUntilMenuCloses()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            bool menuOpen = false;
+            var settings = new DisplaySettings
+            {
+                DisplayMode = "Gear",
+                IdleDisplayMode = DisplaySettings.IdleModeLogo,
+                IdleDisplayMinutes = 1,
+            };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true,
+                clock: () => clock.Now,
+                isTuningMenuOpen: () => menuOpen);
+
+            driver.Update(NotRunningData());
+            Assert.Single(transport.SentCol01Reports);
+
+            // Open menu before expiry, then let the 1-minute idle timer expire while menu is open.
+            clock.Advance(TimeSpan.FromSeconds(50));
+            menuOpen = true;
+            driver.Update(NotRunningData());
+            clock.Advance(TimeSpan.FromSeconds(20));
+            driver.Update(NotRunningData());
+            // Must not send a blanking 0x02 over the open tuning menu.
+            Assert.Single(transport.SentCol01Reports);
+
+            // Once menu closes, blank goes out cleanly.
+            menuOpen = false;
+            driver.Update(NotRunningData());
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+            Assert.Equal(BlankFrame(), transport.SentCol01Reports[1]);
+        }
+
+        [Fact]
+        public void ModeNoneHandBack_WhileTuningMenuOpen_DefersBlankUntilMenuCloses()
+        {
+            var transport = new RecordingTransport();
+            var clock = new FakeClock();
+            bool menuOpen = false;
+            var settings = new DisplaySettings
+            {
+                DisplayMode = DisplaySettings.ModeNone,
+                IdleDisplayMode = DisplaySettings.IdleModeLogo,
+                IdleDisplayMinutes = 1,
+            };
+            var driver = new FanatecDisplayDriver(
+                new DisplayEncoder(transport), settings, hasLogoScreens: true,
+                clock: () => clock.Now,
+                isTuningMenuOpen: () => menuOpen);
+
+            driver.Update(NotRunningData());
+            Assert.Single(transport.SentCol01Reports);
+
+            menuOpen = true;
+            clock.Advance(TimeSpan.FromMinutes(2));
+            driver.Update(NotRunningData());
+            Assert.Single(transport.SentCol01Reports);
+
+            menuOpen = false;
+            driver.Update(NotRunningData());
+            Assert.Equal(2, transport.SentCol01Reports.Count);
+            Assert.Equal(BlankFrame(), transport.SentCol01Reports[1]);
+        }
     }
 }

@@ -50,6 +50,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             public bool Connected;
             public FakeReportStream Identity { get; } = new FakeReportStream();
             public FakeReportStream Itm { get; } = new FakeReportStream();
+            public FakeReportStream Tuning { get; } = new FakeReportStream();
             // Recorded col01/col03 output (copied — the encoders reuse their buffers)
             // so display and ITM tests can assert exactly what reached the wire.
             public List<byte[]> Col01Sent { get; } = new List<byte[]>();
@@ -80,7 +81,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             public IReportStream IdentityReports => Identity;
             public IReportStream ItmReports => Itm;
             public IReportStream SrmReports => FakeReportStream.Empty;
-            public IReportStream TuningReports => FakeReportStream.Empty;
+            public IReportStream TuningReports => Tuning;
             public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
             public int Col03MaxInputReportLength => 64;
             public int Col01MaxInputReportLength => 34;
@@ -2866,6 +2867,103 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(names.Count, names.Distinct().Count());
             foreach (ItmPage page in Enum.GetValues(typeof(ItmPage)))
                 Assert.Contains(page, pages);
+        }
+
+        // ── Built-in logo tuning-menu pause (issue #214) ─────────────────
+
+        private sealed class FakeInputWatch : IInputWatch
+        {
+            public bool IsAlive { get; set; } = true;
+            public bool Disposed;
+            public void Dispose() { Disposed = true; IsAlive = false; }
+        }
+
+        [Fact]
+        public void BasicOledLogo_PausesDuringTuningMenu_RepaintsOnClose_AndCleansUpWatch()
+        {
+            using var noSettings = NoPersistedSettings();
+            var plugin = PluginWithWheel("PSWBMW", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+
+            var inst = InstanceFor("PSWBMW");
+            inst.PluginResolver = () => plugin;
+
+            long tuningNowMs = 10_000;
+            DateTime displayNow = new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc);
+            var watches = new List<FakeInputWatch>();
+            Action<byte[], int>? feedInput = null;
+            var btn28 = new ButtonPlace { ReportId = 1, ByteIndex = 4, Mask = 0x80 };
+
+            inst.LocateTuningButtonForTest = _ => btn28;
+            inst.WatchCol01ForTest = (_, cb) =>
+            {
+                feedInput = cb;
+                var w = new FakeInputWatch();
+                watches.Add(w);
+                return w;
+            };
+            inst.TuningClockForTest = () => tuningNowMs;
+            inst.DisplayClockForTest = () => displayNow;
+
+            var idleData = new GameData();
+
+            // Non-logo modes must not open a col01 watch.
+            inst.DisplaySettingsForTest.DisplayMode = "Gear";
+            inst.DisplaySettingsForTest.IdleDisplayMode = DisplaySettings.IdleModeBlank;
+            inst.DataUpdate(null, ref idleData);
+            Assert.Empty(watches);
+
+            // Switch to idle logo: watch starts, initial 0x50 logo is sent.
+            inst.DisplaySettingsForTest.IdleDisplayMode = DisplaySettings.IdleModeLogo;
+            inst.DataUpdate(null, ref idleData);
+            Assert.Single(watches);
+            Assert.Single(transport.Col01Sent);
+            Assert.Equal(0x50, transport.Col01Sent[0][4]);
+
+            // Short tap on Button 28 opens tuning menu.
+            var pressed = new byte[34]; pressed[0] = 1; pressed[4] = 0x80;
+            var released = new byte[34]; released[0] = 1;
+            feedInput!(pressed, 34);
+            tuningNowMs += 120;
+            feedInput!(released, 34);
+
+            // Stay in tuning menu for 60 s: zero 0x50 resends.
+            for (int i = 0; i < 4; i++)
+            {
+                displayNow = displayNow.AddSeconds(16);
+                tuningNowMs += 16_000;
+                inst.DataUpdate(null, ref idleData);
+            }
+            Assert.Single(transport.Col01Sent);
+
+            // Short tap on Button 28 closes menu: next frame immediately repaints 0x50.
+            feedInput!(pressed, 34);
+            tuningNowMs += 130;
+            feedInput!(released, 34);
+            inst.DataUpdate(null, ref idleData);
+            Assert.Equal(2, transport.Col01Sent.Count);
+            Assert.Equal(0x50, transport.Col01Sent[1][4]);
+
+            // Unsolicited FF 03 past connect grace recovers from desync and pauses 0x50.
+            var ff03 = new byte[64]; ff03[0] = 0xFF; ff03[1] = 0x03; ff03[2] = 0x02;
+            transport.Tuning.Enqueue(ff03);
+            displayNow = displayNow.AddSeconds(20);
+            tuningNowMs += 20_000;
+            inst.DataUpdate(null, ref idleData);
+            Assert.Equal(2, transport.Col01Sent.Count);
+
+            // Display test ending resets stale open state so logo resumes cleanly.
+            plugin.DisplayTestActive = true;
+            inst.DataUpdate(null, ref idleData);
+            plugin.DisplayTestActive = false;
+            inst.DataUpdate(null, ref idleData);
+            Assert.Equal(3, transport.Col01Sent.Count);
+            Assert.Equal(0x50, transport.Col01Sent[2][4]);
+
+            // Leaving logo modes disposes the watch cleanly.
+            inst.DisplaySettingsForTest.IdleDisplayMode = DisplaySettings.IdleModeBlank;
+            inst.DataUpdate(null, ref idleData);
+            Assert.True(watches[0].Disposed);
         }
     }
 }

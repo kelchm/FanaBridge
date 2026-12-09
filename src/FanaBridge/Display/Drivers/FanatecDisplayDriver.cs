@@ -17,6 +17,7 @@ namespace FanaBridge.Display.Drivers
 
         private readonly DisplayEncoder _display;
         private readonly Func<DateTime> _clock;
+        private readonly Func<bool> _isTuningMenuOpen;
         private volatile DisplaySettings _settings;
 
         private string _currentText = "";
@@ -60,12 +61,14 @@ namespace FanaBridge.Display.Drivers
             DisplayEncoder display,
             DisplaySettings settings,
             bool hasLogoScreens = false,
-            Func<DateTime> clock = null)
+            Func<DateTime> clock = null,
+            Func<bool> isTuningMenuOpen = null)
         {
             _display = display ?? throw new ArgumentNullException(nameof(display));
             _settings = settings ?? new DisplaySettings();
             HasLogoScreens = hasLogoScreens;
             _clock = clock ?? (() => DateTime.UtcNow);
+            _isTuningMenuOpen = isTuningMenuOpen;
             _knownWrites = display.WriteCount;
             _noGame = new NoGameTimer(_settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode,
                 _settings.IdleDisplayMinutes);
@@ -155,11 +158,13 @@ namespace FanaBridge.Display.Drivers
             switch (content)
             {
                 case DisplayContent.LeaveAlone:
+                    if (_hasContent && IsTuningMenuOpen())
+                        return;
                     HandBack();
                     return;
 
                 case DisplayContent.Blank:
-                    if (_hasContent)
+                    if (_hasContent && !IsTuningMenuOpen())
                         Clear();
                     return;
 
@@ -242,8 +247,20 @@ namespace FanaBridge.Display.Drivers
         // DISPLAY MODES
         // =====================================================================
 
+        private bool IsTuningMenuOpen() => _isTuningMenuOpen != null && _isTuningMenuOpen();
+
         private void UpdateBuiltInScreen(byte screen, DateTime now)
         {
+            if (IsTuningMenuOpen())
+            {
+                // Hardware-confirmed on PBMR: col01 0x50 overwrites the OLED while leaving
+                // the firmware inside the tuning menu, and closing the menu leaves the OLED
+                // blank. Forget the last send so the first frame after close repaints at once.
+                _shownBuiltInScreen = null;
+                _lastScreenSentAt = DateTime.MinValue;
+                return;
+            }
+
             // A clock set backwards must not hold the resend off past the revert.
             TimeSpan sinceSent = now - _lastScreenSentAt;
             if (_shownBuiltInScreen == screen
