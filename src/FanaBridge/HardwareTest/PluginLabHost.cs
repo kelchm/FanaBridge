@@ -118,36 +118,52 @@ namespace FanaBridge.HardwareTest
         }
 
         /// <summary>
-        /// Documents\FanaBridge\Hardware tests. A tester has to find the
-        /// result again to attach it, so it goes where a file dialog opens,
-        /// not under SimHub's program folder. When Documents cannot be found
-        /// or written to (no such folder for this account, a redirected one
-        /// that is offline, or Windows refusing SimHub the right to write
-        /// there), it is the same folder under the local application data
-        /// folder, and failing that the temporary folder. The window says
-        /// which. Looking makes the folder.
+        /// PluginsData\FanaBridge\Hardware tests in SimHub's own folder, beside
+        /// the data SimHub keeps for its plugins. The tester picks where the
+        /// zip they send goes; this is only where the raw folders are kept.
+        /// When SimHub's folder cannot be written to, it is
+        /// %LOCALAPPDATA%\FanaBridge\Hardware tests, and failing that the
+        /// same under the temporary folder. Looking makes the folder.
         /// </summary>
         internal static string DefaultSessionRoot => ResolveSessionRoot(
-            Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments),
+            SimHubFolder(),
             Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
             CanKeepFilesIn);
 
         internal const string SessionFolder = "Hardware tests";
 
         /// <summary>
-        /// The first of Documents and local application data that is a real
-        /// place and can be written to. Never a relative path: an empty
-        /// Documents path would otherwise put results under whatever folder
-        /// SimHub happened to be started from.
+        /// SimHub's install folder: where SimHub's own plugin assembly was
+        /// loaded from. Not the working directory, which is SimHub's folder
+        /// only as long as nothing has changed it.
         /// </summary>
-        internal static string ResolveSessionRoot(string? documents, string? localApplicationData, Func<string, bool> usable)
+        internal static string? SimHubFolder()
         {
-            foreach (string? parent in new[] { documents, localApplicationData })
+            try
             {
-                if (!IsRealPlace(parent)) continue;
-                string root = Path.Combine(parent!, "FanaBridge", SessionFolder);
-                if (usable(root)) return root;
+                return Path.GetDirectoryName(typeof(SimHub.Plugins.PluginManager).Assembly.Location);
             }
+            catch (Exception ex) when (ex is ArgumentException || ex is NotSupportedException || ex is PathTooLongException)
+            {
+                return null;
+            }
+        }
+
+        /// <summary>
+        /// The first of SimHub's PluginsData folder and local application data
+        /// that is a real place and can be written to, else the temporary
+        /// folder. Never a relative path, which would put results under
+        /// whatever folder SimHub happened to be started from.
+        /// </summary>
+        internal static string ResolveSessionRoot(string? simHubFolder, string? localApplicationData, Func<string, bool> usable)
+        {
+            var candidates = new[]
+            {
+                IsRealPlace(simHubFolder) ? Path.Combine(simHubFolder!, "PluginsData", "FanaBridge", SessionFolder) : null,
+                IsRealPlace(localApplicationData) ? Path.Combine(localApplicationData!, "FanaBridge", SessionFolder) : null,
+            };
+            foreach (string? root in candidates)
+                if (root != null && usable(root)) return root;
             return Path.Combine(Path.GetTempPath(), "FanaBridge", SessionFolder);
         }
 
@@ -211,7 +227,7 @@ namespace FanaBridge.HardwareTest
         // be no device switched on to drive them).
         public string StartNotice =>
             "While a test runs, FanaBridge stops driving your wheel, and takes it back once the test has finished with the wheel base. " +
-            "Don't run one during a race. Results are saved in " + SessionRoot + ".";
+            "Don't run one during a race.";
 
         public string NoScenariosNotice => "This version of FanaBridge has no hardware tests to run.";
 
@@ -223,9 +239,8 @@ namespace FanaBridge.HardwareTest
         {
             WindowTitle = "FanaBridge hardware test",
             Heading = "Run a hardware test",
-            Intro = "A test sends a fixed set of commands to your wheel base and asks you what you see. " +
-                    "What it records helps FanaBridge support hardware its developers don't have. " +
-                    "FanaBridge stops driving your wheel while a test runs, so don't start one during a race.",
+            Intro = "A test sends a fixed set of commands to your wheel base and asks what you see. " +
+                    "What it records helps FanaBridge support hardware its developers don't have.",
             LabelPrompt = null,
             // A scenario's mode says who drives the base, in the developer
             // lab's terms ("standalone: SimHub is closed"). Here there is one
@@ -233,13 +248,12 @@ namespace FanaBridge.HardwareTest
             ModeName = _ => null,
             DialogCaption = "Hardware test",
             StartFailure = StartFailureFor,
-            GettingReady = "Getting the wheel base ready for the test: FanaBridge is finishing what it was sending to your wheel. " +
-                           "Press Cancel to give the test up.",
+            GettingReady = "Getting the wheel base ready: FanaBridge is finishing what it was sending to your wheel. Press Cancel to give up.",
             CancelStartButton = "Cancel",
             StopButton = "Stop the test",
             StopQuestion = "Stop this test? Your answers so far are kept, and FanaBridge takes your wheel back once the test has finished with the wheel base.",
             StopCaption = "Stop the test",
-            PausedHint = "Press P to carry on. No steps run while the test is paused.",
+            PausedHint = "Press P to carry on.",
             CompleteTitle = "Test finished",
             StoppedTitle = "Test stopped",
             OpenFolderButton = "Open the results folder",
@@ -247,7 +261,7 @@ namespace FanaBridge.HardwareTest
             ZipButton = "Save as a zip",
             ZipNotYet = "The test is still finishing. The zip can be saved when it has.",
             ZipFailed = ZipFailureFor,
-            ZipNotShown = "It could not be shown in Explorer: it is next to the results folder, under the same name.",
+            ZipNotShown = "Explorer could not be opened on it.",
             SummaryIsProse = true,
             StepKind = StepKindFor,
             StepProgress = StepProgressFor,
@@ -277,7 +291,7 @@ namespace FanaBridge.HardwareTest
         internal static string ZipFailureFor(Exception ex)
         {
             SimHub.Logging.Current.Warn("FanaBridge: the hardware test's zip could not be saved: " + ex);
-            return "The zip could not be saved. If an earlier zip of this test, or a file in the results folder, is open in another program, close it and press the button again. " +
+            return "The zip could not be saved. If a file of that name, or a file in the results folder, is open in another program, close it and try again, or save it somewhere else. " +
                    "The details are in SimHub's log.";
         }
 
@@ -545,7 +559,7 @@ namespace FanaBridge.HardwareTest
                 incomplete +
                 wheel +
                 "To send the results:\n" +
-                "1. Press \"" + Wording.ZipButton + "\" below. It puts one zip file next to the results folder and shows it to you.\n" +
+                "1. Press \"" + Wording.ZipButton + "\" below and choose where to save it. The zip is then shown in Explorer.\n" +
                 "2. Attach that zip to the GitHub issue you were asked to run this test for. " +
                 "If nobody asked, open a new issue from FanaBridge's settings page and attach it there.\n" +
                 (traceIsElsewhere ? "3. Attach the trace file named in " + TraceNoteFile + " as well: the reports are in it, not in the zip.\n" : "") +
@@ -561,7 +575,10 @@ namespace FanaBridge.HardwareTest
         /// profile save, Reconnect, the display test) can interrupt a test.
         /// Call it on the UI thread.
         /// </summary>
-        public void Show(Window? owner) => Show(owner, window => window.ShowDialog());
+        public void Show(Window? owner) => Show(owner, ShowDialogForTest ?? (window => window.ShowDialog()));
+
+        /// <summary>Tests: stands in for the dialog when the window is opened through <see cref="Show(Window)"/>.</summary>
+        internal Func<RunnerWindow, bool?>? ShowDialogForTest { get; set; }
 
         /// <summary>
         /// As <see cref="Show(Window)"/>, with the call that shows the window

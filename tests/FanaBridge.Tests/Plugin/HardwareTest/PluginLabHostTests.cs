@@ -294,7 +294,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.True(words.SummaryIsProse);
             Assert.Contains("stops driving your wheel", host.StartNotice);
             Assert.Contains("during a race", host.StartNotice);
-            Assert.Contains(_root, host.StartNotice);
+            // Where the raw results are kept is shown at the end; the zip goes where the tester chooses.
+            Assert.DoesNotContain(_root, host.StartNotice);
             foreach (string text in new[] { words.WindowTitle, words.Heading, words.Intro, words.StopQuestion, words.CompleteTitle, words.StoppedTitle, host.StartNotice })
             {
                 Assert.DoesNotContain("Standalone", text, StringComparison.OrdinalIgnoreCase);
@@ -615,46 +616,58 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         // ── Where results go ─────────────────────────────────────────────
 
         [Fact]
-        public void Results_go_under_documents_when_it_can_be_written_to()
+        public void Results_go_under_simhubs_plugins_data_when_it_can_be_written_to()
         {
-            string documents = Path.Combine(_root, "Documents"), local = Path.Combine(_root, "Local");
+            string simHub = Path.Combine(_root, "SimHub"), local = Path.Combine(_root, "Local");
 
-            string root = PluginLabHost.ResolveSessionRoot(documents, local, PluginLabHost.CanKeepFilesIn);
+            string root = PluginLabHost.ResolveSessionRoot(simHub, local, PluginLabHost.CanKeepFilesIn);
 
-            Assert.Equal(Path.Combine(documents, "FanaBridge", "Hardware tests"), root);
+            Assert.Equal(Path.Combine(simHub, "PluginsData", "FanaBridge", "Hardware tests"), root);
             Assert.True(Directory.Exists(root));
             Assert.Empty(Directory.GetFiles(root));   // the write test leaves nothing
             Assert.False(Directory.Exists(local));
         }
 
-        // An account with no Documents folder gives an empty path, and a
-        // folder built on it would be relative to wherever SimHub was started.
+        // SimHub's folder is where SimHub's own assembly was loaded from: an
+        // absolute path, whatever the working directory is.
+        [Fact]
+        public void Simhubs_folder_is_where_its_assemblies_load_from_not_the_working_directory()
+        {
+            string? folder = PluginLabHost.SimHubFolder();
+
+            Assert.NotNull(folder);
+            Assert.True(Path.IsPathRooted(folder));
+            Assert.True(File.Exists(Path.Combine(folder!, "SimHub.Plugins.dll")));
+        }
+
+        // No SimHub folder, or one given as a relative path, would put the
+        // results under wherever SimHub was started from.
         [Theory]
         [InlineData("")]
         [InlineData(null)]
-        [InlineData("Documents")]
-        [InlineData("C:Documents")]
-        public void With_no_documents_folder_results_go_under_local_application_data_and_never_to_a_relative_path(string? documents)
+        [InlineData("SimHub")]
+        [InlineData("C:SimHub")]
+        public void Without_a_real_simhub_folder_results_go_under_local_application_data_and_never_to_a_relative_path(string? simHub)
         {
             string local = Path.Combine(_root, "Local");
 
-            string root = PluginLabHost.ResolveSessionRoot(documents, local, PluginLabHost.CanKeepFilesIn);
+            string root = PluginLabHost.ResolveSessionRoot(simHub, local, PluginLabHost.CanKeepFilesIn);
 
             Assert.Equal(Path.Combine(local, "FanaBridge", "Hardware tests"), root);
             Assert.True(Path.IsPathRooted(root));
         }
 
         [Fact]
-        public void When_documents_cannot_be_written_to_results_go_under_local_application_data()
+        public void When_simhubs_folder_cannot_be_written_to_results_go_under_local_application_data()
         {
-            Directory.CreateDirectory(_root);
-            // A file where the Documents folder should be: nothing can be made inside it.
-            string documents = Path.Combine(_root, "Documents");
-            File.WriteAllText(documents, "not a folder");
+            // A file where PluginsData should be: nothing can be made inside it.
+            string simHub = Path.Combine(_root, "SimHub");
+            Directory.CreateDirectory(simHub);
+            File.WriteAllText(Path.Combine(simHub, "PluginsData"), "not a folder");
             string local = Path.Combine(_root, "Local");
 
-            Assert.False(PluginLabHost.CanKeepFilesIn(Path.Combine(documents, "FanaBridge", "Hardware tests")));
-            string root = PluginLabHost.ResolveSessionRoot(documents, local, PluginLabHost.CanKeepFilesIn);
+            Assert.False(PluginLabHost.CanKeepFilesIn(Path.Combine(simHub, "PluginsData", "FanaBridge", "Hardware tests")));
+            string root = PluginLabHost.ResolveSessionRoot(simHub, local, PluginLabHost.CanKeepFilesIn);
 
             Assert.Equal(Path.Combine(local, "FanaBridge", "Hardware tests"), root);
         }
@@ -662,10 +675,16 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         [Fact]
         public void With_neither_folder_usable_results_still_have_somewhere_real_to_go()
         {
-            string root = PluginLabHost.ResolveSessionRoot("", "", _ => false);
+            var asked = new List<string>();
+            string root = PluginLabHost.ResolveSessionRoot(Path.Combine(_root, "SimHub"), Path.Combine(_root, "Local"), r => { asked.Add(r); return false; });
 
+            Assert.Equal(new[]
+            {
+                Path.Combine(_root, "SimHub", "PluginsData", "FanaBridge", "Hardware tests"),
+                Path.Combine(_root, "Local", "FanaBridge", "Hardware tests"),
+            }, asked);
             Assert.True(Path.IsPathRooted(root));
-            Assert.StartsWith(Path.GetTempPath().TrimEnd('\\'), root);
+            Assert.Equal(Path.Combine(Path.GetTempPath(), "FanaBridge", "Hardware tests"), root);
         }
 
         // ── The order around a session ───────────────────────────────────
@@ -764,7 +783,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Contains("The display: ABC  (note: bright)", answers);
             Assert.Contains("Wheel base: Test base · CSLSWGT3", answers);
             // The window was closed on the last step without pressing Done.
-            Assert.Contains("stopped before the end, 4 of 4 steps started", answers);
+            // The tester's steps counted as the window counts them, then all of them.
+            Assert.Contains("stopped before the end, 2 of 2 tester steps and 4 of 4 steps in all started", answers);
             Assert.Contains(answers, host.Summarize(directory));
         }
 
@@ -1653,6 +1673,37 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             bench.Attach(other);
             Assert.Equal(BaseMatch.Different, identity.Compare(bench.Wheelbase));
             Assert.False(identity.IsStill(bench.Wheelbase));
+        }
+
+        // ── The settings page ────────────────────────────────────────────
+
+        // The link has its own section, under Display Test, and still opens
+        // the test window over the settings page, with the plugin's host.
+        [Fact]
+        public void The_settings_pages_link_opens_the_hardware_test()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            var host = Host(bench, ShowThenWait);
+            var opened = new List<string>();
+            host.ShowDialogForTest = window =>
+            {
+                opened.Add(window.Title);
+                return false;
+            };
+
+            bench.Plugin.Settings = new FanaBridge.Settings.FanatecPluginSettings();   // as Init leaves it
+
+            FanaBridge.Tests.Lab.UI.Sta.Run(() =>
+            {
+                var page = new FanaBridge.UI.Settings.SettingsControl(bench.Plugin);
+                var link = (System.Windows.Documents.Hyperlink)page.FindName("lnkHardwareTest");
+                Assert.Contains("stops driving your wheel", (string)link.ToolTip);
+
+                link.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
+            });
+
+            Assert.Equal(new[] { host.Wording.WindowTitle }, opened);
+            Assert.False(bench.Plugin.HardwareTestActive);
         }
 
         // ── The window going away ────────────────────────────────────────
