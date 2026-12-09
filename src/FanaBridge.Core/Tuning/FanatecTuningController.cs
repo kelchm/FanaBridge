@@ -19,6 +19,7 @@ namespace FanaBridge.Core.Tuning
         internal const int REPORT_LENGTH = 64;
         internal const byte CMD_CLASS = 0x03;
         internal const byte SUBCMD_WRITE = 0x00;
+        internal const byte SUBCMD_SELECT_SETUP = 0x01;
         internal const byte SUBCMD_READ = 0x02;
         internal const int READ_TIMEOUT_MS = 1000;
         // Replies carry no correlation id, and the base also sends tuning reports
@@ -68,73 +69,148 @@ namespace FanaBridge.Core.Tuning
 
         /// <summary>
         /// Sets the encoder operating mode on the connected button module, on
-        /// the tuning setup the base is using. Reads the current tuning state,
-        /// changes only the encoder mode byte, writes it back, then reads again
-        /// to learn whether the base took it.
+        /// the tuning setup the base is using.
         /// </summary>
-        public EncoderModeWriteResult SetEncoderMode(EncoderMode mode)
+        public TuningWriteResult SetEncoderMode(EncoderMode mode) =>
+            WriteField(TuningField.EncoderMode, (byte)mode);
+
+        /// <summary>Sets force feedback strength, 0 to 100%, on the setup the base is using.</summary>
+        public TuningWriteResult SetForceFeedback(int percent)
+        {
+            if (percent < 0 || percent > 100)
+                throw new ArgumentOutOfRangeException(nameof(percent));
+            return WriteField(TuningField.ForceFeedback, (byte)percent);
+        }
+
+        /// <summary>
+        /// Changes one field of the setup the base is using: reads the current
+        /// tuning state, changes only that byte, writes it back, then reads
+        /// again to learn whether the base took it.
+        /// </summary>
+        private TuningWriteResult WriteField(TuningField field, byte value)
         {
             if (!_transport.IsConnected)
-                return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConnected, null);
+                return new TuningWriteResult(TuningWriteStatus.NotConnected, null);
 
+            int readOffset = field.Offset + READ_SETUP_OFFSET;
             using (_transport.BeginBatch())
             {
-                _logInfo("FanatecTuning: Setting encoder mode to " + mode
-                    + " (0x" + ((byte)mode).ToString("X2") + ")");
+                _logInfo("FanatecTuning: Setting " + field.Name + " to 0x" + value.ToString("X2"));
 
                 var before = ReadTuningState();
                 if (before == null)
                 {
-                    _logWarn("FanatecTuning: Cannot set encoder mode — failed to read current tuning state");
-                    return new EncoderModeWriteResult(EncoderModeWriteStatus.ReadFailed, null);
+                    _logWarn("FanatecTuning: Cannot set " + field.Name + " — failed to read current tuning state");
+                    return new TuningWriteResult(TuningWriteStatus.ReadFailed, null);
                 }
 
                 _logInfo("FanatecTuning: Current tuning state read OK (setup=0x"
-                    + before[READ_SETUP_OFFSET].ToString("X2") + ", mode=0x"
-                    + before[READ_ENCODER_MODE_OFFSET].ToString("X2") + ")");
+                    + before[READ_SETUP_OFFSET].ToString("X2") + ", " + field.Name + "=0x"
+                    + before[readOffset].ToString("X2") + ")");
 
                 var writeBuf = BuildWriteBuffer(before);
-                writeBuf[WRITE_ENCODER_MODE_OFFSET] = (byte)mode;
+                writeBuf[readOffset + 1] = value;
 
                 if (!_transport.SendCol03(writeBuf))
                 {
                     _logWarn("FanatecTuning: Failed to send tuning config report");
-                    return new EncoderModeWriteResult(EncoderModeWriteStatus.SendFailed, before);
+                    return new TuningWriteResult(TuningWriteStatus.SendFailed, before);
                 }
 
                 bool acked = SendAckBurst();
                 if (!acked)
-                    _logWarn("FanatecTuning: Ack burst failed (mode may still have been set)");
+                    _logWarn("FanatecTuning: Ack burst failed (" + field.Name + " may still have been set)");
 
                 // The send succeeding only means the report left the host. The
-                // read back is what says the base holds the new mode.
+                // read back is what says the base holds the new value.
                 var after = ReadTuningState();
                 // Even when the acknowledgement failed, a reply for another
                 // setup must not replace the saved mode for this one.
                 if (after != null && TuningReport.SetupByte(after) != TuningReport.SetupByte(before))
                 {
-                    _logWarn("FanatecTuning: Cannot confirm encoder mode because the tuning setup changed");
-                    return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConfirmed, after);
+                    _logWarn("FanatecTuning: Cannot confirm " + field.Name + " because the tuning setup changed");
+                    return new TuningWriteResult(TuningWriteStatus.NotConfirmed, after);
                 }
 
                 if (!acked)
-                    return new EncoderModeWriteResult(EncoderModeWriteStatus.SendFailed, after);
+                    return new TuningWriteResult(TuningWriteStatus.SendFailed, after);
 
                 if (after == null)
                 {
-                    _logWarn("FanatecTuning: Encoder mode written, but the read back failed");
-                    return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConfirmed, null);
+                    _logWarn("FanatecTuning: " + field.Name + " written, but the read back failed");
+                    return new TuningWriteResult(TuningWriteStatus.NotConfirmed, null);
                 }
 
-                if (after[READ_ENCODER_MODE_OFFSET] != (byte)mode)
+                if (after[readOffset] != value)
                 {
-                    _logWarn("FanatecTuning: Encoder mode written, but the base still reports 0x"
-                        + after[READ_ENCODER_MODE_OFFSET].ToString("X2"));
-                    return new EncoderModeWriteResult(EncoderModeWriteStatus.NotApplied, after);
+                    _logWarn("FanatecTuning: " + field.Name + " written, but the base still reports 0x"
+                        + after[readOffset].ToString("X2"));
+                    return new TuningWriteResult(TuningWriteStatus.NotApplied, after);
                 }
 
-                return new EncoderModeWriteResult(EncoderModeWriteStatus.Applied, after);
+                return new TuningWriteResult(TuningWriteStatus.Applied, after);
             }
+        }
+
+        /// <summary>
+        /// Switches the base to another setup in the tuning menu it is in:
+        /// 1 is Auto Setup, 2 to 6 are Setup 1 to 5. In the Standard menu only
+        /// 1 and 2 are offered, matching the wheel's own menu.
+        /// </summary>
+        public TuningWriteResult SelectSetup(byte setupNumber)
+        {
+            if (setupNumber < 0x01 || setupNumber > 0x06)
+                throw new ArgumentOutOfRangeException(nameof(setupNumber));
+            if (!_transport.IsConnected)
+                return new TuningWriteResult(TuningWriteStatus.NotConnected, null);
+
+            using (_transport.BeginBatch())
+            {
+                var before = ReadTuningState();
+                if (before == null)
+                    return new TuningWriteResult(TuningWriteStatus.ReadFailed, null);
+
+                // The base would take any of 1 to 6 there and land on a setup
+                // the wheel's Standard menu never shows.
+                if (TuningReport.IsStandardMenu(before) && setupNumber > 0x02)
+                    return new TuningWriteResult(TuningWriteStatus.Refused, before);
+
+                _logInfo("FanatecTuning: Selecting setup 0x" + setupNumber.ToString("X2"));
+
+                var request = new byte[REPORT_LENGTH];
+                request[0] = 0xFF;
+                request[1] = CMD_CLASS;
+                request[2] = SUBCMD_SELECT_SETUP;
+                request[3] = setupNumber;
+                if (!_transport.SendCol03(request))
+                    return new TuningWriteResult(TuningWriteStatus.SendFailed, before);
+
+                var after = ReadTuningState();
+                if (after == null)
+                    return new TuningWriteResult(TuningWriteStatus.NotConfirmed, null);
+
+                return new TuningWriteResult(
+                    TuningReport.SetupNumber(after) == setupNumber
+                        ? TuningWriteStatus.Applied
+                        : TuningWriteStatus.NotApplied,
+                    after);
+            }
+        }
+
+        /// <summary>
+        /// Passes every complete tuning report the base sends, asked for or not, to
+        /// <paramref name="onReport"/> as a 64-byte copy in the same form as
+        /// <see cref="ReadTuningStateRaw"/>. Runs on the transport's reader
+        /// thread. Lasts for the current connection only; dispose to stop.
+        /// </summary>
+        public IDisposable Observe(Action<byte[]> onReport)
+        {
+            if (onReport == null) throw new ArgumentNullException(nameof(onReport));
+            return _transport.TuningReports.Tap(frame =>
+            {
+                var report = Normalize(frame, frame.Length);
+                if (report != null) onReport(report);
+            });
         }
 
         /// <summary>

@@ -2,6 +2,8 @@ using System;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
 using FanaBridge.Core.Tuning;
 using FanaBridge.Settings;
 
@@ -10,10 +12,20 @@ namespace FanaBridge.UI.Settings
     public partial class TuningSettingsPanel : UserControl
     {
         private const string NotConnectedText =
-            "The wheel base isn't connected, so the encoder mode can't be read or changed.";
+            "The wheel base isn't connected, so its tuning settings can't be read or changed.";
 
         private FanatecDeviceSettings _settings;
         private bool _suppressEvents;
+        private byte[] _state;
+
+        // Live updates: a tap lasts one connection, and a reconnect can fall
+        // between two checks, so every check renews it.
+        private IDisposable _observation;
+        private readonly DispatcherTimer _connectionTimer;
+        private bool _wasConnected;
+
+        private bool _draggingForceFeedback;
+        private readonly DispatcherTimer _forceFeedbackDelay;
 
         /// <summary>Where the panel gets the tuning controller. Replaced in tests.</summary>
         internal Func<FanatecTuningController> TuningSource = () => FanatecPlugin.Instance?.Tuning;
@@ -22,6 +34,26 @@ namespace FanaBridge.UI.Settings
         {
             InitializeComponent();
             IsVisibleChanged += OnVisibleChanged;
+            Unloaded += (s, e) => StopLive();
+
+            _connectionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
+            _connectionTimer.Tick += (s, e) => CheckConnection();
+
+            // Keyboard and track clicks have no drag to end, so they write
+            // once the value has settled.
+            _forceFeedbackDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
+            _forceFeedbackDelay.Tick += (s, e) => CommitForceFeedback();
+
+            sldForceFeedback.AddHandler(Thumb.DragStartedEvent,
+                new DragStartedEventHandler((s, e) => _draggingForceFeedback = true));
+            sldForceFeedback.AddHandler(Thumb.DragCompletedEvent,
+                new DragCompletedEventHandler((s, e) =>
+                {
+                    _draggingForceFeedback = false;
+                    CommitForceFeedback();
+                }));
+
+            Show(null);
         }
 
         /// <summary>
@@ -38,6 +70,8 @@ namespace FanaBridge.UI.Settings
         {
             if ((bool)e.NewValue)
                 UpdateEnabledState();
+            else
+                StopLive();
         }
 
         /// <summary>
@@ -61,57 +95,131 @@ namespace FanaBridge.UI.Settings
             panelDisabled.Visibility = enabled ? Visibility.Collapsed : Visibility.Visible;
             panelEnabled.Visibility = enabled ? Visibility.Visible : Visibility.Collapsed;
 
-            if (enabled)
+            if (enabled && IsVisible)
+            {
+                _connectionTimer.Start();
                 Refresh();
+            }
         }
 
-        /// <summary>Reads the tuning state from the base and shows it.</summary>
+        // ── Reading ──────────────────────────────────────────────────────
+
+        /// <summary>Reads the tuning state from the base, shows it, and follows its changes.</summary>
         internal void Refresh()
         {
             var tuning = TuningSource();
             if (tuning == null || !tuning.IsConnected)
             {
-                Show(null, NotConnectedText);
+                _wasConnected = false;
+                StopObserving();
+                ShowProblem(NotConnectedText);
+                Show(null);
                 return;
             }
 
+            _wasConnected = true;
+            StartObserving(tuning);
+
             var state = tuning.ReadTuningStateRaw();
-            Show(state, state != null
+            ShowProblem(state != null
                 ? null
                 : "The base is connected but didn't return a complete tuning report. " +
                   "Press Refresh from device to try again.");
+            Show(state);
         }
 
-        /// <summary>Asks the base to change mode, then shows what it holds.</summary>
-        private void Apply(EncoderMode mode)
+        private void CheckConnection()
+        {
+            var tuning = TuningSource();
+            bool connected = tuning != null && tuning.IsConnected;
+            if (connected != _wasConnected)
+                Refresh();
+            else if (connected)
+                StartObserving(tuning);
+        }
+
+        private void StartObserving(FanatecTuningController tuning)
+        {
+            // Tap before letting go of the old one, so no report falls between.
+            var previous = _observation;
+            _observation = tuning.Observe(OnReport);
+            previous?.Dispose();
+        }
+
+        private void StopObserving()
+        {
+            _observation?.Dispose();
+            _observation = null;
+        }
+
+        /// <summary>Stops following the base. Called when the panel is hidden.</summary>
+        internal void StopLive()
+        {
+            _connectionTimer.Stop();
+            StopObserving();
+        }
+
+        // Reader thread in production; the UI thread in tests.
+        private void OnReport(byte[] report)
+        {
+            if (Dispatcher.CheckAccess())
+                ShowLive(report);
+            else
+                Dispatcher.BeginInvoke(new Action(() => ShowLive(report)));
+        }
+
+        private void ShowLive(byte[] report)
+        {
+            if (_observation == null) return;
+            // The tap also sees replies to our own writes. Only the write
+            // result can tell whether a reply confirmed the original setup.
+            Show(report, saveMode: false);
+        }
+
+        // ── Writing ──────────────────────────────────────────────────────
+
+        /// <summary>Runs one change against the base, then shows what it holds.</summary>
+        private void Run(Func<FanatecTuningController, TuningWriteResult> change)
         {
             var tuning = TuningSource();
             if (tuning == null || !tuning.IsConnected)
             {
-                Show(null, NotConnectedText);
+                ShowProblem(NotConnectedText);
+                Show(null);
                 return;
             }
 
-            var result = tuning.SetEncoderMode(mode);
-            Show(result.State, ProblemFor(result), saveMode: result.Status != EncoderModeWriteStatus.NotConfirmed);
+            try
+            {
+                var result = change(tuning);
+                ShowProblem(ProblemFor(result));
+                Show(result.State, saveMode: result.Status != TuningWriteStatus.NotConfirmed);
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("TuningSettingsPanel: Tuning change failed: " + ex.Message);
+                ShowProblem("The change failed: " + ex.Message);
+                Show(null);
+            }
         }
 
-        private string ProblemFor(EncoderModeWriteResult result)
+        private static string ProblemFor(TuningWriteResult result)
         {
             switch (result.Status)
             {
-                case EncoderModeWriteStatus.Applied:
+                case TuningWriteStatus.Applied:
                     return null;
-                case EncoderModeWriteStatus.NotConnected:
+                case TuningWriteStatus.NotConnected:
                     return NotConnectedText;
-                case EncoderModeWriteStatus.ReadFailed:
+                case TuningWriteStatus.ReadFailed:
                     return "Nothing was changed. The base is connected but didn't return a complete tuning report.";
-                case EncoderModeWriteStatus.SendFailed:
+                case TuningWriteStatus.Refused:
+                    return "Nothing was changed. In the Standard tuning menu only Auto Setup and Custom can be selected.";
+                case TuningWriteStatus.SendFailed:
                     return "The change couldn't be sent to the base in full. " +
                            "Press Refresh from device to check what it holds.";
-                case EncoderModeWriteStatus.NotApplied:
-                    return "The base didn't take the change. It still reports "
-                        + DescribeMode(result.State) + ".";
+                case TuningWriteStatus.NotApplied:
+                    return "The base didn't take the change. The values shown are what it holds now.";
                 default:
                     return result.State != null
                         ? "The setup changed before the base could confirm the change. " +
@@ -121,43 +229,67 @@ namespace FanaBridge.UI.Settings
             }
         }
 
+        /// <summary>Sends the slider's value, if it differs from what the base holds.</summary>
+        internal void CommitForceFeedback()
+        {
+            _forceFeedbackDelay.Stop();
+            if (_state == null) return;
+
+            int percent = (int)Math.Round(sldForceFeedback.Value);
+            if (percent == TuningField.ForceFeedback.Raw(_state)) return;
+
+            Run(t => t.SetForceFeedback(percent));
+        }
+
+        // ── Showing ──────────────────────────────────────────────────────
+
+        private void ShowProblem(string problem)
+        {
+            txtProblem.Text = problem ?? "";
+            panelProblem.Visibility = problem != null ? Visibility.Visible : Visibility.Collapsed;
+        }
+
         /// <summary>
-        /// Shows a tuning report (or its absence) and any problem. The saved
+        /// Shows a tuning report, or that none is known. The saved encoder
         /// mode is only ever written here, from what the base reported, so a
         /// choice the base didn't take is never stored.
         /// </summary>
-        private void Show(byte[] state, string problem, bool saveMode = true)
+        private void Show(byte[] state, bool saveMode = true)
         {
             _suppressEvents = true;
             try
             {
-                string modeTag;
-                if (state != null)
-                {
-                    modeTag = TuningReport.EncoderModeOf(state)?.ToString();
-                    if (modeTag != null && saveMode)
-                        _settings?.UpdateEncoderMode(modeTag);
-                    else if (modeTag == null && problem == null)
-                        problem = "The base reports " + DescribeMode(state) + ".";
+                _state = state;
+                bool known = state != null;
 
-                    txtSource.Text = "Read from the base (tuning setup byte 0x"
-                        + TuningReport.SetupByte(state).ToString("X2") + ").";
-                }
-                else
-                {
-                    modeTag = _settings?.Current.EncoderMode;
-                    txtSource.Text = modeTag != null
-                        ? "Not read from the base. Showing the mode saved earlier."
-                        : "Not read from the base.";
-                }
+                string modeTag = known ? TuningReport.EncoderModeOf(state)?.ToString() : null;
+                if (modeTag != null && saveMode)
+                    _settings?.UpdateEncoderMode(modeTag);
 
+                txtSource.Text = !known
+                    ? "Not read from the base."
+                    : _observation != null
+                        ? "Following the base: changes made at the wheel show here."
+                        : "Read from the base.";
+
+                txtSetup.Text = known ? TuningReport.Describe(state) : "Setup not known";
+                BuildSetupButtons(state);
+                txtAutoSetup.Visibility = known && TuningReport.IsAutoSetup(state)
+                    ? Visibility.Visible : Visibility.Collapsed;
+
+                sldForceFeedback.IsEnabled = known;
+                if (!_draggingForceFeedback && !_forceFeedbackDelay.IsEnabled)
+                    sldForceFeedback.Value = known ? TuningField.ForceFeedback.Raw(state) : 0;
+                txtForceFeedback.Text = known ? (int)sldForceFeedback.Value + "%" : "";
+
+                cmbEncoderMode.IsEnabled = known;
                 cmbEncoderMode.SelectedItem = ItemFor(modeTag);
 
-                txtAutoSetup.Visibility = state != null && TuningReport.IsAutoSetup(state)
-                    ? Visibility.Visible : Visibility.Collapsed;
-                txtProblem.Text = problem ?? "";
-                panelProblem.Visibility = problem != null ? Visibility.Visible : Visibility.Collapsed;
-                txtTuningDump.Text = state != null ? FormatHexDump(state) : "(no tuning report read)";
+                lstFields.ItemsSource = known
+                    ? TuningField.All.Select(f => new FieldRow(f, state)).ToList()
+                    : null;
+
+                txtTuningDump.Text = known ? FormatHexDump(state) : "(no tuning report read)";
             }
             finally
             {
@@ -165,17 +297,33 @@ namespace FanaBridge.UI.Settings
             }
         }
 
+        private void BuildSetupButtons(byte[] state)
+        {
+            panelSetupButtons.Children.Clear();
+            if (state == null) return;
+
+            bool standard = TuningReport.IsStandardMenu(state);
+            byte current = TuningReport.SetupNumber(state);
+            byte last = standard ? (byte)0x02 : (byte)0x06;
+            for (byte n = 0x01; n <= last; n++)
+            {
+                byte setup = n;
+                var button = new Button
+                {
+                    Content = TuningReport.SetupName(standard, setup),
+                    Tag = setup,
+                    Margin = new Thickness(0, 0, 6, 6),
+                    Padding = new Thickness(10, 3, 10, 3),
+                    IsEnabled = setup != current,
+                    FontWeight = setup == current ? FontWeights.Bold : FontWeights.Normal,
+                };
+                button.Click += (s, e) => Run(t => t.SelectSetup(setup));
+                panelSetupButtons.Children.Add(button);
+            }
+        }
+
         private ComboBoxItem ItemFor(string modeTag) =>
             cmbEncoderMode.Items.OfType<ComboBoxItem>().FirstOrDefault(i => (string)i.Tag == modeTag);
-
-        private string DescribeMode(byte[] state)
-        {
-            var item = ItemFor(TuningReport.EncoderModeOf(state)?.ToString());
-            return item != null
-                ? (string)item.Content
-                : "an encoder mode this version doesn't know (0x"
-                  + TuningReport.EncoderModeByte(state).ToString("X2") + ")";
-        }
 
         private static string FormatHexDump(byte[] data)
         {
@@ -194,9 +342,40 @@ namespace FanaBridge.UI.Settings
             return sb.ToString().TrimEnd();
         }
 
+        /// <summary>One row of the read-only value table.</summary>
+        internal sealed class FieldRow
+        {
+            public FieldRow(TuningField field, byte[] state)
+            {
+                Name = field.Name;
+                Description = field.Description;
+                Value = field.Format(state);
+                Raw = "0x" + field.Raw(state).ToString("X2");
+                Note = field.Confirmed ? "" : "unconfirmed";
+            }
+
+            public string Name { get; }
+            public string Description { get; }
+            public string Value { get; }
+            public string Raw { get; }
+            public string Note { get; }
+        }
+
+        // ── Events ───────────────────────────────────────────────────────
+
         private void BtnRefresh_Click(object sender, RoutedEventArgs e)
         {
             Refresh();
+        }
+
+        private void SldForceFeedback_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+        {
+            if (txtForceFeedback == null) return; // during InitializeComponent
+            txtForceFeedback.Text = (int)Math.Round(e.NewValue) + "%";
+            if (_suppressEvents || _draggingForceFeedback) return;
+
+            _forceFeedbackDelay.Stop();
+            _forceFeedbackDelay.Start();
         }
 
         private void CmbEncoderMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -208,15 +387,7 @@ namespace FanaBridge.UI.Settings
 
             if (!Enum.TryParse((string)selected.Tag, true, out EncoderMode mode)) return;
 
-            try
-            {
-                Apply(mode);
-            }
-            catch (Exception ex)
-            {
-                SimHub.Logging.Current.Warn("TuningSettingsPanel: Encoder mode error: " + ex.Message);
-                Show(null, "The change failed: " + ex.Message);
-            }
+            Run(t => t.SetEncoderMode(mode));
         }
     }
 }

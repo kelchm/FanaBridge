@@ -13,8 +13,11 @@ namespace FanaBridge.Tests.TestDoubles
     /// </summary>
     internal sealed class FakeTuningBase : IDeviceTransport
     {
-        /// <summary>The report the base holds. Null: it never answers.</summary>
+        /// <summary>The report for the setup the base is using. Null: it never answers.</summary>
         public byte[]? State;
+
+        /// <summary>The other setups' reports, by setup byte, kept while another is in use.</summary>
+        public Dictionary<byte, byte[]> OtherSetups { get; } = new Dictionary<byte, byte[]>();
 
         /// <summary>How many READs the base answers before going silent.</summary>
         public int ReadsAnswered = int.MaxValue;
@@ -82,6 +85,21 @@ namespace FanaBridge.Tests.TestDoubles
                     ReadsAnswered--;
                     Tuning.Enqueue((byte[])State.Clone());
                 }
+            }
+            else if (IsTuning(data, FanatecTuningController.SUBCMD_SELECT_SETUP))
+            {
+                // Selecting keeps the menu bit, and always reports the new setup.
+                byte from = State[FanatecTuningController.READ_SETUP_OFFSET];
+                byte to = (byte)((from & 0x80) | data[3]);
+                OtherSetups[from] = State;
+                if (!OtherSetups.TryGetValue(to, out var next))
+                {
+                    next = (byte[])State.Clone();
+                    next[FanatecTuningController.READ_SETUP_OFFSET] = to;
+                }
+                OtherSetups.Remove(to);
+                State = next;
+                Tuning.Enqueue((byte[])State.Clone());
             }
             else if (IsTuning(data, FanatecTuningController.SUBCMD_WRITE))
             {

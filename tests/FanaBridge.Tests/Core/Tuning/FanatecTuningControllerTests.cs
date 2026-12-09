@@ -147,7 +147,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.Applied, result.Status);
+            Assert.Equal(TuningWriteStatus.Applied, result.Status);
 
             var write = Assert.Single(transport.Writes);
             Assert.Equal(0xFF, write[0]);
@@ -193,7 +193,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.ReadFailed, result.Status);
+            Assert.Equal(TuningWriteStatus.ReadFailed, result.Status);
             Assert.Null(result.State);
             Assert.Empty(transport.Writes);
             Assert.Empty(transport.SentCol01Reports);
@@ -212,7 +212,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = new FanatecTuningController(transport).SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.ReadFailed, result.Status);
+            Assert.Equal(TuningWriteStatus.ReadFailed, result.Status);
             Assert.Null(result.State);
             Assert.Empty(transport.Writes);
             Assert.Empty(transport.SentCol01Reports);
@@ -233,7 +233,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = new FanatecTuningController(transport).SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.NotApplied, result.Status);
+            Assert.Equal(TuningWriteStatus.NotApplied, result.Status);
             Assert.Equal(report, result.State);
             var expected = FanatecTuningController.BuildWriteBuffer(report);
             expected[FanatecTuningController.WRITE_ENCODER_MODE_OFFSET] = (byte)EncoderMode.Pulse;
@@ -249,7 +249,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.NotConnected, result.Status);
+            Assert.Equal(TuningWriteStatus.NotConnected, result.Status);
             Assert.Empty(transport.SentCol03Reports);
         }
 
@@ -262,7 +262,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.SendFailed, result.Status);
+            Assert.Equal(TuningWriteStatus.SendFailed, result.Status);
             Assert.Equal(EncoderMode.Encoder, TuningReport.EncoderModeOf(result.State));
             Assert.Empty(transport.SentCol01Reports);
         }
@@ -276,7 +276,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.NotApplied, result.Status);
+            Assert.Equal(TuningWriteStatus.NotApplied, result.Status);
             Assert.Equal(EncoderMode.Encoder, TuningReport.EncoderModeOf(result.State));
         }
 
@@ -289,7 +289,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.NotConfirmed, result.Status);
+            Assert.Equal(TuningWriteStatus.NotConfirmed, result.Status);
             Assert.Null(result.State);
             Assert.Single(transport.Writes);
         }
@@ -308,7 +308,7 @@ namespace FanaBridge.Tests.Core.Tuning
                 var result = new FanatecTuningController(transport).SetEncoderMode(EncoderMode.Pulse);
 
                 Assert.Equal(0x03, Assert.Single(transport.Writes)[FanatecTuningController.WRITE_SETUP_OFFSET]);
-                Assert.Equal(EncoderModeWriteStatus.NotConfirmed, result.Status);
+                Assert.Equal(TuningWriteStatus.NotConfirmed, result.Status);
                 Assert.Equal(other, result.State);
             }
         }
@@ -323,7 +323,7 @@ namespace FanaBridge.Tests.Core.Tuning
                 var result = new FanatecTuningController(transport).SetEncoderMode(EncoderMode.Encoder);
 
                 Assert.Single(transport.Writes);
-                Assert.Equal(EncoderModeWriteStatus.NotConfirmed, result.Status);
+                Assert.Equal(TuningWriteStatus.NotConfirmed, result.Status);
                 Assert.Null(result.State);
             }
         }
@@ -381,7 +381,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.Applied, result.Status);
+            Assert.Equal(TuningWriteStatus.Applied, result.Status);
             Assert.Equal(0x82, Assert.Single(transport.Writes)[FanatecTuningController.WRITE_SETUP_OFFSET]);
         }
 
@@ -394,7 +394,7 @@ namespace FanaBridge.Tests.Core.Tuning
 
             var result = controller.SetEncoderMode(EncoderMode.Pulse);
 
-            Assert.Equal(EncoderModeWriteStatus.Applied, result.Status);
+            Assert.Equal(TuningWriteStatus.Applied, result.Status);
             // The pushed report was dropped and the read back answered: nothing
             // is left waiting to be mistaken for the next read's reply.
             Assert.Equal(0, transport.Tuning.PendingCount);
