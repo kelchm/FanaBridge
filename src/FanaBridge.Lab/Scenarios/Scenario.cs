@@ -226,6 +226,9 @@ namespace FanaBridge.Lab.Scenarios
             var errors = new List<string>();
             var expanded = new JArray();
             Expand(stepsToken, templates, "", null, expanded, errors, 0);
+            for (int i = 0; i < expanded.Count; i++)
+                foreach (var name in Unfilled(expanded[i]))
+                    errors.Add("Step " + (i + 1) + ": {{" + name + "}} is never given a value.");
 
             Scenario scenario;
             try
@@ -260,7 +263,9 @@ namespace FanaBridge.Lab.Scenarios
 
         // A step {"type":"use","template":"name","prefix":"p","with":{"k":"v"}} is
         // replaced by the template's steps: ids get "p." in front, and every
-        // "{{k}}" in their strings becomes "v". Templates may use templates.
+        // "{{k}}" in their strings becomes "v". Templates may use templates, and
+        // a "with" inside one may pass on its own values: "{{k}}" there is
+        // filled in from the template's values before the inner one is expanded.
         private static void Expand(JArray steps, JObject templates, string prefix,
             IReadOnlyDictionary<string, string>? vars, JArray into, List<string> errors, int depth)
         {
@@ -313,13 +318,41 @@ namespace FanaBridge.Lab.Scenarios
                     return new JValue(s);
                 case JObject o:
                     foreach (var p in o.Properties().ToList())
-                        if (p.Name != "with") p.Value = Substitute(p.Value, vars);
+                        p.Value = Substitute(p.Value, vars);
                     return o;
                 case JArray a:
                     for (int i = 0; i < a.Count; i++) a[i] = Substitute(a[i], vars);
                     return a;
                 default:
                     return token;
+            }
+        }
+
+        // The names of the "{{name}}" placeholders left in a step's strings once
+        // its templates are expanded: values no template call gave.
+        private static IEnumerable<string> Unfilled(JToken token)
+        {
+            switch (token)
+            {
+                case JValue v when v.Type == JTokenType.String:
+                    string s = (string)v!;
+                    int at = 0;
+                    while ((at = s.IndexOf("{{", at, StringComparison.Ordinal)) >= 0)
+                    {
+                        int end = s.IndexOf("}}", at + 2, StringComparison.Ordinal);
+                        if (end < 0) yield break;
+                        yield return s.Substring(at + 2, end - at - 2);
+                        at = end + 2;
+                    }
+                    break;
+                case JObject o:
+                    foreach (var p in o.Properties())
+                        foreach (var name in Unfilled(p.Value)) yield return name;
+                    break;
+                case JArray a:
+                    foreach (var item in a)
+                        foreach (var name in Unfilled(item)) yield return name;
+                    break;
             }
         }
 
