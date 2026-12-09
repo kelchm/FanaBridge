@@ -87,6 +87,57 @@ namespace FanaBridge.Tests.Lab.Engine
             Assert.Equal("Lit", r.Answers["o"]["q"].Value);
         }
 
+        // The counter counts the steps the person acts on. The automatic ones
+        // before a step share its number, and are shown with a working bar.
+        [Fact]
+        public async Task The_counter_counts_only_the_steps_the_person_acts_on()
+        {
+            const string AutomaticFirst = @"[
+                {""type"":""wait"",""id"":""w0"",""ms"":1},
+                {""type"":""instruct"",""id"":""a"",""text"":""Do A""},
+                {""type"":""wait"",""id"":""w1"",""ms"":1},
+                {""type"":""wait"",""id"":""w2"",""ms"":1},
+                {""type"":""observe"",""id"":""o"",""questions"":[{""id"":""q"",""prompt"":""?"",""answers"":[""Dark"",""Lit""]}]},
+                {""type"":""wait"",""id"":""w3"",""ms"":1}
+            ]";
+            var r = Runner(AutomaticFirst);
+            Assert.Equal(6, r.Count);
+            Assert.Equal(2, r.HumanCount);
+            Assert.Equal(new[] { 0, 0, 1, 1, 1, 2 }, Enumerable.Range(0, 6).Select(r.HumanStepsBefore).ToArray());
+
+            // Before anything has run, the first step for the person is the one shown.
+            Assert.Equal("Step 1 of 2", FanaBridge.Lab.UI.RunnerWindow.CounterText(r));
+            Assert.Equal(0, FanaBridge.Lab.UI.RunnerWindow.ProgressOf(r));
+
+            await r.StartAsync();
+            Assert.Equal("a", r.Current!.Id);
+            Assert.Equal("Step 1 of 2", FanaBridge.Lab.UI.RunnerWindow.CounterText(r));
+
+            // Held in an automatic step between the two: the next one's number, half way.
+            _exec.Hold = new TaskCompletionSource<StepResult>();
+            var done = r.DoneAsync();
+            Assert.Equal(RunnerState.Working, r.State);
+            Assert.Equal("w1", r.Current!.Id);
+            Assert.Equal("Step 2 of 2", FanaBridge.Lab.UI.RunnerWindow.CounterText(r));
+            Assert.Equal(0.5, FanaBridge.Lab.UI.RunnerWindow.ProgressOf(r));
+            _exec.Hold.SetResult(StepResult.Success());
+            _exec.Hold = null;
+            await done;
+
+            Assert.Equal("o", r.Current!.Id);
+            Assert.Equal("Step 2 of 2", FanaBridge.Lab.UI.RunnerWindow.CounterText(r));
+            Assert.Equal(0.5, FanaBridge.Lab.UI.RunnerWindow.ProgressOf(r));
+        }
+
+        // A scenario with no step for the person counts all its steps.
+        [Fact]
+        public void A_scenario_that_runs_by_itself_counts_every_step()
+        {
+            var r = Runner(@"[{""type"":""wait"",""id"":""w0"",""ms"":1},{""type"":""wait"",""id"":""w1"",""ms"":1}]");
+            Assert.Equal(0, r.HumanCount);
+            Assert.Equal("Step 1 of 2", FanaBridge.Lab.UI.RunnerWindow.CounterText(r));
+        }
+
         [Fact]
         public async Task An_observe_step_needs_every_question_answered()
         {

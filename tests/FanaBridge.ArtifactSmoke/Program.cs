@@ -273,7 +273,7 @@ namespace FanaBridge.ArtifactSmoke
             // only. Any base is allowed, so that what is checked is that each
             // one loads and needs nothing the plugin host does not offer.
             // A results folder of its own, never made: with none given the
-            // host would look for one under this account's Documents.
+            // host would make one under SimHub's PluginsData folder.
             string results = Path.Combine(Path.GetTempPath(), "fanabridge-smoke-" + Guid.NewGuid().ToString("N"));
             object host = ctor.Invoke(new object?[] { PluginWithWheelbase(), results, null, true });
 

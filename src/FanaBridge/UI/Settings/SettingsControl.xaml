@@ -125,14 +125,6 @@
                             </TextBlock>
                             <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#666666" FontSize="11" Text="&#x00B7;" />
                             <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#AAAAAA" FontSize="11">
-                              <Hyperlink Click="BtnHardwareTest_Click"
-                                          Foreground="#4FC3F7" TextDecorations="None"
-                                          ToolTip="Run a guided test on your wheel base and save the results to attach to a GitHub issue. FanaBridge stops driving your wheel while the test runs, so don't start one during a race.">
-                                  Run a Hardware Test
-                              </Hyperlink>
-                            </TextBlock>
-                            <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#666666" FontSize="11" Text="&#x00B7;" />
-                            <TextBlock VerticalAlignment="Center" Margin="8,0,0,0" Foreground="#AAAAAA" FontSize="11">
                               <Hyperlink NavigateUri="https://github.com/kelchm/FanaBridge/issues/new/choose"
                                          RequestNavigate="RepoLink_RequestNavigate"
                                          Foreground="#4FC3F7" TextDecorations="None"
@@ -314,6 +306,21 @@
                         <TextBlock Text="Scroll speed (ms): " VerticalAlignment="Center" />
                         <TextBox x:Name="txtScrollSpeed" Width="50" Text="250" VerticalContentAlignment="Center" LostFocus="TxtScrollSpeed_LostFocus" />
                     </StackPanel>
+                </StackPanel>
+            </styles:SHSection>
+
+            <!-- Hardware test (docs/hardware-test.md). Its notices, when a test
+                 left something to say, are dialogs over this page. -->
+            <styles:SHSection Title="HARDWARE TEST" ShowSeparator="True">
+                <StackPanel>
+                    <TextBlock Text="A guided test of your wheel base, for when a GitHub issue asks you to run one." TextWrapping="Wrap" Margin="0,0,0,6" />
+                    <TextBlock>
+                      <Hyperlink x:Name="lnkHardwareTest" Click="BtnHardwareTest_Click"
+                                 Foreground="#4FC3F7" TextDecorations="None"
+                                 ToolTip="Run a guided test on your wheel base and save the results to attach to a GitHub issue. FanaBridge stops driving your wheel while the test runs, so don't start one during a race.">
+                          Run a Hardware Test
+                      </Hyperlink>
+                    </TextBlock>
                 </StackPanel>
             </styles:SHSection>
 

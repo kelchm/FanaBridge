@@ -120,7 +120,11 @@ namespace FanaBridge.HardwareTest
             foreach (var row in about) Row(text, row.Key, row.Value);
             lock (_lines)
             {
-                Row(text, "Result", _outcome + ", " + _stepsStarted.Count + " of " + _scenario.Steps.Count + " steps started");
+                // The tester's own steps first, as the window counted them;
+                // the automatic ones between them after.
+                int humanStarted = _scenario.Steps.Count(s => s.IsHuman && _stepsStarted.Contains(s.Id));
+                Row(text, "Result", _outcome + ", " + humanStarted + " of " + _scenario.Steps.Count(s => s.IsHuman) + " tester steps and " +
+                                    _stepsStarted.Count + " of " + _scenario.Steps.Count + " steps in all started");
                 foreach (string line in _lines) text.AppendLine(line);
             }
             return text.ToString();

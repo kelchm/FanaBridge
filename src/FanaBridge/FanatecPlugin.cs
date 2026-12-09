@@ -549,7 +549,7 @@ namespace FanaBridge
         internal PluginLabHost HardwareTest =>
             LazyInitializer.EnsureInitialized(ref _hardwareTest, () => new PluginLabHost(this));
 
-        /// <summary>Test hook: the host to use, in place of the one that saves under Documents.</summary>
+        /// <summary>Test hook: the host to use, in place of the one that saves under SimHub's PluginsData.</summary>
         internal void UseHardwareTestHostForTest(PluginLabHost host) => Volatile.Write(ref _hardwareTest, host);
 
         /// <summary>

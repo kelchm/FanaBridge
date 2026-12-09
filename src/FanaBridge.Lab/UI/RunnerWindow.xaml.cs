@@ -59,6 +59,12 @@ namespace FanaBridge.Lab.UI
         internal Action<string>? RevealForTest { get; set; }
 
         /// <summary>
+        /// Tests: picks where the zip goes in place of the Save dialog, given
+        /// the file name the dialog would suggest. Null is a cancel.
+        /// </summary>
+        internal Func<string, string?>? ChooseZipForTest { get; set; }
+
+        /// <summary>
         /// For a host that ends sessions without asking: given what a session
         /// left for the person to put right (<see cref="LabSession.Problem"/>)
         /// when the window ended it and showed no dialog, so the host can say
@@ -83,6 +89,7 @@ namespace FanaBridge.Lab.UI
             _host = host ?? throw new ArgumentNullException(nameof(host));
             _words = host.Wording ?? new LabWording();
             InitializeComponent();
+            FitToScreen();
             ApplyWording();
             LabelBox.Text = label;
             LoadScenarios();
@@ -118,6 +125,15 @@ namespace FanaBridge.Lab.UI
         }
 
         private ScenarioRunner? Runner => _session?.Runner;
+
+        // A screen smaller than the default size, or one with large text
+        // scaling, gets a window that fits on it.
+        private void FitToScreen()
+        {
+            var area = SystemParameters.WorkArea;
+            if (area.Width > 0) Width = Math.Min(Width, area.Width - 24);
+            if (area.Height > 0) Height = Math.Min(Height, area.Height - 24);
+        }
 
         /// <summary>Puts the host's words where the window has none of its own.</summary>
         private void ApplyWording()
@@ -216,12 +232,14 @@ namespace FanaBridge.Lab.UI
                     continue;
                 }
 
+                // The steps the person acts on: the automatic ones between
+                // them are not theirs to count.
                 int human = s.Steps.Count(x => x.IsHuman);
                 var badge = new[]
                 {
                     _words.ModeName(s.Mode),
                     s.EstimatedMinutes != null ? "~" + s.EstimatedMinutes + " min" : null,
-                    human + " of " + s.Steps.Count + " steps for you",
+                    human == 0 ? "automatic" : human == 1 ? "1 step" : human + " steps",
                 };
                 items.Add(new ScenarioItem
                 {
@@ -414,10 +432,14 @@ namespace FanaBridge.Lab.UI
                 _stepWatch.Restart();
             }
 
-            StepCounter.Text = "Step " + (runner.Index + 1) + " of " + runner.Count;
-            Progress.Value = runner.Count == 0 ? 0 : (double)runner.Index / runner.Count;
+            StepCounter.Text = CounterText(runner);
+            Progress.Value = ProgressOf(runner);
             StepKind.Text = _words.StepKind(step.Type);
             StepText.Text = step.Type == StepType.Observe || step.IsHuman ? step.Text ?? "" : step.Text ?? _words.StepProgress(step);
+            // A screen of questions needs the room for its answers.
+            bool asking = step.Type == StepType.Observe;
+            StepText.FontSize = asking ? 26 : 36;
+            StepText.LineHeight = asking ? 34 : 46;
             StepDetail.Text = runner.State == RunnerState.Working || !_words.ShowStepResults
                 ? step.Detail ?? ""
                 : runner.LastDetail ?? step.Detail ?? "";
@@ -446,6 +468,21 @@ namespace FanaBridge.Lab.UI
             BackButton.IsEnabled = runner.State != RunnerState.Working && runner.PreviousHumanStep(runner.Index) >= 0;
         }
 
+        /// <summary>
+        /// "Step 3 of 30", counting only the steps the person acts on. While
+        /// the automatic steps before one run, the counter shows that one's
+        /// number, beside the working bar. A scenario with none counts all.
+        /// </summary>
+        internal static string CounterText(ScenarioRunner runner) =>
+            runner.HumanCount > 0
+                ? "Step " + runner.HumanNumber + " of " + runner.HumanCount
+                : "Step " + Math.Min(runner.Index + 1, runner.Count) + " of " + runner.Count;
+
+        /// <summary>How far through the steps the person acts on, from 0 to 1.</summary>
+        internal static double ProgressOf(ScenarioRunner runner) =>
+            runner.HumanCount > 0 ? (double)runner.HumanStepsBefore(runner.Index) / runner.HumanCount
+            : runner.Count == 0 ? 0 : (double)runner.Index / runner.Count;
+
         private void UpdateStatus()
         {
             var runner = Runner;
@@ -472,29 +509,61 @@ namespace FanaBridge.Lab.UI
             public Border Root = null!;
             public List<ToggleButton> Buttons = new List<ToggleButton>();
             public TextBox Note = null!;
+            public FrameworkElement NoteRow = null!;
+            public Button NoteLink = null!;
             public int Selected = -1;
+        }
+
+        // The widest an answer button gets: a screen with few short answers
+        // does not stretch them across the window.
+        private const double MaxAnswerWidth = 270;
+
+        /// <summary>
+        /// How many answers go in a row: every question on a screen uses the
+        /// same columns, so its buttons line up. At most six to a row, with
+        /// the rows of a longer list kept even.
+        /// </summary>
+        internal static int AnswerColumns(int mostAnswers)
+        {
+            if (mostAnswers <= 0) return 1;
+            int rows = (mostAnswers + 5) / 6;
+            return (mostAnswers + rows - 1) / rows;
         }
 
         private void BuildQuestions(Step step)
         {
             ClearQuestions();
-            foreach (var q in Runner!.VisibleQuestions(step))
+            var questions = Runner!.VisibleQuestions(step);
+            int columns = AnswerColumns(questions.Count == 0 ? 0 : questions.Max(q => q.AllAnswers.Count));
+            foreach (var q in questions)
             {
                 var view = new QuestionView { Step = step, Question = q };
                 var panel = new StackPanel();
-                panel.Children.Add(new TextBlock { Text = q.Prompt, FontSize = 26, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, Margin = new Thickness(0, 0, 0, 14) });
-                var wrap = new WrapPanel();
+
+                // The prompt, with a quiet way to add a note on the right.
+                var header = new DockPanel { Margin = new Thickness(0, 0, 8, 6) };
+                view.NoteLink = new Button { Content = "Add a note (N)", Style = (Style)FindResource("NoteLink") };
+                view.NoteLink.Click += (s, e) => { _activeQuestion = _questions.IndexOf(view); OpenNote(view); };
+                DockPanel.SetDock(view.NoteLink, Dock.Right);
+                header.Children.Add(view.NoteLink);
+                header.Children.Add(new TextBlock { Text = q.Prompt, FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+                panel.Children.Add(header);
+
+                var grid = new UniformGrid { Columns = columns };
                 var answers = q.AllAnswers;
                 for (int i = 0; i < answers.Count; i++)
                 {
                     int index = i;
-                    var content = new StackPanel { Orientation = Orientation.Horizontal };
-                    content.Children.Add(new Border
+                    var content = new DockPanel();
+                    var key = new Border
                     {
-                        Background = (Brush)FindResource("Line"), CornerRadius = new CornerRadius(4), Padding = new Thickness(8, 0, 8, 0), Margin = new Thickness(0, 0, 12, 0),
-                        Child = new TextBlock { Text = (i + 1).ToString(), FontSize = 16, VerticalAlignment = VerticalAlignment.Center },
-                    });
-                    content.Children.Add(new TextBlock { Text = answers[i], VerticalAlignment = VerticalAlignment.Center });
+                        Background = (Brush)FindResource("Line"), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(0, 0, 10, 0),
+                        VerticalAlignment = VerticalAlignment.Center,
+                        Child = new TextBlock { Text = (i + 1).ToString(), FontSize = 14 },
+                    };
+                    DockPanel.SetDock(key, Dock.Left);
+                    content.Children.Add(key);
+                    content.Children.Add(new TextBlock { Text = answers[i], TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
                     var button = new ToggleButton { Content = content, Style = (Style)FindResource("Answer") };
                     button.Click += (s, e) =>
                     {
@@ -502,22 +571,50 @@ namespace FanaBridge.Lab.UI
                         Choose(view, index);
                     };
                     view.Buttons.Add(button);
-                    wrap.Children.Add(button);
+                    grid.Children.Add(button);
                 }
-                panel.Children.Add(wrap);
-                view.Note = new TextBox { Margin = new Thickness(0, 2, 0, 0), MaxWidth = 720, HorizontalAlignment = HorizontalAlignment.Left, MinWidth = 480, ToolTip = "Optional note (N)" };
+                // Left-aligned, and as wide on every question of the screen.
+                var row = new Grid();
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = columns * MaxAnswerWidth });
+                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
+                row.Children.Add(grid);
+                panel.Children.Add(row);
+
+                // Out of sight until it is wanted: N, the button above, or "Something else".
+                view.Note = new TextBox { ToolTip = "Enter or Esc leaves the note" };
                 view.Note.GotKeyboardFocus += (s, e) => { _activeQuestion = _questions.IndexOf(view); HighlightActive(); };
-                var noteRow = new DockPanel();
-                noteRow.Children.Add(new TextBlock { Text = "Note", FontSize = 16, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 12, 0) });
+                view.Note.LostKeyboardFocus += (s, e) => CloseNoteIfEmpty(view);
+                var noteRow = new DockPanel { Margin = new Thickness(0, 0, 8, 8), Visibility = Visibility.Collapsed };
+                var noteLabel = new TextBlock { Text = "Note", FontSize = 15, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+                DockPanel.SetDock(noteLabel, Dock.Left);
+                noteRow.Children.Add(noteLabel);
                 noteRow.Children.Add(view.Note);
+                view.NoteRow = noteRow;
                 panel.Children.Add(noteRow);
 
-                view.Root = new Border { Child = panel, Padding = new Thickness(22, 18, 22, 18), Margin = new Thickness(0, 0, 0, 16), CornerRadius = new CornerRadius(12), BorderThickness = new Thickness(2) };
+                view.Root = new Border { Child = panel, Padding = new Thickness(16, 8, 8, 0), Margin = new Thickness(0, 0, 0, 8), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(2) };
                 _questions.Add(view);
                 QuestionsPanel.Children.Add(view.Root);
             }
             _activeQuestion = 0;
             HighlightActive();
+        }
+
+        private void OpenNote(QuestionView view)
+        {
+            view.NoteRow.Visibility = Visibility.Visible;
+            view.NoteLink.Visibility = Visibility.Collapsed;
+            // Once it is laid out: a box that has only just appeared cannot take focus yet.
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => view.Note.Focus()));
+        }
+
+        // An empty note goes out of sight again, unless "Something else" asks for it.
+        private void CloseNoteIfEmpty(QuestionView view)
+        {
+            if (view.Note.Text.Trim().Length > 0) return;
+            if (view.Selected >= 0 && view.Question.AllAnswers[view.Selected] == Question.Other) return;
+            view.NoteRow.Visibility = Visibility.Collapsed;
+            view.NoteLink.Visibility = Visibility.Visible;
         }
 
         private void ClearQuestions()
@@ -542,7 +639,7 @@ namespace FanaBridge.Lab.UI
             for (int i = 0; i < view.Buttons.Count; i++) view.Buttons[i].IsChecked = i == index;
             if (view.Question.AllAnswers[index] == Question.Other)
             {
-                view.Note.Focus();
+                OpenNote(view);
             }
             else
             {
@@ -557,7 +654,7 @@ namespace FanaBridge.Lab.UI
         {
             bool answered = _questions.Count == 0 || _questions.All(q => q.Selected >= 0);
             DoneButton.IsEnabled = answered && Runner?.State != RunnerState.Paused;   // nothing completes while paused
-            if (_questions.Count > 0) DoneLabel.Text = answered ? "Save answers" : "Answer every question";
+            if (_questions.Count > 0) DoneLabel.Text = answered ? "Save answers" : "Answer each question";
         }
 
         // ── Actions ──────────────────────────────────────────────────────
@@ -676,7 +773,7 @@ namespace FanaBridge.Lab.UI
                     Skip_Click(this, new RoutedEventArgs());
                     break;
                 case Key.N:
-                    if (_questions.Count > 0) _questions[_activeQuestion].Note.Focus();
+                    if (_questions.Count > 0) OpenNote(_questions[_activeQuestion]);
                     break;
                 case Key.Up:
                     if (_questions.Count > 0) { _activeQuestion = Math.Max(0, _activeQuestion - 1); HighlightActive(); }
@@ -807,18 +904,20 @@ namespace FanaBridge.Lab.UI
         }
 
         /// <summary>
-        /// Writes a zip of the session folder next to it and shows it in
-        /// Explorer, ready to attach. Saving it and showing it are two
-        /// things: a zip that was saved is said to be saved, whether or not
-        /// Explorer could then be opened on it.
+        /// Asks where to save a zip of the session folder, writes it there and
+        /// shows it in Explorer, ready to attach. A cancel writes nothing.
+        /// Saving it and showing it are two things: a zip that was saved is
+        /// said to be saved, whether or not Explorer could then be opened on it.
         /// </summary>
         private void Zip_Click(object sender, RoutedEventArgs e)
         {
             if (!(DonePath.Tag is string dir) || !_finishedWhole) return;
+            string? chosen = ChooseZip(SuggestedZipName(dir));
+            if (chosen == null) return;
             string zip;
             try
             {
-                zip = SessionArchive.Write(dir);
+                zip = SessionArchive.Write(dir, chosen);
             }
             catch (Exception ex)
             {
@@ -835,6 +934,26 @@ namespace FanaBridge.Lab.UI
             {
                 ZipText.Text = "Saved " + zip + ". " + _words.ZipNotShown;
             }
+        }
+
+        /// <summary>The name the Save dialog offers: what it is, and the session folder's own name, which says when and which test.</summary>
+        internal static string SuggestedZipName(string sessionDirectory) =>
+            "FanaBridge-hardware-test-" + Path.GetFileName(sessionDirectory.TrimEnd('\\', '/')) + ".zip";
+
+        // The standard Save dialog, over this window. Null when cancelled.
+        private string? ChooseZip(string suggested)
+        {
+            if (ChooseZipForTest != null) return ChooseZipForTest(suggested);
+            var dialog = new Microsoft.Win32.SaveFileDialog
+            {
+                Title = _words.ZipButton ?? "Save as a zip",
+                FileName = suggested,
+                DefaultExt = ".zip",
+                AddExtension = true,
+                Filter = "Zip files (*.zip)|*.zip",
+                OverwritePrompt = true,
+            };
+            return dialog.ShowDialog(this) == true ? dialog.FileName : null;
         }
 
         private void Another_Click(object sender, RoutedEventArgs e)

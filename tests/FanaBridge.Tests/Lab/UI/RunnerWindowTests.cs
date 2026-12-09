@@ -160,7 +160,7 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.Equal("FanaBridge Hardware Lab", Text(window, "HeadingText"));
                 Assert.Equal("Build under test", Text(window, "LabelPrompt"));
                 Assert.Equal(Visibility.Visible, ((TextBox)window.FindName("LabelBox")).Visibility);
-                Assert.Equal("Standalone · ~3 min · 1 of 1 steps for you", Badge(((ListBox)window.FindName("ScenarioList")).Items[0]));
+                Assert.Equal("Standalone · ~3 min · 1 step", Badge(((ListBox)window.FindName("ScenarioList")).Items[0]));
                 Assert.Equal("Abort", Text(window, "StopLabel"));
                 Assert.Equal("Open session folder", ((Button)window.FindName("OpenFolderButton")).Content);
                 Assert.Equal(Visibility.Collapsed, ((Button)window.FindName("ZipButton")).Visibility);
@@ -191,7 +191,7 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.Equal(Visibility.Collapsed, ((TextBlock)window.FindName("LabelPrompt")).Visibility);
                 Assert.Equal(Visibility.Collapsed, ((TextBox)window.FindName("LabelBox")).Visibility);
                 // The scenario's mode is the developer's word for who drives the base; it is left out.
-                Assert.Equal("~3 min · 1 of 1 steps for you", Badge(((ListBox)window.FindName("ScenarioList")).Items[0]));
+                Assert.Equal("~3 min · 1 step", Badge(((ListBox)window.FindName("ScenarioList")).Items[0]));
                 Assert.Equal("Stop", Text(window, "StopLabel"));
                 var zip = (Button)window.FindName("ZipButton");
                 Assert.Equal(Visibility.Visible, zip.Visibility);
@@ -723,12 +723,14 @@ namespace FanaBridge.Tests.Lab.UI
                 Sta.Pump(() => Shown(window, "DonePanel") == Visibility.Visible);
                 var zip = (Button)window.FindName("ZipButton");
                 string directory = host.Opened!.Directory;
+                string chosen = Path.Combine(root, "chosen.zip");
+                window.ChooseZipForTest = suggested => chosen;
 
                 window.RevealForTest = path => throw new System.ComponentModel.Win32Exception("explorer.exe could not be started");
                 Sta.Do(() => zip.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
 
-                Assert.True(File.Exists(directory + ".zip"));
-                Assert.Equal("Saved " + directory + ".zip. It is next to the results folder.", Text(window, "ZipText"));
+                Assert.True(File.Exists(chosen));
+                Assert.Equal("Saved " + chosen + ". It is next to the results folder.", Text(window, "ZipText"));
 
                 // One that really cannot be saved: the folder has gone.
                 Directory.Delete(directory, recursive: true);
@@ -738,6 +740,49 @@ namespace FanaBridge.Tests.Lab.UI
 
                 Assert.Equal("The zip could not be saved.", Text(window, "ZipText"));
                 Assert.Null(revealed);
+                window.EndWithoutAsking();
+            }));
+        }
+
+        // "Save as a zip" asks where, suggesting a name that says what the
+        // file is and which session. The zip goes where the person chose and
+        // is shown there; a cancel writes nothing and shows nothing.
+        [Fact]
+        public void The_zip_goes_where_the_person_chooses_and_a_cancel_writes_nothing()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root) { Wording = new LabWording { ZipButton = "Save as a zip" } };
+                var window = Started(host, new List<string>());
+                Sta.Do(() => ((Button)window.FindName("DoneButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Sta.Pump(() => Shown(window, "DonePanel") == Visibility.Visible);
+                var zip = (Button)window.FindName("ZipButton");
+                string directory = host.Opened!.Directory;
+                var revealed = new List<string>();
+                window.RevealForTest = path => revealed.Add(path);
+
+                // Cancelled: nothing written, beside the folder or anywhere else.
+                var suggestions = new List<string>();
+                window.ChooseZipForTest = suggested => { suggestions.Add(suggested); return null; };
+                Sta.Do(() => zip.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+
+                Assert.Equal(new[] { "FanaBridge-hardware-test-" + Path.GetFileName(directory) + ".zip" }, suggestions);
+                Assert.Empty(Directory.GetFiles(root, "*.zip", SearchOption.AllDirectories));
+                Assert.Empty(revealed);
+                Assert.Equal("", Text(window, "ZipText"));
+
+                // Saved: where the person chose, holding the session folder, and shown there.
+                string elsewhere = Path.Combine(root, "elsewhere");
+                Directory.CreateDirectory(elsewhere);
+                string chosen = Path.Combine(elsewhere, suggestions[0]);
+                window.ChooseZipForTest = suggested => chosen;
+                Sta.Do(() => zip.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+
+                Assert.Equal(new[] { chosen }, Directory.GetFiles(root, "*.zip", SearchOption.AllDirectories));
+                Assert.Equal(new[] { chosen }, revealed);
+                Assert.Equal("Saved " + chosen, Text(window, "ZipText"));
+                using (var archive = System.IO.Compression.ZipFile.OpenRead(chosen))
+                    Assert.All(archive.Entries, e => Assert.StartsWith(Path.GetFileName(directory) + "/", e.FullName));
                 window.EndWithoutAsking();
             }));
         }

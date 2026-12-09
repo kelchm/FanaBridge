@@ -15,12 +15,14 @@ You only need FanaBridge and SimHub. Nothing else is installed or downloaded.
 ## Run the test
 
 1. In SimHub, open **FanaBridge** in the left menu.
-2. Under **Device Status**, click **Run a Hardware Test**. It is next to **Copy Debug Info**.
+2. Under **Hardware Test**, near the bottom of the page, click **Run a Hardware Test**.
 3. Pick the test you were asked to run and press **Start**. The window says it is getting the wheel base ready while FanaBridge finishes what it was sending to your wheel; that is normally over at once. **Cancel** gives the test up before it has begun.
 4. Follow the steps. There are three kinds:
    - **Do this**: something to do with your hands, such as taking the steering wheel off. Press **Done** (or Space) when you have.
-   - **Look, then answer**: one or more questions about what you see. Click an answer, or press its number. If nothing fits, choose **Something else** and say what you see in the note. You can add a note to any answer with **N**.
+   - **Look, then answer**: one or more questions about what you see. Click an answer, or press its number. If nothing fits, choose **Something else** and say what you see in the note that opens. **Add a note**, or **N**, adds a note to any question.
    - Steps that run by themselves and move on when they finish.
+
+   The counter at the top counts only the steps you act on. While steps run by themselves, it shows the number of your next one.
 5. At the end, the window says where the results are.
 
 If a step that runs by itself fails, the window says what happened and what to do. A step that sends a command to the wheel base can be tried again with **R**; if it fails again, stop the test with **Esc** and send what you have. Such a step cannot be skipped, because the question after it asks what the command did. A step that only waits can be skipped with **S**.
@@ -42,12 +44,12 @@ Useful keys:
 
 ## Send the results
 
-1. On the last screen, press **Save as a zip**. A zip file is written next to the results folder, and Explorer opens with it selected. If Explorer cannot be opened, the window still says where the zip is. If the button is greyed out, the test is still finishing; it becomes available when the results are ready.
+1. On the last screen, press **Save as a zip** and choose where to save it. Explorer then opens with the zip selected. If Explorer cannot be opened, the window still says where the zip is. Cancel saves nothing. If the button is greyed out, the test is still finishing; it becomes available when the results are ready.
 2. Attach that zip to the GitHub issue you were asked to run the test for: drag it into the comment box. If nobody asked, use **Open a GitHub Issue** on FanaBridge's settings page and attach it there.
 
 A phone photo of a display is welcome alongside the zip when a test asks what a screen shows.
 
-Results are kept in `Documents\FanaBridge\Hardware tests`, one folder per test run, named by date, time and test. If FanaBridge cannot write to your Documents folder, it uses `%LOCALAPPDATA%\FanaBridge\Hardware tests` instead; the test window says which folder it is using. You can make the zip again later from that folder, or delete the folder when you no longer need it.
+The raw results are kept in SimHub's own folder, under `PluginsData\FanaBridge\Hardware tests` (normally `C:\Program Files (x86)\SimHub\PluginsData\FanaBridge\Hardware tests`), one folder per test run, named by date, time and test. If FanaBridge cannot write there, it uses `%LOCALAPPDATA%\FanaBridge\Hardware tests` instead. The last screen shows the folder, and **Open the results folder** opens it. You can delete it when you no longer need it.
 
 ## What is in the results
 

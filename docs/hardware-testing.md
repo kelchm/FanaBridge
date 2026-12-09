@@ -155,18 +155,20 @@ On the way out of a standalone session (the end, an abort or closing the window)
 
 The runner shows one step at a time in large text. Every step start and end, every answer, redo, pause and abort is a marker in the session's trace.
 
+The header's "Step 3 of 30", its progress bar and the scenario list's badge count only the steps the person acts on (`instruct` and `observe`, `Step.IsHuman`). While automatic steps run, the counter shows the number of the next one, beside a working bar. A question's answers sit in a grid of equal cells, with the same columns for every question on the screen.
+
 | Key | Does |
 |-----|------|
 | Space or Enter | Done, or submit the answers. A held key counts once, and nothing completes while paused |
 | 1–9 | Answer the highlighted question; the highlight moves to the next unanswered one |
 | Up, Down, Tab | Move between questions |
-| N | Write a note on the highlighted question (Enter or Esc leaves the note) |
+| N | Open a note on the highlighted question (Enter or Esc leaves the note). Each question also has an "Add a note" button. An empty note closes again |
 | Backspace | Go back to the previous step you did, and run from there again (automated steps in between run again) |
 | P | Pause or resume |
 | R, S | Retry or skip a failed automated step |
 | Esc | Abort, after a confirmation; what was recorded is kept |
 
-Choosing "Something else" puts the cursor in the note. When the session ends, the runner shows its summary.
+Choosing "Something else" opens the note and puts the cursor in it. When the session ends, the runner shows its summary.
 
 Sessions are saved under `Documents\FanaBridge Lab\sessions\<time>-<scenario>-<label>\`, with a copy of the scenario. The label names the build under test, such as `main` or `pr-147`. A session never shares a folder: when the name is taken, by a session started in the same second or by a folder or zip left under it, the next one gets `-2`, `-3` and so on.
 
@@ -181,7 +183,7 @@ FanaBridge.HardwareLab.exe validate [scenario.json ...]
 
 ### Running a scenario from the plugin
 
-The plugin's settings page has a **Run a Hardware Test** link beside Copy Debug Info. It opens the same runner window, hosted by the plugin, with a tester's words in place of a developer's ("test" for scenario and session, no build label, no mode badge). The tester picks a scenario, follows the steps, and ends with a folder and a zip of it to attach to an issue. [Running a Hardware Test](hardware-test.md) is written for them.
+The plugin's settings page has a **Run a Hardware Test** link in a HARDWARE TEST section of its own, near the bottom of the page. It opens the same runner window, hosted by the plugin, with a tester's words in place of a developer's ("test" for scenario and session, no build label, no mode badge). The tester picks a scenario, follows the steps, and ends with a folder, which they save as a zip wherever they choose, to attach to an issue. [Running a Hardware Test](hardware-test.md) is written for them.
 
 What is different from the EXE:
 
@@ -195,7 +197,8 @@ What is different from the EXE:
 | Other senders | None: SimHub is closed | FanaBridge's own output, which is paused for the session, and the connection's upkeep, which is not (below) |
 | Which base | The one it opened | The one the plugin's connection was on when the session opened, taken once: the base requirement is checked against that, and the hand-over confirms it is still that base before anything is sent. The connection can reconnect to another; the session then sends nothing (below) |
 | Trace | Started before the base is opened | Its file is opened when the session opens, and a session whose file cannot be opened is refused. It records what the connection carries only from the hand-over, once FanaBridge's own output is paused |
-| Sessions | `Documents\FanaBridge Lab\sessions\<time>-<scenario>-<label>` | `Documents\FanaBridge\Hardware tests\<time>-<scenario>`; under `%LOCALAPPDATA%` when Documents cannot be found or written to, and under the temporary folder failing that |
+| Sessions | `Documents\FanaBridge Lab\sessions\<time>-<scenario>-<label>` | `<SimHub>\PluginsData\FanaBridge\Hardware tests\<time>-<scenario>`, where `<SimHub>` is the folder SimHub's own assemblies load from, not the working directory; `%LOCALAPPDATA%\FanaBridge\Hardware tests` when that cannot be written to, and the same under the temporary folder failing that. Folders earlier builds left under `Documents\FanaBridge\Hardware tests` are left alone |
+| The zip | None | "Save as a zip" asks where, in a standard Save dialog over the runner, suggesting `FanaBridge-hardware-test-<folder>.zip`, then shows it selected in Explorer. Cancel writes nothing |
 | `diff`, `summary`, `validate` | Yes | No. A tester's folder is read with the EXE: `summary <folder>` works on it as on any session |
 | A failed step | Retry or Skip, as the developer chooses | Retry, then stopping the test, for a step that sends to the base (`set`, `blank`, `readIdentity`): Skip is not offered, because the question after it asks what the command did. Skip stays for a step that only waits (`LabWording.CanSkip`) |
 | Closing the window over a session | Asks first, on every close | The same. `RunnerWindow.EndWithoutAsking` is the one call that ends a session unasked, and only the plugin makes it |
@@ -258,13 +261,13 @@ What is said about the wheel is what is true at that moment. FanaBridge "takes y
 | `answers.txt` | The steps with their outcomes, answers and notes, as text. A `Record:` line says when the trace is incomplete (it lost entries, stopped being written or could not be closed), and a `Start:` line when FanaBridge's blank before the test did not all reach the base; the finished screen says both too. If `answers.txt` itself cannot be written, the finished screen says the record is incomplete |
 | `trace-location.txt` | Only when a trace was already running (`FANABRIDGE_TRACE`): there is one trace per process, so the session is recorded into that one, with a `lab.session` marker carrying what would have been the header, and this file gives that trace's file name. Not its path, which can hold a Windows account name. No `.jsonl` is written to the folder, so the zip holds this note and not the reports: the finished screen says so, and that the trace it names has to be sent as well |
 
-The zip written from the last screen holds the folder under its own name and no path above it. It is written beside its final name and swapped in when complete, so an earlier zip of the same session is replaced only by a whole one. A session's folder is claimed in one step (an empty folder renamed to the name wanted, which fails when the name is taken), so two windows or two programs starting in the same second cannot share one.
+The zip saved from the last screen holds the folder under its own name and no path above it. It is written beside the name the tester chose and swapped in when complete, so a file it replaces is replaced only by a whole zip. Saved into the session folder itself, it does not pack itself. A session's folder is claimed in one step (an empty folder renamed to the name wanted, which fails when the name is taken), so two windows or two programs starting in the same second cannot share one.
 
 A session whose trace file cannot be opened is refused before anything is lent or sent, and leaves a folder with only `scenario.json` in it. So does one refused because the base it opened on is not one the scenario is for. One whose hand-over failed, or was given up, leaves the scenario and a trace with no steps.
 
 Compared with Copy Debug Info, a session folder adds every report sent and received during the session with its timing, the tester's answers and notes, the scenario, and SimHub's version and process id in the trace header. It leaves out what only Copy Debug Info has: the Windows version, the HID interface list with device paths and USB serial number, the report descriptors, the DirectInput controller list and the Control Mapper section. Neither holds a user name, a computer name or anything from a game: the session's trace records nothing until FanaBridge's own output is paused, and a send refused during the session is recorded without its content.
 
-The plugin host has been run only against a fake transport in the unit suite, and the window constructed, not shown, from the merged DLL. It has not yet been run in SimHub on a real base.
+Besides the unit suite (against a fake transport) and the merged DLL's window being constructed, not shown, the plugin host has been run in SimHub on a real base.
 
 ### Scenarios
 

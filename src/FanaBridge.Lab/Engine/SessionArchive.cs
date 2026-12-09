@@ -32,19 +32,26 @@ namespace FanaBridge.Lab.Engine
         /// written or put in its place. A zip that could not be finished is
         /// not left behind.
         /// </summary>
-        public static string Write(string sessionDirectory) => Write(sessionDirectory, PutInPlace);
+        public static string Write(string sessionDirectory) => Write(sessionDirectory, PathFor(sessionDirectory), PutInPlace);
+
+        /// <summary>As <see cref="Write(string)"/>, to the zip file <paramref name="zipPath"/>, such as one a person chose.</summary>
+        public static string Write(string sessionDirectory, string zipPath) => Write(sessionDirectory, zipPath, PutInPlace);
 
         /// <summary>As <see cref="Write(string)"/>, with the step that puts the finished zip in its place given (tests).</summary>
-        internal static string Write(string sessionDirectory, Action<string, string> putInPlace)
+        internal static string Write(string sessionDirectory, Action<string, string> putInPlace) =>
+            Write(sessionDirectory, PathFor(sessionDirectory), putInPlace);
+
+        private static string Write(string sessionDirectory, string zipPath, Action<string, string> putInPlace)
         {
-            string zip = PathFor(sessionDirectory);
+            if (string.IsNullOrWhiteSpace(zipPath)) throw new ArgumentException("A zip file is required.", nameof(zipPath));
+            string zip = Path.GetFullPath(zipPath);
             if (!Directory.Exists(sessionDirectory))
                 throw new DirectoryNotFoundException("The session folder is no longer there: " + sessionDirectory);
 
             string partial = zip + "." + Guid.NewGuid().ToString("N").Substring(0, 8) + ".partial";
             try
             {
-                Pack(Path.GetFullPath(sessionDirectory).TrimEnd('\\', '/'), partial);
+                Pack(Path.GetFullPath(sessionDirectory).TrimEnd('\\', '/'), partial, zip);
                 putInPlace(partial, zip);
             }
             catch
@@ -57,14 +64,17 @@ namespace FanaBridge.Lab.Engine
 
         // The folder's files, under the folder's name. Each is opened so that
         // a program still writing to it, or about to rename or delete it,
-        // is not in the way.
-        private static void Pack(string directory, string zip)
+        // is not in the way. A zip saved into the folder itself is not packed
+        // into itself.
+        private static void Pack(string directory, string zip, string finalZip)
         {
             string name = Path.GetFileName(directory);
             using (var archive = ZipFile.Open(zip, ZipArchiveMode.Create))
             {
                 foreach (string file in Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories))
                 {
+                    if (string.Equals(file, zip, StringComparison.OrdinalIgnoreCase) ||
+                        string.Equals(file, finalZip, StringComparison.OrdinalIgnoreCase)) continue;
                     string inFolder = file.Substring(directory.Length + 1).Replace('\\', '/');
                     var entry = archive.CreateEntry(name + "/" + inFolder, CompressionLevel.Optimal);
                     entry.LastWriteTime = File.GetLastWriteTime(file);

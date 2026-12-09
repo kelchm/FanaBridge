@@ -157,6 +157,26 @@ namespace FanaBridge.Lab.Engine
         public RunnerState State { get; private set; } = RunnerState.NotStarted;
         public int Index { get; private set; }
         public int Count => _scenario.Steps.Count;
+
+        /// <summary>How many of the scenario's steps the person acts on: its instructions and questions.</summary>
+        public int HumanCount => _scenario.Steps.Count(s => s.IsHuman);
+
+        /// <summary>How many steps the person acts on come before <paramref name="index"/>.</summary>
+        public int HumanStepsBefore(int index)
+        {
+            int count = 0;
+            for (int i = 0; i < Math.Min(index, Count); i++)
+                if (_scenario.Steps[i].IsHuman) count++;
+            return count;
+        }
+
+        /// <summary>
+        /// Which of the steps the person acts on this is, counting from 1: the
+        /// current step when it is one, else the next one, so the automatic
+        /// steps before it share its number. 0 when there are none.
+        /// </summary>
+        public int HumanNumber => Math.Min(HumanCount, HumanStepsBefore(Index) + 1);
+
         public Step? Current => Index >= 0 && Index < Count ? _scenario.Steps[Index] : null;
         public string? LastError { get; private set; }
 

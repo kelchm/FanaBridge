@@ -19,7 +19,7 @@ namespace FanaBridge.Lab.Hosting
         public string Heading { get; set; } = "FanaBridge Hardware Lab";
 
         /// <summary>The line under the heading.</summary>
-        public string Intro { get; set; } = "Pick a scenario. Everything you do is timestamped next to the HID trace.";
+        public string Intro { get; set; } = "Pick a scenario. Everything you do is timestamped in the HID trace.";
 
         /// <summary>
         /// The caption of the box that names the run, or null for no box. With
@@ -50,7 +50,7 @@ namespace FanaBridge.Lab.Hosting
         public string StopCaption { get; set; } = "Abort";
 
         /// <summary>The line under "Paused".</summary>
-        public string PausedHint { get; set; } = "Press P to carry on. No scenario steps run while paused.";
+        public string PausedHint { get; set; } = "Press P to resume. No steps run while paused.";
 
         /// <summary>The heading when every step was done.</summary>
         public string CompleteTitle { get; set; } = "Session complete";
@@ -65,8 +65,8 @@ namespace FanaBridge.Lab.Hosting
         public string AnotherButton { get; set; } = "Run another scenario";
 
         /// <summary>
-        /// The button that writes a zip of the session folder next to it, or
-        /// null for no such button.
+        /// The button that saves a zip of the session folder where the person
+        /// chooses, or null for no such button.
         /// </summary>
         public string? ZipButton { get; set; }
 
@@ -157,7 +157,7 @@ namespace FanaBridge.Lab.Hosting
         }
 
         /// <summary>Shown beside the zip button while the session's files are not yet closed.</summary>
-        public string ZipNotYet { get; set; } = "The session is still finishing; the zip can be saved when it has.";
+        public string ZipNotYet { get; set; } = "Still finishing. The zip can be saved when it has.";
 
         /// <summary>What the person is told when a zip could not be written, given what was thrown.</summary>
         public Func<Exception, string> ZipFailed { get; set; } = ex => "The zip could not be written: " + ex.Message;
@@ -166,7 +166,7 @@ namespace FanaBridge.Lab.Hosting
         /// Added to the line that says where the zip was saved, when it was
         /// saved and could then not be shown in Explorer.
         /// </summary>
-        public string ZipNotShown { get; set; } = "It could not be shown in Explorer; it is next to the session folder.";
+        public string ZipNotShown { get; set; } = "Explorer could not show it.";
 
         /// <summary>
         /// True when <see cref="ILabHost.Summarize"/> returns sentences for a
