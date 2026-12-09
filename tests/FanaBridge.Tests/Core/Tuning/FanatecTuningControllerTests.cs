@@ -10,8 +10,8 @@ namespace FanaBridge.Tests.Core.Tuning
     {
         // ── Helpers ──────────────────────────────────────────────────────
 
-        // Setup byte values: 0x02 and 0x82 were observed on hardware, 0x81 was
-        // reported, and the rest are the other values the same scheme allows.
+        // Setup byte values observed on hardware: 0x01 to 0x06 in the Advanced
+        // menu, 0x81 to 0x83 in the Standard menu. 0x86 has not been seen.
         public static TheoryData<byte> SetupBytes => new TheoryData<byte>
         {
             0x01, 0x02, 0x03, 0x06, 0x81, 0x82, 0x83, 0x86,

@@ -26,8 +26,7 @@
 
                 <styles:SHSubSection Title="Encoder Mode">
                     <StackPanel Orientation="Vertical">
-                        <!-- PROVISIONAL (issue 201): whether each setup keeps its own encoder mode is not yet confirmed on hardware. -->
-                        <TextBlock Text="Changes encoder behavior on the button module. Only the encoder mode is changed, on the tuning setup the base is using now. Whether each setup keeps its own encoder mode isn't known yet, so check again after switching setups."
+                        <TextBlock Text="Changes encoder behavior on the button module. Each tuning setup keeps its own encoder mode, so this reads and changes the setup the base is using now. Press Refresh from device after switching setups."
                                    TextWrapping="Wrap" Margin="0,0,0,6" Opacity="0.7" />
                         <ComboBox x:Name="cmbEncoderMode"
                                   SelectionChanged="CmbEncoderMode_SelectionChanged"
