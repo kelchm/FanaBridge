@@ -10,6 +10,7 @@
   "display": "basic",
   "displayPanel": "segment",
   "verified": false,
+  "rumbleMotors": 2,
   "leds": [
     { "channel": "legacyRevOnOff", "hwIndex": 0, "role": "rev", "label": "Rev LED 1" },
     { "channel": "legacyRevOnOff", "hwIndex": 1, "role": "rev", "label": "Rev LED 2" },

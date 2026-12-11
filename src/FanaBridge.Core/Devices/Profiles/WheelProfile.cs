@@ -105,6 +105,13 @@ namespace FanaBridge.Core.Devices.Profiles
         [JsonIgnore]
         public bool Verified => VerifiedRaw ?? true;
 
+        /// <summary>
+        /// Vibration motors built into the rim that a host can drive: 0 (the
+        /// default when omitted) or 2.
+        /// </summary>
+        [JsonProperty("rumbleMotors", DefaultValueHandling = DefaultValueHandling.Ignore)]
+        public int RumbleMotors { get; set; }
+
         /// <summary>Parsed color format enum (defaults to Rgb565).</summary>
         [JsonIgnore]
         public ColorFormat ColorFormat

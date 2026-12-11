@@ -48,6 +48,8 @@ These profiles are based on SDK data and should work, but have not been tested o
 | GT PRO | On/Off | — | — | 3-digit |
 | Podium Bentley GT3 | Full color | Full color | — | ITM |
 
+> **ClubSport Porsche 918 RSR:** its profile also offers the rim's two vibration motors to SimHub's effects. This is experimental and has not been run on a wheel yet; see [Rim Vibration](rim-vibration.md).
+
 > **Hubs with a button module:** a button module is expected to behave the same on every hub it fits, so these profiles reuse what was tested on the Podium Hub. The ClubSport Universal Hub V2 profiles also match profiles their owners reported working. If you have one of these, please confirm it works.
 
 > **Hubs without a button module:** these profiles drive the hub's own 3-digit display, and apply only while no button module is fitted. The ClubSport Universal Hub V2 and CSL Universal Hub profiles match profiles their owners posted; the other two follow Fanatec's documentation. If you have one of these, please confirm it works. The Podium Hub has nothing to drive without a module.

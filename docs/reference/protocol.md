@@ -22,6 +22,8 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
     - [0x0D — Button LED Colors: Reload or Factory Reset](#0x0d--button-led-colors-reload-or-factory-reset)
     - [0x01 — Extended Operations (Group)](#0x01--extended-operations-group)
       - [0x02 — 7-Segment Display Data](#0x02--7-segment-display-data)
+      - [0x03 — Wheel Rim Vibration Motors](#0x03--wheel-rim-vibration-motors)
+      - [0x04 — Pedal Vibration Motors](#0x04--pedal-vibration-motors)
       - [0x06 — Report Trigger / ACK](#0x06--report-trigger--ack)
       - [0x17 — Set Clutch Bite Point](#0x17--set-clutch-bite-point)
       - [0x18 — Display Ownership](#0x18--display-ownership)
@@ -70,6 +72,7 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
 - [Cross-Reference Topics](#cross-reference-topics)
   - [LEDs](#leds)
   - [Displays](#displays)
+  - [Vibration Motors](#vibration-motors)
   - [Tuning & Configuration](#tuning--configuration)
 - [Appendix](#appendix)
   - [RGB333 Color Encoding](#rgb333-color-encoding)
@@ -385,6 +388,41 @@ Display Speed "142": [RID, F8, 09, 01, 02, 06, 66, 5B]   (1, 4, 2)
 Display Text "Hi":   [RID, F8, 09, 01, 02, 76, 06, 00]   (H, I, blank)
 Clear Display:       [RID, F8, 09, 01, 02, 00, 00, 00]
 ```
+
+##### 0x03 — Wheel Rim Vibration Motors
+
+Sets the vibration motors built into some steering wheels. This is how a host drives them directly; it is separate from force feedback, and from the base vibrating them on its own through the BLI tuning setting.
+
+```
+[ReportID, 0xF8, 0x09, 0x01, 0x03, <motor1>, <motor2>, 0x00]
+```
+
+| Byte | Field | Description |
+|------|-------|-------------|
+| 5 | motor1 | First motor's level, `0x00` = off |
+| 6 | motor2 | Second motor's level, `0x00` = off |
+| 7 | | Not known to be used; send `0x00` |
+
+```
+Both motors on:  [RID, F8, 09, 01, 03, FF, FF, 00]
+Both motors off: [RID, F8, 09, 01, 03, 00, 00, 00]
+```
+
+A level is expected to stay in force until the next report, as on the pedals: nothing has to be resent to keep a motor running, and a report of zeros stops it. A host that stops sending, or exits, therefore leaves the motors as it last set them, and must send the stop itself.
+
+The base's SHO tuning setting is the strength of these motors, so the level a host sends is expected to be scaled by it, and SHO at 0 to silence it.
+
+> **Not yet confirmed on hardware here.** The report is the one the open-source Linux driver [hid-fanatecff](https://github.com/gotzl/hid-fanatecff) sends for wheel vibration, where it is enabled for the CSL Elite bases only. Which byte is which motor, whether the level is proportional or just on and off, whether the motors stop by themselves when nothing is sent, and whether bases of the direct-drive generation take the report at all are open. [`probe-rim-rumble`](../hardware-testing.md#bundled-scenarios) measures each of them.
+
+##### 0x04 — Pedal Vibration Motors
+
+The same report for the vibration motors in a pedal set (ClubSport Pedals V3), sent to the pedals when they are connected by USB on their own.
+
+```
+[ReportID, 0xF8, 0x09, 0x01, 0x04, <throttle>, <brake>, 0x00]
+```
+
+`0xFF` runs a motor and `0x00` stops it; a level stays in force until the next report. SimHub's ShakeIt Motors drives these itself, listed as "Fanatec pedals motors (usb only)". FanaBridge does not send this report.
 
 ##### 0x06 — Report Trigger / ACK
 
@@ -1183,6 +1221,15 @@ Fanatec devices have two display protocols:
 | Multi-page telemetry (ITM) | [col03 0x05](#0x05--itm-display) + [0x02 enable](#0x02--itm-enable) | col03 | PDD1/PDD2 base, PBME, Bentley, GTSWX |
 
 **Display preemption:** The 7-segment display can be preempted by tuning menu navigation, [CBP adjustment](#0x17--set-clutch-bite-point), and firmware boot/init. During these periods, host display writes will conflict with firmware output. See [Display Ownership](#0x18--display-ownership) for OLED mitigation.
+
+### Vibration Motors
+
+| Motors | Collection | Command | Also driven by |
+|--------|-----------|---------|----------------|
+| Wheel rim | col01 | [group 0x01, 0x03](#0x03--wheel-rim-vibration-motors) | The base itself (BLI), and games through Fanatec's SDK |
+| Pedals, on their own USB connection | col01 of the pedals | [group 0x01, 0x04](#0x04--pedal-vibration-motors) | SimHub's ShakeIt Motors |
+
+Nothing reserves the motors for one program: the last report wins. The SHO tuning value sets the motors' overall strength, and BLI makes the base vibrate them when the brake passes a threshold, whatever a host is sending.
 
 ### Tuning & Configuration
 

@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Concurrent;
 using System.Diagnostics;
+using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
 using FanaBridge.Core.Devices;
@@ -37,6 +38,8 @@ namespace FanaBridge.HardwareLab.Rig
         private Thread? _thread;
         private volatile bool _stopping;
         private volatile bool _labDisconnected;
+        // The base last seen connected, so a reconnect on the way out opens the same one.
+        private volatile int _lastProductId;
         private volatile string _status = "Not started";
         private volatile int _productId;
         private RigJob? _current;
@@ -55,6 +58,20 @@ namespace FanaBridge.HardwareLab.Rig
         /// <summary>Tests: what the lab's ITM traffic goes through.</summary>
         internal ItmGateGuard? Gate => _gate;
 
+        /// <summary>
+        /// Whether a vibration motor was started and its stop never delivered.
+        /// Read after <see cref="Dispose"/>, so the person can be told when the
+        /// log is no longer on screen.
+        /// </summary>
+        public bool MotorMayBeRunning
+        {
+            get
+            {
+                try { return _outputs != null && _outputs.Touched.Contains("rumble"); }
+                catch (InvalidOperationException) { return true; }   // cleanup is still at work on it
+            }
+        }
+
         /// <summary>One line for the UI: connection and attachment.</summary>
         public string Status => _status;
 
@@ -72,6 +89,7 @@ namespace FanaBridge.HardwareLab.Rig
         {
             if (step.Output == "itm") return Enqueue(new ItmJob(step), ct, 8000);
             if (step.Output == "buttonAnimation") return Enqueue(new AnimationJob(step.Ms ?? 0), ct, (step.Ms ?? 0) + 5000);
+            if (step.Output == "rumble" && step.Ms != null) return Enqueue(new RumblePulseJob(step), ct, step.Ms.Value + 5000);
             return Enqueue(new OnceJob(r => r.DoSet(step)), ct, 8000);
         }
 
@@ -93,6 +111,8 @@ namespace FanaBridge.HardwareLab.Rig
         internal StepResult DisconnectNow()
         {
             ReleaseItm(!_labDisconnected && (_wheelbase?.IsConnected ?? false));
+            int productId = _wheelbase?.ConnectedProductId ?? 0;
+            if (productId != 0) _lastProductId = productId;
             _labDisconnected = true;
             _wheelbase?.Disconnect();
             return StepResult.Success("lab closed its HID handles");
@@ -165,8 +185,9 @@ namespace FanaBridge.HardwareLab.Rig
         /// the lab lit, hand the 7-segment back to the firmware, and make sure
         /// ITM is not left gated off.
         /// </summary>
-        private void Cleanup()
+        internal void Cleanup()
         {
+            ReconnectToStopRumble();
             bool connected = !_labDisconnected && (_wheelbase?.IsConnected ?? false);
             try
             {
@@ -176,7 +197,64 @@ namespace FanaBridge.HardwareLab.Rig
             {
                 _log("Blanking on exit failed: " + ex.Message);
             }
+            StopRumbleOrSaySo(connected);
             ReleaseItm(connected);
+        }
+
+        /// <summary>
+        /// A vibration motor runs until it is told to stop, and nothing else
+        /// will tell it. If the base is not open with one running (the lab
+        /// closed its handles, or the link dropped), the lab opens the same
+        /// base again so the blank on the way out can send the stop.
+        /// </summary>
+        private void ReconnectToStopRumble()
+        {
+            if (_outputs == null || !_outputs.Touched.Contains("rumble"))
+                return;
+            if (!_labDisconnected && (_wheelbase?.IsConnected ?? false))
+                return;
+
+            _log("A vibration motor may still be running; reopening the base to stop it.");
+            _labDisconnected = false;
+            try
+            {
+                // The base it was started on, not whichever is found first.
+                bool open = _lastProductId != 0
+                    ? (_wheelbase?.Connect(_lastProductId) ?? false)
+                    : (_wheelbase?.AutoConnect() ?? false);
+                if (!open)
+                    _log("Could not reopen the base.");
+            }
+            catch (Exception ex)
+            {
+                _log("Reopening the base failed: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// The blank on the way out is best effort for everything else. For a
+        /// motor it is tried again, and when it still has not been delivered
+        /// the log says so in words nobody can miss.
+        /// </summary>
+        private void StopRumbleOrSaySo(bool connected)
+        {
+            if (_outputs == null || !_outputs.Touched.Contains("rumble"))
+                return;
+
+            for (int attempt = 0; connected && attempt < 3; attempt++)
+            {
+                try
+                {
+                    if (_outputs.Blank("rumble")) return;
+                }
+                catch (Exception ex)
+                {
+                    _log("Stopping the vibration motors failed: " + ex.Message);
+                }
+                Thread.Sleep(50);
+            }
+
+            _log("A VIBRATION MOTOR MAY STILL BE RUNNING: the stop was not delivered. Switch the base off.");
         }
 
         /// <summary>
@@ -212,6 +290,7 @@ namespace FanaBridge.HardwareLab.Rig
                 _itm!.Tick();
             }
             _productId = connected ? wb.ConnectedProductId : 0;
+            if (connected && _productId != 0) _lastProductId = _productId;
             _status = Describe(wb, connected);
 
             if (_current == null && _jobs.TryTake(out var next))
@@ -250,14 +329,14 @@ namespace FanaBridge.HardwareLab.Rig
             return (wb.ProductName ?? "Fanatec base") + " · " + attach;
         }
 
-        private StepResult DoSet(Step step)
+        internal StepResult DoSet(Step step)
         {
             if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
             bool ok = _outputs!.Set(step);
             return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
         }
 
-        private StepResult DoBlank(string output)
+        internal StepResult DoBlank(string output)
         {
             if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
             bool ok = true;
@@ -272,6 +351,8 @@ namespace FanaBridge.HardwareLab.Rig
             else
                 ok = _outputs!.Blank(output);
             if (output == "all") ok &= _outputs!.ReleaseDisplay();
+            if (!ok && _outputs!.Touched.Contains("rumble"))
+                return StepResult.Failure("The stop for the vibration motors was not delivered. If a motor is still running, switch the base off.");
             return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
         }
 
@@ -284,7 +365,7 @@ namespace FanaBridge.HardwareLab.Rig
 
         // ── Jobs: multi-tick operations run on the rig thread ────────────
 
-        private abstract class RigJob
+        internal abstract class RigJob
         {
             public readonly TaskCompletionSource<StepResult> Tcs =
                 new TaskCompletionSource<StepResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -333,6 +414,37 @@ namespace FanaBridge.HardwareLab.Rig
                 if (elapsed < _ms) return null;
                 string summary = _frames + " frames in " + elapsed + " ms, " + _failed + " not fully delivered";
                 return _failed == 0 ? StepResult.Success(summary) : StepResult.Failure(summary);
+            }
+        }
+
+        /// <summary>
+        /// Motors on, held, and off again as one step, so nothing a person does
+        /// (a pause, a slow answer) can fall between the start and the stop.
+        /// </summary>
+        internal sealed class RumblePulseJob : RigJob
+        {
+            private readonly Step _step;
+            private long _startMs = -1;
+
+            public RumblePulseJob(Step step) { _step = step; }
+
+            public override StepResult? Tick(StandaloneRig rig, bool connected)
+            {
+                long now = rig._clock.ElapsedMilliseconds;
+                if (_startMs < 0)
+                {
+                    var started = rig.DoSet(_step);
+                    if (!started.Ok) return started;
+                    _startMs = now;
+                    return null;
+                }
+                if (now - _startMs < _step.Ms) return null;
+                return rig.DoBlank("rumble");
+            }
+
+            public override void Abandon(StandaloneRig rig, bool connected)
+            {
+                if (_startMs >= 0) rig.DoBlank("rumble");
             }
         }
 
