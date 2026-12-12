@@ -51,7 +51,7 @@ namespace FanaBridge.Core.Tuning
             new TuningField(14, "BRG", "Brake force or gain", false, v => v.ToString()),
             new TuningField(15, "FEI", "Force effect intensity", false, v => v.ToString()),
             EncoderMode,
-            new TuningField(17, "APM", "Analogue paddle mode", true, v => v.ToString()),
+            new TuningField(17, "ACP", "Analogue clutch paddle mode", true, v => v.ToString()),
             new TuningField(18, "INT", "Interpolation", false, v => v == 0 ? "Off" : v.ToString()),
             new TuningField(19, "NIN", "Natural inertia", false, v => v.ToString()),
             new TuningField(20, "FUL", "Full force", false, v => v.ToString()),
