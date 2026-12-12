@@ -49,10 +49,10 @@ An LCD panel with [ITM telemetry pages](#itm-display), such as the circular scre
 Any display capable of showing multi-page telemetry dashboards via the col03 ITM protocol. Supported on certain wheelbases, wheels, and button modules. See [ITM Display Protocol](reference/protocol.md#0x05--itm-display).
 
 ### Legacy page
-The last page in the ITM page list. **ITM stays enabled.** The page shows gear or speed from col01 instead of subscribing to telemetry fields. On the Button Module Endurance, this is page 6. You can switch straight back to a telemetry page.
+The last page in the ITM page list. **ITM stays enabled.** The page shows characters from col01 and includes the ITM indicator. You can switch straight back to a telemetry page. See [page layouts](reference/protocol.md#itm-page-layouts) for the page number on each display.
 
 ### Legacy mode
-**ITM is disabled.** The display shows the same col01 content directly. To see telemetry pages again, [enable ITM](reference/protocol.md#0x02--itm-mode-enable-gate).
+**ITM is disabled.** The display shows col01 content without an ITM indicator. To resume telemetry, [enable ITM](reference/protocol.md#0x02--itm-mode-enable-gate) and select a telemetry page.
 
 ### Display Ownership
 A mechanism (subcmd `0x18`) allowing the host to explicitly take or release control of a display. When the firmware needs to show its own content (e.g., during CBP adjustment or tuning menu navigation), the host should release ownership. See [Display Ownership](reference/protocol.md#0x18--display-ownership).

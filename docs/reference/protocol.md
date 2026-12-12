@@ -332,7 +332,7 @@ Subcommand `0x01` doesn't act on its own — byte[4] selects the operation:
 
 Sends three character patterns for gear, speed or short text. A **7-segment LED** display lights physical segments. A **basic OLED** draws the same patterns with pixels.
 
-On the Button Module Endurance, this command supplies the characters shown on the **Legacy page** (page 6 with ITM enabled) and in **legacy mode** (ITM disabled). The command itself neither selects a page nor changes the [ITM gate](#0x02--itm-mode-enable-gate). See [display types](devices.md#display-types).
+On ITM displays, this command supplies the characters shown on the **Legacy page** when ITM is enabled and in **legacy mode** when ITM is disabled. It neither selects a page nor changes the [ITM gate](#0x02--itm-mode-enable-gate). The [Legacy page number](#itm-page-layouts) varies by display.
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x02, <seg1>, <seg2>, <seg3>]
@@ -896,12 +896,12 @@ Each entry:
 
 The gate controls the persistent ITM setting. The separate [session enable command](#0x02--itm-enable) (`FF 02 02`) has no measured effect on this setting. See [Control Model](#control-model).
 
-On the Button Module Endurance, two states can show the same [col01 characters](#0x02--7-segment-display-data).
+An ITM display can show the same [col01 characters](#0x02--7-segment-display-data) in two states. The gate determines how the display responds to a page request.
 
 | State | ITM gate | ITM indicator | Effect of a PageSet for a telemetry page |
 |---|---|---|---|
-| Legacy page (page 6) | On | Visible | Switches to the requested page immediately |
-| Legacy mode | Off | Hidden | Records the requested page for the next gate-on |
+| Legacy page | On | Present | Switches to the requested page immediately |
+| Legacy mode | Off | Absent | Records the requested page for the next gate-on |
 
 - **Gate off** (`FF 05 02 00`) enters legacy mode. A previously written gear or speed value can remain visible.
 - **Gate on** (`FF 05 02 01`) displays the most recent [PageSet](#0x04--pageset) requested while the gate was off. With no such request, it displays the [Legacy page](#itm-page-layouts). A gate cycle alone therefore ends with ITM enabled on the Legacy page.

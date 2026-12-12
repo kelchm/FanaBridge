@@ -273,8 +273,8 @@ The display type describes the physical panel and whether it supports Intelligen
 |---|---|---|
 | 7-segment LED | Three digits made of LED segments | col01 for gear, speed or short text |
 | Basic OLED | Dot-matrix OLED, typically about 1 inch | col01 for the same characters, plus built-in screens on compatible models |
-| ITM OLED | Graphical OLED, such as the 2.7-inch Button Module Endurance display | col03 for telemetry, col01 for gear or speed |
-| ITM LCD | Graphical LCD, such as the 3.4-inch Bentley GT3 display | col03 for telemetry, col01 for gear or speed |
+| ITM OLED | Graphical OLED, such as the 2.7-inch Button Module Endurance display | col03 for telemetry, col01 for gear, speed or short text |
+| ITM LCD | Graphical LCD, such as the 3.4-inch Bentley GT3 display | col03 for telemetry, col01 for gear, speed or short text |
 
 The SDK defines an 11-page SmallOLED layout (device ID 2), but current firmware disables it on basic OLED displays.
 
@@ -405,7 +405,7 @@ The PBME is the more capable of the two modules, featuring a 2.7" 256x64 OLED di
 
 #### Device-Specific Notes
 
-- With ITM enabled (device ID 3), pages 1–5 show telemetry and page 6 is the Legacy page. [Switching ITM off](protocol.md#0x02--itm-mode-enable-gate) enters legacy mode. The small ITM indicator disappears, but the same gear or speed value can remain visible.
+- With ITM enabled (device ID 3), pages 1–5 show telemetry and page 6 is the Legacy page. Page 6 includes the ITM indicator. With [ITM disabled](protocol.md#0x02--itm-mode-enable-gate), the display is in legacy mode and has no ITM indicator.
 - Supports display ownership control via subcmd `0x18`. See [Display Ownership](protocol.md#0x18--display-ownership).
 - **Compatible hubs** (per Fanatec): ClubSport Universal Hub for Xbox One, ClubSport Universal Hub V2, ClubSport Universal Hub V2 for Xbox, and Podium Hub. See [Hub Types](#hub-types).
 
