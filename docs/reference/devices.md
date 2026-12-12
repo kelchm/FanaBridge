@@ -45,13 +45,13 @@ The Fanatec ecosystem consists of four hardware categories:
 
 All Fanatec wheelbases share a common USB **Vendor ID**: `0x0EB7` (Endor AG).
 
-The **Product ID** varies by wheelbase model. Within a session, the wheelbase reports the connected wheel/hub type and button module type, which determine the available features and protocol capabilities.
+Different wheelbases can share a [USB product ID](#usb-product-ids), and switching modes can change the ID of the same wheelbase. The wheelbase reports the connected wheel or hub and any attached button module separately.
 
 ### Identification Hierarchy
 
 ```
-USB Device (VID=0x0EB7, PID=wheelbase-specific)
-  └─ Wheelbase (BaseType, byte 0x02)
+USB Device (VID=0x0EB7, PID varies by device and mode)
+  └─ Wheelbase (BaseType hint at byte 0x02 only when byte 0x03 is zero)
       └─ Wheel or Hub (wire code, byte 0x18)
           └─ Button Module (module byte 0x1F; module-capable hubs only)
 ```
@@ -99,11 +99,11 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 | 14 | PDD25PLUS | Podium Wheel Base DD+ | Yes | Yes | No |
 | 99 | CSWV1 | ClubSport Wheel Base V1 | Yes | Yes | No |
 
-> The **ID** column is the wheelbase's [system report](protocol.md#0x08--system-report-identity) **BaseType** byte (`0x02`). Names are normalized to include "Wheel Base"; hardware-revision pairs (CSLE_1_0/CSLE_1_1, PDD1/PDD1_PS4) share a marketing name and are disambiguated by Code.
+> The **ID** column lists **BaseType** codes. In the [system report](protocol.md#0x08--system-report-identity), byte `0x02` is the low byte of `SystemConfig`. Use it as a model hint only when byte `0x03` is zero. The **Code** column distinguishes hardware revisions that share a marketing name (CSLE_1_0/CSLE_1_1 and PDD1/PDD1_PS4).
 
 ### USB Product IDs
 
-The USB product ID does not identify a wheelbase. Several wheelbases report the same ID, a wheelbase can report a different ID in each of its modes, and the SRM Conversion Kit, a third-party adapter that puts a Fanatec wheel on another maker's wheelbase, reports a Fanatec ID too. The wheelbase is identified by the **BaseType** byte of the [system report](protocol.md#0x08--system-report-identity).
+The GT DD PRO, ClubSport DD+ and Podium DD all report `0x0020`. The SRM Conversion Kit, an adapter for using a Fanatec wheel on another maker's wheelbase, reports the same ID. The ClubSport DD+ has also been seen under three other IDs. Where available, the table includes the [BaseType hint](#known-wheelbases) from the system report.
 
 Seen on hardware:
 
