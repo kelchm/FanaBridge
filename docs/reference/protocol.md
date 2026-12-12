@@ -963,7 +963,7 @@ FF 05 04 <deviceId> <page> [00 x59]
 
 | Byte | Field | Description |
 |------|-------|-------------|
-| 3 | Device ID | Target display: 1=Base, 3=BME/GTSWX, 4=Bentley — see [ITM Supported Devices](#itm-supported-devices). Device 2 ("SmallOLED") exists in the protocol's device numbering but no known hardware implements it; frames addressed to it are seemingly accepted, but have no effect. |
+| 3 | Device ID | Target display: 1=Base, 3=PBME/GTSWX/Formula V3, 4=Bentley — see [ITM Supported Devices](#itm-supported-devices). Device 2 ("SmallOLED") exists in the protocol's device numbering but no known hardware implements it; frames addressed to it are seemingly accepted, but have no effect. |
 | 4 | Page number | Page to display (1–6, device-dependent). See [ITM Page Layouts](#itm-page-layouts). |
 
 Space page-change commands at least ~100 ms apart — an established convention that matches official-software pacing; tighter spacing has not been probed.
@@ -1188,7 +1188,7 @@ The [panel type](devices.md#display-types) determines which commands apply. On a
 |---|---|---|
 | Gear, speed or short text | 7-segment LED, basic OLED, or a supported ITM display on the Legacy page (ITM on) or in legacy mode (ITM off) | [col01 group `0x01`, operation `0x02`](#0x02--7-segment-display-data) |
 | Built-in test screens (all pixels off, logo, inverted logo, all pixels on) | Basic OLED displays | [col01 group `0x01`, operation `0x50`](#0x50--built-in-oled-screen) |
-| Telemetry pages | ITM OLED and ITM LCD displays | [col03 `0x05`](#0x05--itm-display) and [ITM enable](#0x02--itm-enable) |
+| Telemetry pages | ITM OLED and ITM LCD displays | [col03 `0x05`](#0x05--itm-display) and the [ITM gate](#0x02--itm-mode-enable-gate) |
 
 **Display preemption:** The 7-segment display can be preempted by tuning menu navigation, [CBP adjustment](#0x17--set-clutch-bite-point), and firmware boot/init. During these periods, host display writes will conflict with firmware output. See [Display Ownership](#0x18--display-ownership) for OLED mitigation.
 
@@ -1471,11 +1471,12 @@ ITM display support depends on the wheelbase, steering wheel, and button module 
 | ITM Device | Detection | Device ID | Notes |
 |------------|-----------|-----------|-------|
 | **Base** | Wheelbase is PDD1, PDD1 (PS4), or PDD2 | 1 | Wheelbase's own display |
-| **BME** | Button Module Endurance connected | 3 | PBME's large OLED |
+| **PBME** | Button Module Endurance connected | 3 | PBME's large OLED |
 | **Bentley** | Bentley GT3 steering wheel | 4 | Bentley wheel's built-in display |
 | **GTSWX** | GT Steering Wheel Extreme | 3 | GTSWX's built-in display |
+| **CSSWFORMV3** | ClubSport Steering Wheel Formula V3 | 3 | Formula V3's built-in OLED |
 
-> **Note:** BME and GTSWX share Device ID 3 on the wire. They are mutually exclusive — a setup will have one or the other, never both.
+Device ID 3 addresses the OLED on the attached Button Module Endurance, GT Extreme or Formula V3. Only one of these displays can be attached at a time.
 
 ### APM-Capable Wheels
 

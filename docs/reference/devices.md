@@ -301,7 +301,7 @@ With ITM enabled, the last page is the [Legacy page](../terminology.md#legacy-pa
 | GTSWPRO | Basic OLED | — | |
 | PSWBMW | Basic OLED | — | Built-in logo and inverted logo screens seen on hardware ([col01 `0x50`](protocol.md#0x50--built-in-oled-screen)) |
 | CSSWPVGT | Basic OLED | — | Round display; SmallOLED ITM mode planned but disabled in current firmware |
-| CSSWFORMV3 | ITM OLED | TBD | ITM Device ID unconfirmed |
+| CSSWFORMV3 | ITM OLED | 3 | |
 | CSLSWGT3 | Basic OLED | — | |
 | GTSWX | ITM OLED | 3 | Dedicated GTSWX ITM pages |
 | PSWBENT | ITM LCD | 4 | 3.4" 800x800, dedicated Bentley ITM pages |
