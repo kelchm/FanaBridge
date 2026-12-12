@@ -332,9 +332,9 @@ Subcommand `0x01` doesn't act on its own — byte[4] selects the operation:
 
 ##### 0x02 — 7-Segment Display Data
 
-Controls the 3-digit display found on many Fanatec wheels, hubs, and button modules. Typically used to show gear, speed, or short text strings.
+Sends three character patterns for gear, speed or short text. A **7-segment LED** display lights physical segments. A **basic OLED** draws the same patterns with pixels.
 
-The same command is used regardless of the underlying display hardware — physical LED 7-segment displays and small OLED displays are both addressed identically. On devices with a larger ITM-capable OLED (e.g., PBME), this drives the **legacy mode** (the last ITM page), which renders 7-segment-style content. See [Display Capabilities](devices.md#display-capabilities) for per-device display types.
+On ITM displays that accept col01 character data, this command supplies the characters shown on the **Legacy page** when ITM is enabled and in **legacy mode** when ITM is disabled. It neither selects a page nor changes the [ITM gate](#0x02--itm-mode-enable-gate). The [Legacy page number](#itm-page-layouts) varies by display. The Bentley GT3's col01 behavior remains unverified.
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x02, <seg1>, <seg2>, <seg3>]
@@ -478,7 +478,7 @@ Release to firmware:  [RID, F8, 09, 01, 18, 01, 00, 00]
 
 This is important during operations where the firmware needs to show its own content (e.g., [CBP adjustment](#0x17--set-clutch-bite-point), tuning menu navigation). The host should release control, wait for the operation to complete, then reclaim control.
 
-On every other device (LED 7-segment displays and basic OLED displays such as the PBMR's), this command is a no-op. Display conflict management on these devices must be handled by the host software.
+On every other device (7-segment LED displays and basic OLED displays such as the PBMR's), this command is a no-op. Display conflict management on these devices must be handled by the host software.
 
 ##### 0x50 — Built-In OLED Screen
 
@@ -826,14 +826,21 @@ Each entry:
 
 #### 0x02 — ITM Mode (Enable Gate)
 
-Turns ITM on or off at the firmware level — the same persistent state the Fanatec software's "ITM" switch sets; the small "ITM" text in the lower-right of the display reflects it. This is the persistent `FF 05 02` gate, **not** the session [Enable](#0x02--itm-enable) (`FF 02 02`); bring-up sequences conventionally include both, though only the gate has a measured effect — see [Control Model](#control-model).
+`FF 05 02` turns ITM on or off in the firmware. It controls the same persistent setting as the ITM switch in Fanatec's software. The separate [session enable command](#0x02--itm-enable) (`FF 02 02`) has no measured effect on that setting. See [Control Model](#control-model).
 
-- **`FF 05 02 00` (off):** the display drops to the true [legacy](#col01--legacy-control-8-bytes) 7-segment view and the "ITM" indicator disappears (any cached 7-seg value already on screen persists).
-- **`FF 05 02 01` (on):** ITM turns on and shows the page from the most recent [PageSet](#0x04--pageset) since the gate-off — **or the legacy ITM page if none** (page 6 on BME/GTSWX; the number varies by display — see [ITM Page Layouts](#itm-page-layouts)). If that lands on a *different* page than before, the firmware emits the page's subscription push: an **unsubscribe-all** clearing the old handles, then the new page's handles. Landing on the legacy ITM page — which carries no telemetry parameters — pushes only the unsubscribe-all. A gate-on that lands where the display already was — e.g. a bare gate cycle from legacy — emits nothing.
+The Legacy page and legacy mode can show the same [col01 characters](#0x02--7-segment-display-data). On the Button Module Endurance, the small ITM indicator is in the lower-right corner of the Legacy page. Legacy mode has no indicator. The following behavior was verified on that module.
 
-A [PageSet](#0x04--pageset) works **even while gated off**: it's recorded (no visual, ITM is off) and applied on the next gate-on. So `gate off → PageSet(N) → gate on` lands directly on page N, whereas a bare `gate off → gate on` lands on legacy. There is always a current page — the legacy ITM page is the fallback, never "no page." (Hardware-confirmed.)
+| State | ITM gate | ITM indicator | Effect of a PageSet for a telemetry page |
+|---|---|---|---|
+| Legacy page | On | Present | Switches to the requested page immediately |
+| Legacy mode | Off | Absent | Records the requested page for the next gate-on |
 
-> **Don't conflate the two legacy-looking states.** The **legacy ITM page** (gate on, session live) and **true legacy** (gate off) are easy to mistake for each other: both render 7-segment-style col01 content, and the visible difference is the small **"ITM" text in the lower-right of the screen** — shown on the legacy ITM page, absent in true legacy. On the wire they are worse than similar: entering either state produces at most an unsubscribe-all, so **an unsubscribe-all with no subscriptions following does not identify which state the display entered**, and this protocol has no state query. To disambiguate actively, send a `PageSet` targeting a telemetry page: a subscription push back means the session was live (and the display is now on that page); silence means gated off (the PageSet was recorded, not applied) — or a lost command. The `gate off → PageSet → gate on` sequence converges from *either* state, which is why recovery procedures prefer it over diagnosis.
+- **Gate off** (`FF 05 02 00`) enters legacy mode. A previously written gear or speed value can remain visible.
+- **Gate on** (`FF 05 02 01`) displays the most recent [PageSet](#0x04--pageset) requested while the gate was off. With no intervening PageSet, `gate off → gate on` leaves ITM enabled on the [Legacy page](#itm-page-layouts).
+
+When changing pages, the firmware sends an **unsubscribe-all** to clear the old handles, followed by new subscriptions for a telemetry page. Entering the Legacy page or switching ITM off can produce just the unsubscribe-all. When enabling ITM leaves the display on the same page, the firmware sends no subscription push.
+
+**An unsubscribe-all alone cannot distinguish the two states.** There is no state query. A PageSet for a telemetry page that produces a new subscription confirms ITM was enabled, but also changes the page. Silence can mean ITM was disabled or the command was lost. To reach a specific page from either state, use `gate off → PageSet(N) → gate on`.
 
 ```
 Enable:   FF 05 02 01 [00 x60]
@@ -888,7 +895,7 @@ FF 05 04 <deviceId> <page> [00 x59]
 
 | Byte | Field | Description |
 |------|-------|-------------|
-| 3 | Device ID | Target display: 1=Base, 3=BME/GTSWX, 4=Bentley — see [ITM Supported Devices](#itm-supported-devices). Device 2 ("SmallOLED") exists in the protocol's device numbering but no known hardware implements it; frames addressed to it are seemingly accepted, but have no effect. |
+| 3 | Device ID | Target display: 1=Base, 3=PBME/GTSWX/Formula V3, 4=Bentley — see [ITM Supported Devices](#itm-supported-devices). Device 2 ("SmallOLED") exists in the protocol's device numbering but no known hardware implements it; frames addressed to it are seemingly accepted, but have no effect. |
 | 4 | Page number | Page to display (1–6, device-dependent). See [ITM Page Layouts](#itm-page-layouts). |
 
 Space page-change commands at least ~100 ms apart — an established convention that matches official-software pacing; tighter spacing has not been probed.
@@ -913,7 +920,7 @@ What it does and doesn't touch (hardware-verified):
 
 - **Cleared:** every field value previously written by [ValueUpdate](#0x01--valueupdate), on every ITM page.
 - **Untouched:** the ITM Mode gate, the session enable, the active page, and the firmware's current subscriptions — no subscription push is emitted, and value flow resumes at the existing handles. (The reset elicits nothing on the input endpoint; it is a command, not a query.)
-- **Untouched:** the legacy ITM page — its 7-segment-style content is rendered from [col01 display writes](#0x02--7-segment-display-data) and is cleared through that path instead.
+- **Untouched:** the col01 characters shown on the Legacy page or in legacy mode. Clear them with a [col01 display write](#0x02--7-segment-display-data).
 
 This is the **only known way to clear already-written field values**: gating ITM off and back on does *not* clear them — the firmware retains every field's value across the off→on cycle and shows it again on re-enable (hardware-verified). The official software issues a reset during its own ITM initialization. Because subscriptions survive the reset, subsequent [ValueUpdate](#0x01--valueupdate)s repaint the same handles with no re-bring-up.
 
@@ -1114,12 +1121,13 @@ See the [devices reference](devices.md#wheel-protocol-summary) for the per-wheel
 
 ### Displays
 
-Fanatec devices have two display protocols:
+The [panel type](devices.md#display-types) determines which commands apply. On an ITM display, the active page also matters.
 
-| Display Type | Protocol | Collection | Devices |
-|-------------|----------|------------|---------|
-| 3-digit (7-seg / small OLED) | [col01 group 0x01, subcmd 0x02](#0x02--7-segment-display-data) | col01 | Most wheels, hubs, button modules |
-| Multi-page telemetry (ITM) | [col03 0x05](#0x05--itm-display) + [0x02 enable](#0x02--itm-enable) | col03 | PDD1/PDD2 base, PBME, Bentley, GTSWX |
+| Content | Where it appears | Command |
+|---|---|---|
+| Gear, speed or short text | 7-segment LED, basic OLED, or a supported ITM display on the Legacy page (ITM on) or in legacy mode (ITM off) | [col01 group `0x01`, operation `0x02`](#0x02--7-segment-display-data) |
+| Built-in test screens (all pixels off, logo, inverted logo, all pixels on) | Basic OLED displays | [col01 group `0x01`, operation `0x50`](#0x50--built-in-oled-screen) |
+| Telemetry pages | ITM OLED and ITM LCD displays | [col03 `0x05`](#0x05--itm-display) and the [ITM gate](#0x02--itm-mode-enable-gate) |
 
 **Display preemption:** The 7-segment display can be preempted by tuning menu navigation, [CBP adjustment](#0x17--set-clutch-bite-point), and firmware boot/init. During these periods, host display writes will conflict with firmware output. See [Display Ownership](#0x18--display-ownership) for OLED mitigation.
 
@@ -1247,10 +1255,10 @@ The firmware recognizes a vocabulary of parameter IDs. Only a subset is confirme
 
 | ID | Name | Size | Type | Notes |
 |----|------|------|------|-------|
-| 1 | SPEED | 2 | Int16 LE | Present on all pages as header |
+| 1 | SPEED | 2 | Int16 LE | Header field on telemetry pages |
 | 2 | RPM | 4 | Int32 | |
 | 3 | RPM_MAX | 4 | Int32 | |
-| 4 | GEAR | 1 | **Per-display** | Present on all pages as header. **The wire form differs by display and is dictated by the Type byte in the [subscription push](#firmware-subscription-pushes-device--host)**: displays declaring a Uint8 type (e.g. PBME) take numeric — `0x00` renders "n", `1–9` literal digits, **`0xFF` renders "r"** (reverse) — and **ignore ASCII bytes**; displays declaring a text type (e.g. GTSWX, Formula V3) take a single ASCII char — `'n'`, `'1'`–`'9'`, `'r'` (lowercase) — as the official software sends. Both capture-confirmed. Sending the wrong form renders nothing. |
+| 4 | GEAR | 1 | **Per-display** | Header field on telemetry pages. **The wire form differs by display and is dictated by the Type byte in the [subscription push](#firmware-subscription-pushes-device--host)**: displays declaring a Uint8 type (e.g. PBME) take numeric — `0x00` renders "n", `1–9` literal digits, **`0xFF` renders "r"** (reverse) — and **ignore ASCII bytes**; displays declaring a text type (e.g. GTSWX, Formula V3) take a single ASCII char — `'n'`, `'1'`–`'9'`, `'r'` (lowercase) — as the official software sends. Both capture-confirmed. Sending the wrong form renders nothing. |
 | 5 | FUEL | 4 | Float32 LE | Supports total (FUEL_MAX) |
 | 6 | FUEL_MAX | 4 | Float32 LE | |
 | 7 | FUEL_PER_LAP | 4 | Float32 LE | |
@@ -1291,11 +1299,11 @@ The full parameter vocabulary includes 120+ IDs covering tyre pressures, brake t
 
 ### ITM Page Layouts
 
-SPEED and GEAR appear on **every page** as persistent header fields.
+Telemetry pages include SPEED and GEAR as header fields. The Legacy page receives its characters over col01 and has no telemetry subscriptions.
 
 #### Base / BME Pages (1–6)
 
-Base and BME use identical page layouts. Page 6 is the legacy/default fallback.
+Base and BME use identical page layouts. Page 6 is the Legacy page.
 
 **Page 1 — Lap Info:**
 
@@ -1366,13 +1374,13 @@ Detection signature: CAR_AHEAD (519).
 
 Detection signature: TYRE_FL_C_TEMP (42).
 
-**Page 6 — Legacy / Default:**
+**Page 6 — Legacy**
 
-No telemetry parameters. Fallback page when ITM is inactive.
+ITM remains enabled. This page has no telemetry parameters and shows [col01 display data](#0x02--7-segment-display-data). Disabling ITM enters [legacy mode](#0x02--itm-mode-enable-gate).
 
 #### Bentley Pages (1–5)
 
-Bentley uses the same parameters but with **no Car Settings page** and only 5 pages total:
+The inferred Bentley GT3 layout omits Car Settings and has five pages. The page assignments and col01 character output on page 5 still need hardware verification.
 
 | Page | Content | Detection |
 |------|---------|-----------|
@@ -1380,7 +1388,7 @@ Bentley uses the same parameters but with **no Car Settings page** and only 5 pa
 | 2 | Fuel / ERS / DRS | ERS_LEVEL (9) |
 | 3 | Lap Times | CAR_AHEAD (519) |
 | 4 | Tyre Temps | TYRE_FL_C_TEMP (42) |
-| 5 | Legacy / Default | — |
+| 5 | Legacy page | — |
 
 #### GTSWX Pages (1–6)
 
@@ -1393,7 +1401,7 @@ GTSWX uses the same page content as Base/BME but with **multi-parameter detectio
 | 3 | Car Settings | TC_SETTING + ABS_SETTING + ENGINE_MAPPING + OIL_TEMP + BRAKE_BIAS |
 | 4 | Lap Times (compact) | LAST_LAP_TIME + BEST_LAP_TIME + CAR_AHEAD (no CAR_BEHIND) |
 | 5 | Tyre Temps | Any one of: TYRE_FL/FR/RL_C_TEMP |
-| 6 | Legacy / Default | — |
+| 6 | Legacy page | — |
 
 ### ITM Supported Devices
 
@@ -1402,11 +1410,12 @@ ITM display support depends on the wheelbase, steering wheel, and button module 
 | ITM Device | Detection | Device ID | Notes |
 |------------|-----------|-----------|-------|
 | **Base** | Wheelbase is PDD1, PDD1 (PS4), or PDD2 | 1 | Wheelbase's own display |
-| **BME** | Button Module Endurance connected | 3 | PBME's large OLED |
+| **PBME** | Button Module Endurance connected | 3 | PBME's large OLED |
 | **Bentley** | Bentley GT3 steering wheel | 4 | Bentley wheel's built-in display |
 | **GTSWX** | GT Steering Wheel Extreme | 3 | GTSWX's built-in display |
+| **CSSWFORMV3** | ClubSport Steering Wheel Formula V3 | 3 | Formula V3's built-in OLED |
 
-> **Note:** BME and GTSWX share Device ID 3 on the wire. They are mutually exclusive — a setup will have one or the other, never both.
+Device ID 3 addresses the OLED on the attached Button Module Endurance, GT Extreme or Formula V3. Only one of these displays can be attached at a time.
 
 <a id="apm-capable-wheels"></a>
 

@@ -305,46 +305,46 @@ Some wheels have built-in button backlighting:
 
 ### Display Capabilities
 
-Wheels have several distinct display technologies. The display type determines which protocol features are available.
+The display type describes the physical panel and whether it supports Intelligent Telemetry Mode (ITM). Two different panels can accept the same [7-segment display command](protocol.md#0x02--7-segment-display-data).
 
 #### Display Types
 
-| Display Type | Technology | Protocol | ITM Capable |
-|-------------|-----------|----------|-------------|
-| LED 7-segment | Physical LED segments, 3 digits | col01 7-seg only | No |
-| OLED (Basic) | Dot-matrix OLED, typically ~1" | col01 7-seg only | No |
-| OLED (ITM) | Larger dot-matrix OLED (e.g., PBME: 2.7" 256x64) | col01 7-seg + col03 ITM | Yes |
-| LCD | Graphical LCD (e.g., 3.4" 800x800) | col03 ITM | Yes |
+| Display type | Panel | Display commands |
+|---|---|---|
+| 7-segment LED | Three digits made of LED segments | col01 for gear, speed or short text |
+| Basic OLED | Dot-matrix OLED, typically about 1 inch | col01 for characters and built-in test screens |
+| ITM OLED | Graphical OLED, such as the 2.7-inch Button Module Endurance display | col03 for telemetry, col01 for gear, speed or short text |
+| ITM LCD | Graphical LCD, such as the 3.4-inch Bentley GT3 display | col03 for telemetry. Bentley col01 character output is unverified. |
 
-**OLED (Basic)** displays render 7-segment-style content and are addressed with the same col01 commands as physical LED 7-segment displays. A dedicated "SmallOLED" ITM mode (Device ID 2, with its own 11-page layout) was planned but is disabled in current firmware.
+The SDK defines an 11-page SmallOLED layout (device ID 2), but current firmware disables it on basic OLED displays.
 
 Fanatec's [OLED Display Test](https://assets.fanatec.com/fanatec-pwa/image/upload/downloads-prod/pdfs/Driver-Firmware-Instructions-Manual-EN_Web_02_MO.pdf#page=6) uses [col01 operation `0x50`](protocol.md#0x50--built-in-oled-screen) on basic OLED displays. The four built-in screens are **all pixels off**, **Fanatec logo**, **inverted Fanatec logo** and **all pixels on**.
 
-**OLED (ITM)** and **LCD** displays support full telemetry dashboards via the col03 ITM protocol. They can also operate in **legacy mode** — the last ITM page (page 6 for most devices, page 5 for Bentley), which renders 7-segment-style content when no telemetry data is being sent.
+With ITM enabled, the last page is the [Legacy page](../terminology.md#legacy-page). Selecting it leaves the other [ITM pages](protocol.md#itm-page-layouts) available. Where the display supports col01 characters, they appear both on this page and in [legacy mode](../terminology.md#legacy-mode) with ITM disabled.
 
 #### Per-Wheel Display Matrix
 
 | Code | Display Type | ITM Device ID | Notes |
 |------|-------------|---------------|-------|
-| CSSWBMW | LED 7-seg | — | |
-| CSSWFORM | LED 7-seg | — | |
-| CSSWPORSCHE | LED 7-seg | — | |
-| CSLESWP1X | LED 7-seg | — | |
-| CSLESWP1PS4 | LED 7-seg | — | |
-| CSLESWWRC | LED 7-seg | — | |
-| CSSWBMWV2 | LED 7-seg | — | |
-| CSSWRS | LED 7-seg | — | |
-| CSSWF1ESV2 | LED 7-seg | — | |
-| CSLESWMCL | OLED (Basic) | — | |
-| CSSWFORMV2 | OLED (Basic) | — | |
-| CSLESWMCLV2 | OLED (Basic) | — | |
-| GTSWPRO | OLED (Basic) | — | |
-| PSWBMW | OLED (Basic) | — | Built-in logo and inverted logo screens seen on hardware ([col01 `0x50`](protocol.md#0x50--built-in-oled-screen)) |
-| CSSWPVGT | OLED (Basic) | — | Round display; SmallOLED ITM mode planned but disabled in current firmware |
-| CSSWFORMV3 | OLED (ITM) | TBD | ITM Device ID unconfirmed |
-| CSLSWGT3 | OLED (Basic) | — | |
-| GTSWX | OLED (ITM) | 3 | Dedicated GTSWX ITM pages |
-| PSWBENT | LCD | 4 | 3.4" 800x800, dedicated Bentley ITM pages |
+| CSSWBMW | 7-segment LED | — | |
+| CSSWFORM | 7-segment LED | — | |
+| CSSWPORSCHE | 7-segment LED | — | |
+| CSLESWP1X | 7-segment LED | — | |
+| CSLESWP1PS4 | 7-segment LED | — | |
+| CSLESWWRC | 7-segment LED | — | |
+| CSSWBMWV2 | 7-segment LED | — | |
+| CSSWRS | 7-segment LED | — | |
+| CSSWF1ESV2 | 7-segment LED | — | |
+| CSLESWMCL | Basic OLED | — | |
+| CSSWFORMV2 | Basic OLED | — | |
+| CSLESWMCLV2 | Basic OLED | — | |
+| GTSWPRO | Basic OLED | — | |
+| PSWBMW | Basic OLED | — | Built-in logo and inverted logo screens seen on hardware ([col01 `0x50`](protocol.md#0x50--built-in-oled-screen)) |
+| CSSWPVGT | Basic OLED | — | Round display; SmallOLED ITM mode planned but disabled in current firmware |
+| CSSWFORMV3 | ITM OLED | 3 | |
+| CSLSWGT3 | Basic OLED | — | |
+| GTSWX | ITM OLED | 3 | Dedicated GTSWX ITM pages |
+| PSWBENT | ITM LCD | 4 | 3.4" 800x800, dedicated Bentley ITM pages |
 
 <a id="apm-advanced-paddle-mode"></a>
 
@@ -435,11 +435,11 @@ The PBME is the more capable of the two modules, featuring a 2.7" 256x64 OLED di
 |---------|---------|----------|
 | Rev LEDs | 9 LEDs, per-LED RGB565 color | Modern (col03) |
 | Flag LEDs | 6 LEDs, per-LED RGB565 color | Modern (col03) |
-| Display | OLED (ITM) — 2.7" 256x64, ITM mode + legacy mode | col03 (ITM) / col01 (legacy) |
+| Display | ITM OLED — 2.7" 256×64 | col03 for telemetry, col01 for gear or speed |
 
 #### Device-Specific Notes
 
-- The OLED display operates in two modes: **ITM mode** (telemetry dashboards, pages 1–5, Device ID 3) and **legacy mode** (page 6, 7-segment-style content via col01). See [ITM Display](protocol.md#0x05--itm-display).
+- With ITM enabled (device ID 3), pages 1–5 show telemetry and page 6 is the Legacy page. Page 6 includes the ITM indicator. With [ITM disabled](protocol.md#0x02--itm-mode-enable-gate), the display is in legacy mode and has no ITM indicator.
 - Supports display ownership control via subcmd `0x18`. See [Display Ownership](protocol.md#0x18--display-ownership).
 - **Compatible hubs** (per Fanatec): ClubSport Universal Hub for Xbox One, ClubSport Universal Hub V2, ClubSport Universal Hub V2 for Xbox, and Podium Hub. See [Hub Types](#hub-types).
 

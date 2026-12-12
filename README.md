@@ -19,8 +19,8 @@
 ## Features
 
 - **RGB button and encoder LEDs** — Full RGB color and 8-level intensity per LED, including Rev/RPM and Flag/status LED strips where present
-- **3-digit display** — Wheels with a basic display show gear, speed, gear-then-speed overlay, or gear with upshift brackets. Basic OLED wheels can also show the built-in Fanatec logo (normal or inverted) while a game is running, when none is, or both, and blank it after a set time without a game
-- **ITM telemetry display** — Wheels/modules with a graphical ITM display (e.g. Button Module Endurance) show live SimHub telemetry across all pages — speed, gear, lap times, position (overall or in-class), fuel/ERS/DRS, car settings, tire temps. Pages can be changed with the wheel's display button or bound to any button through SimHub's Controls and Events actions. With no game running the ITM page stays up with its fields empty; the Screen tab can blank the display instead, or keep the page up only for a set time. An optional, experimental setting on the Screen tab, **ITM Recovery**, brings the ITM page back if other software switches ITM off or moves the display to the Legacy page during a game, or in the first seconds after a wheel is attached or Fanatec's software starts
+- **7-segment LED and basic OLED displays** — Show gear, speed, speed with a brief gear overlay, or gear with upshift brackets. Basic OLEDs also offer the normal or inverted Fanatec logo during a game, while idle, or both. You can set an idle timeout for the logo
+- **ITM OLED and ITM LCD displays** — Show live SimHub telemetry on the dashboard pages — speed, gear, lap times, position (overall or in-class), fuel/ERS/DRS, car settings, tire temps. Pages can be changed with the wheel's display button or bound to any button through SimHub's Controls and Events actions. With no game running the ITM page stays up with its fields empty; the Screen tab can blank the display instead, or keep the page up only for a set time. An optional, experimental setting on the Screen tab, **ITM Recovery**, brings the ITM page back if other software switches ITM off or moves the display to the Legacy page during a game, or in the first seconds after a wheel is attached or Fanatec's software starts
 - **SimHub LED profiles** — Wheels appear in SimHub's Devices view with standard LED Editor support
 - **Compatible with LED profile plugins** — Works with [ATSR Hub EVO](https://github.com/ATSR-Alex/ATSR-Hub-EVO) and other SimHub LED profile plugins
 - **Automatic detection** — Detects connected wheels, hubs and button modules directly over HID and matches to a profile
@@ -37,7 +37,7 @@
 
 Built-in profiles are included for 19 wheels, 5 hub + module combinations and 4 hubs on their own, covering most Fanatec steering wheels with LEDs or displays. See the [full supported devices list](docs/supported-devices.md) for details.
 
-If your wheel or hub isn't listed, use the **New Profile Wizard** (see [Usage](#usage)) to generate a profile. Created profiles can be [shared on GitHub](https://github.com/kelchm/FanaBridge/issues/new/choose) (choose **Profile submission**) to benefit other users.
+If you use a hub, [check which device to add](docs/supported-devices.md#choosing-a-hub-or-button-module). If your device is missing, [check what FanaBridge detected](docs/supported-devices.md#if-your-device-is-missing) before creating a profile.
 
 ## Requirements
 
@@ -74,7 +74,7 @@ These actions change the page shown now without modifying the saved **Starting P
 
 ### Adding an unsupported wheel
 
-If your wheel doesn't appear in the Devices list, you can create a profile for it:
+If FanaBridge recognizes your wheel or hub but has no matching profile, you can create one. If it shows **Unrecognized**, [report the device code](docs/supported-devices.md#if-your-device-is-missing) first.
 
 1. Open the FanaBridge plugin settings tab in SimHub
 2. Connect your wheel — it will show as "connected" even without a profile
