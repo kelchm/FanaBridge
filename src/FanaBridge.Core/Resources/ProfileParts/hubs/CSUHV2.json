@@ -6,7 +6,7 @@
   "displayPanel": "segment",
   "verified": false,
   "modules": [
-    { "code": "PBME", "verified": false },
-    { "code": "PBMR", "verified": false }
+    { "code": "PBME" },
+    { "code": "PBMR" }
   ]
 }

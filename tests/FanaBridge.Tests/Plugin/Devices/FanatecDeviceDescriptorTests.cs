@@ -64,9 +64,9 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Null(ModuleCatalog.FindProblem(listed));
             foreach (string module in new[] { "PBME", "PBMR" })
             {
-                var device = listed.Single(d => d.DeviceTypeID == "Fanatec_PHUB_" + module);
+                var device = listed.Single(d => d.DeviceTypeID == "Fanatec_CSUHV2_" + module);
                 var entry = Assert.IsType<ModuleCatalogDescriptor>(
-                    listed.Single(d => d.DeviceTypeID == "FanatecCatalog_PHUB_" + module));
+                    listed.Single(d => d.DeviceTypeID == "FanatecCatalog_CSUHV2_" + module));
 
                 Assert.False(device.PrimaryVariant);
                 Assert.True(entry.PrimaryVariant);
@@ -152,14 +152,13 @@ namespace FanaBridge.Tests.Plugin.Devices
                     .ToList();
 
                 Assert.Contains(entries, e => e.DeviceTypeID == "FanatecCatalog_MYHUB_PBME");
-                Assert.Equal("FanatecCatalog_PHUB_PBME", Assert.Single(entries, e => e.PrimaryVariant).DeviceTypeID);
+                Assert.Equal("FanatecCatalog_CSUHV2_PBME", Assert.Single(entries, e => e.PrimaryVariant).DeviceTypeID);
             }
         }
 
-        // The hub nobody has verified sorts first by code; the card and the
-        // first choice should still be the one that has been run on hardware.
+        // CSSWUHX sorts first by code, but both verified hubs precede it.
         [Fact]
-        public void Registration_OffersTheVerifiedHubFirst()
+        public void Registration_OffersVerifiedHubsFirst()
         {
             var endurance = new FanatecDevicesRegistry().GetDevices(() => null)
                 .OfType<ModuleCatalogDescriptor>()
@@ -167,7 +166,7 @@ namespace FanaBridge.Tests.Plugin.Devices
                 .Select(e => e.DeviceTypeID);
 
             Assert.Equal(
-                new[] { "FanatecCatalog_PHUB_PBME", "FanatecCatalog_CSSWUHX_PBME", "FanatecCatalog_CSUHV2_PBME" },
+                new[] { "FanatecCatalog_CSUHV2_PBME", "FanatecCatalog_PHUB_PBME", "FanatecCatalog_CSSWUHX_PBME" },
                 endurance);
         }
 
