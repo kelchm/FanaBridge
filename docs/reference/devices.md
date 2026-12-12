@@ -43,20 +43,19 @@ The Fanatec ecosystem consists of four hardware categories:
 
 ## Device Identification
 
-All Fanatec wheelbases share a common USB **Vendor ID**: `0x0EB7` (Endor AG).
-
-The **Product ID** varies by wheelbase model. Within a session, the wheelbase reports the connected wheel/hub type and button module type, which determine the available features and protocol capabilities.
+Fanatec wheelbases use USB vendor ID `0x0EB7`. A [product ID](#usb-product-ids) can narrow down the possibilities, but several models share an ID and a single base can change IDs when it switches modes.
 
 ### Identification Hierarchy
 
-```
-USB Device (VID=0x0EB7, PID=wheelbase-specific)
-  └─ Wheelbase (BaseType, byte 0x02)
-      └─ Wheel or Hub (wire code, byte 0x18)
-          └─ Button Module (module byte 0x1F; module-capable hubs only)
-```
+On bases that return a [system report](protocol.md#0x08--system-report-identity), read these fields to identify the hardware attached to the PC. Offsets start at the first byte of `FF 08`.
 
-The wheelbase acts as the communication hub — all HID reports are sent to/from the wheelbase, which routes commands internally to the attached peripherals.
+| Hardware | Report byte | How to interpret it |
+|---|---|---|
+| [Wheelbase](#known-wheelbases) | `0x02` | Use as a `BaseType` hint only if byte `0x03` is zero. Together these bytes encode `SystemConfig`. |
+| [Wheel](#known-wheels) or [hub](#hub-types) | `0x18` | Wheels and hubs share the same codes. `0x00` means nothing attached. `0xFF` selects extended identification. |
+| [Button module](#module-types) | `0x1F` | `0x00` means no module. Preserve unknown nonzero codes so a fitted module remains distinguishable from an empty hub. |
+
+Changing the wheel or module can change the last two fields without changing the USB device.
 
 ### Feature Capabilities
 
@@ -71,8 +70,6 @@ The wheelbase acts as the communication hub — all HID reports are sent to/from
 | Tuning Menu | All supported bases | col03 |
 | Clutch Bite Point | Wheels/hubs with clutch paddles | col01 |
 
-> **Identity codes are a finite, evolving set.** A connected wheel/hub is identified by a single-byte code in the [system report](protocol.md#0x08--system-report-identity) (byte `0x18`). That byte is an 8-bit space whose low range is nearly assigned; `0xFF` (`EXT_INFO`) is reserved for devices that report identity through extended fields instead. Treat the device lists here as the currently-known set, not a closed enumeration.
-
 ---
 
 ## Wheelbases
@@ -81,7 +78,7 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 
 ### Known Wheelbases
 
-| ID (`0x02`) | Code | Display Name | col03 Support | Tuning Menu | Base ITM |
+| BaseType (decimal) | Code | Display Name | col03 Support | Tuning Menu | Base ITM |
 |------------:|------|-------------|---------------|-------------|----------|
 | 1 | CSWV2 | ClubSport Wheel Base V2 | Yes | Yes | No |
 | 2 | CSWV25 | ClubSport Wheel Base V2.5 | Yes | Yes | No |
@@ -99,17 +96,33 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 | 14 | PDD25PLUS | Podium Wheel Base DD+ | Yes | Yes | No |
 | 99 | CSWV1 | ClubSport Wheel Base V1 | Yes | Yes | No |
 
-> The **ID** column is the wheelbase's [system report](protocol.md#0x08--system-report-identity) **BaseType** byte (`0x02`). Names are normalized to include "Wheel Base"; hardware-revision pairs (CSLE_1_0/CSLE_1_1, PDD1/PDD1_PS4) share a marketing name and are disambiguated by Code.
+Use the [BaseType hint](#identification-hierarchy) only when the high byte of `SystemConfig` is zero. The **Code** column distinguishes variants sold under the same name.
 
 ### USB Product IDs
 
-| Product ID | Wheelbase |
-|------------|-----------|
-| `0x0005` | CSL Elite series |
-| `0x0006` | ClubSport V2 / V2.5 |
-| `0x0020` | ClubSport DD+ |
+These are hardware observations. Three wheelbases and a converter reported the same ID (`0x0020`) and product string (`FANATEC Wheel`). The four ClubSport DD+ entries came from a single base in different modes.
 
-> **Note:** The complete USB PID mapping is incomplete. The table above includes confirmed values only.
+| Product ID | USB product string | Device and mode | BaseType |
+|---|---|---|---|
+| `0x0004` | `FANATEC Wheel` | ClubSport DD+, compatibility mode | Unread |
+| `0x0006` | `FANATEC Podium Wheel Base DD1` | [Podium DD1](https://github.com/kelchm/FanaBridge/issues/118#issuecomment-6895194705) | 6 |
+| `0x0020` | `FANATEC Wheel` | [GT DD PRO](https://github.com/kelchm/FanaBridge/issues/129#issuecomment-6954742467) | 9 |
+| `0x0020` | `FANATEC Wheel` | ClubSport DD+, PC mode | 12 |
+| `0x0020` | `FANATEC Wheel` | [Podium DD](https://github.com/kelchm/FanaBridge/issues/122#issuecomment-6911691079) | 13 |
+| `0x0020` | `FANATEC Wheel` | [SRM Conversion Kit](https://github.com/kelchm/FanaBridge/issues/120) | No system report |
+| `0x0E03` | `FANATEC CSL Elite Wheel Base` | [CSL Elite](https://github.com/kelchm/FanaBridge/issues/36#issuecomment-5199187514) | No col03 collection |
+| `0x0E04` | `FANATEC WHEEL(CSL E WB PS4 Comp. Mode)` | ClubSport DD+, PS4 compatibility mode | Unread |
+| `0x0E07` | `FANATEC WHEEL(PS5 MODE)` | ClubSport DD+, PS5 mode | Unread |
+
+The [Linux `hid-fanatecff` driver](https://github.com/gotzl/hid-fanatecff/blob/22b21121e66f34140002a9d8651dbe0a684d3ac3/hid-ftec.h#L14-L24) lists five additional pairings. The [wired SRM probe notes](../../src/FanaBridge.Core/Diagnostics/ConverterCaptureProbe.cs) also list `0x0005` for the converter. These pairings lack a corresponding capture in the table above.
+
+| Product ID | Additional device |
+|---|---|
+| `0x0001` | ClubSport Wheel Base V2 |
+| `0x0004` | ClubSport Wheel Base V2.5 |
+| `0x0005` | CSL Elite Wheel Base+ (PS4), wired SRM Conversion Kit |
+| `0x0007` | Podium DD2 |
+| `0x0020` | CSL DD |
 
 ### Base ITM Display
 
@@ -170,7 +183,7 @@ Keyed by the [system report](protocol.md#0x08--system-report-identity) attachmen
 | `0x1C` | CSSWFORMV3 | ClubSport Steering Wheel Formula V3 |
 | `0x1D` | CSLSWGT3 | CSL Steering Wheel GT3 |
 
-> The **Code** (e.g. CSSWBMW) is the stable identifier used throughout this reference. `0x0F` and `0x17` both decode to **PSWBMW** (`0x17` is a hardware revision). A V2.5 hardware variant of the Formula V2 (`0x0A`) exists as a sub-variant of the same Code with no separate wire code. `0x1B`/`0x1C`/`0x1D` (CSSWPVGT, CSSWFORMV3, CSLSWGT3) are newer additions. The wire-code list is the currently-known set, not closed — see the [identity-codes note](#device-identification).
+Two hardware revisions of the BMW M4 GT3 report different bytes (`0x0F` and `0x17`) but share the code `PSWBMW`. The Formula V2 and V2.5 share both the byte (`0x0A`) and the code `CSSWFORMV2`. A future wheel may report a value outside this table.
 
 Wheels are self-contained rims with fixed hardware. Their capabilities are determined entirely by their built-in components — they cannot be extended with modules.
 
@@ -278,7 +291,7 @@ Wheels have several distinct display technologies. The display type determines w
 
 **OLED (Basic)** displays render 7-segment-style content and are addressed with the same col01 commands as physical LED 7-segment displays. A dedicated "SmallOLED" ITM mode (Device ID 2, with its own 11-page layout) was planned but is disabled in current firmware.
 
-Built-in logo screens via col01 operation [`0x50`](protocol.md#0x50--built-in-oled-screen) (normal Fanatec logo `0x01` and inverted Fanatec logo `0x02`) have been seen on the **Podium Steering Wheel BMW M4 GT3 (`PSWBMW`)** and the **Podium Button Module Rally (`PBMR`)**. FanaBridge offers both logo options on every display classified in its profile as a basic OLED (`"display": "basic"` with `"displayPanel": "oled"`); behaviour on the other basic OLED devices has not been confirmed on hardware. Profiles created by the Wheel Profile Wizard do not set `displayPanel`, and the field (`"oled"` or `"segment"`) can be added to a profile by hand.
+The Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and Podium Button Module Rally (`PBMR`) can show normal and inverted Fanatec logos via [col01 operation `0x50`](protocol.md#0x50--built-in-oled-screen). Support on other basic OLED displays is unconfirmed.
 
 **OLED (ITM)** and **LCD** displays support full telemetry dashboards via the col03 ITM protocol. They can also operate in **legacy mode** — the last ITM page (page 6 for most devices, page 5 for Bentley), which renders 7-segment-style content when no telemetry data is being sent.
 
@@ -346,41 +359,28 @@ Keyed by the [system report](protocol.md#0x08--system-report-identity) wire code
 | `0x15` | CSUHV2 | ClubSport Universal Hub V2 | **Yes** | **Yes** | Yes |
 | `0x1E` | WHEELHUB | Wheel Hub (a.k.a. Sideswipe) | No | No | No |
 
-> **Module compatibility follows Fanatec's published lists, and differs per module.** The **PBMR** fits the Podium Hub, ClubSport Universal Hub V2, and ClubSport Universal Hub V2 for Xbox. The **PBME** fits those three **plus** the ClubSport Universal Hub for Xbox One (`0x06`). A "No" means the hub is absent from that module's list; the plain ClubSport Universal Hub (`0x04`), CSL Universal Hub (`0x11`), and Wheel Hub / Sideswipe (`0x1E`) take neither.
->
-> The **"ClubSport Universal Hub V2 for Xbox"** (compatible with both modules) isn't separately pinned to a wire code here — it may share `0x15` or use an uncatalogued code.
+The table lists module pairings published by Fanatec. The **ClubSport Universal Hub V2 for Xbox** also accepts both modules. Its wire code is unconfirmed. It may share `0x15` with the ClubSport Universal Hub V2.
 
-> **Inferred:** The Wheel Hub / Sideswipe (`0x1E`) is treated as tentative — its hub classification and capabilities are partly inferred.
+The [Fanatec Wheel Hub](https://www.fanatec.com/us/en/p/sim-racing-accessories/crd-9020024-ww/fanatec-wheel-hub) lets a base detect a third-party wheel. It provides no power or data connection to the wheel and accepts no button module. The association with wire code `0x1E` remains tentative.
 
-> **Unverified:** How a hub's own 7-segment display interacts with a module's display (if a module is connected simultaneously) is not yet confirmed. FanaBridge drives the hub's own display only while no module is fitted; with a module, the hub + module profile describes the module's display.
-
-> Hubs share the same identity code space as wheels; shortened Codes are used here for clarity.
+Some hubs have their own 3-digit display. Whether the host can address it independently while a module with a display is attached remains unconfirmed.
 
 ### Module Capabilities
 
-When a button module is connected to a hub, the module's capabilities become available on that hub. The capabilities are determined entirely by the module — see [Button Modules](#button-modules) for the full capability matrix.
-
-For example, any compatible hub with a PBME gains: 9 RGB rev LEDs, 6 RGB flag LEDs, a 2.7" OLED with ITM support, and display ownership control. The same hub with a PBMR instead gains: button LEDs, encoder LEDs, and a small OLED display, but no rev LEDs, no flag LEDs, and no ITM.
-
-If Fanatec were to release a new button module with different capabilities, any compatible hub would gain those capabilities simply by connecting the new module — the model is compositional, not hardcoded to specific modules.
+| Fitted module | Display | LEDs |
+|---|---|---|
+| [Endurance](#pbme-podium-button-module-endurance) | 2.7-inch OLED with ITM | 9 RGB rev LEDs and 6 RGB flag LEDs |
+| [Rally](#pbmr-podium-button-module-rally) | Basic OLED | Button and encoder LEDs |
 
 ---
 
 ## Button Modules
 
-Button modules attach to [hubs](#hubs) via a USB-C interface. They provide LEDs, displays, buttons, and encoders that extend the hub's capabilities. Standalone wheels cannot accept modules — only hubs have the required physical interface.
+Button modules connect via USB-C to [compatible hubs](#hub-types). Standalone wheels cannot accept a module.
 
 ### Compositional Capability Model
 
-A hub's effective capabilities are the **combination** of its own native features plus whatever module is attached. The module defines what LEDs, displays, and other features become available — the hub serves as the mounting platform and communication bridge.
-
-```
-Hub (native features) + Module (provided features) = Effective capabilities
-```
-
-This model is not hardcoded to specific modules. If a new module were released with different capabilities, any compatible hub would gain those capabilities by connecting it.
-
-> **Note:** Some hubs (CSSWUH, CSSWUHX, CSLSWUH, CSUHV2) have a native 7-segment display. How this interacts with a module's display when both are present is [unverified](#hub-types).
+The hub code identifies the mounting platform. The module code identifies the extra hardware available on it. For example, swapping an Endurance module for a Rally module leaves the Podium Hub code at `0x0C` but changes the module byte from `0x01` to `0x02`. The display and LED capabilities change with it.
 
 ### Module Types
 
@@ -389,7 +389,7 @@ This model is not hardcoded to specific modules. If a new module were released w
 | `0x01` | PBME | Podium Button Module Endurance |
 | `0x02` | PBMR | Podium Button Module Rally |
 
-> `0x00` means no module attached. Any other value that is not in this table is a module FanaBridge doesn't know. It gets a placeholder code, `UNKNOWN` followed by the byte in hex (`UNKNOWN03` for `0x03`), so its hub is never taken for a hub with no module. No built-in profile matches a placeholder.
+Only `0x00` means no module is attached. Other values outside this table identify an unknown module.
 
 ### PBME (Podium Button Module Endurance)
 

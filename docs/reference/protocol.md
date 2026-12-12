@@ -87,7 +87,7 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
 | Field | Value |
 |-------|-------|
 | Vendor ID | `0x0EB7` (Endor AG / Fanatec) |
-| Product ID | Varies by wheelbase (e.g., `0x0020` = ClubSport DD+) |
+| Product ID | [Varies with the device and mode](devices.md#usb-product-ids). Several models share the same ID. |
 
 ## HID Collections
 
