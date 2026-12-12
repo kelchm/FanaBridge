@@ -8,7 +8,7 @@ Using a hub? See [which device to add in SimHub](#choosing-a-hub-or-button-modul
 
 - **7-segment LED** displays use three physical digits for gear or speed.
 - **Basic OLED** displays draw gear or speed using pixels. FanaBridge also offers built-in logo options.
-- **ITM OLED** and **ITM LCD** displays have telemetry pages and a [Legacy page](displays.md#page-switching-and-the-legacy-page) for gear or speed. Selecting that page keeps ITM on.
+- **ITM OLED** and **ITM LCD** displays have live telemetry pages. Selecting the [Legacy page](displays.md#page-switching-and-the-legacy-page) keeps ITM on.
 
 See [Displays](displays.md) for the settings available on each type.
 
@@ -54,7 +54,7 @@ These profiles still need confirmation on the listed hardware. A [wheel compatib
 | GT DD PRO | On/Off | — | — | Basic OLED |
 | Podium Bentley GT3 | Full color | Full color | — | ITM LCD |
 
-The Bentley GT3 page layout is inferred and still needs testing.
+The Bentley GT3 page layout is inferred. Its Legacy page and gear or speed output with ITM off still need testing on hardware.
 
 ## Choosing a hub or button module
 
@@ -62,10 +62,14 @@ With the hub attached, click **Add to SimHub** if FanaBridge offers it. To add a
 
 | What's attached | What to add |
 |---|---|
-| Button Module Endurance or Rally | Choose the **button module**. If prompted, select the hub it is mounted on. |
+| Button Module Endurance or Rally | Choose the **button module**, then the hub if prompted. If SimHub lists each combination separately, choose the entry matching both. |
 | Universal Hub without a button module | Choose the **hub** to drive its own 7-segment LED display. |
 | Podium Hub without a button module | Nothing to add. The hub has no display or LEDs of its own. |
-| [Fanatec Wheel Hub](https://help.fanatec.com/hc/en-us/articles/43914984975889-Modular-Wheels-A-FAQ) | Nothing to add. A third-party wheel connects to the PC separately for its controls and display. |
+| [Fanatec Wheel Hub](https://help.fanatec.com/hc/en-us/articles/43914984975889-Modular-Wheels-A-FAQ) | Nothing to add. The hub has no display or LEDs and passes neither data nor power to the rim. |
+
+**With a module**, the profiles reuse the LED and display layouts tested on the Podium Hub. Owners have also shared working profiles for the ClubSport Universal Hub V2 with each module.
+
+**Without a module**, the hub profile drives the hub's own digits. The ClubSport Universal Hub V2 and CSL Universal Hub profiles match owner submissions. The original ClubSport Universal Hub and Xbox One profiles follow Fanatec's specifications.
 
 Check which name FanaBridge detects before creating a profile. These two possible matches still need confirmation.
 
@@ -76,4 +80,6 @@ Check which name FanaBridge detects before creating a profile. These two possibl
 
 If you see a module code followed by **(please report)**, FanaBridge detected a module it doesn't recognize. The hub-only profile won't drive it. Please include that code in your compatibility report.
 
-If no profile matches your wheel or the combination of hub and module, use the [New Profile Wizard](../README.md#adding-an-unsupported-wheel) in FanaBridge settings.
+If the wheel or hub itself is **Unrecognized**, include its code and **Copy Debug Info** in a compatibility report. The wizard needs a recognized wheel or hub to match a profile.
+
+If FanaBridge recognizes the wheel or hub but has no profile for it or its attached module, use the [New Profile Wizard](../README.md#adding-an-unsupported-wheel).

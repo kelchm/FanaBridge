@@ -37,7 +37,7 @@
 
 Built-in profiles are included for 19 wheels, 5 hub + module combinations and 4 hubs on their own, covering most Fanatec steering wheels with LEDs or displays. See the [full supported devices list](docs/supported-devices.md) for details.
 
-If you use a hub, [check which device to add](docs/supported-devices.md#choosing-a-hub-or-button-module). SimHub lists hub and module combinations under the module's name. If there's no matching profile, the [New Profile Wizard](#adding-an-unsupported-wheel) can help you create and share one.
+If you use a hub, [check which device to add](docs/supported-devices.md#choosing-a-hub-or-button-module). If your device is missing, [check what FanaBridge detected](docs/supported-devices.md#if-your-device-is-missing) before creating a profile.
 
 ## Requirements
 
@@ -74,7 +74,7 @@ These actions change the page shown now without modifying the saved **Starting P
 
 ### Adding an unsupported wheel
 
-If your wheel doesn't appear in the Devices list, you can create a profile for it:
+If FanaBridge recognizes your wheel or hub but has no matching profile, you can create one. If it shows **Unrecognized**, [report the device code](docs/supported-devices.md#if-your-device-is-missing) first.
 
 1. Open the FanaBridge plugin settings tab in SimHub
 2. Connect your wheel — it will show as "connected" even without a profile

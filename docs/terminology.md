@@ -33,7 +33,7 @@ Three physical digits made of LED segments. The host selects which segments ligh
 <a id="oled-basic"></a>
 
 ### Basic OLED
-A pixel display that draws the same gear and speed characters as a 7-segment LED display. Some models also show [built-in logos](reference/protocol.md#0x50--built-in-oled-screen). Basic OLEDs have no ITM telemetry pages.
+A pixel display that draws the same gear and speed characters as a 7-segment LED display. Basic OLEDs also have [four built-in test screens](reference/protocol.md#0x50--built-in-oled-screen), including the normal and inverted Fanatec logos. They have no ITM telemetry pages.
 
 <a id="oled-itm"></a>
 
@@ -49,10 +49,10 @@ An LCD panel with [ITM telemetry pages](#itm-display), such as the circular scre
 Any display capable of showing multi-page telemetry dashboards via the col03 ITM protocol. Supported on certain wheelbases, wheels, and button modules. See [ITM Display Protocol](reference/protocol.md#0x05--itm-display).
 
 ### Legacy page
-The last page in the ITM page list. **ITM stays enabled.** The page shows characters from col01 and includes the ITM indicator. You can switch straight back to a telemetry page. See [page layouts](reference/protocol.md#itm-page-layouts) for the page number on each display.
+The last page in the ITM page list. **ITM stays enabled.** The page includes the ITM indicator and shows col01 characters on supported displays. You can switch straight back to a telemetry page. See [page layouts](reference/protocol.md#itm-page-layouts) for the page number on each display.
 
 ### Legacy mode
-**ITM is disabled.** The display shows col01 content without an ITM indicator. To resume telemetry, [enable ITM](reference/protocol.md#0x02--itm-mode-enable-gate) and select a telemetry page.
+**ITM is disabled.** There is no ITM indicator. Displays that support col01 characters show them directly. To resume telemetry, [enable ITM](reference/protocol.md#0x02--itm-mode-enable-gate) and select a telemetry page.
 
 ### Display Ownership
 A mechanism (subcmd `0x18`) allowing the host to explicitly take or release control of a display. When the firmware needs to show its own content (e.g., during CBP adjustment or tuning menu navigation), the host should release ownership. See [Display Ownership](reference/protocol.md#0x18--display-ownership).

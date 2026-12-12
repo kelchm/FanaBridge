@@ -272,15 +272,15 @@ The display type describes the physical panel and whether it supports Intelligen
 | Display type | Panel | Display commands |
 |---|---|---|
 | 7-segment LED | Three digits made of LED segments | col01 for gear, speed or short text |
-| Basic OLED | Dot-matrix OLED, typically about 1 inch | col01 for the same characters, plus built-in screens on compatible models |
+| Basic OLED | Dot-matrix OLED, typically about 1 inch | col01 for characters and built-in test screens |
 | ITM OLED | Graphical OLED, such as the 2.7-inch Button Module Endurance display | col03 for telemetry, col01 for gear, speed or short text |
-| ITM LCD | Graphical LCD, such as the 3.4-inch Bentley GT3 display | col03 for telemetry, col01 for gear, speed or short text |
+| ITM LCD | Graphical LCD, such as the 3.4-inch Bentley GT3 display | col03 for telemetry. Bentley col01 character output is unverified. |
 
 The SDK defines an 11-page SmallOLED layout (device ID 2), but current firmware disables it on basic OLED displays.
 
-Built-in logo screens via col01 operation [`0x50`](protocol.md#0x50--built-in-oled-screen) (normal Fanatec logo `0x01` and inverted Fanatec logo `0x02`) have been seen on the **Podium Steering Wheel BMW M4 GT3 (`PSWBMW`)** and the **Podium Button Module Rally (`PBMR`)**. FanaBridge offers both logo options on every display classified in its profile as a basic OLED (`"display": "basic"` with `"displayPanel": "oled"`); behaviour on the other basic OLED devices has not been confirmed on hardware. Profiles created by the Wheel Profile Wizard do not set `displayPanel`, and the field (`"oled"` or `"segment"`) can be added to a profile by hand.
+Fanatec's [OLED Display Test](https://assets.fanatec.com/fanatec-pwa/image/upload/downloads-prod/pdfs/Driver-Firmware-Instructions-Manual-EN_Web_02_MO.pdf#page=6) uses [col01 operation `0x50`](protocol.md#0x50--built-in-oled-screen) on basic OLED displays. The four built-in screens are **all pixels off**, **Fanatec logo**, **inverted Fanatec logo** and **all pixels on**.
 
-With ITM enabled, the last page is the [Legacy page](../terminology.md#legacy-page). It shows the same col01 characters as [legacy mode](../terminology.md#legacy-mode), where ITM is disabled. Selecting the Legacy page leaves the other [ITM pages](protocol.md#itm-page-layouts) available.
+With ITM enabled, the last page is the [Legacy page](../terminology.md#legacy-page). Selecting it leaves the other [ITM pages](protocol.md#itm-page-layouts) available. Where the display supports col01 characters, they appear both on this page and in [legacy mode](../terminology.md#legacy-mode) with ITM disabled.
 
 #### Per-Wheel Display Matrix
 
@@ -419,7 +419,7 @@ The PBMR is a simpler module focused on rally-style controls with button and enc
 |---------|---------|----------|
 | Button LEDs | 9 LEDs, RGB555 color (5-5-5 bit) | Modern (col03) |
 | Encoder LEDs | 3 LEDs, RGB555 color | Modern (col03) |
-| Display | Basic OLED, about 1 inch, with [built-in logos](protocol.md#0x50--built-in-oled-screen) | col01 |
+| Display | Basic OLED, about 1 inch, with [four built-in test screens](protocol.md#0x50--built-in-oled-screen) | col01 |
 
 #### Device-Specific Notes
 

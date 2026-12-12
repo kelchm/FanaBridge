@@ -56,9 +56,9 @@ On the **Screen** tab, there are two ways to show gear or speed on an ITM displa
 - **Legacy page (ITM on).** Select **ITM** for driving. The **Basic (Legacy)** section controls what FanaBridge writes to the last page. Choosing **Nothing** in that section leaves the page available but stops FanaBridge from writing to it. Switch back to telemetry with the wheel or a SimHub control.
 - **Legacy mode (ITM off).** Select **Basic (Legacy)** for driving. FanaBridge switches ITM off and shows gear or speed directly. Select **ITM** again to use telemetry pages.
 
-Both use the same col01 display command, so the gear or speed can look identical. The **Legacy page** has a small **ITM** indicator. **Legacy mode** has no ITM indicator.
+Both use the same col01 display command, so the gear or speed can look identical. The **Legacy page** has a small **ITM** indicator. **Legacy mode** has no ITM indicator. Character output on the Bentley GT3 LCD is still unverified.
 
-FanaBridge follows page changes made at the wheel unless ITM Recovery attributes the change to other software. SimHub page actions (`ItmNextPage`, `ItmPreviousPage`, `ItmPage*`) apply only in `Synced` or `Switching` and leave the saved **Starting Page** unchanged.
+FanaBridge follows page changes made at the wheel unless ITM Recovery attributes the change to other software. SimHub page actions (`ItmNextPage`, `ItmPreviousPage`, `ItmPage*`) can run on any thread. They post requests to a mailbox on `ItmDisplayDriver` under `_actionLock`. The device update thread applies requests only in `Synced` or `Switching` and leaves the saved **Starting Page** unchanged.
 
 ### ITM Recovery
 

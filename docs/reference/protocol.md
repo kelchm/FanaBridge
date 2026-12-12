@@ -332,7 +332,7 @@ Subcommand `0x01` doesn't act on its own — byte[4] selects the operation:
 
 Sends three character patterns for gear, speed or short text. A **7-segment LED** display lights physical segments. A **basic OLED** draws the same patterns with pixels.
 
-On ITM displays, this command supplies the characters shown on the **Legacy page** when ITM is enabled and in **legacy mode** when ITM is disabled. It neither selects a page nor changes the [ITM gate](#0x02--itm-mode-enable-gate). The [Legacy page number](#itm-page-layouts) varies by display.
+On ITM displays that accept col01 character data, this command supplies the characters shown on the **Legacy page** when ITM is enabled and in **legacy mode** when ITM is disabled. It neither selects a page nor changes the [ITM gate](#0x02--itm-mode-enable-gate). The [Legacy page number](#itm-page-layouts) varies by display. The Bentley GT3's col01 behavior remains unverified.
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x02, <seg1>, <seg2>, <seg3>]
@@ -894,9 +894,9 @@ Each entry:
 
 #### 0x02 — ITM Mode (Enable Gate)
 
-The gate controls the persistent ITM setting. The separate [session enable command](#0x02--itm-enable) (`FF 02 02`) has no measured effect on this setting. See [Control Model](#control-model).
+The gate controls the same persistent setting as the ITM switch in Fanatec's software. The separate [session enable command](#0x02--itm-enable) (`FF 02 02`) has no measured effect on that setting. See [Control Model](#control-model).
 
-An ITM display can show the same [col01 characters](#0x02--7-segment-display-data) in two states. The gate determines how the display responds to a page request.
+The Legacy page and legacy mode can show the same [col01 characters](#0x02--7-segment-display-data). On the Button Module Endurance, the small ITM indicator is in the lower-right corner of the Legacy page. Legacy mode has no indicator. The following behavior was verified on that module.
 
 | State | ITM gate | ITM indicator | Effect of a PageSet for a telemetry page |
 |---|---|---|---|
@@ -904,9 +904,9 @@ An ITM display can show the same [col01 characters](#0x02--7-segment-display-dat
 | Legacy mode | Off | Absent | Records the requested page for the next gate-on |
 
 - **Gate off** (`FF 05 02 00`) enters legacy mode. A previously written gear or speed value can remain visible.
-- **Gate on** (`FF 05 02 01`) displays the most recent [PageSet](#0x04--pageset) requested while the gate was off. With no such request, it displays the [Legacy page](#itm-page-layouts). A gate cycle alone therefore ends with ITM enabled on the Legacy page.
+- **Gate on** (`FF 05 02 01`) displays the most recent [PageSet](#0x04--pageset) requested while the gate was off. With no intervening PageSet, `gate off → gate on` leaves ITM enabled on the [Legacy page](#itm-page-layouts).
 
-When the page changes, the firmware clears the old subscriptions and sends the new page's handles. The Legacy page has no telemetry handles. Returning to the same page can produce no push at all.
+When changing pages, the firmware sends an **unsubscribe-all** to clear the old handles, followed by new subscriptions for a telemetry page. Entering the Legacy page or switching ITM off can produce just the unsubscribe-all. If the page is unchanged there may be no push at all.
 
 **An unsubscribe-all alone cannot distinguish the two states.** There is no state query. A PageSet for a telemetry page that produces a new subscription confirms ITM was enabled, but also changes the page. Silence can mean ITM was disabled or the command was lost. To reach a specific page from either state, use `gate off → PageSet(N) → gate on`.
 
@@ -1186,8 +1186,8 @@ The [panel type](devices.md#display-types) determines which commands apply. On a
 
 | Content | Where it appears | Command |
 |---|---|---|
-| Gear, speed or short text | 7-segment LED, basic OLED, or an ITM display on the Legacy page (ITM on) or in legacy mode (ITM off) | [col01 group `0x01`, operation `0x02`](#0x02--7-segment-display-data) |
-| Built-in logo | Compatible basic OLED displays | [col01 group `0x01`, operation `0x50`](#0x50--built-in-oled-screen) |
+| Gear, speed or short text | 7-segment LED, basic OLED, or a supported ITM display on the Legacy page (ITM on) or in legacy mode (ITM off) | [col01 group `0x01`, operation `0x02`](#0x02--7-segment-display-data) |
+| Built-in test screens (all pixels off, logo, inverted logo, all pixels on) | Basic OLED displays | [col01 group `0x01`, operation `0x50`](#0x50--built-in-oled-screen) |
 | Telemetry pages | ITM OLED and ITM LCD displays | [col03 `0x05`](#0x05--itm-display) and [ITM enable](#0x02--itm-enable) |
 
 **Display preemption:** The 7-segment display can be preempted by tuning menu navigation, [CBP adjustment](#0x17--set-clutch-bite-point), and firmware boot/init. During these periods, host display writes will conflict with firmware output. See [Display Ownership](#0x18--display-ownership) for OLED mitigation.
@@ -1441,7 +1441,7 @@ ITM remains enabled. This page has no telemetry parameters and shows [col01 disp
 
 #### Bentley Pages (1–5)
 
-Bentley uses the same parameters but with **no Car Settings page** and only 5 pages total:
+The inferred Bentley GT3 layout omits Car Settings and has five pages. The page assignments and col01 character output on page 5 still need hardware verification.
 
 | Page | Content | Detection |
 |------|---------|-----------|
