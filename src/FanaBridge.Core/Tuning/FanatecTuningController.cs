@@ -118,6 +118,12 @@ namespace FanaBridge.Core.Tuning
                     return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConfirmed, null);
                 }
 
+                if (TuningReport.SetupByte(after) != TuningReport.SetupByte(before))
+                {
+                    _logWarn("FanatecTuning: Cannot confirm encoder mode because the tuning setup changed");
+                    return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConfirmed, after);
+                }
+
                 if (after[READ_ENCODER_MODE_OFFSET] != (byte)mode)
                 {
                     _logWarn("FanatecTuning: Encoder mode written, but the base still reports 0x"
@@ -187,7 +193,7 @@ namespace FanaBridge.Core.Tuning
         /// Reads the current tuning state from the device: an elicit on the
         /// tuning response stream (this controller is its single owner, so the
         /// stale-frame flush can't discard identity/ITM pushes and the response
-        /// can't be consumed by anyone else). Any tuning report is accepted,
+        /// can't be consumed by anyone else). Any complete tuning report is accepted,
         /// whichever setup it names; see <see cref="STALE_GRACE_MS"/> for why
         /// that report is current. Safe inside an outer batch (the elicit's own
         /// batch is re-entrant).
@@ -207,29 +213,19 @@ namespace FanaBridge.Core.Tuning
                 if (maxInputLen <= 0) maxInputLen = REPORT_LENGTH;
                 var buf = new byte[maxInputLen];
 
-                // Match with the same report-id tolerance the router applies —
-                // a response the router queued must never be unmatchable here.
+                byte[] result = null;
                 int n = ReportElicit.Elicit(
                     _transport, _transport.TuningReports,
                     new[] { request },
                     (frame, len) =>
                     {
-                        int s = Col03FrameClassifier.FindTuningSignature(frame, len);
-                        return s >= 0 && len > s + READ_SETUP_OFFSET;
+                        result = Normalize(frame, len);
+                        return result != null;
                     },
                     READ_TIMEOUT_MS, buf, STALE_GRACE_MS);
 
                 if (n < 0)
-                {
-                    _logWarn("FanatecTuning: Read — no tuning report within timeout");
-                    return null;
-                }
-
-                // Normalize to signature-at-offset-0 so payload offsets (e.g. the
-                // encoder-mode byte) are stable regardless of a report-id prefix.
-                int sig = Col03FrameClassifier.FindTuningSignature(buf, n);
-                var result = new byte[REPORT_LENGTH];
-                Array.Copy(buf, sig, result, 0, Math.Min(n - sig, REPORT_LENGTH));
+                    _logWarn("FanatecTuning: Read — no complete tuning report within timeout");
                 return result;
             }
             catch (Exception ex)
@@ -237,6 +233,18 @@ namespace FanaBridge.Core.Tuning
                 _logWarn("FanatecTuning: Read error: " + ex.Message);
                 return null;
             }
+        }
+
+        // A READ carries 64 bytes starting at FF 03, excluding any report-id
+        // prefix. Never pad a fragment: a WRITE copies the whole setup back.
+        private static byte[] Normalize(byte[] frame, int length)
+        {
+            int sig = Col03FrameClassifier.FindTuningSignature(frame, length);
+            if (sig < 0 || length - sig < REPORT_LENGTH) return null;
+
+            var result = new byte[REPORT_LENGTH];
+            Array.Copy(frame, sig, result, 0, REPORT_LENGTH);
+            return result;
         }
 
         /// <summary>

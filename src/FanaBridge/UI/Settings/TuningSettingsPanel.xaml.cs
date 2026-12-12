@@ -78,7 +78,7 @@ namespace FanaBridge.UI.Settings
             var state = tuning.ReadTuningStateRaw();
             Show(state, state != null
                 ? null
-                : "The base is connected but didn't answer the tuning read. " +
+                : "The base is connected but didn't return a complete tuning report. " +
                   "Press Refresh from device to try again.");
         }
 
@@ -93,7 +93,7 @@ namespace FanaBridge.UI.Settings
             }
 
             var result = tuning.SetEncoderMode(mode);
-            Show(result.State, ProblemFor(result));
+            Show(result.State, ProblemFor(result), saveMode: result.Status != EncoderModeWriteStatus.NotConfirmed);
         }
 
         private string ProblemFor(EncoderModeWriteResult result)
@@ -105,7 +105,7 @@ namespace FanaBridge.UI.Settings
                 case EncoderModeWriteStatus.NotConnected:
                     return NotConnectedText;
                 case EncoderModeWriteStatus.ReadFailed:
-                    return "Nothing was changed. The base is connected but didn't answer the tuning read.";
+                    return "Nothing was changed. The base is connected but didn't return a complete tuning report.";
                 case EncoderModeWriteStatus.SendFailed:
                     return "The change couldn't be sent to the base in full. " +
                            "Press Refresh from device to check what it holds.";
@@ -113,8 +113,11 @@ namespace FanaBridge.UI.Settings
                     return "The base didn't take the change. It still reports "
                         + DescribeMode(result.State) + ".";
                 default:
-                    return "The change was sent, but the base didn't answer when asked to confirm it. " +
-                           "Press Refresh from device to check.";
+                    return result.State != null
+                        ? "The setup changed before the base could confirm the change. " +
+                          "Switch back to the original setup and press Refresh from device to check."
+                        : "The change was sent, but no complete tuning report came back to confirm it. " +
+                          "Press Refresh from device to check.";
             }
         }
 
@@ -123,7 +126,7 @@ namespace FanaBridge.UI.Settings
         /// mode is only ever written here, from what the base reported, so a
         /// choice the base didn't take is never stored.
         /// </summary>
-        private void Show(byte[] state, string problem)
+        private void Show(byte[] state, string problem, bool saveMode = true)
         {
             _suppressEvents = true;
             try
@@ -132,9 +135,9 @@ namespace FanaBridge.UI.Settings
                 if (state != null)
                 {
                     modeTag = TuningReport.EncoderModeOf(state)?.ToString();
-                    if (modeTag != null)
+                    if (modeTag != null && saveMode)
                         _settings?.UpdateEncoderMode(modeTag);
-                    else if (problem == null)
+                    else if (modeTag == null && problem == null)
                         problem = "The base reports " + DescribeMode(state) + ".";
 
                     txtSource.Text = "Read from the base (tuning setup byte 0x"
