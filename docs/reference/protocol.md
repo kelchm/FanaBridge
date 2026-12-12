@@ -1044,7 +1044,7 @@ Windows delivered tens to hundreds of reports per second while the wheel turned.
 | Module on Podium Hub | Observed behavior |
 |---|---|
 | Endurance (PBME) | A tap opens or closes the menu. While it is open, the base ignores PageSet and gate commands and sends no ITM subscription. Closing the menu restores the previous ITM page. |
-| Rally (PBMR) | A tap opens or closes the menu. Holding the button for about 2–3 seconds switches between Standard and Advanced while the menu stays open. Closing the menu leaves the screen blank after a [built-in logo](#0x50--built-in-oled-screen). |
+| Rally (PBMR) | A tap opens or closes the menu. While the menu is open, holding the button for about 2–3 seconds switches between Standard and Advanced without closing it (holding from closed opens the menu without switching modes). Closing the menu leaves the screen blank after a [built-in logo](#0x50--built-in-oled-screen). |
 
 On the PBME, holding the button and turning the FunkySwitch changes the ITM page. The new subscription arrived while the button was held or within about 100 ms of release. That timing can help distinguish a page change at the wheel from a request by other software.
 

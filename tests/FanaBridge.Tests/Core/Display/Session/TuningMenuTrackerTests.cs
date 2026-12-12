@@ -68,7 +68,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Tap(input, clock);
             Assert.True(t.IsOpen);
 
-            // Hold 3 s (Standard ↔ Advanced): must stay open on release.
+            // Hold 3 s while open (Standard ↔ Advanced): must stay open on release.
             Tap(input, clock, holdMs: 3_000);
             Assert.True(t.IsOpen);
 
@@ -76,16 +76,26 @@ namespace FanaBridge.Tests.Core.Display.Session
             Tap(input, clock);
             Assert.False(t.IsOpen);
 
-            // Long hold from closed leaves latched state closed (so a closed-menu hold
-            // that does not open the menu never wedges logo resends paused).
+            // Long hold from closed opens the menu without switching modes on hardware,
+            // so release must mark it open even with no FF 03 change.
             Tap(input, clock, holdMs: 2_500);
+            Assert.True(t.IsOpen);
+
+            // Short tap closes again.
+            Tap(input, clock);
             Assert.False(t.IsOpen);
 
-            // If a closed-menu long hold DOES switch Standard ↔ Advanced on hardware,
-            // the base emits a changed FF 03 report, which marks the menu open.
+            // If an FF 03 change also arrives during a closed-menu long hold, release
+            // keeps it open without double-counting or toggling back to closed.
             clock.T += TuningMenuTracker.DefaultConnectGraceMs;
+            int beforeTransitions = t.TransitionCount;
+            input(InputReport(true), 34);
+            clock.T += 2_000;
             t.OnTuningReport(TuningReport(ff: 0x3C));
+            clock.T += 500;
+            input(InputReport(false), 34);
             Assert.True(t.IsOpen);
+            Assert.Equal(beforeTransitions + 1, t.TransitionCount);
 
             // Short tap closes again.
             Tap(input, clock);

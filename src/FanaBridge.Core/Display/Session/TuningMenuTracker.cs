@@ -15,10 +15,10 @@ namespace FanaBridge.Core.Display.Session
     /// - HID Button 28 fires cleanly on every tuning-menu press and release.
     /// - The PBMR tuning menu does NOT auto-close (observed >50 s with hands off),
     ///   so there is no short inactivity timeout.
-    /// - Holding Button 28 (~2–3 s) toggles Standard ↔ Advanced menu mode without
-    ///   closing an open menu; a release after <see cref="LongHoldMs"/> leaves the
-    ///   open/closed state unchanged (if a closed-menu hold toggles mode, the base
-    ///   pushes a changed <c>FF 03</c> report which marks it open).
+    /// - Holding Button 28 (~2–3 s) toggles Standard ↔ Advanced menu mode only when
+    ///   already inside the tuning menu (leaving it open). Holding from closed opens
+    ///   the menu without switching modes, so any release from closed marks the menu
+    ///   open and only a short tap (<see cref="LongHoldMs"/>) from open closes it.
     /// - In-menu navigation inputs are swallowed by firmware; editing a value emits
     ///   an unsolicited col03 <c>FF 03</c> report, which recovers from desync if the
     ///   menu was already open before watching started (after the initial connect-time
@@ -27,8 +27,8 @@ namespace FanaBridge.Core.Display.Session
     public sealed class TuningMenuTracker
     {
         /// <summary>
-        /// Holding the tuning-menu button at least this long switches between
-        /// Standard and Advanced tuning mode rather than toggling open/closed.
+        /// Holding the tuning-menu button at least this long while the menu is open
+        /// switches between Standard and Advanced tuning mode rather than closing it.
         /// </summary>
         public const int DefaultLongHoldMs = 1_500;
 
@@ -154,11 +154,23 @@ namespace FanaBridge.Core.Display.Session
                 {
                     _held = false;
                     long heldMs = now - _pressStartMs;
-                    // An edit can confirm an opening between press and release.
-                    // Don't toggle it closed again on the same tap.
-                    if (heldMs < LongHoldMs && _open == _openAtPress)
+                    if (!_openAtPress)
                     {
-                        _open = !_open;
+                        // Starting from closed, any press (short tap or long hold) opens
+                        // the menu — hold-to-switch Standard ↔ Advanced only activates
+                        // once already inside the menu. If an FF 03 report already marked
+                        // it open while held, keep it open without double-counting.
+                        if (!_open)
+                        {
+                            _open = true;
+                            Interlocked.Increment(ref _transitionCount);
+                        }
+                    }
+                    else if (heldMs < LongHoldMs)
+                    {
+                        // Starting from open, a short tap closes the menu; a long hold
+                        // switches Standard ↔ Advanced and leaves the menu open.
+                        _open = false;
                         Interlocked.Increment(ref _transitionCount);
                     }
                 }
