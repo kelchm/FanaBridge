@@ -230,14 +230,17 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             });
         }
 
-        [Fact]
-        public void Picking_ShowsTheNewSetupWithoutSavingItsModeAsConfirmation()
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Picking_ShowsTheNewSetupWithoutSavingItsModeAsConfirmation(bool failsAck)
         {
             OnStaThread(() =>
             {
                 var page = new Page(BaseOn(0x02, EncoderMode.Encoder));
                 page.Panel.Refresh();
                 page.Base.IgnoresWrites = true;
+                page.Base.FailsAck = failsAck;
                 using (page.Base.Tuning.Tap(_ => page.Base.State = FakeTuningBase.Report(0x82, (byte)EncoderMode.Pulse)))
                     page.Pick(EncoderMode.Pulse);
 

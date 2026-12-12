@@ -28,6 +28,9 @@ namespace FanaBridge.Tests.TestDoubles
         /// <summary>Sending a WRITE fails at the host.</summary>
         public bool FailsWrites;
 
+        /// <summary>The host cannot send the post-write trigger.</summary>
+        public bool FailsAck;
+
         public bool IsConnected { get; set; } = true;
         public int Col03MaxInputReportLength { get; set; } = 64;
         public int Col01MaxInputReportLength => 34;
@@ -93,7 +96,7 @@ namespace FanaBridge.Tests.TestDoubles
         public bool SendCol01(byte[] data)
         {
             SentCol01Reports.Add((byte[])data.Clone());
-            return true;
+            return !FailsAck;
         }
 
         public IDisposable BeginBatch() => new NoOp();

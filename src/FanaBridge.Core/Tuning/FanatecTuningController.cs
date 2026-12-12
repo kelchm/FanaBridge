@@ -109,6 +109,14 @@ namespace FanaBridge.Core.Tuning
                 // The send succeeding only means the report left the host. The
                 // read back is what says the base holds the new mode.
                 var after = ReadTuningState();
+                // Even when the acknowledgement failed, a reply for another
+                // setup must not replace the saved mode for this one.
+                if (after != null && TuningReport.SetupByte(after) != TuningReport.SetupByte(before))
+                {
+                    _logWarn("FanatecTuning: Cannot confirm encoder mode because the tuning setup changed");
+                    return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConfirmed, after);
+                }
+
                 if (!acked)
                     return new EncoderModeWriteResult(EncoderModeWriteStatus.SendFailed, after);
 
@@ -116,12 +124,6 @@ namespace FanaBridge.Core.Tuning
                 {
                     _logWarn("FanatecTuning: Encoder mode written, but the read back failed");
                     return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConfirmed, null);
-                }
-
-                if (TuningReport.SetupByte(after) != TuningReport.SetupByte(before))
-                {
-                    _logWarn("FanatecTuning: Cannot confirm encoder mode because the tuning setup changed");
-                    return new EncoderModeWriteResult(EncoderModeWriteStatus.NotConfirmed, after);
                 }
 
                 if (after[READ_ENCODER_MODE_OFFSET] != (byte)mode)
