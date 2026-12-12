@@ -63,6 +63,48 @@ namespace FanaBridge.Tests.Plugin.Settings
         };
 
         [Fact]
+        public void SnapshotUpdates_PreserveEveryUnrelatedSetting()
+        {
+            var stored = StoredDocument();
+            stored["itmShowPositionTotal"] = false;
+            stored["buttonLighting"] = new JObject { ["onExit"] = ButtonLightingSettings.Off };
+            var original = FanatecSettingsSnapshot.FromJson(stored);
+            var defaults = FanatecSettingsSnapshot.Defaults();
+            var properties = typeof(FanatecSettingsSnapshot).GetProperties();
+
+            foreach (var property in properties)
+                Assert.False(Equals(property.GetValue(original), property.GetValue(defaults)),
+                    $"Give {property.Name} a non-default fixture value.");
+
+            // A dropped setting reads as false, 0 or null. For every setting, one of
+            // these two snapshots holds something else.
+            foreach (var source in new[] { original, defaults })
+            {
+                var display = source.WithDisplay(new DisplaySettings
+                {
+                    DisplayMode = null, IdleDisplayMode = null, IdleDisplayMinutes = -1,
+                });
+                var encoder = source.WithEncoderMode(null);
+                var lighting = source.WithButtonLighting(null);
+
+                foreach (var property in properties)
+                {
+                    var value = property.GetValue(source);
+                    var fallback = property.GetValue(defaults);
+                    bool isDisplay = typeof(DisplaySettings).GetProperty(property.Name) != null;
+                    bool isEncoder = property.Name == nameof(original.EncoderMode);
+                    bool isLighting = property.Name == nameof(original.ButtonLighting);
+                    Assert.True(Equals(isDisplay ? fallback : value, property.GetValue(display)),
+                        $"{property.Name} after WithDisplay");
+                    Assert.True(Equals(isEncoder ? fallback : value, property.GetValue(encoder)),
+                        $"{property.Name} after WithEncoderMode");
+                    Assert.True(Equals(isLighting ? fallback : value, property.GetValue(lighting)),
+                        $"{property.Name} after WithButtonLighting");
+                }
+            }
+        }
+
+        [Fact]
         public void StoredDocument_SurvivesARoundTrip()
         {
             var settings = SettingsWith(new FakeLedModuleHost());

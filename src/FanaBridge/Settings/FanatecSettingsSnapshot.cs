@@ -167,54 +167,37 @@ namespace FanaBridge.Settings
         // Deliberately no ToDisplaySettings(): the live DisplaySettings is
         // never replaced, so it is copied into field by field.
 
-        public FanatecSettingsSnapshot WithDisplay(DisplaySettings display) =>
-            new FanatecSettingsSnapshot
-            {
-                DisplayMode = display.DisplayMode ?? DisplaySettings.DefaultMode,
-                IdleDisplayMode = display.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode,
-                IdleDisplayMinutes = display.IdleDisplayMinutes >= 0
-                    ? display.IdleDisplayMinutes
-                    : DisplaySettings.DefaultIdleMinutes,
-                ItmEnabled = display.ItmEnabled,
-                ItmShowLapTotal = display.ItmShowLapTotal,
-                ItmShowPositionTotal = display.ItmShowPositionTotal,
-                ItmShowClassPosition = display.ItmShowClassPosition,
-                ItmDefaultPage = display.ItmDefaultPage,
-                ItmKeepOnDuringGame = display.ItmKeepOnDuringGame,
-                EncoderMode = EncoderMode,
-                ButtonLighting = ButtonLighting,
-            };
+        private FanatecSettingsSnapshot Copy() => (FanatecSettingsSnapshot)MemberwiseClone();
 
-        public FanatecSettingsSnapshot WithEncoderMode(string encoderMode) =>
-            new FanatecSettingsSnapshot
-            {
-                DisplayMode = DisplayMode,
-                IdleDisplayMode = IdleDisplayMode,
-                IdleDisplayMinutes = IdleDisplayMinutes,
-                ItmEnabled = ItmEnabled,
-                ItmShowLapTotal = ItmShowLapTotal,
-                ItmShowPositionTotal = ItmShowPositionTotal,
-                ItmShowClassPosition = ItmShowClassPosition,
-                ItmDefaultPage = ItmDefaultPage,
-                ItmKeepOnDuringGame = ItmKeepOnDuringGame,
-                EncoderMode = encoderMode,
-                ButtonLighting = ButtonLighting,
-            };
+        public FanatecSettingsSnapshot WithDisplay(DisplaySettings display)
+        {
+            var copy = Copy();
+            copy.DisplayMode = display.DisplayMode ?? DisplaySettings.DefaultMode;
+            copy.IdleDisplayMode = display.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
+            copy.IdleDisplayMinutes = display.IdleDisplayMinutes >= 0
+                ? display.IdleDisplayMinutes
+                : DisplaySettings.DefaultIdleMinutes;
+            copy.ItmEnabled = display.ItmEnabled;
+            copy.ItmShowLapTotal = display.ItmShowLapTotal;
+            copy.ItmShowPositionTotal = display.ItmShowPositionTotal;
+            copy.ItmShowClassPosition = display.ItmShowClassPosition;
+            copy.ItmDefaultPage = display.ItmDefaultPage;
+            copy.ItmKeepOnDuringGame = display.ItmKeepOnDuringGame;
+            return copy;
+        }
 
-        public FanatecSettingsSnapshot WithButtonLighting(ButtonLightingSettings buttonLighting) =>
-            new FanatecSettingsSnapshot
-            {
-                DisplayMode = DisplayMode,
-                IdleDisplayMode = IdleDisplayMode,
-                IdleDisplayMinutes = IdleDisplayMinutes,
-                ItmEnabled = ItmEnabled,
-                ItmShowLapTotal = ItmShowLapTotal,
-                ItmShowPositionTotal = ItmShowPositionTotal,
-                ItmShowClassPosition = ItmShowClassPosition,
-                ItmDefaultPage = ItmDefaultPage,
-                ItmKeepOnDuringGame = ItmKeepOnDuringGame,
-                EncoderMode = EncoderMode,
-                ButtonLighting = buttonLighting ?? ButtonLightingSettings.Default,
-            };
+        public FanatecSettingsSnapshot WithEncoderMode(string encoderMode)
+        {
+            var copy = Copy();
+            copy.EncoderMode = encoderMode;
+            return copy;
+        }
+
+        public FanatecSettingsSnapshot WithButtonLighting(ButtonLightingSettings buttonLighting)
+        {
+            var copy = Copy();
+            copy.ButtonLighting = buttonLighting ?? ButtonLightingSettings.Default;
+            return copy;
+        }
     }
 }
