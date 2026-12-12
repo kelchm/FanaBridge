@@ -199,6 +199,47 @@ namespace FanaBridge.Tests.Core.Tuning
             Assert.Empty(transport.SentCol01Reports);
         }
 
+        [Theory]
+        [InlineData(0, 3)]  // signature and setup only
+        [InlineData(0, 63)]
+        [InlineData(1, 63)] // 64 bytes including the prefix
+        [InlineData(2, 63)]
+        public void SetEncoderMode_WritesNothing_WhenTheReportIsIncomplete(int prefix, int length)
+        {
+            var frame = new byte[prefix + length];
+            Array.Copy(FakeTuningBase.Report(0x03, 0), 0, frame, prefix, length);
+            var transport = new FakeTuningBase { State = frame, Col03MaxInputReportLength = 66 };
+
+            var result = new FanatecTuningController(transport).SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(EncoderModeWriteStatus.ReadFailed, result.Status);
+            Assert.Null(result.State);
+            Assert.Empty(transport.Writes);
+            Assert.Empty(transport.SentCol01Reports);
+        }
+
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        public void SetEncoderMode_StripsThePrefixBeforeCopyingTheSetup(int prefix)
+        {
+            var report = FakeTuningBase.Report(0x83, (byte)EncoderMode.Encoder);
+            var frame = new byte[prefix + report.Length];
+            Array.Copy(report, 0, frame, prefix, report.Length);
+            var transport = new FakeTuningBase
+            {
+                State = frame, Col03MaxInputReportLength = frame.Length, IgnoresWrites = true,
+            };
+
+            var result = new FanatecTuningController(transport).SetEncoderMode(EncoderMode.Pulse);
+
+            Assert.Equal(EncoderModeWriteStatus.NotApplied, result.Status);
+            Assert.Equal(report, result.State);
+            var expected = FanatecTuningController.BuildWriteBuffer(report);
+            expected[FanatecTuningController.WRITE_ENCODER_MODE_OFFSET] = (byte)EncoderMode.Pulse;
+            Assert.Equal(expected, Assert.Single(transport.Writes));
+        }
+
         [Fact]
         public void SetEncoderMode_SendsNothing_WhenDisconnected()
         {
@@ -251,6 +292,40 @@ namespace FanaBridge.Tests.Core.Tuning
             Assert.Equal(EncoderModeWriteStatus.NotConfirmed, result.Status);
             Assert.Null(result.State);
             Assert.Single(transport.Writes);
+        }
+
+        [Theory]
+        [InlineData(Setup1, EncoderMode.Pulse)]
+        [InlineData(0x83, EncoderMode.Pulse)]
+        [InlineData(0x83, EncoderMode.Encoder)]
+        public void SetEncoderMode_CannotConfirmFromAnotherSetup(byte setup, EncoderMode mode)
+        {
+            var transport = BaseOn(0x03, EncoderMode.Encoder);
+            transport.IgnoresWrites = true;
+            var other = FakeTuningBase.Report(setup, (byte)mode);
+            using (transport.Tuning.Tap(_ => transport.State = other))
+            {
+                var result = new FanatecTuningController(transport).SetEncoderMode(EncoderMode.Pulse);
+
+                Assert.Equal(0x03, Assert.Single(transport.Writes)[FanatecTuningController.WRITE_SETUP_OFFSET]);
+                Assert.Equal(EncoderModeWriteStatus.NotConfirmed, result.Status);
+                Assert.Equal(other, result.State);
+            }
+        }
+
+        [Fact]
+        public void SetEncoderMode_CannotConfirmFromAnIncompleteReadBack()
+        {
+            var transport = BaseOn(Setup1, EncoderMode.Pulse);
+            transport.IgnoresWrites = true;
+            using (transport.Tuning.Tap(_ => transport.State = new byte[] { 0xFF, 0x03, Setup1 }))
+            {
+                var result = new FanatecTuningController(transport).SetEncoderMode(EncoderMode.Encoder);
+
+                Assert.Single(transport.Writes);
+                Assert.Equal(EncoderModeWriteStatus.NotConfirmed, result.Status);
+                Assert.Null(result.State);
+            }
         }
 
         [Fact]

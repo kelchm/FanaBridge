@@ -92,7 +92,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         }
 
         [Fact]
-        public void Refresh_SaysTheBaseDidNotAnswer_WhenItIsConnected()
+        public void Refresh_ReportsAMissingReply_WhenConnected()
         {
             OnStaThread(() =>
             {
@@ -102,7 +102,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 page.Panel.Refresh();
 
-                Assert.Contains("connected but didn't answer", page.Problem);
+                Assert.Contains("connected but didn't return a complete tuning report", page.Problem);
                 Assert.DoesNotContain("isn't connected", page.Problem);
                 // Still the earlier mode, and labelled as not read.
                 Assert.Equal("Pulse", page.Selected);
@@ -225,8 +225,26 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Assert.Single(page.Base.Writes);
                 Assert.Equal("Encoder", page.Saved);
-                Assert.Contains("didn't answer when asked to confirm", page.Problem);
+                Assert.Contains("no complete tuning report", page.Problem);
                 Assert.StartsWith("Not read from the base", page.Source);
+            });
+        }
+
+        [Fact]
+        public void Picking_ShowsTheNewSetupWithoutSavingItsModeAsConfirmation()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder));
+                page.Panel.Refresh();
+                page.Base.IgnoresWrites = true;
+                using (page.Base.Tuning.Tap(_ => page.Base.State = FakeTuningBase.Report(0x82, (byte)EncoderMode.Pulse)))
+                    page.Pick(EncoderMode.Pulse);
+
+                Assert.Contains("setup changed", page.Problem);
+                Assert.Contains("0x82", page.Source);
+                Assert.Equal("Pulse", page.Selected);
+                Assert.Equal("Encoder", page.Saved);
             });
         }
 

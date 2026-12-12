@@ -13,7 +13,7 @@ namespace FanaBridge.Core.Tuning
         SendFailed,
         /// <summary>Written, but the base reports a different mode when read back.</summary>
         NotApplied,
-        /// <summary>Written, but the base did not answer the read back.</summary>
+        /// <summary>Written, but no complete read back was received for the setup written.</summary>
         NotConfirmed,
     }
 
