@@ -4,7 +4,7 @@ The Fanatec ecosystem consists of four hardware categories:
 
 - **Wheelbases** — The motor unit that connects to the PC via USB and provides force feedback. All HID communication flows through the wheelbase.
 - **Wheels** — Self-contained steering wheel rims with a passive quick-release connection to the wheelbase. Have built-in buttons and may have LEDs, displays, and encoders. Their capabilities are fixed by the hardware.
-- **Hubs** — Active mounting platforms with their own PCB/MCU and a quick-release connection to the wheelbase. Designed for attaching third-party or custom steering wheels. **Module-capable** hubs expose a USB-C interface for a button module — but being a hub does not by itself imply module support (e.g. the Wheel Hub / Sideswipe accepts no module).
+- **Hubs** — Mounting platforms for third-party or custom steering wheels. Some hubs also provide a USB-C connection for a button module.
 - **Button modules** — Attach to hubs via USB-C. Provide LEDs, displays, and additional buttons. A hub's effective capabilities are **compositional** — determined by the hub's native features plus the attached module's capabilities.
 
 > **Note:** Wheels and hubs share one identity code space (the byte-`0x18` wire code); modules use a separate space (byte `0x1F`). The rule that only certain hubs accept a module is physical — it is not encoded in the identity bytes themselves.
@@ -52,10 +52,10 @@ On bases that return a [system report](protocol.md#0x08--system-report-identity)
 | Hardware | Report byte | How to interpret it |
 |---|---|---|
 | [Wheelbase](#known-wheelbases) | `0x02` | Use as a `BaseType` hint only if byte `0x03` is zero. Together these bytes encode `SystemConfig`. |
-| [Wheel](#known-wheels) or [hub](#hub-types) | `0x18` | Wheels and hubs share the same codes. `0x00` means nothing attached. `0xFF` selects extended identification. |
-| [Button module](#module-types) | `0x1F` | `0x00` means no module. Preserve unknown nonzero codes so a fitted module remains distinguishable from an empty hub. |
+| [Wheel](#known-wheels) or [hub](#hub-types) | `0x18` | `0x00` means nothing is attached. Wheels and hubs share one set of codes. |
+| [Button module](#module-types) | `0x1F` | On a hub, `0x00` means no module is attached. Any nonzero value means a module is attached, even if its model is unknown. |
 
-Changing the wheel or module can change the last two fields without changing the USB device.
+**The tables list the codes known today.** The wheel or hub code occupies one byte. Most values in the low range are already assigned, and `0xFF` (`EXT_INFO`) is reserved for extended identification. If a code is missing from a table, keep the reported value so a new model can be identified later.
 
 ### Feature Capabilities
 
@@ -83,7 +83,7 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 | 1 | CSWV2 | ClubSport Wheel Base V2 | Yes | Yes | No |
 | 2 | CSWV25 | ClubSport Wheel Base V2.5 | Yes | Yes | No |
 | 3 | CSLE_1_0 | CSL Elite Wheel Base (rev 1.0) | Yes | Yes | No |
-| 4 | CSLE_1_1 | CSL Elite Wheel Base (rev 1.1) | [Absent in capture](#col03-capability) | Unavailable in that setup | No |
+| 4 | CSLE_1_1 | CSL Elite Wheel Base (rev 1.1) | No | No | No |
 | 5 | CSLEPS4 | CSL Elite Wheel Base+ (PS4) | Yes | Yes | No |
 | 6 | PDD1 | Podium Wheel Base DD1 | Yes | Yes | **Yes** |
 | 7 | PDD1_PS4 | Podium Wheel Base DD1 (PS4) | Yes | Yes | **Yes** |
@@ -128,7 +128,9 @@ The [Linux `hid-fanatecff` driver](https://github.com/gotzl/hid-fanatecff/blob/2
 
 #### SRM Conversion Kits
 
-One capture on firmware 6.12 contained a system report beginning `FF 08 05 00`, the same prefix as the CSL Elite+ (PS4). Another capture on 6.12 had no system report. In both cases the SRM-specific reply (`0xDD`) identified the kit and attached wheel. Prefer that reply when available. The firmware versions above describe individual observations. Other kits may report different IDs.
+An SRM Conversion Kit can present itself as a Fanatec wheelbase. Two captures on firmware 6.12 illustrate why the USB ID and system report alone are insufficient. One contained `FF 08 05 00`, the same prefix as the CSL Elite+ (PS4). The other had no system report.
+
+Both captures included a reply to the SRM wheel identity query on col03 (`DE FA AD`). The `0xDD` reply identifies the kit firmware, wheel and button module. See [the request and reply layout](../../src/FanaBridge.Core/Devices/Identity/SrmConverterIdentity.cs). The firmware versions in the table are examples. Other kits may report different USB IDs.
 
 ### Base ITM Display
 
@@ -144,9 +146,9 @@ Other wheelbases (CSDD, CSDDPlus, GTDDPRO, CSLDD, etc.) do not have a base displ
 
 ### col03 Capability
 
-Check the [HID collections](protocol.md#col03-endpoint-discovery) at connection time. A CSL Elite+ (PS4) with a P1 wheel exposed col03 and returned a [legacy system report](protocol.md#report-layout-device--host). On a second base, identified by its owner as a CSL Elite rev 1.1, no col03 collection appeared with a Formula V2.5 attached, even after a firmware update.
+The **CSL Elite Wheel Base+ (PS4)** (`0x0005`) supports col03. The **CSL Elite Wheel Base rev 1.1** (`0x0E03`) does not. The rev 1.1 still has an on-wheel tuning menu, but the PC cannot use the col03 [tuning commands](protocol.md#0x03--tuning-menu) or request a [system report](protocol.md#0x08--system-report-identity).
 
-Without col03 the PC cannot use the [tuning protocol](protocol.md#0x03--tuning-menu). The table covers USB access only. The on-wheel menu is separate, and other rev 1.1 units remain unconfirmed.
+Check the [HID collections](protocol.md#col03-endpoint-discovery) on the base when connecting. A wheel that uses col01 for its LEDs can still be attached to a base that exposes col03.
 
 ### Base Rev LEDs
 
@@ -164,7 +166,7 @@ Wheels and hubs share one identity code space (the byte-`0x18` wire code). See [
 
 ### Known Wheels
 
-Keyed by the [system report](protocol.md#0x08--system-report-identity) attachment wire code (byte `0x18`).
+**Wire** is the byte the wheelbase sends at offset `0x18` of the [system report](protocol.md#0x08--system-report-identity). **Code** is the stable identifier used in the capability tables below. A code can cover more than one hardware revision.
 
 | Wire (`0x18`) | Code | Display Name |
 |--------------:|------|-------------|
@@ -174,7 +176,7 @@ Keyed by the [system report](protocol.md#0x08--system-report-identity) attachmen
 | `0x07` | CSLESWP1X | CSL Elite Steering Wheel P1 for Xbox One |
 | `0x08` | CSLESWP1PS4 | CSL Elite Steering Wheel P1 for PlayStation 4 |
 | `0x09` | CSLESWMCL | CSL Elite Steering Wheel McLaren GT3 V1.0 |
-| `0x0A` | CSSWFORMV2 | ClubSport Steering Wheel Formula V2 |
+| `0x0A` | CSSWFORMV2 | ClubSport Steering Wheel Formula V2 and V2.5 |
 | `0x0B` | CSLESWMCLV2 | CSL Elite Steering Wheel McLaren GT3 V2 |
 | `0x0E` | PSWBENT | Podium Steering Wheel Bentley GT3 |
 | `0x0F` | PSWBMW | Podium Steering Wheel BMW M4 GT3 |
@@ -189,9 +191,8 @@ Keyed by the [system report](protocol.md#0x08--system-report-identity) attachmen
 | `0x1C` | CSSWFORMV3 | ClubSport Steering Wheel Formula V3 |
 | `0x1D` | CSLSWGT3 | CSL Steering Wheel GT3 |
 
-Two hardware revisions of the BMW M4 GT3 report different bytes (`0x0F` and `0x17`) but share the code `PSWBMW`. The Formula V2 and V2.5 share both the byte (`0x0A`) and the code `CSSWFORMV2`. A future wheel may report a value outside this table.
-
-Wheels are self-contained rims with fixed hardware. Their capabilities are determined entirely by their built-in components — they cannot be extended with modules.
+- The **BMW M4 GT3** revisions report different bytes (`0x0F` and `0x17`). Both map to `PSWBMW`.
+- The **Formula V2 and V2.5** both report `0x0A` and map to `CSSWFORMV2`. The wire byte alone cannot distinguish them.
 
 ### Naming Conventions
 
@@ -227,7 +228,7 @@ Rev LEDs are the RPM/shift indicator strip, typically 9 LEDs across the top of t
 
 #### RevStripe
 
-These wheels have a single-color LED strip instead of individually-addressable rev LEDs:
+The RevStripe lights the center mark at the top of the rim. It has one color control for the entire stripe.
 
 | Code | Color | Protocol |
 |------|-------|----------|
@@ -235,7 +236,7 @@ These wheels have a single-color LED strip instead of individually-addressable r
 | CSLESWP1PS4 | RGB333 | Legacy (col01) |
 | CSLESWWRC | RGB333 | Legacy (col01) |
 
-The entire strip uses one [RGB333 value](protocol.md#rgb333-color-encoding) at index 0. The encoding allows 512 values. Tested wheels display seven colors (red, green, blue, cyan, magenta, yellow and white) plus off.
+The [RevStripe palette](protocol.md#rgb333-color-encoding) has **seven colors plus off**. Set index 0 to red, green, blue, cyan, magenta, yellow, white or off.
 
 #### No Rev LEDs
 
@@ -297,7 +298,7 @@ Wheels have several distinct display technologies. The display type determines w
 
 **OLED (Basic)** displays render 7-segment-style content and are addressed with the same col01 commands as physical LED 7-segment displays. A dedicated "SmallOLED" ITM mode (Device ID 2, with its own 11-page layout) was planned but is disabled in current firmware.
 
-The Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and Podium Button Module Rally (`PBMR`) can show normal and inverted Fanatec logos via [col01 operation `0x50`](protocol.md#0x50--built-in-oled-screen). Support on other basic OLED displays is unconfirmed.
+Fanatec's [OLED Display Test](https://assets.fanatec.com/fanatec-pwa/image/upload/downloads-prod/pdfs/Driver-Firmware-Instructions-Manual-EN_Web_02_MO.pdf#page=6) uses [col01 operation `0x50`](protocol.md#0x50--built-in-oled-screen) on basic OLED displays. The four built-in screens are **all pixels off**, **Fanatec logo**, **inverted Fanatec logo** and **all pixels on**.
 
 **OLED (ITM)** and **LCD** displays support full telemetry dashboards via the col03 ITM protocol. They can also operate in **legacy mode** — the last ITM page (page 6 for most devices, page 5 for Bentley), which renders 7-segment-style content when no telemetry data is being sent.
 
@@ -363,11 +364,11 @@ Keyed by the [system report](protocol.md#0x08--system-report-identity) wire code
 | `0x0C` | PHUB | Podium Hub | **Yes** | **Yes** | No |
 | `0x11` | CSLSWUH | CSL Universal Hub | No | No | Yes |
 | `0x15` | CSUHV2 | ClubSport Universal Hub V2 | **Yes** | **Yes** | Yes |
-| `0x1E` | WHEELHUB | Wheel Hub (a.k.a. Sideswipe) | No | No | No |
+| `0x1E` | WHEELHUB | Fanatec Wheel Hub | No | No | No |
 
 The table lists module pairings published by Fanatec. The **ClubSport Universal Hub V2 for Xbox** also accepts both modules. Its wire code is unconfirmed. It may share `0x15` with the ClubSport Universal Hub V2.
 
-The [Fanatec Wheel Hub](https://www.fanatec.com/us/en/p/sim-racing-accessories/crd-9020024-ww/fanatec-wheel-hub) lets a base detect a third-party wheel. It provides no power or data connection to the wheel and accepts no button module. The association with wire code `0x1E` remains tentative.
+Fanatec's driver maps `0x1E` to `WHEELHUB`, which the SDK names **Wheel Hub**. The code identifies the [hub](https://www.fanatec.com/us/en/p/sim-racing-accessories/crd-9020024-ww/fanatec-wheel-hub) itself. The base cannot identify the third-party rim mounted on it because the hub passes neither data nor power to the rim.
 
 Some hubs have their own 3-digit display. Whether the host can address it independently while a module with a display is attached remains unconfirmed.
 
@@ -425,7 +426,7 @@ The PBMR is a simpler module focused on rally-style controls with button and enc
 |---------|---------|----------|
 | Button LEDs | 9 LEDs, RGB555 color (5-5-5 bit) | Modern (col03) |
 | Encoder LEDs | 3 LEDs, RGB555 color | Modern (col03) |
-| Display | OLED (Basic) — ~1", 7-seg protocol only | col01 |
+| Display | Basic OLED, about 1 inch, with [built-in logos](protocol.md#0x50--built-in-oled-screen) | col01 |
 
 #### Device-Specific Notes
 

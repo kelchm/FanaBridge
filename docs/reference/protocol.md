@@ -196,7 +196,7 @@ Thought to correspond to the small status LED next to the XBox button on some wh
 
 #### 0x06 — RevStripe Enable/Disable (Setting)
 
-Enables or disables the RevStripe LED strip. Found on three rims: CSLESWP1X, CSLESWP1PS4, CSLESWWRC.
+Enables or disables the RevStripe on the [P1 and WRC wheels](devices.md#revstripe).
 
 **Inverted semantics** — `0x00` means ON:
 
@@ -209,7 +209,7 @@ Disable: [ReportID, 0xF8, 0x09, 0x06, 0x01, 0x00, 0x00, 0x00]
 |------|-------|--------|
 | 4 | enable | `0x00` = on, `0x01` = off (inverted) |
 
-**Typical RevStripe sequence**, as captured from official software driving the strip:
+**RevStripe sequence captured from Fanatec's software**
 
 ```
 1. Base rev LEDs off: [RID, F8, 14, FF, 00, 00, 00, 00]
@@ -237,7 +237,7 @@ Selects how the rim interprets subsequent [`0x08`](#0x08--rev-led-data-bitmask--
 | `00 07` (blue) | `0x07` with `0x00` | color |
 | `00 38` (red) | `0x07` with `0x00` | color |
 
-This is edge-triggered, so it fires only on transitions. `0x08` is ambiguous — `01 00` is both a valid color and the "LED 0 only" pattern — so the driver infers intent from the payload. RGB333 `r=0, g=4, b=0` encodes to `01 00`, which puts the rim into pattern mode. Later color writes are then read as bitmasks: on a RevStripe rim the strip lights in its fixed pattern color whenever `data_lo` bit 0 is set (green, cyan, yellow, white) and stays dark otherwise. Pure red or pure blue returns it to color mode.
+The driver switches modes only on transitions. The bytes `01 00` can encode either the bitmask for LED 0 or an intermediate RGB333 green value (`r=0, g=4, b=0`). Sending them can put a RevStripe wheel into pattern mode. Subsequent writes act as bitmasks. The stripe lights in a fixed color when bit 0 of `data_lo` is set and stays dark otherwise. Pure red or pure blue returns it to color mode.
 
 #### 0x08 — Rev LED Data (Bitmask / Color)
 
@@ -257,7 +257,7 @@ Example: All 9 LEDs on
   data_lo = 0x01, data_hi = 0xFF
 ```
 
-**RevStripe rims** (CSLESWP1X, CSLESWP1PS4, CSLESWWRC): [RGB333](#rgb333-color-encoding) color value controlling the entire strip as one unit:
+**RevStripe wheels** (`CSLESWP1X`, `CSLESWP1PS4`, `CSLESWWRC`) use one [palette value](#rgb333-color-encoding) for the whole stripe.
 
 ```
 Example: Red     → data_lo = 0x00, data_hi = 0x38
@@ -480,7 +480,7 @@ On every other device (LED 7-segment displays and basic OLED displays such as th
 
 ##### 0x50 — Built-In OLED Screen
 
-Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`). Behaviour on other basic OLED devices has not yet been confirmed on hardware.
+Selects one of the four built-in screens used by Fanatec's OLED Display Test. These screens are expected on all known basic OLED displays. The normal and inverted logos have been verified on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and Podium Button Module Rally (`PBMR`).
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x50, <screen>, 0x00, 0x00]
@@ -1125,7 +1125,7 @@ The base replies on col03 with a 64-byte report beginning `FF 08`. Identity-bear
 | `0x18` | WheelCode | Attached wheel or hub, as a single-byte code. `0x00` = nothing attached; `0xFF` = `EXT_INFO`, a reserved escape for devices that report identity through extended fields instead. Code → device: see [devices.md](devices.md). |
 | `0x1F` | Module | Button-module presence, read whenever a **hub** is attached: `0x00` = none, `0x01` = PBME, `0x02` = PBMR. Other values are not known. Not all hubs accept modules, and what a hub that takes none sends here has not been reported; `0x00` is assumed. |
 
-The wheel and module codes stay at the same offsets in both layouts. Only the firmware version fields change width.
+The wheel and module codes stay at the same offsets in both layouts. Only the firmware version fields change width. Other bytes carry transient status and can change between reports even when the hardware stays connected. Compare the identity fields above to detect a change of attachment.
 
 | SystemConfig | Layout | Wheelbase firmware at `0x05` | Other component versions |
 |---|---|---|---|
@@ -1165,7 +1165,7 @@ Fanatec steering wheels support several types of LEDs controlled through two dis
 | **Rev LEDs** | RPM / shift indicator strip | 9 | Per-LED RGB (modern) or on/off (legacy) |
 | **Flag LEDs** | Status / warning indicators | 6 | Per-LED RGB (modern) or single color (legacy) |
 | **Button LEDs** | Button backlighting (RGB devices only) | Up to 12 | Per-LED RGB + intensity |
-| **RevStripe** | Single-color LED strip | 1 (entire strip) | RGB333, 7 colors plus off |
+| **RevStripe** | Illuminated stripe on the rim | 1 (whole stripe) | RGB333, 7 colors plus off |
 
 **Protocol selection by wheel type:**
 
@@ -1216,7 +1216,7 @@ byte[5] (data_hi):  [ G1 G0 | R2 R1 R0 | B2 B1 B0 ]   (GG_RRR_BBB)
 byte[4] (data_lo):  [  0  0   0  0  0   0  0  G2  ]   (.......G)
 ```
 
-Each channel has 3 bits (0–7), so 512 values are representable, but no hardware tested to date renders more than the eight fully saturated combinations — seven colors plus off. Those eight are also the only values official software emits, and at least one of the remainder (`01 00`) puts the rim into pattern mode, see [`0x07`](#0x07--rev-led-mode-color--bitmask).
+**RevStripe supports seven colors plus off.** Fanatec's software uses only `0` and `7` for each channel. Use the palette below. Intermediate values can trigger [pattern mode](#0x07--rev-led-mode-color--bitmask) instead of producing a different shade.
 
 | Color | R | G | B | data_lo (byte[4]) | data_hi (byte[5]) |
 |-------|---|---|---|-------------------|-------------------|

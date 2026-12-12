@@ -63,7 +63,7 @@ Per-button backlight LEDs. Found on some wheels and modules. Driven on col03 by 
 What a wheel's button and encoder LEDs show when no effect lights them: the first layer of the device's LEDs tab, with SimHub's button effects drawn on top. Its **Base lighting** section, which replaces SimHub's own lighting presets, sets one color per button LED (a brightness for brightness-only encoder rings) in an editor on the device photo, starting from the profile's `defaultColor` values and full brightness for encoder rings, whose color (`fixedColor`) is fixed; whether SimHub shows them always, only during a game, or not at all; and whether the wheel keeps them or goes dark once SimHub closes. FanaBridge saves that last choice to the wheel as its power-on lighting. See [Button Lighting](button-lighting.md).
 
 ### RevStripe
-A single-color LED strip (not individually-addressable) found on a small number of wheels. Controlled as a single unit with RGB333 color encoding. Uses inverted enable semantics (`0x00` = on, `0x01` = off). See [devices](reference/devices.md#revstripe) for the specific wheels.
+The illuminated stripe at the top of the [P1 and WRC rims](reference/devices.md#revstripe). It shows one of seven colors at a time. The [enable setting](reference/protocol.md#0x06--revstripe-enabledisable-setting) uses `0x00` for on and `0x01` for off.
 
 ### Encoder LEDs
 LEDs associated with rotary encoders. Some are ordinary color button LEDs (`buttonRgb`), like the PBMR's. Others, like the PSWBMW's three rings, are brightness-only (`buttonAuxIntensity`): set through the extra slots of the button intensity payload on col03, with a fixed color of their own (`fixedColor`), so intensity 0 is the only way to turn them off. The PSWBMW's rings always come on bright at power-on, whatever was saved.
@@ -79,7 +79,7 @@ LEDs associated with rotary encoders. Some are ordinary color button LEDs (`butt
 15-bit color encoding: 5 bits per channel. Slightly reduced color range vs RGB565 (green channel has 5 bits instead of 6).
 
 ### RGB333
-9-bit color encoding: 3 bits per channel, packed across 2 bytes. Used by the legacy col01 LED protocol for RevStripe color. 512 values are representable, but no hardware tested to date renders more than the eight fully saturated combinations — seven colors plus off. Official software emits no others, and at least one of the remainder switches the rim into pattern mode. See [RGB333 Color Encoding](reference/protocol.md#rgb333-color-encoding).
+An encoding that packs three bits per color channel into two bytes. The [RevStripe palette](reference/protocol.md#rgb333-color-encoding) uses only the minimum and maximum channel values for seven colors plus off.
 
 ---
 
