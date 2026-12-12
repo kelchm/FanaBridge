@@ -87,29 +87,31 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
 | Field | Value |
 |-------|-------|
 | Vendor ID | `0x0EB7` (Endor AG / Fanatec) |
-| Product ID | Varies by wheelbase (e.g., `0x0020` = ClubSport DD+) |
+| Product ID | [Varies with the device and mode](devices.md#usb-product-ids). Several models share the same ID. |
 
 ## HID Collections
 
-Fanatec devices expose three HID collections:
+The host identifies each collection and its report lengths from the HID descriptor. Check the input and output lengths separately. The col01 and col02 lengths below were observed on the CSL Elite+ (PS4) and ClubSport DD+.
 
-| Collection | Report Size | Direction | Purpose |
-|------------|-------------|-----------|---------|
-| **col01** | 8 bytes | Bidirectional | Legacy LED control, 7-segment display, configuration commands |
-| **col02** | 8 bytes | Device → Host | Input reports (buttons, encoders, axes) |
-| **col03** | 64 bytes | Bidirectional | Modern LED control, ITM display, tuning menu |
+| Collection | Role | Reports |
+|---|---|---|
+| **col01** | Joystick input and legacy control commands | 34-byte input and 8-byte output |
+| **col02** | Joystick input | 34-byte input and 8-byte output |
+| **col03** | System reports, modern LEDs, ITM and tuning | 64-byte input and output where present |
 
 ### col01 — Legacy Control (8 bytes)
 
 The original control channel, used by older wheels and for commands that predate the 64-byte protocol. See [col01 Reference](#col01-reference) for all subcmds.
 
-### col02 — Input (8 bytes)
+<a id="col02--input-8-bytes"></a>
 
-Device-to-host input reports carrying button states, encoder positions, and axis values. Not covered in detail here — this channel is read by the OS HID driver and exposed as a standard game controller.
+### col02 — Input
+
+col02 is a second HID joystick collection. Both collections advertised the same joystick usage (`0001/0004`) and report lengths on the tested bases. The [tuning-menu button](#the-tuning-menu-button) is reported on col01. Any additional role for col02 is unknown.
 
 ### col03 — Modern Control (64 bytes)
 
-The extended control channel, used by newer devices for features requiring larger payloads. Not all devices support col03. Older wheelbases and rims operate exclusively through col01. See [col03 Reference](#col03-reference) for all command classes.
+The extended control channel carries larger payloads. A base can expose col03 even when the attached wheel uses col01 for its LEDs. See [col03 Reference](#col03-reference) for the command classes.
 
 ## Report Framing
 
@@ -153,7 +155,7 @@ The **command class** (byte[1]) determines the protocol domain:
 
 ## Collection Routing
 
-col01 and col03 are separate HID interfaces — the host opens and writes to each one independently. The two are distinguished by their framing:
+The host opens col01 and col03 independently. Their output reports use different framing.
 
 | Collection | First Byte | Report Size |
 |------------|-----------|-------------|
@@ -166,9 +168,7 @@ col01 and col03 are separate HID interfaces — the host opens and writes to eac
 
 The col03 collection is a separate HID interface from col01. On Windows, col03 device paths typically contain `"col03"` in the path string and can also be identified by a 64-byte maximum output report length.
 
-Whether col03 availability is determined by the **wheelbase** (always present on modern bases) or the **wheel** (only present when a col03-capable rim is connected) has not been verified. In practice, col03 should be discovered dynamically at connection time rather than assumed.
-
-<!-- TODO: Verify col03 availability behavior — does a modern wheelbase always expose the col03 interface, or only when a col03-capable wheel is attached? -->
+Enumerate the collections at connection time. The [CSL Elite captures](devices.md#col03-capability) show why the family name alone is insufficient. Whether changing the rim on a given base can affect col03 availability remains unverified.
 
 ---
 
@@ -196,7 +196,7 @@ Thought to correspond to the small status LED next to the XBox button on some wh
 
 #### 0x06 — RevStripe Enable/Disable (Setting)
 
-Enables or disables the RevStripe LED strip. Found on three rims: CSLESWP1X, CSLESWP1PS4, CSLESWWRC.
+Enables or disables the RevStripe on the [P1 and WRC wheels](devices.md#revstripe).
 
 **Inverted semantics** — `0x00` means ON:
 
@@ -209,7 +209,7 @@ Disable: [ReportID, 0xF8, 0x09, 0x06, 0x01, 0x00, 0x00, 0x00]
 |------|-------|--------|
 | 4 | enable | `0x00` = on, `0x01` = off (inverted) |
 
-**Typical RevStripe sequence**, as captured from official software driving the strip:
+**RevStripe sequence captured from Fanatec's software**
 
 ```
 1. Base rev LEDs off: [RID, F8, 14, FF, 00, 00, 00, 00]
@@ -237,7 +237,9 @@ Selects how the rim interprets subsequent [`0x08`](#0x08--rev-led-data-bitmask--
 | `00 07` (blue) | `0x07` with `0x00` | color |
 | `00 38` (red) | `0x07` with `0x00` | color |
 
-This is edge-triggered, so it fires only on transitions. `0x08` is ambiguous — `01 00` is both a valid color and the "LED 0 only" pattern — so the driver infers intent from the payload. RGB333 `r=0, g=4, b=0` encodes to `01 00`, which puts the rim into pattern mode. Later color writes are then read as bitmasks: on a RevStripe rim the strip lights in its fixed pattern color whenever `data_lo` bit 0 is set (green, cyan, yellow, white) and stays dark otherwise. Pure red or pure blue returns it to color mode.
+Fanatec's driver infers the intended mode from the `0x08` payload because `01 00` is ambiguous. It can mean LED 0 alone in a bitmask or an intermediate RGB333 green value (`r=0, g=4, b=0`). The driver injects `0x07` only when the mode changes.
+
+In pattern mode, the stripe lights in a fixed color when bit 0 of `data_lo` is set. Green, cyan, yellow and white all set that bit. Pure red or pure blue switches the driver back to color mode.
 
 #### 0x08 — Rev LED Data (Bitmask / Color)
 
@@ -257,7 +259,7 @@ Example: All 9 LEDs on
   data_lo = 0x01, data_hi = 0xFF
 ```
 
-**RevStripe rims** (CSLESWP1X, CSLESWP1PS4, CSLESWWRC): [RGB333](#rgb333-color-encoding) color value controlling the entire strip as one unit:
+**RevStripe wheels** (`CSLESWP1X`, `CSLESWP1PS4`, `CSLESWWRC`) use one [palette value](#rgb333-color-encoding) for the whole stripe.
 
 ```
 Example: Red     → data_lo = 0x00, data_hi = 0x38
@@ -480,7 +482,7 @@ On every other device (LED 7-segment displays and basic OLED displays such as th
 
 ##### 0x50 — Built-In OLED Screen
 
-Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`). Behaviour on other basic OLED devices has not yet been confirmed on hardware.
+Selects one of the four built-in screens used by Fanatec's OLED Display Test. These screens are expected on all known basic OLED displays. The normal and inverted logos have been verified on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and Podium Button Module Rally (`PBMR`).
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x50, <screen>, 0x00, 0x00]
@@ -1051,15 +1053,22 @@ The base replies on col03 with a 64-byte report beginning `FF 08`. Identity-bear
 
 | Offset | Field | Description |
 |--------|-------|-------------|
-| `0x02`–`0x03` | SystemConfig | 16-bit little-endian (`byte[3] << 8 \| byte[2]`). Its only effect is selecting the firmware-version field widths: legacy (`< 6`) uses 1-byte version fields, extended (`≥ 6`) uses 4-byte blocks. It does **not** affect the identity offsets below. Every base observed reports the extended layout with `byte[3] = 0x00`; the legacy layout is inferred from the field structure, not yet observed. `byte[0x02]` is the **low byte** of this word and doubles as a [BaseType](devices.md#wheelbases) (wheelbase model) hint — but only while `byte[0x03]` is `0x00`; if a base ever set `byte[0x03]` nonzero, `byte[0x02]` would be a version low-byte, not a base code. |
+| `0x02`–`0x03` | SystemConfig | A 16-bit little-endian value that selects the firmware version layout below. The low byte at `0x02` can also serve as a [wheelbase model hint](devices.md#known-wheelbases) when byte `0x03` is zero. |
 | `0x18` | WheelCode | Attached wheel or hub, as a single-byte code. `0x00` = nothing attached; `0xFF` = `EXT_INFO`, a reserved escape for devices that report identity through extended fields instead. Code → device: see [devices.md](devices.md). |
 | `0x1F` | Module | Button-module presence, read whenever a **hub** is attached: `0x00` = none, `0x01` = PBME, `0x02` = PBMR. Other values are not known. Not all hubs accept modules, and what a hub that takes none sends here has not been reported; `0x00` is assumed. |
 
-The `WheelCode` (`0x18`) and `Module` (`0x1F`) bytes sit at fixed offsets, outside the firmware-version fields and read independently of `SystemConfig`, so they decode identically on either layout. Remaining offsets carry firmware-version fields (widths set by `SystemConfig`) and transient status bytes that are **not** part of identity and may differ between consecutive reports.
+The wheel and module codes stay at the same offsets in both layouts. Only the firmware version fields change width. Other bytes carry transient status and can change between reports even when the hardware stays connected. Compare the identity fields above to detect a change of attachment.
+
+| SystemConfig | Layout | Wheelbase firmware at `0x05` | Other component versions |
+|---|---|---|---|
+| Below 6 | Legacy | Two bytes, little-endian | One byte each |
+| 6 or higher | Extended | Four bytes | Four bytes each |
+
+For example, a CSL Elite+ (PS4) with a P1 wheel returned `FF 08 05 00 01 C4 02 …`. Bytes 2–3 give `SystemConfig = 0x0005`, so bytes 5–6 encode firmware `0x02C4` (708). The wheel code at `0x18` was `0x08` (`CSLESWP1PS4`).
 
 #### Identity codes
 
-The numeric codes above map to specific hardware. The wheel/hub code (`0x18`) is a single byte, with `0xFF` reserved as the `EXT_INFO` escape, so treat the published list as the **currently-known set, not a closed enumeration**. A code that isn't in the known set is not a protocol error: a consumer should fall back to a generic identity and continue rather than reject the report. The wheel/hub and module codes are the reliable identity signals here; the BaseType hint (`byte[0x02]`) is best treated as advisory, since it is only valid while `byte[0x03]` is `0x00` (see the row above). The complete code → device tables (BaseType, wheel/hub codes, modules, and which hubs accept a module) live in **[devices.md](devices.md)**.
+Use the [device tables](devices.md#identification-hierarchy) to decode the wheel, hub and module. Preserve unknown codes and continue processing the report. Treat the base code as advisory even when the high byte is zero. An [SRM Conversion Kit](devices.md#srm-conversion-kits) can return the same `SystemConfig` as a Fanatec wheelbase.
 
 > **Worked example.** `FF 08 0C 00 00 … 0C … 02 …` → BaseType `0x0C`, WheelCode `0x0C`, Module `0x02` = a ClubSport DD+ base with a Podium Hub and a Podium Button Module Rally attached.
 
@@ -1088,7 +1097,7 @@ Fanatec steering wheels support several types of LEDs controlled through two dis
 | **Rev LEDs** | RPM / shift indicator strip | 9 | Per-LED RGB (modern) or on/off (legacy) |
 | **Flag LEDs** | Status / warning indicators | 6 | Per-LED RGB (modern) or single color (legacy) |
 | **Button LEDs** | Button backlighting (RGB devices only) | Up to 12 | Per-LED RGB + intensity |
-| **RevStripe** | Single-color LED strip | 1 (entire strip) | RGB333, 7 colors plus off |
+| **RevStripe** | Illuminated stripe on the rim | 1 (whole stripe) | RGB333, 7 colors plus off |
 
 **Protocol selection by wheel type:**
 
@@ -1139,7 +1148,7 @@ byte[5] (data_hi):  [ G1 G0 | R2 R1 R0 | B2 B1 B0 ]   (GG_RRR_BBB)
 byte[4] (data_lo):  [  0  0   0  0  0   0  0  G2  ]   (.......G)
 ```
 
-Each channel has 3 bits (0–7), so 512 values are representable, but no hardware tested to date renders more than the eight fully saturated combinations — seven colors plus off. Those eight are also the only values official software emits, and at least one of the remainder (`01 00`) puts the rim into pattern mode, see [`0x07`](#0x07--rev-led-mode-color--bitmask).
+**RevStripe supports seven colors plus off.** Fanatec's software uses only `0` and `7` for each channel. Use the palette below. Intermediate values can trigger [pattern mode](#0x07--rev-led-mode-color--bitmask) instead of producing a different shade.
 
 | Color | R | G | B | data_lo (byte[4]) | data_hi (byte[5]) |
 |-------|---|---|---|-------------------|-------------------|

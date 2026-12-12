@@ -4,6 +4,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using FanaBridge.Core.Devices.Identity;
+using FanaBridge.Core.Leds;
 using Newtonsoft.Json;
 
 namespace FanaBridge.Core.Devices.Profiles
@@ -170,6 +171,7 @@ namespace FanaBridge.Core.Devices.Profiles
                                 continue;
                             }
 
+                            Validate(profile);
                             CanonicalizeMatch(profile);
 
                             if (loaded.TryGetValue(profile.Id, out var first))
@@ -239,6 +241,7 @@ namespace FanaBridge.Core.Devices.Profiles
                         continue;
                     }
 
+                    Validate(profile);
                     CanonicalizeMatch(profile);
 
                     if (loaded.TryGetValue(profile.Id, out var first))
@@ -300,6 +303,55 @@ namespace FanaBridge.Core.Devices.Profiles
                 }
             }
         }
+
+        /// <summary>
+        /// Throws for a profile that would throw when read later, so the loader
+        /// rejects it while it can still name the file.
+        /// </summary>
+        private static void Validate(WheelProfile profile)
+        {
+            for (int i = 0; i < profile.Leds.Count; i++)
+            {
+                var led = profile.Leds[i];
+                string entry = "'leds' entry " + (i + 1);
+                if (led == null)
+                    throw new InvalidDataException(entry + " is empty; check for a stray comma");
+
+                int limit = HwIndexLimit(led.Channel);
+                if (led.HwIndex < 0 || led.HwIndex >= limit)
+                    throw new InvalidDataException(
+                        entry + " has hwIndex " + led.HwIndex + "; " + led.Channel +
+                        " takes 0 to " + (limit - 1));
+
+                var position = led.EditorPosition;
+                if (position != null && !(IsOnPhoto(position.X) && IsOnPhoto(position.Y)
+                        && IsMarkerSize(position.Size) && IsMarkerSize(position.Height)))
+                    throw new InvalidDataException(
+                        entry + " has an editorPosition off the photo: x and y take 0 to 1, " +
+                        "size and height above 0 and at most 1");
+            }
+
+            // Everything that uses a profile builds this first.
+            _ = new WheelCapabilities(profile);
+        }
+
+        // The LED drivers index their buffers with hwIndex unchecked.
+        private static int HwIndexLimit(LedChannel channel)
+        {
+            switch (channel)
+            {
+                case LedChannel.ButtonRgb: return LedEncoder.MAX_BUTTON_LEDS;
+                case LedChannel.ButtonAuxIntensity: return LedEncoder.INTENSITY_PAYLOAD_SIZE;
+                default: return LedEncoder.MAX_RGB565_PER_REPORT;
+            }
+        }
+
+        // The photo editor places and sizes WPF shapes from these, which throws
+        // on a negative size or an infinite value.
+        private static bool IsOnPhoto(double fraction) => fraction >= 0 && fraction <= 1;
+
+        private static bool IsMarkerSize(double? fraction) =>
+            fraction == null || (fraction > 0 && fraction <= 1);
 
         /// <summary>
         /// Looks up a profile by its ID.  When a built-in and a user profile

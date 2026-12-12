@@ -296,11 +296,26 @@ namespace FanaBridge.UI.Settings
             _itmStatusTimer.Start();
 
             UpdateStatus();
+            UpdateSimHubNotice();
 
             // Events only cover FUTURE transitions — the startup update check
             // normally finishes long before this page is first opened, so render
             // the current snapshot immediately.
             UpdateUpdateBanner();
+        }
+
+        private void UpdateSimHubNotice()
+        {
+            if (!SimHubHost.IsTooOld)
+            {
+                borderSimHubAlert.Visibility = Visibility.Collapsed;
+                return;
+            }
+
+            txtSimHubAlertDetail.Text = "FanaBridge " + BuildIdentity.Version + " requires SimHub "
+                + BuildIdentity.MinimumSimHubVersion + " or later — you have " + SimHubHost.Version
+                + ". Some features won't work until you update SimHub.";
+            borderSimHubAlert.Visibility = Visibility.Visible;
         }
 
         private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -1218,7 +1233,14 @@ namespace FanaBridge.UI.Settings
                     txtUpdateCheckResult.Text = "";
                     StyleUpdateBanner(failed: false);
                     runUpdateHeadline.Text = "Update available: FanaBridge " + release.Version;
-                    if (release.CanSelfInstall)
+                    btnUpdateNow.IsEnabled = snapshot.RequiredSimHubVersion == null;
+                    if (snapshot.RequiredSimHubVersion != null)
+                    {
+                        SetUpdateDetail("Requires SimHub " + snapshot.RequiredSimHubVersion
+                            + " or later — you have " + SimHubHost.Version + ". Update SimHub first.");
+                        btnUpdateNow.Content = "Update";
+                    }
+                    else if (release.CanSelfInstall)
                     {
                         SetUpdateDetail(null);
                         btnUpdateNow.Content = "Update";
@@ -1229,7 +1251,6 @@ namespace FanaBridge.UI.Settings
                             + release.InstallBlockedReason + ") — install it manually from the release page.");
                         btnUpdateNow.Content = "Open release page";
                     }
-                    btnUpdateNow.IsEnabled = true;
                     borderUpdateAlert.Visibility = Visibility.Visible;
                     break;
 
