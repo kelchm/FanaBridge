@@ -170,9 +170,8 @@ Keyed by the [system report](protocol.md#0x08--system-report-identity) attachmen
 | `0x1C` | CSSWFORMV3 | ClubSport Steering Wheel Formula V3 |
 | `0x1D` | CSLSWGT3 | CSL Steering Wheel GT3 |
 
-> The **Code** (e.g. CSSWBMW) is the stable identifier used throughout this reference. `0x0F` and `0x17` both decode to **PSWBMW** (`0x17` is a hardware revision). A V2.5 hardware variant of the Formula V2 (`0x0A`) exists as a sub-variant of the same Code with no separate wire code. `0x1B`/`0x1C`/`0x1D` (CSSWPVGT, CSSWFORMV3, CSLSWGT3) are newer additions. The wire-code list is the currently-known set, not closed — see the [identity-codes note](#device-identification).
-
-Wheels are self-contained rims with fixed hardware. Their capabilities are determined entirely by their built-in components — they cannot be extended with modules.
+- The **BMW M4 GT3** revisions report different bytes (`0x0F` and `0x17`). Both map to `PSWBMW`.
+- The **Formula V2 and V2.5** both report `0x0A` and map to `CSSWFORMV2`. The wire byte alone cannot distinguish them.
 
 ### Naming Conventions
 
@@ -310,14 +309,14 @@ Built-in logo screens via col01 operation [`0x50`](protocol.md#0x50--built-in-ol
 
 ### Analogue clutch paddle mode
 
-With analogue paddles fitted, the control for [analogue clutch paddle mode (ACP)](../terminology.md#analogue-clutch-paddle-mode) depends on the wheel. A multi-position switch used for game inputs does not by itself indicate a dedicated paddle selector.
+[Analogue clutch paddle mode (ACP)](../terminology.md#analogue-clutch-paddle-mode) works with built-in paddles as well as add-on paddles. For example, the [CSL GT3](https://www.fanatec.com/us/en/explorer/products/steering-wheel/csl-sw-gt3-s/) has its own analogue paddles and a mode selector. Its design [does not accept a separate paddle module](https://help.fanatec.com/hc/en-us/articles/48647345990801-Paddle-Module-FAQ).
 
 | Wheel | Code | Paddle mode control |
 |---|---|---|
 | CSL Elite McLaren GT3 V1 and V2 | `CSLESWMCL`, `CSLESWMCLV2` | [Center selector](https://assets.fanatec.com/fanatec-pwa/image/upload/downloads-prod/pdfs/CSL-E-SWRMcL-V2-QG-EN_Web_08_MO.pdf#page=2) |
-| CSL GT3 | `CSLSWGT3` | [Four-position selector](https://www.fanatec.com/us/en/explorer/products/steering-wheel/csl-sw-gt3-s/) |
+| CSL GT3 | `CSLSWGT3` | Four-position selector for the built-in paddles |
 | ClubSport Formula V2 and V2.5 | `CSSWFORMV2` | [Center A–D selector](https://www.fanatec.com/us/en/explorer/products/shifters/p-apm/) with the [Advanced Paddle Module (APM)](../terminology.md#apm-advanced-paddle-module) fitted |
-| ClubSport Formula V3 | `CSSWFORMV3` | [Tuning menu](https://www.fanatec.com/uk/en/explorer/products/steering-wheel/formula-v3-and-formula-v25-compared/). The center dial is a 12-position switch for game inputs. |
+| ClubSport Formula V3 | `CSSWFORMV3` | [Tuning menu](https://www.fanatec.com/uk/en/explorer/products/steering-wheel/formula-v3-and-formula-v25-compared/) with the APM fitted. The center dial is a 12-position switch for game inputs. |
 
 On a Podium Hub with the Button Module Endurance, changing ACP in the tuning menu changed [payload offset 17](protocol.md#tuning-payload-structure) (READ byte 19, WRITE byte 20).
 
