@@ -19,10 +19,17 @@ These profiles have been verified on hardware.
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|
 | ClubSport BMW M3 GT2 V2 | On/Off | — | — | 7-segment LED |
+| ClubSport F1 Esports V2 | Full color | Full color | — | 7-segment LED |
 | ClubSport Formula V2.5 | Full color | Full color | — | Basic OLED |
 | ClubSport Formula V3 | Full color | Full color | — | ITM OLED |
+| ClubSport Porsche 918 RSR | On/Off | — | — | 7-segment LED |
 | ClubSport RS | On/Off | — | — | 7-segment LED |
+| ClubSport Universal Hub V2 + Button Module Endurance | Full color | Full color | — | ITM OLED |
+| ClubSport Universal Hub V2 + Button Module Rally | — | — | Full color | Basic OLED |
 | CSL Elite P1 (PS4) | 7 colors (RevStripe) | — | — | 7-segment LED |
+| CSL Elite P1 (Xbox) | 7 colors (RevStripe) | — | — | 7-segment LED |
+| CSL Universal Hub | — | — | — | 7-segment LED |
+| GT DD PRO | On/Off | — | — | Basic OLED |
 | GT Extreme | Full color | Full color | Full color | ITM OLED |
 | Podium BMW M4 GT3 | — | — | Full color | Basic OLED |
 | Podium Hub + Button Module Endurance | Full color | Full color | — | ITM OLED |
@@ -35,23 +42,16 @@ These built-in profiles are based on SDK data and should work. We still need con
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|
 | ClubSport BMW M3 GT2 | On/Off | — | — | 7-segment LED |
-| ClubSport F1 Esports V2 | Full color | Full color | — | 7-segment LED |
 | ClubSport Formula Carbon | On/Off | — | — | 7-segment LED |
-| ClubSport Porsche 918 RSR | On/Off | — | — | 7-segment LED |
 | ClubSport Universal Hub | — | — | — | 7-segment LED |
 | ClubSport Universal Hub V2 | — | — | — | 7-segment LED |
-| ClubSport Universal Hub V2 + Button Module Endurance | Full color | Full color | — | ITM OLED |
-| ClubSport Universal Hub V2 + Button Module Rally | — | — | Full color | Basic OLED |
 | ClubSport Universal Hub for Xbox One | — | — | — | 7-segment LED |
 | ClubSport Universal Hub for Xbox One + Button Module Endurance | Full color | Full color | — | ITM OLED |
 | CSL Elite McLaren GT3 V1.0 | — | — | — | Basic OLED |
 | CSL Elite McLaren GT3 V2 | — | — | — | Basic OLED |
-| CSL Elite P1 (Xbox) | 7 colors (RevStripe) | — | — | 7-segment LED |
 | CSL Elite Porsche Vision GT | — | — | — | Basic OLED |
 | CSL Elite WRC | 7 colors (RevStripe) | — | — | 7-segment LED |
 | CSL GT3 | — | — | — | Basic OLED |
-| CSL Universal Hub | — | — | — | 7-segment LED |
-| GT DD PRO | On/Off | — | — | Basic OLED |
 | Podium Bentley GT3 | Full color | Full color | — | ITM LCD |
 
 The Bentley GT3 page layout is inferred. Its Legacy page and gear or speed output with ITM off still need testing on hardware.
@@ -67,9 +67,9 @@ With the hub attached, click **Add to SimHub** if FanaBridge offers it. To add a
 | Podium Hub without a button module | Nothing to add. The hub has no display or LEDs of its own. |
 | [Fanatec Wheel Hub](https://help.fanatec.com/hc/en-us/articles/43914984975889-Modular-Wheels-A-FAQ) | Nothing to add. The hub has no display or LEDs and passes neither data nor power to the rim. |
 
-**With a module**, the profiles reuse the LED and display layouts tested on the Podium Hub. Owners have also shared working profiles for the ClubSport Universal Hub V2 with each module.
+**With a module**, SimHub saves settings separately for each hub and module combination. The Endurance and Rally modules have both been tested on the Podium Hub and the ClubSport Universal Hub V2.
 
-**Without a module**, the hub profile drives the hub's own digits. The ClubSport Universal Hub V2 and CSL Universal Hub profiles match owner submissions. The original ClubSport Universal Hub and Xbox One profiles follow Fanatec's specifications.
+**Without a module**, use the Universal Hub profile that matches your hub to show gear or speed on its own display.
 
 Check which name FanaBridge detects before creating a profile. These two possible matches still need confirmation.
 

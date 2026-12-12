@@ -9,7 +9,6 @@
     "moduleType": "PBME"
   },
   "display": "itm",
-  "verified": false,
   "leds": [
     { "channel": "revRgb",  "hwIndex": 0, "role": "rev",  "label": "Rev 1" },
     { "channel": "revRgb",  "hwIndex": 1, "role": "rev",  "label": "Rev 2" },
