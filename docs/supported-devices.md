@@ -1,8 +1,8 @@
 # Supported Devices
 
-FanaBridge includes built-in profiles for the devices listed below. Each profile tells FanaBridge what it can control on your wheel — which LEDs are addressable, whether color is supported, and what display modes are available.
+Look for your wheel or hub in the [tested](#tested) and [unverified](#unverified) tables. Both groups have built-in profiles. The columns show which LEDs and displays FanaBridge can drive.
 
-> **Don't see your wheel?** Use the **New Profile Wizard** in the FanaBridge settings tab to generate a profile for any wheel not listed here. See [Adding an unsupported wheel](../README.md#adding-an-unsupported-wheel) for details.
+Using a hub? See [which device to add in SimHub](#choosing-a-hub-or-button-module). If your wheel or module is missing, [check what FanaBridge detected](#if-your-device-is-missing) before creating a profile.
 
 ## Tested
 
@@ -20,11 +20,11 @@ These profiles have been verified on hardware.
 | Podium Hub + Button Module Endurance | Full color | Full color | — | ITM |
 | Podium Hub + Button Module Rally | — | — | Full color | 3-digit |
 
-> **ITM displays:** devices marked *ITM* show live telemetry pages on their graphical display, plus a legacy page with the classic gear/speed modes. Tested on the Podium Hub + Button Module Endurance, GT Extreme and ClubSport Formula V3; the Podium Bentley GT3's page layout is inferred and not yet tested on hardware.
+**ITM** displays have live telemetry pages and a Legacy page for gear or speed. The Bentley GT3 page layout is inferred and still needs testing.
 
 ## Unverified
 
-These profiles are based on SDK data and should work, but have not been tested on hardware. If you have one of these devices, please [submit a report](https://github.com/kelchm/FanaBridge/issues/new/choose) (choose **Wheel compatibility report**) — even if everything works.
+These profiles still need confirmation on the listed hardware. A [wheel compatibility report](https://github.com/kelchm/FanaBridge/issues/new?template=2-wheel-compatibility.yml) helps even when everything works. With the wheel or hub attached, click **Copy Debug Info** in FanaBridge settings and paste the result into the report.
 
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|
@@ -45,15 +45,27 @@ These profiles are based on SDK data and should work, but have not been tested o
 | CSL Elite WRC | 8 colors (RevStripe) | — | — | 3-digit |
 | CSL GT3 | — | — | — | 3-digit |
 | CSL Universal Hub | — | — | — | 3-digit |
-| GT PRO | On/Off | — | — | 3-digit |
+| GT DD PRO | On/Off | — | — | 3-digit |
 | Podium Bentley GT3 | Full color | Full color | — | ITM |
 
-> **Hubs with a button module:** a button module is expected to behave the same on every hub it fits, so these profiles reuse what was tested on the Podium Hub. The ClubSport Universal Hub V2 profiles also match profiles their owners reported working. If you have one of these, please confirm it works.
+## Choosing a hub or button module
 
-> **Hubs without a button module:** these profiles drive the hub's own 3-digit display, and apply only while no button module is fitted. The ClubSport Universal Hub V2 and CSL Universal Hub profiles match profiles their owners posted; the other two follow Fanatec's documentation. If you have one of these, please confirm it works. The Podium Hub has nothing to drive without a module.
+With the hub attached, click **Add to SimHub** if FanaBridge offers it. To add a device manually, open **Devices → Add (+) → Add New Device** in SimHub.
 
-> **Hubs not listed by name:** the ClubSport Universal Hub V2 for Xbox and the CSL Universal Hub V2 are expected to identify as the ClubSport Universal Hub V2 and the CSL Universal Hub, and to use those profiles. Nobody has confirmed either yet, so if you have one, please [submit a report](https://github.com/kelchm/FanaBridge/issues/new/choose) with **Copy Debug Info** from the Settings page.
+| What's attached | What to add |
+|---|---|
+| Button Module Endurance or Rally | Choose the **button module**. If prompted, select the hub it is mounted on. |
+| Universal Hub without a button module | Choose the **hub** to drive its own 3-digit display. |
+| Podium Hub without a button module | Nothing to add. The hub has no display or LEDs of its own. |
+| [Fanatec Wheel Hub](https://help.fanatec.com/hc/en-us/articles/43914984975889-Modular-Wheels-A-FAQ) | Nothing to add. A third-party wheel connects to the PC separately for its controls and display. |
 
-> **Fanatec Wheel Hub:** this mount for third-party wheels has nothing on it to drive. Per Fanatec, it lets the wheelbase detect that a wheel is attached without carrying data or power to it, and it takes no button module.
+Check which name FanaBridge detects before creating a profile. These two possible matches still need confirmation.
 
-> **A button module FanaBridge doesn't recognize:** the hub is shown as carrying an unknown module and is not treated as a hub with no module, so nothing is driven until there is a profile for that hub with that module. The **New Profile Wizard** can create one in the meantime; please also [submit a report](https://github.com/kelchm/FanaBridge/issues/new/choose).
+- **ClubSport Universal Hub V2 for Xbox** may appear as **ClubSport Universal Hub V2**.
+- **CSL Universal Hub V2** may appear as **CSL Universal Hub**.
+
+## If your device is missing
+
+If you see a module code followed by **(please report)**, FanaBridge detected a module it doesn't recognize. The hub-only profile won't drive it. Please include that code in your compatibility report.
+
+If no profile matches your wheel or the combination of hub and module, use the [New Profile Wizard](../README.md#adding-an-unsupported-wheel) in FanaBridge settings.
