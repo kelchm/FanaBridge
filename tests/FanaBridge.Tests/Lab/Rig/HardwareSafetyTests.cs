@@ -112,6 +112,173 @@ namespace FanaBridge.Tests.Lab.Rig
         }
 
         [Fact]
+        public async Task A_gate_off_a_raw_step_sent_is_left_alone_until_the_session_ends_and_undone_then()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            Assert.True((await off).Ok);
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+            Assert.True(rig.Gate!.GatedOff);
+
+            // The scenario turned it off on purpose, so a wheel change does not undo it.
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+
+            // The end of the session does, however the session ends.
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());
+            Assert.False(rig.Gate.GatedOff);
+        }
+
+        [Fact]
+        public async Task A_gate_a_raw_step_turned_back_on_is_not_sent_again_when_the_session_ends()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+            var on = rig.SetAsync(RawGate(on: true), CancellationToken.None);
+            rig.Tick(connected: true);
+            await on;
+
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());
+        }
+
+        [Fact]
+        public async Task A_gate_off_from_the_lifecycle_after_a_raw_one_is_undone_by_a_wheel_change_as_before()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+
+            // An interrupted gate cycle is not the scenario's doing, whatever a raw step sent earlier.
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);
+            Assert.Equal("FF050201", io.Sent().Last());
+        }
+
+        [Fact]
+        public void The_ITM_step_starts_the_lifecycle_which_sends_its_cold_start()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var page = rig.SetAsync(new Step { Type = StepType.Set, Id = "itm", Output = "itm", Page = 1 }, CancellationToken.None);
+
+            // The step begins, and the cold start goes out over the ticks that follow.
+            Assert.True(SpinWait.SpinUntil(() => { rig.Tick(connected: true); return io.Sent().Length >= 5; }, 5000),
+                "the ITM step sent: " + string.Join(" ", io.Sent()));
+            Assert.Equal(new[] { "FF050501", "FF050200", "FF020200", "FF050403", "FF050201" }, io.Sent().Take(5));
+            Assert.False(page.IsCompleted);   // the fake base never answers, so the page is not confirmed
+            rig.RunExitRules();
+        }
+
+        [Fact]
+        public async Task A_gate_on_from_a_raw_step_settles_a_gate_off_the_lifecycle_left()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));   // an interrupted gate cycle
+            var on = rig.SetAsync(RawGate(on: true), CancellationToken.None);
+            rig.Tick(connected: true);
+            await on;
+
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());   // one gate-on: the scenario's
+        }
+
+        [Fact]
+        public async Task A_gate_report_with_a_value_nothing_documents_neither_settles_a_gate_off_nor_makes_one()
+        {
+            // A scenario cannot send one at all.
+            var odd = new Step { Type = StepType.Set, Id = "odd", Output = "raw", Ch = "col03", Hex = "FF 05 02 02", AllowPersistent = true };
+            Assert.Contains("neither 00", Assert.Throws<ArgumentException>(() => OutputCommands.Validate(odd)).Message);
+
+            // And if one went out by another road, the guard would take it for neither.
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.Gate!.ForOutputs().SendCol03(Report(0xFF, 0x05, 0x02, 0x02));
+            Assert.False(rig.Gate.GatedOff);   // no gate-on is owed for a gate-off that was never sent
+
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+            rig.Gate.ForOutputs().SendCol03(Report(0xFF, 0x05, 0x02, 0x02));
+            Assert.True(rig.Gate.GatedOff);    // and the one that is owed stays owed
+
+            rig.RunExitRules();
+            Assert.Equal("FF050201", io.Sent().Last());
+        }
+
+        [Fact]
+        public async Task A_step_that_fails_under_the_rig_takes_its_ITM_lifecycle_with_it()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var page = rig.SetAsync(new Step { Type = StepType.Set, Id = "itm", Output = "itm", Page = 1 }, CancellationToken.None);
+            Assert.True(SpinWait.SpinUntil(() => { rig.Tick(connected: true); return io.Sent().Length >= 5; }, 5000));
+
+            rig.FailCurrent("the connection threw");
+            Assert.False((await page).Ok);
+
+            // Nothing more from a lifecycle that would otherwise keep retrying.
+            int after = io.Sent().Length;
+            Thread.Sleep(300);
+            for (int i = 0; i < 20; i++) rig.Tick(connected: true);
+            Assert.Equal(after, io.Sent().Length);
+        }
+
+        [Fact]
+        public async Task Before_the_owner_closes_the_connection_a_gate_off_a_raw_step_sent_is_undone_too()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+
+            rig.ReleaseItm(connected: true);   // an ordinary release leaves it, as a wheel change does
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+
+            rig.ReleaseItmBeforeClosing(connected: true);   // the last moment it can be sent
+            Assert.Equal(new[] { "FF050200", "FF050201" }, io.Sent());
+            Assert.False(rig.GateLeftOff);
+        }
+
+        [Fact]
+        public async Task A_gate_that_could_not_be_turned_back_on_is_reported()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            Assert.False(rig.GateLeftOff);
+            var off = rig.SetAsync(RawGate(on: false), CancellationToken.None);
+            rig.Tick(connected: true);
+            await off;
+
+            io.Connected = false;   // the base is gone when the session ends
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF050200" }, io.Sent());
+            Assert.True(rig.GateLeftOff);
+        }
+
+        private static Step RawGate(bool on) => new Step
+        {
+            Type = StepType.Set,
+            Id = on ? "gate-on" : "gate-off",
+            Output = "raw",
+            Ch = "col03",
+            Hex = on ? "FF 05 02 01" : "FF 05 02 00",
+            AllowPersistent = true,
+        };
+
+        [Fact]
         public void Nothing_is_sent_when_the_gate_was_never_turned_off_or_the_base_is_gone()
         {
             var io = new RigTransport();
@@ -199,7 +366,10 @@ namespace FanaBridge.Tests.Lab.Rig
             // nothing more from a lifecycle that has been stopped.
             Assert.Equal(new[] { "FF050201" }, io.Sent().Skip(before.Length));
             Assert.False(rig.Gate.GatedOff);
-            Assert.True((await page).Ok);   // the step ends, as it does for a wheel change on the hardware thread
+            // The step ends, and says its page never went out.
+            var ended = await page;
+            Assert.False(ended.Ok);
+            Assert.Contains("stopped before the page was confirmed", ended.Error);
 
             // Acted on once: a gate-off after it is not undone by a change
             // that was already dealt with.

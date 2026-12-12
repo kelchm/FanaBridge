@@ -26,6 +26,11 @@ namespace FanaBridge.Lab.Rig
         private Dictionary<string, JToken>? _values;
         private bool _pending;
 
+        // The lab's own word for it. Start() only asks for the cold start, and the
+        // lifecycle stays idle until its next tick runs it, so its state cannot say
+        // whether it has been started.
+        private bool _running;
+
         public LabItm(ItmEncoder encoder, Func<long> nowMs, Action<string> log, byte deviceId = ItmEncoder.DefaultDeviceId)
         {
             _encoder = encoder ?? throw new ArgumentNullException(nameof(encoder));
@@ -33,8 +38,15 @@ namespace FanaBridge.Lab.Rig
             _lifecycle = new ItmLifecycleController(encoder, deviceId, nowMs, log);
         }
 
-        public bool Active => _lifecycle.State != ItmLifecycleState.Idle;
+        public bool Active => _running;
         public bool Pending => _pending;
+
+        /// <summary>
+        /// The lifecycle was stopped (a wheel change, the base going away)
+        /// while a step was still waiting for its page, so that step's page and
+        /// values never went out.
+        /// </summary>
+        public bool Interrupted { get; private set; }
         public string Describe() => _lifecycle.Describe() + " " + _lifecycle.DescribeMap();
 
         /// <summary>Parameters that the last write could not place on the page.</summary>
@@ -47,18 +59,22 @@ namespace FanaBridge.Lab.Rig
             _page = (byte)(s.Page ?? 1);
             _values = s.Values ?? new Dictionary<string, JToken>();
             _pending = true;
+            Interrupted = false;
             _lifecycle.DefaultPage = _page;
-            if (_lifecycle.State == ItmLifecycleState.Idle)
+            if (!_running)
                 _lifecycle.Start();
             else
                 _lifecycle.RequestPage(_page);
+            _running = true;
         }
 
         /// <summary>Drops the lifecycle without sending anything (wheel change, disconnect).</summary>
         public void Stop()
         {
             _lifecycle.Stop();
+            Interrupted = _pending;
             _pending = false;
+            _running = false;
         }
 
         /// <summary>Clears every field to placeholders (the DisplayReset command).</summary>
