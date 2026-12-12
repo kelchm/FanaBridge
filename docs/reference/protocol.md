@@ -754,7 +754,7 @@ A notification can arrive before the first trigger pair finishes. Whether the tr
 | 14 | 16 | 17 | BRG | Brake setting, assignment uncertain |
 | 15 | 17 | 18 | FEI | Force effect intensity. Raw values 0, 10, …, 100 map directly to the displayed value. |
 | 16 | 18 | 19 | MPS | Multi-position switch mode, 0 = Encoder, 1 = Pulse, 2 = Constant, 3 = Auto |
-| 17 | 19 | 20 | ACP (formerly APM) | [Analogue clutch paddle mode](#analogue-clutch-paddle-mode), 1–4. Only 1 and 2 observed. |
+| 17 | 19 | 20 | ACP | [Analogue clutch paddle mode](#analogue-clutch-paddle-mode), 1–4. Only 1 and 2 observed. |
 | 18 | 20 | 21 | INT | Force feedback interpolation, 0–20 with 0 = Off |
 | 19 | 21 | 22 | NIN | Natural inertia, 0–100 |
 | 20 | 22 | 23 | FUL | FullForce, 0–100 |
@@ -1403,4 +1403,4 @@ ITM display support depends on the wheelbase, steering wheel, and button module 
 
 ### Analogue clutch paddle mode
 
-On a Podium Hub with a Button Module Endurance, changing ACP in the tuning menu switched payload offset 17 between `0x01` and `0x02`. No other payload byte changed. See [how to select ACP by wheel](devices.md#analogue-clutch-paddle-mode) and the [older APM terminology](../terminology.md#analogue-clutch-paddle-mode).
+Payload offset 17 records the selected paddle mode. It does not indicate whether an [Advanced Paddle Module](../terminology.md#apm-advanced-paddle-module) is fitted. On a Podium Hub with a Button Module Endurance, changing ACP in the tuning menu switched this byte between `0x01` and `0x02`. No other payload byte changed. See [how to select ACP by wheel](devices.md#analogue-clutch-paddle-mode).

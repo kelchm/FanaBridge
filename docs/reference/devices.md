@@ -316,7 +316,7 @@ With analogue paddles fitted, the control for [analogue clutch paddle mode (ACP)
 |---|---|---|
 | CSL Elite McLaren GT3 V1 and V2 | `CSLESWMCL`, `CSLESWMCLV2` | [Center selector](https://assets.fanatec.com/fanatec-pwa/image/upload/downloads-prod/pdfs/CSL-E-SWRMcL-V2-QG-EN_Web_08_MO.pdf#page=2) |
 | CSL GT3 | `CSLSWGT3` | [Four-position selector](https://www.fanatec.com/us/en/explorer/products/steering-wheel/csl-sw-gt3-s/) |
-| ClubSport Formula V2 and V2.5 | `CSSWFORMV2` | [Center A–D selector](https://www.fanatec.com/us/en/explorer/products/shifters/p-apm/) with the Advanced Paddle Module |
+| ClubSport Formula V2 and V2.5 | `CSSWFORMV2` | [Center A–D selector](https://www.fanatec.com/us/en/explorer/products/shifters/p-apm/) with the [Advanced Paddle Module (APM)](../terminology.md#apm-advanced-paddle-module) fitted |
 | ClubSport Formula V3 | `CSSWFORMV3` | [Tuning menu](https://www.fanatec.com/uk/en/explorer/products/steering-wheel/formula-v3-and-formula-v25-compared/). The center dial is a 12-position switch for game inputs. |
 
 On a Podium Hub with the Button Module Endurance, changing ACP in the tuning menu changed [payload offset 17](protocol.md#tuning-payload-structure) (READ byte 19, WRITE byte 20).
