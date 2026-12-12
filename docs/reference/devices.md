@@ -3,7 +3,7 @@
 The Fanatec ecosystem consists of four hardware categories:
 
 - **Wheelbases** — The motor unit that connects to the PC via USB and provides force feedback. All HID communication flows through the wheelbase.
-- **Wheels** — Self-contained steering wheel rims with a passive quick-release connection to the wheelbase. Have built-in buttons and may have LEDs, displays, and encoders. Their capabilities are fixed by the hardware.
+- **Wheels** — Self-contained rims with built-in controls and a quick-release connection to the wheelbase. Some accept a paddle module. Only hubs accept button modules.
 - **Hubs** — Active mounting platforms with their own electronics. Some also provide a USB-C connection for a button module.
 - **Button modules** — Attach to hubs via USB-C. Provide LEDs, displays, and additional buttons. A hub's effective capabilities are **compositional** — determined by the hub's native features plus the attached module's capabilities.
 
@@ -81,9 +81,9 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 
 | SDK BaseType (decimal) | Code | Display Name | col03 Support | Tuning over USB | Base ITM |
 |------------:|------|-------------|---------------|-------------|----------|
-| 1 | CSWV2 | ClubSport Wheel Base V2 | Unverified | No sync in FanaLab | No |
+| 1 | CSWV2 | ClubSport Wheel Base V2 | No (inferred) | No | No |
 | 2 | CSWV25 | ClubSport Wheel Base V2.5 | Yes (inferred) | Yes | No |
-| 3 | CSLE_1_0 | CSL Elite Wheel Base (rev 1.0) | Unverified | Unverified | No |
+| 3 | CSLE_1_0 | CSL Elite Wheel Base (rev 1.0) | No (inferred) | No (inferred) | No |
 | 4 | CSLE_1_1 | CSL Elite Wheel Base (rev 1.1) | No | No | No |
 | 5 | CSLEPS4 | CSL Elite Wheel Base+ (PS4) | Yes | Yes | No |
 | 6 | PDD1 | Podium Wheel Base DD1 | Yes | Yes | **Yes** |
@@ -95,11 +95,11 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 | 12 | CSDDPlus | ClubSport DD+ Wheel Base | Yes | Yes | No |
 | 13 | PDD25 | Podium Wheel Base DD | Yes | Yes | No |
 | 14 | PDD25PLUS | Podium Wheel Base DD+ | Yes | Yes | No |
-| 99 | CSWV1 | ClubSport Wheel Base V1 | Unverified | Unverified | No |
+| 99 | CSWV1 | ClubSport Wheel Base V1 | No (inferred) | No (inferred) | No |
 
 The SDK assigns a model number even to bases without a system report. For example, `CSLE_1_1` is model 4 in the SDK. On a base that returns `FF 08`, the low byte of `SystemConfig` can provide a [BaseType hint](#identification-hierarchy) when its high byte is zero.
 
-[Fanatec documents tuning menu sync](https://forum.fanatec.com/news/introducing-fanalab-beta-version-available-now/page/2/) on the ClubSport V2.5. The PC reads and writes those settings using [64-byte col03 reports](protocol.md#0x03--tuning-menu), so we infer col03 support on the V2.5. The V2 lacks FanaLab tuning sync, which by itself leaves its HID collections unknown.
+**Inferred** entries are estimates based on the hardware generation and known tuning support. [Fanatec documents PC tuning sync](https://forum.fanatec.com/news/introducing-fanalab-beta-version-available-now/page/2/) for the ClubSport V2.5 and CSL Elite+ (PS4), and excludes the ClubSport V2 and CSL Elite rev 1.1. The [tuning protocol](protocol.md#0x03--tuning-menu) uses col03. The ClubSport V1 and CSL Elite rev 1.0 predate the V2 and rev 1.1 respectively. We have no USB captures for those earlier models.
 
 ### USB Product IDs
 
@@ -157,7 +157,7 @@ Other wheelbases (CSDD, CSDDPlus, GTDDPRO, CSLDD, etc.) do not have a base displ
 
 The direct-drive bases listed above support col03. Check the [HID collections](protocol.md#col03-endpoint-discovery) when connecting, especially on older bases or in compatibility modes. A rim can use col01 for its LEDs while the base exposes col03 for identity and tuning.
 
-The **CSL Elite Wheel Base+ (PS4)** (`0x0005`) supports col03. The **CSL Elite Wheel Base rev 1.1** (`0x0E03`) does not. The rev 1.1 still has an on-wheel tuning menu, but the PC cannot use the col03 [tuning commands](protocol.md#0x03--tuning-menu) or request a [system report](protocol.md#0x08--system-report-identity).
+The **CSL Elite Wheel Base+ (PS4)** supports col03. The **CSL Elite Wheel Base rev 1.1** does not. The rev 1.1 still has an on-wheel tuning menu, but the PC cannot use the col03 [tuning commands](protocol.md#0x03--tuning-menu) or request a [system report](protocol.md#0x08--system-report-identity). The [USB product ID](#usb-product-ids) alone cannot distinguish revisions.
 
 ### Base Rev LEDs
 
