@@ -67,7 +67,7 @@ Changing the wheel or module can change the last two fields without changing the
 | RevStripe | Specific wheels only | col01 |
 | 7-Segment Display | Wheel, hub, or module | col01 |
 | ITM Display | Specific bases, wheels, or modules | col03 |
-| Tuning Menu | All supported bases | col03 |
+| Host access to tuning settings | Wheelbase with [col03](#col03-capability) and tuning support | col03 |
 | Clutch Bite Point | Wheels/hubs with clutch paddles | col01 |
 
 ---
@@ -78,12 +78,12 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 
 ### Known Wheelbases
 
-| BaseType (decimal) | Code | Display Name | col03 Support | Tuning Menu | Base ITM |
+| BaseType (decimal) | Code | Display Name | col03 Support | Tuning over USB | Base ITM |
 |------------:|------|-------------|---------------|-------------|----------|
 | 1 | CSWV2 | ClubSport Wheel Base V2 | Yes | Yes | No |
 | 2 | CSWV25 | ClubSport Wheel Base V2.5 | Yes | Yes | No |
 | 3 | CSLE_1_0 | CSL Elite Wheel Base (rev 1.0) | Yes | Yes | No |
-| 4 | CSLE_1_1 | CSL Elite Wheel Base (rev 1.1) | Yes | Yes | No |
+| 4 | CSLE_1_1 | CSL Elite Wheel Base (rev 1.1) | [Absent in capture](#col03-capability) | Unavailable in that setup | No |
 | 5 | CSLEPS4 | CSL Elite Wheel Base+ (PS4) | Yes | Yes | No |
 | 6 | PDD1 | Podium Wheel Base DD1 | Yes | Yes | **Yes** |
 | 7 | PDD1_PS4 | Podium Wheel Base DD1 (PS4) | Yes | Yes | **Yes** |
@@ -100,29 +100,35 @@ Use the [BaseType hint](#identification-hierarchy) only when the high byte of `S
 
 ### USB Product IDs
 
-These are hardware observations. Three wheelbases and a converter reported the same ID (`0x0020`) and product string (`FANATEC Wheel`). The four ClubSport DD+ entries came from a single base in different modes.
+Both `0x0005` and `0x0020` have been observed on Fanatec wheelbases and SRM Conversion Kits. The four ClubSport DD+ entries came from one base in different modes.
 
 | Product ID | USB product string | Device and mode | BaseType |
 |---|---|---|---|
 | `0x0004` | `FANATEC Wheel` | ClubSport DD+, compatibility mode | Unread |
+| `0x0005` | `FANATEC CSL Elite Wheel Base PlayStation 4` | CSL Elite Wheel Base+ (PS4) | 5 |
+| `0x0005` | `FANATEC CSL Elite Wheel Base` | [SRM Conversion Kit](#srm-conversion-kits), firmware 6.10 and 6.12 | 5 in one 6.12 capture |
 | `0x0006` | `FANATEC Podium Wheel Base DD1` | [Podium DD1](https://github.com/kelchm/FanaBridge/issues/118#issuecomment-6895194705) | 6 |
 | `0x0020` | `FANATEC Wheel` | [GT DD PRO](https://github.com/kelchm/FanaBridge/issues/129#issuecomment-6954742467) | 9 |
 | `0x0020` | `FANATEC Wheel` | ClubSport DD+, PC mode | 12 |
 | `0x0020` | `FANATEC Wheel` | [Podium DD](https://github.com/kelchm/FanaBridge/issues/122#issuecomment-6911691079) | 13 |
-| `0x0020` | `FANATEC Wheel` | [SRM Conversion Kit](https://github.com/kelchm/FanaBridge/issues/120) | No system report |
-| `0x0E03` | `FANATEC CSL Elite Wheel Base` | [CSL Elite](https://github.com/kelchm/FanaBridge/issues/36#issuecomment-5199187514) | No col03 collection |
+| `0x0020` | `Fanatec Wheel` | SRM Conversion Kit, firmware 7.06 | No system report captured |
+| `0x0020` | `FANATEC Wheel` | [SRM Conversion Kit, firmware 7.20](https://github.com/kelchm/FanaBridge/issues/120) | No system report captured |
+| `0x0E03` | `FANATEC CSL Elite Wheel Base` | [CSL Elite](https://github.com/kelchm/FanaBridge/issues/36#issuecomment-5199187514), including [rev 1.1](#col03-capability) | No col03 collection |
 | `0x0E04` | `FANATEC WHEEL(CSL E WB PS4 Comp. Mode)` | ClubSport DD+, PS4 compatibility mode | Unread |
 | `0x0E07` | `FANATEC WHEEL(PS5 MODE)` | ClubSport DD+, PS5 mode | Unread |
 
-The [Linux `hid-fanatecff` driver](https://github.com/gotzl/hid-fanatecff/blob/22b21121e66f34140002a9d8651dbe0a684d3ac3/hid-ftec.h#L14-L24) lists five additional pairings. The [wired SRM probe notes](../../src/FanaBridge.Core/Diagnostics/ConverterCaptureProbe.cs) also list `0x0005` for the converter. These pairings lack a corresponding capture in the table above.
+The [Linux `hid-fanatecff` driver](https://github.com/gotzl/hid-fanatecff/blob/22b21121e66f34140002a9d8651dbe0a684d3ac3/hid-ftec.h#L14-L24) lists four more pairings for which we have no capture.
 
 | Product ID | Additional device |
 |---|---|
 | `0x0001` | ClubSport Wheel Base V2 |
 | `0x0004` | ClubSport Wheel Base V2.5 |
-| `0x0005` | CSL Elite Wheel Base+ (PS4), wired SRM Conversion Kit |
 | `0x0007` | Podium DD2 |
 | `0x0020` | CSL DD |
+
+#### SRM Conversion Kits
+
+One capture on firmware 6.12 contained a system report beginning `FF 08 05 00`, the same prefix as the CSL Elite+ (PS4). Another capture on 6.12 had no system report. In both cases the SRM-specific reply (`0xDD`) identified the kit and attached wheel. Prefer that reply when available. The firmware versions above describe individual observations. Other kits may report different IDs.
 
 ### Base ITM Display
 
@@ -138,9 +144,9 @@ Other wheelbases (CSDD, CSDDPlus, GTDDPRO, CSLDD, etc.) do not have a base displ
 
 ### col03 Capability
 
-All current-generation wheelbases support col03 (64-byte reports). Whether col03 is actually used for a given session depends on the **steering wheel** attached — some older rims only support col01.
+Check the [HID collections](protocol.md#col03-endpoint-discovery) at connection time. A CSL Elite+ (PS4) with a P1 wheel exposed col03 and returned a [legacy system report](protocol.md#report-layout-device--host). On a second base, identified by its owner as a CSL Elite rev 1.1, no col03 collection appeared with a Formula V2.5 attached, even after a firmware update.
 
-The wheelbase opens the col03 endpoint at initialization based on the connected wheel's device ID. See the [collection routing](protocol.md#collection-routing) section for the routing mechanism.
+Without col03 the PC cannot use the [tuning protocol](protocol.md#0x03--tuning-menu). The table covers USB access only. The on-wheel menu is separate, and other rev 1.1 units remain unconfirmed.
 
 ### Base Rev LEDs
 
@@ -229,7 +235,7 @@ These wheels have a single-color LED strip instead of individually-addressable r
 | CSLESWP1PS4 | RGB333 | Legacy (col01) |
 | CSLESWWRC | RGB333 | Legacy (col01) |
 
-RevStripe is controlled as a single unit (index 0 only) with RGB333 color encoding. 512 values are representable, but no hardware tested to date renders more than eight — red, green, blue, cyan, magenta, yellow, white and off. See [RevStripe protocol](protocol.md#0x08--rev-led-data-bitmask--color).
+The entire strip uses one [RGB333 value](protocol.md#rgb333-color-encoding) at index 0. The encoding allows 512 values. Tested wheels display seven colors (red, green, blue, cyan, magenta, yellow and white) plus off.
 
 #### No Rev LEDs
 

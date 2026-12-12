@@ -91,25 +91,27 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
 
 ## HID Collections
 
-Fanatec devices expose three HID collections:
+Check the HID descriptor for the collections present and the input and output report lengths. The following sizes were observed on a CSL Elite+ (PS4) with a P1 wheel.
 
-| Collection | Report Size | Direction | Purpose |
-|------------|-------------|-----------|---------|
-| **col01** | 8 bytes | Bidirectional | Legacy LED control, 7-segment display, configuration commands |
-| **col02** | 8 bytes | Device → Host | Input reports (buttons, encoders, axes) |
-| **col03** | 64 bytes | Bidirectional | Modern LED control, ITM display, tuning menu |
+| Collection | Input (bytes) | Output (bytes) | Typical use |
+|---|---:|---:|---|
+| **col01** | 34 | 8 | Controller input, legacy LEDs, 7-segment display, configuration commands |
+| **col02** | 34 | 8 | Controller input |
+| **col03** | 64 | 64 | System reports, modern LEDs, ITM displays and tuning on compatible hardware |
 
 ### col01 — Legacy Control (8 bytes)
 
 The original control channel, used by older wheels and for commands that predate the 64-byte protocol. See [col01 Reference](#col01-reference) for all subcmds.
 
-### col02 — Input (8 bytes)
+<a id="col02--input-8-bytes"></a>
 
-Device-to-host input reports carrying button states, encoder positions, and axis values. Not covered in detail here — this channel is read by the OS HID driver and exposed as a standard game controller.
+### col02 — Input
+
+The OS HID driver exposes button states, encoder positions and axis values to games. The descriptor's output length does not describe the size of these input reports.
 
 ### col03 — Modern Control (64 bytes)
 
-The extended control channel, used by newer devices for features requiring larger payloads. Not all devices support col03. Older wheelbases and rims operate exclusively through col01. See [col03 Reference](#col03-reference) for all command classes.
+The extended control channel carries larger payloads. A base can expose col03 even when the attached wheel uses col01 for its LEDs. See [col03 Reference](#col03-reference) for the command classes.
 
 ## Report Framing
 
@@ -153,7 +155,7 @@ The **command class** (byte[1]) determines the protocol domain:
 
 ## Collection Routing
 
-col01 and col03 are separate HID interfaces — the host opens and writes to each one independently. The two are distinguished by their framing:
+The host opens col01 and col03 independently. Their output reports use different framing.
 
 | Collection | First Byte | Report Size |
 |------------|-----------|-------------|
@@ -166,9 +168,7 @@ col01 and col03 are separate HID interfaces — the host opens and writes to eac
 
 The col03 collection is a separate HID interface from col01. On Windows, col03 device paths typically contain `"col03"` in the path string and can also be identified by a 64-byte maximum output report length.
 
-Whether col03 availability is determined by the **wheelbase** (always present on modern bases) or the **wheel** (only present when a col03-capable rim is connected) has not been verified. In practice, col03 should be discovered dynamically at connection time rather than assumed.
-
-<!-- TODO: Verify col03 availability behavior — does a modern wheelbase always expose the col03 interface, or only when a col03-capable wheel is attached? -->
+Enumerate the collections at connection time. The [CSL Elite captures](devices.md#col03-capability) show why the family name alone is insufficient. Whether changing the rim on a given base can affect col03 availability remains unverified.
 
 ---
 
@@ -1121,15 +1121,22 @@ The base replies on col03 with a 64-byte report beginning `FF 08`. Identity-bear
 
 | Offset | Field | Description |
 |--------|-------|-------------|
-| `0x02`–`0x03` | SystemConfig | 16-bit little-endian (`byte[3] << 8 \| byte[2]`). Its only effect is selecting the firmware-version field widths: legacy (`< 6`) uses 1-byte version fields, extended (`≥ 6`) uses 4-byte blocks. It does **not** affect the identity offsets below. Every base observed reports the extended layout with `byte[3] = 0x00`; the legacy layout is inferred from the field structure, not yet observed. `byte[0x02]` is the **low byte** of this word and doubles as a [BaseType](devices.md#wheelbases) (wheelbase model) hint — but only while `byte[0x03]` is `0x00`; if a base ever set `byte[0x03]` nonzero, `byte[0x02]` would be a version low-byte, not a base code. |
+| `0x02`–`0x03` | SystemConfig | A 16-bit little-endian value that selects the firmware version layout below. The low byte at `0x02` can also serve as a [wheelbase model hint](devices.md#known-wheelbases) when byte `0x03` is zero. |
 | `0x18` | WheelCode | Attached wheel or hub, as a single-byte code. `0x00` = nothing attached; `0xFF` = `EXT_INFO`, a reserved escape for devices that report identity through extended fields instead. Code → device: see [devices.md](devices.md). |
 | `0x1F` | Module | Button-module presence, read whenever a **hub** is attached: `0x00` = none, `0x01` = PBME, `0x02` = PBMR. Other values are not known. Not all hubs accept modules, and what a hub that takes none sends here has not been reported; `0x00` is assumed. |
 
-The `WheelCode` (`0x18`) and `Module` (`0x1F`) bytes sit at fixed offsets, outside the firmware-version fields and read independently of `SystemConfig`, so they decode identically on either layout. Remaining offsets carry firmware-version fields (widths set by `SystemConfig`) and transient status bytes that are **not** part of identity and may differ between consecutive reports.
+The wheel and module codes stay at the same offsets in both layouts. Only the firmware version fields change width.
+
+| SystemConfig | Layout | Wheelbase firmware at `0x05` | Other component versions |
+|---|---|---|---|
+| Below 6 | Legacy | Two bytes, little-endian | One byte each |
+| 6 or higher | Extended | Four bytes | Four bytes each |
+
+For example, a CSL Elite+ (PS4) with a P1 wheel returned `FF 08 05 00 01 C4 02 …`. Bytes 2–3 give `SystemConfig = 0x0005`, so bytes 5–6 encode firmware `0x02C4` (708). The wheel code at `0x18` was `0x08` (`CSLESWP1PS4`).
 
 #### Identity codes
 
-The numeric codes above map to specific hardware. The wheel/hub code (`0x18`) is a single byte, with `0xFF` reserved as the `EXT_INFO` escape, so treat the published list as the **currently-known set, not a closed enumeration**. A code that isn't in the known set is not a protocol error: a consumer should fall back to a generic identity and continue rather than reject the report. The wheel/hub and module codes are the reliable identity signals here; the BaseType hint (`byte[0x02]`) is best treated as advisory, since it is only valid while `byte[0x03]` is `0x00` (see the row above). The complete code → device tables (BaseType, wheel/hub codes, modules, and which hubs accept a module) live in **[devices.md](devices.md)**.
+Use the [device tables](devices.md#identification-hierarchy) to decode the wheel, hub and module. Preserve unknown codes and continue processing the report. Treat the base code as advisory even when the high byte is zero. An [SRM Conversion Kit](devices.md#srm-conversion-kits) can return the same `SystemConfig` as a Fanatec wheelbase.
 
 > **Worked example.** `FF 08 0C 00 00 … 0C … 02 …` → BaseType `0x0C`, WheelCode `0x0C`, Module `0x02` = a ClubSport DD+ base with a Podium Hub and a Podium Button Module Rally attached.
 

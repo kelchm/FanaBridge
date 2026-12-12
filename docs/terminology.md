@@ -86,13 +86,13 @@ LEDs associated with rotary encoders. Some are ordinary color button LEDs (`butt
 ## HID Protocol
 
 ### col01
-The legacy 8-byte HID collection. Used for: 7-segment display commands, legacy LED control, clutch bite point, display ownership, and the report trigger mechanism. All col01 output reports use the `[ReportID, 0xF8, 0x09, ...]` framing. The report ID is device-specific and assigned at initialization: use `0x01` on col03-capable devices and `0x00` on col01-only devices.
+The HID collection that carries 8-byte output reports for 7-segment displays, legacy LEDs, clutch bite point, display ownership and report triggers. Its input reports can be longer. See [col01 framing](reference/protocol.md#col01-reports).
 
 ### col02
-The 8-byte input HID collection. Carries button states, encoder positions, and axis values from device to host. Read by the OS HID driver and exposed as a standard game controller. Not directly controlled by the host.
+The HID collection used for game controller input. Check the [input report length](reference/protocol.md#hid-collections) in the device descriptor.
 
 ### col03
-The modern 64-byte HID collection. Used for: modern LED control (RGB565), ITM display commands, and tuning menu read/write. All col03 output reports start with `0xFF`. Not all devices support col03 — older wheelbases and wheels operate exclusively through col01.
+The 64-byte HID collection for system reports, RGB565 LED control, ITM displays and tuning. Output reports start with `0xFF`. [Availability varies by device](reference/devices.md#col03-capability).
 
 ### Collection Routing
 col01 and col03 are separate HID interfaces. The host opens and writes to each independently. The Fanatec SDK provides a single send path that uses the first byte of the application buffer as a routing hint (`0xFF` → col03, anything else → col01), but this is an SDK convenience — on the wire, the collection is determined by which interface the host writes to.
