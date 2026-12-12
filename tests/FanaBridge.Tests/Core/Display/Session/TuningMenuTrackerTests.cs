@@ -57,19 +57,49 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
-        public void LongHold_StandardAdvancedSwitch_DoesNotInvertToggle()
+        public void LongHold_WithTuningStream_ClosesUnlessFirmwareEmitsModeSwitch()
         {
             var clock = new Clock();
-            var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
+            var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now)
+            {
+                HasTuningStream = true,
+            };
             var input = t.BeginInputWatch();
             t.OnTuningReport(TuningReport());
+            clock.T += TuningMenuTracker.DefaultConnectGraceMs;
 
             // Open via short tap.
             Tap(input, clock);
             Assert.True(t.IsOpen);
 
-            // Hold 3 s while open (Standard ↔ Advanced): must stay open on release.
-            Tap(input, clock, holdMs: 3_000);
+            // Mid-length hold (e.g. 2.2 s, shorter than the ~3 s firmware trigger)
+            // with no FF 03 change closes the menu cleanly — no timer dead zone.
+            Tap(input, clock, holdMs: 2_200);
+            Assert.False(t.IsOpen);
+
+            // Re-open, then hold while a host tuning read or identical poll arrives:
+            // neither counts as a Standard ↔ Advanced switch, so release still closes.
+            Tap(input, clock);
+            Assert.True(t.IsOpen);
+            input(InputReport(true), 34);
+            clock.T += 1_800;
+            t.OnTuningReport(TuningReport(ff: 0x60), hostOperationActive: true);
+            t.OnTuningReport(TuningReport(ff: 0x60)); // identical to baseline
+            clock.T += 400;
+            input(InputReport(false), 34);
+            Assert.False(t.IsOpen);
+
+            // Re-open, then hold until firmware pushes a changed FF 03 (Standard ↔ Advanced):
+            // release must keep the menu open.
+            Tap(input, clock);
+            Assert.True(t.IsOpen);
+            input(InputReport(true), 34);
+            clock.T += 3_000;
+            var switched = TuningReport(ff: 0x60);
+            switched[2] = 0x82; // Standard mode
+            t.OnTuningReport(switched);
+            clock.T += 200;
+            input(InputReport(false), 34);
             Assert.True(t.IsOpen);
 
             // Next short tap closes cleanly.
@@ -87,7 +117,6 @@ namespace FanaBridge.Tests.Core.Display.Session
 
             // If an FF 03 change also arrives during a closed-menu long hold, release
             // keeps it open without double-counting or toggling back to closed.
-            clock.T += TuningMenuTracker.DefaultConnectGraceMs;
             int beforeTransitions = t.TransitionCount;
             input(InputReport(true), 34);
             clock.T += 2_000;
@@ -98,6 +127,62 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.Equal(beforeTransitions + 1, t.TransitionCount);
 
             // Short tap closes again.
+            Tap(input, clock);
+            Assert.False(t.IsOpen);
+        }
+
+        [Fact]
+        public void LongHold_WithTuningStreamAndNoPriorBaseline_StillDetectsModeSwitch()
+        {
+            var clock = new Clock();
+            var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now)
+            {
+                HasTuningStream = true,
+            };
+            var input = t.BeginInputWatch();
+            clock.T += TuningMenuTracker.DefaultConnectGraceMs;
+
+            // Open menu before any FF 03 baseline has been seen.
+            Tap(input, clock);
+            Assert.True(t.IsOpen);
+
+            // Hold until Standard ↔ Advanced emits the session's first FF 03 report.
+            input(InputReport(true), 34);
+            clock.T += 3_000;
+            var switched = TuningReport();
+            switched[2] = 0x82;
+            t.OnTuningReport(switched);
+            clock.T += 200;
+            input(InputReport(false), 34);
+            Assert.True(t.IsOpen);
+
+            // Next tap closes cleanly.
+            Tap(input, clock);
+            Assert.False(t.IsOpen);
+        }
+
+        [Fact]
+        public void LongHold_WithoutTuningStream_FallsBackToLongHoldMs()
+        {
+            var clock = new Clock();
+            var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
+            Assert.False(t.HasTuningStream);
+            var input = t.BeginInputWatch();
+
+            Tap(input, clock);
+            Assert.True(t.IsOpen);
+
+            // Shorter than fallback LongHoldMs (3 s) closes.
+            Tap(input, clock, holdMs: TuningMenuTracker.DefaultLongHoldMs - 500);
+            Assert.False(t.IsOpen);
+
+            Tap(input, clock);
+            Assert.True(t.IsOpen);
+
+            // At or above fallback LongHoldMs stays open.
+            Tap(input, clock, holdMs: TuningMenuTracker.DefaultLongHoldMs);
+            Assert.True(t.IsOpen);
+
             Tap(input, clock);
             Assert.False(t.IsOpen);
         }

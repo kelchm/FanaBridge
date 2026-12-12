@@ -15,10 +15,14 @@ namespace FanaBridge.Core.Display.Session
     /// - HID Button 28 fires cleanly on every tuning-menu press and release.
     /// - The PBMR tuning menu does NOT auto-close (observed >50 s with hands off),
     ///   so there is no short inactivity timeout.
-    /// - Holding Button 28 (~2–3 s) toggles Standard ↔ Advanced menu mode only when
-    ///   already inside the tuning menu (leaving it open). Holding from closed opens
-    ///   the menu without switching modes, so any release from closed marks the menu
-    ///   open and only a short tap (<see cref="LongHoldMs"/>) from open closes it.
+    /// - Holding Button 28 (~3 s) toggles Standard ↔ Advanced menu mode only when
+    ///   already inside the tuning menu (leaving it open) and emits a changed col03
+    ///   <c>FF 03</c> report when the switch fires. Releasing before the switch fires
+    ///   closes the menu, while any press from closed opens it. When col03 tuning
+    ///   reports are wired (<see cref="HasTuningStream"/>), an in-menu hold stays
+    ///   open only if a non-host <c>FF 03</c> change arrived while held (avoiding any
+    ///   fixed timer dead zone); without col03, <see cref="LongHoldMs"/> is used as a
+    ///   fallback.
     /// - In-menu navigation inputs are swallowed by firmware; editing a value emits
     ///   an unsolicited col03 <c>FF 03</c> report, which recovers from desync if the
     ///   menu was already open before watching started (after the initial connect-time
@@ -27,10 +31,10 @@ namespace FanaBridge.Core.Display.Session
     public sealed class TuningMenuTracker
     {
         /// <summary>
-        /// Holding the tuning-menu button at least this long while the menu is open
-        /// switches between Standard and Advanced tuning mode rather than closing it.
+        /// Fallback hold duration (ms) used only when <see cref="HasTuningStream"/> is
+        /// false (no col03 <c>FF 03</c> stream to confirm a Standard ↔ Advanced switch).
         /// </summary>
-        public const int DefaultLongHoldMs = 1_500;
+        public const int DefaultLongHoldMs = 3_000;
 
         /// <summary>
         /// Initial window in which <c>FF 03</c> reports only seed the baseline.
@@ -50,13 +54,27 @@ namespace FanaBridge.Core.Display.Session
         private bool _open;
         private bool _held;
         private bool _openAtPress;
+        private bool _hasTuningStream;
+        private bool _tuningChangedWhileHeld;
         private object _inputSource;
         private bool _retired;
         private long _pressStartMs;
         private byte[] _lastTuningReport;
         private int _transitionCount;
 
-        /// <summary>Minimum hold duration (ms) treated as a Standard/Advanced mode hold rather than a close tap.</summary>
+        /// <summary>
+        /// When true, an in-menu hold stays open only if a non-host <c>FF 03</c>
+        /// tuning report arrived while Button 28 was held; otherwise release closes
+        /// the menu regardless of hold duration. When false, <see cref="LongHoldMs"/>
+        /// is used as a fallback.
+        /// </summary>
+        public bool HasTuningStream
+        {
+            get { lock (_lock) return _hasTuningStream; }
+            set { lock (_lock) _hasTuningStream = value; }
+        }
+
+        /// <summary>Fallback hold duration (ms) when <see cref="HasTuningStream"/> is false.</summary>
         public int LongHoldMs { get; set; } = DefaultLongHoldMs;
 
         /// <summary>Initial window (ms) after creation in which <c>FF 03</c> reports only seed the baseline.</summary>
@@ -109,6 +127,7 @@ namespace FanaBridge.Core.Display.Session
             {
                 _inputSource = source;
                 _held = false;
+                _tuningChangedWhileHeld = false;
             }
             return (report, length) => OnInputReport(source, report, length);
         }
@@ -119,6 +138,7 @@ namespace FanaBridge.Core.Display.Session
             {
                 _inputSource = null;
                 _held = false;
+                _tuningChangedWhileHeld = false;
             }
         }
 
@@ -148,11 +168,14 @@ namespace FanaBridge.Core.Display.Session
                 {
                     _held = true;
                     _openAtPress = _open;
+                    _tuningChangedWhileHeld = false;
                     _pressStartMs = now;
                 }
                 else if (!held && _held)
                 {
                     _held = false;
+                    bool modeSwitched = _tuningChangedWhileHeld;
+                    _tuningChangedWhileHeld = false;
                     long heldMs = now - _pressStartMs;
                     if (!_openAtPress)
                     {
@@ -166,12 +189,18 @@ namespace FanaBridge.Core.Display.Session
                             Interlocked.Increment(ref _transitionCount);
                         }
                     }
-                    else if (heldMs < LongHoldMs)
+                    else
                     {
-                        // Starting from open, a short tap closes the menu; a long hold
-                        // switches Standard ↔ Advanced and leaves the menu open.
-                        _open = false;
-                        Interlocked.Increment(ref _transitionCount);
+                        // Starting from open: with a live col03 tuning stream, only an
+                        // actual non-host FF 03 change during the hold means the firmware
+                        // switched Standard ↔ Advanced (leaving the menu open). Releasing
+                        // before it fires closes the menu with no timer dead zone.
+                        bool stayedOpen = _hasTuningStream ? modeSwitched : heldMs >= LongHoldMs;
+                        if (!stayedOpen)
+                        {
+                            _open = false;
+                            Interlocked.Increment(ref _transitionCount);
+                        }
                     }
                 }
             }
@@ -195,6 +224,12 @@ namespace FanaBridge.Core.Display.Session
 
                 bool hasBaseline = _lastTuningReport != null;
                 _lastTuningReport = (byte[])report.Clone();
+                // While Button 28 is held in an open menu, a non-host FF 03 report
+                // confirms the firmware's Standard ↔ Advanced switch actually fired
+                // (even if no baseline report was seen before this hold).
+                if (_held && _openAtPress && !hostOperationActive)
+                    _tuningChangedWhileHeld = true;
+
                 if (!hasBaseline || hostOperationActive || now - _startedAtMs < ConnectGraceMs)
                     return;
 
@@ -218,6 +253,7 @@ namespace FanaBridge.Core.Display.Session
                     Interlocked.Increment(ref _transitionCount);
                 _open = false;
                 _held = false;
+                _tuningChangedWhileHeld = false;
             }
         }
 

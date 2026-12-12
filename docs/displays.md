@@ -27,7 +27,7 @@ For a basic OLED, the **Screen** tab offers the normal (`0x01`) and inverted (`0
 
 On the Button Module Rally, a logo refresh can cover the tuning menu while leaving it open. With either logo configured, `TuningMenuFollower` watches the [tuning button](reference/protocol.md#the-tuning-menu-button) on col01 and listens for tuning reports on col03.
 
-- **Button input.** When closed, any press opens the tracked menu regardless of hold duration. When open, a short tap closes it, while a hold of 1.5 seconds or longer leaves it open (switching between Standard and Advanced mode). An edit or menu switch can independently signal that the menu is open. There is no inactivity timeout.
+- **Button input.** When closed, any press opens the tracked menu regardless of hold duration. When open, releasing the button closes the menu unless a non-host col03 tuning report arrived while it was held (confirming the firmware's Standard ↔ Advanced switch, with a 3-second fallback if col03 isn't subscribed). An edit or menu switch can independently signal that the menu is open. There is no inactivity timeout.
 - **Missed opening.** The first tuning report establishes a baseline. Once it exists, one changed report can reveal an open menu. Reports during [connection and host tuning operations](threading.md#tracking-the-oled-tuning-menu) update the baseline without opening the menu.
 - **Display output.** While the button is held or the menu is open, the driver pauses logo refreshes and defers clearing an expired idle logo. On close, the next frame redraws the logo or clears it if the timer expired. If the button watch fails, refreshes resume and may cover the menu until the watch recovers.
 

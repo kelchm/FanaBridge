@@ -124,6 +124,7 @@ namespace FanaBridge.Core.Display.Session
                             }
                             catch { }
                         }
+                        tracker.HasTuningStream = _tuningTap != null;
                     }
                     else
                     {
