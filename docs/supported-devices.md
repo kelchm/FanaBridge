@@ -21,8 +21,10 @@ These profiles have been verified on hardware.
 | ClubSport BMW M3 GT2 V2 | On/Off | — | — | 7-segment LED |
 | ClubSport Formula V2.5 | Full color | Full color | — | Basic OLED |
 | ClubSport Formula V3 | Full color | Full color | — | ITM OLED |
+| ClubSport Porsche 918 RSR | On/Off | — | — | 7-segment LED |
 | ClubSport RS | On/Off | — | — | 7-segment LED |
 | CSL Elite P1 (PS4) | 7 colors (RevStripe) | — | — | 7-segment LED |
+| CSL Universal Hub | — | — | — | 7-segment LED |
 | GT Extreme | Full color | Full color | Full color | ITM OLED |
 | Podium BMW M4 GT3 | — | — | Full color | Basic OLED |
 | Podium Hub + Button Module Endurance | Full color | Full color | — | ITM OLED |
@@ -37,7 +39,6 @@ These built-in profiles are based on SDK data and should work. We still need con
 | ClubSport BMW M3 GT2 | On/Off | — | — | 7-segment LED |
 | ClubSport F1 Esports V2 | Full color | Full color | — | 7-segment LED |
 | ClubSport Formula Carbon | On/Off | — | — | 7-segment LED |
-| ClubSport Porsche 918 RSR | On/Off | — | — | 7-segment LED |
 | ClubSport Universal Hub | — | — | — | 7-segment LED |
 | ClubSport Universal Hub V2 | — | — | — | 7-segment LED |
 | ClubSport Universal Hub V2 + Button Module Endurance | Full color | Full color | — | ITM OLED |
@@ -50,7 +51,6 @@ These built-in profiles are based on SDK data and should work. We still need con
 | CSL Elite Porsche Vision GT | — | — | — | Basic OLED |
 | CSL Elite WRC | 7 colors (RevStripe) | — | — | 7-segment LED |
 | CSL GT3 | — | — | — | Basic OLED |
-| CSL Universal Hub | — | — | — | 7-segment LED |
 | GT DD PRO | On/Off | — | — | Basic OLED |
 | Podium Bentley GT3 | Full color | Full color | — | ITM LCD |
 

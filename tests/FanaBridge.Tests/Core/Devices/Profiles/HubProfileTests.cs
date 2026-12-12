@@ -77,11 +77,11 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         }
 
         [Theory]
-        [InlineData("CSUHV2")]
-        [InlineData("CSLSWUH")]
-        [InlineData("CSSWUH")]
-        [InlineData("CSSWUHX")]
-        public void AHubWithADisplayOfItsOwn_ResolvesToItsBuiltIn(string hub)
+        [InlineData("CSUHV2", false)]
+        [InlineData("CSLSWUH", true)]
+        [InlineData("CSSWUH", false)]
+        [InlineData("CSSWUHX", false)]
+        public void AHubWithADisplayOfItsOwn_ResolvesToItsBuiltIn(string hub, bool verified)
         {
             var profile = WheelProfileStore.Resolve(hub, null, null, out _);
 
@@ -90,7 +90,7 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
             Assert.Equal(hub, profile.Id);
             Assert.Equal(DisplayType.Basic, profile.DisplayType);
             Assert.Equal(0, profile.TotalLedCount);
-            Assert.False(profile.Verified);
+            Assert.Equal(verified, profile.Verified);
         }
 
         [Fact]
