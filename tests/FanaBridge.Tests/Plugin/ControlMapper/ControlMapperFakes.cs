@@ -134,6 +134,28 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
     public class FakeControllerSourceMapping
     {
         public FakeControllerDescription? ControllerDescription { get; set; }
+        public FakeControllerState? ControllerState { get; set; }
+        public FakeControllerMapping? ControllerMapping { get; set; }
+    }
+
+    /// <summary>Test double for ControllerState.</summary>
+    public class FakeControllerState
+    {
+        public bool IsConnected { get; set; }
+    }
+
+    /// <summary>Test double for ControllerMapping: the mapped inputs the diagnostic's
+    /// "bound" column reads.</summary>
+    public class FakeControllerMapping
+    {
+        public List<FakeInputMap> Buttons { get; } = new List<FakeInputMap>();
+        public List<FakeInputMap> Axis { get; } = new List<FakeInputMap>();
+    }
+
+    /// <summary>Test double for one mapped button or axis.</summary>
+    public class FakeInputMap
+    {
+        public bool HasRoleAssigned { get; set; }
     }
 
     /// <summary>Mirrors the shape DescribeResolution reflects into:
