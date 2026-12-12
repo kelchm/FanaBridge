@@ -76,8 +76,8 @@ namespace FanaBridge.Settings
 
         /// <summary>
         /// What FanaBridge last stamped as a display name in Control Mapper, by variant
-        /// id. A Control Mapper name equal to it is FanaBridge's to refresh; any other
-        /// name is the user's. See <see cref="ControlMapper.ControlMapperBridge"/>.
+        /// id. On upgrade, an unrecognised name may still be a device stamp until
+        /// the device registers. See <see cref="ControlMapper.ControlMapperBridge"/>.
         /// </summary>
         /// <remarks>
         /// Written on the plugin update thread and serialized on others, so the map
@@ -101,12 +101,12 @@ namespace FanaBridge.Settings
         }
 
         /// <summary>Records the last stamp for <paramref name="variant"/>; a null
-        /// <paramref name="name"/> records that its names are the user's.</summary>
-        internal void SetControlMapperStamp(string variant, string name, bool fromDevice)
+        /// <paramref name="name"/> with no pending name records user ownership.</summary>
+        internal void SetControlMapperStamp(string variant, string name, bool fromDevice, string pendingName = null)
         {
             if (string.IsNullOrEmpty(variant)) return;
             var next = CaseInsensitive(_controlMapperStamps);
-            next[variant] = new ControlMapperStamp { Name = name, FromDevice = fromDevice };
+            next[variant] = new ControlMapperStamp { Name = name, FromDevice = fromDevice, PendingName = pendingName };
             _controlMapperStamps = next;
         }
 
@@ -124,7 +124,7 @@ namespace FanaBridge.Settings
     /// <summary>One Control Mapper stamp. Not changed once stored.</summary>
     public sealed class ControlMapperStamp
     {
-        /// <summary>The name stamped, or null when the variant's names are the user's.</summary>
+        /// <summary>The name stamped, or null when no stamp is recognised.</summary>
         public string Name { get; set; }
 
         /// <summary>
@@ -134,6 +134,9 @@ namespace FanaBridge.Settings
         /// </summary>
         public bool FromDevice { get; set; }
 
-        internal bool IsUsers => string.IsNullOrEmpty(Name);
+        /// <summary>On upgrade, a possible old stamp awaiting the device's first name.</summary>
+        public string PendingName { get; set; }
+
+        internal bool IsUsers => string.IsNullOrEmpty(Name) && string.IsNullOrEmpty(PendingName);
     }
 }

@@ -407,7 +407,7 @@ namespace FanaBridge.ControlMapper
             // No device answers for the wheel right now. If one named this variant before,
             // keep to that name: the gap is usually the identity settling or a device not
             // registered yet, and the profile's name must not override a device's.
-            if (!fromDevice && last != null && last.FromDevice && !last.IsUsers)
+            if (!fromDevice && last != null && last.FromDevice && !string.IsNullOrEmpty(last.Name))
             {
                 friendly = last.Name;
                 fromDevice = true;
@@ -422,6 +422,7 @@ namespace FanaBridge.ControlMapper
 
                 // Every mapping of this variant is judged against the same record.
                 bool sawMapping = false, carriesOurs = false;
+                string pendingName = null;
                 foreach (object csm in maps)
                 {
                     object desc = csm != null ? GetProp(csm, "ControllerDescription") : null;
@@ -432,11 +433,19 @@ namespace FanaBridge.ControlMapper
 
                     sawMapping = true;
                     string current = AsString(desc, "CustomName");
-                    if (string.Equals(current, friendly, StringComparison.Ordinal))
+                    bool matches = string.Equals(current, friendly, StringComparison.Ordinal);
+                    if (!IsOurs(current, matches && fromDevice, last, snap))
                     {
-                        carriesOurs |= IsOurs(current, fromDevice, last, snap);
+                        // An old device stamp may precede registration. Only the unchanged
+                        // name can be adopted when the device first answers.
+                        if (!fromDevice && (last == null || current == last.PendingName))
+                            pendingName = current;
+                        continue;
                     }
-                    else if (IsOurs(current, matchesDeviceName: false, last, snap) && SetCustomName(desc, friendly))
+
+                    if (matches)
+                        carriesOurs = true;
+                    else if (SetCustomName(desc, friendly))
                     {
                         carriesOurs = true;
                         SimHub.Logging.Current.Debug(
@@ -451,10 +460,10 @@ namespace FanaBridge.ControlMapper
                         && string.Equals(last.Name, friendly, StringComparison.Ordinal);
                     if (!recorded) settings?.SetControlMapperStamp(id, friendly, fromDevice);
                 }
-                else if (last == null || !last.IsUsers)
+                else if (last == null || last.Name != null || last.PendingName != pendingName)
                 {
-                    // Every mapping carries the user's own name: stop recognising an earlier stamp.
-                    settings?.SetControlMapperStamp(id, null, fromDevice: false);
+                    // With no pending upgrade, only clearing a user's name resumes stamping.
+                    settings?.SetControlMapperStamp(id, null, fromDevice: false, pendingName);
                 }
             }
             catch (Exception ex)
@@ -465,18 +474,17 @@ namespace FanaBridge.ControlMapper
 
         /// <summary>
         /// Whether a Control Mapper name is FanaBridge's: unnamed, or the name last
-        /// stamped for the variant. A variant never looked at before also counts today's
-        /// default names, which is how a stamp made before the record existed is
-        /// recognised. <paramref name="matchesDeviceName"/> is for a name that already
-        /// equals the device's: that is taken as ours whatever the record says.
+        /// stamped for the variant. Only on upgrade can today's defaults or the first
+        /// device name identify a stamp made before the record existed.
         /// </summary>
         private static bool IsOurs(
             string current, bool matchesDeviceName,
             Settings.ControlMapperStamp last, Core.Devices.WheelbaseSnapshot snap)
         {
-            if (string.IsNullOrEmpty(current) || matchesDeviceName) return true;
-            if (last == null) return FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, current);
-            return !last.IsUsers && string.Equals(current, last.Name, StringComparison.Ordinal);
+            if (string.IsNullOrEmpty(current)) return true;
+            if (last == null)
+                return matchesDeviceName || FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, current);
+            return current == last.Name || (matchesDeviceName && current == last.PendingName);
         }
 
         private static bool SetCustomName(object desc, string name)

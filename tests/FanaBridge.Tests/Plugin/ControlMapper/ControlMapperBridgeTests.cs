@@ -800,6 +800,96 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
         }
 
         [Fact]
+        public void StampFriendlyNames_UserNameSurvivesDeviceNameCollisionUntilCleared()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: null);
+            var settings = new FanatecPluginSettings();
+            var snap = BmwSnapshot();
+            bridge.StampFriendlyNames(snap, "X", settings);
+
+            mapping.CustomName = "GT3";
+            bridge.StampFriendlyNames(snap, "X", settings);
+            Assert.True(settings.GetControlMapperStamp(BmwVariant)!.IsUsers);
+
+            bridge.StampFriendlyNames(snap, "GT3", settings);
+            Assert.True(settings.GetControlMapperStamp(BmwVariant)!.IsUsers);
+            bridge.StampFriendlyNames(snap, "Y", settings);
+            Assert.Equal("GT3", mapping.CustomName);
+
+            mapping.CustomName = "";
+            bridge.StampFriendlyNames(snap, "Y", settings);
+            Assert.Equal("Y", mapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_UserEditAlreadyMatchesNewDeviceName_IsLeftAlone()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: null);
+            var settings = new FanatecPluginSettings();
+            var snap = BmwSnapshot();
+            bridge.StampFriendlyNames(snap, "X", settings);
+
+            mapping.CustomName = "GT3";
+            bridge.StampFriendlyNames(snap, "GT3", settings);
+            bridge.StampFriendlyNames(snap, "Y", settings);
+
+            Assert.Equal("GT3", mapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_OldDeviceStamp_WaitsForRegistrationAcrossRestart()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: "My Rig BMW");
+            var settings = new FanatecPluginSettings();
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: null, settings);
+            Assert.Equal("My Rig BMW", mapping.CustomName);
+            Assert.False(settings.GetControlMapperStamp(BmwVariant)!.IsUsers);
+
+            var reloaded = Newtonsoft.Json.JsonConvert.DeserializeObject<FanatecPluginSettings>(
+                Newtonsoft.Json.JsonConvert.SerializeObject(settings))!;
+            var (nextBridge, nextMapping) = NewBmwMapping(mapping.CustomName);
+            nextBridge.StampFriendlyNames(BmwSnapshot(), deviceName: null, reloaded);
+            nextBridge.StampFriendlyNames(BmwSnapshot(), "My Rig BMW", reloaded);
+            Assert.True(reloaded.GetControlMapperStamp(BmwVariant)!.FromDevice);
+            nextBridge.StampFriendlyNames(BmwSnapshot(), "Renamed", reloaded);
+
+            Assert.Equal("Renamed", nextMapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_NameEditedBeforeRegistration_IsLeftAlone()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: "Possible old stamp");
+            var settings = new FanatecPluginSettings();
+            var snap = BmwSnapshot();
+            bridge.StampFriendlyNames(snap, deviceName: null, settings);
+
+            mapping.CustomName = "GT3";
+            bridge.StampFriendlyNames(snap, "GT3", settings);
+            bridge.StampFriendlyNames(snap, "Y", settings);
+
+            Assert.Equal("GT3", mapping.CustomName);
+        }
+
+        [Fact]
+        public void StampFriendlyNames_UnknownName_OnlyTheFirstDeviceNameCanClaimIt()
+        {
+            var (bridge, mapping) = NewBmwMapping(customName: "GT3");
+            var settings = new FanatecPluginSettings();
+            bridge.StampFriendlyNames(BmwSnapshot(), deviceName: null, settings);
+
+            // A new profile default is no evidence of an old device stamp.
+            bridge.StampFriendlyNames(BmwSnapshot(shortName: "GT3"), deviceName: null, settings);
+            bridge.StampFriendlyNames(BmwSnapshot(), "X", settings);
+            Assert.Equal("GT3", mapping.CustomName);
+            Assert.True(settings.GetControlMapperStamp(BmwVariant)!.IsUsers);
+
+            bridge.StampFriendlyNames(BmwSnapshot(), "GT3", settings);
+            bridge.StampFriendlyNames(BmwSnapshot(), "Y", settings);
+            Assert.Equal("GT3", mapping.CustomName);
+        }
+
+        [Fact]
         public void StampFriendlyNames_OldDefaultStamp_NothingRecorded_IsRefreshedAndRecorded()
         {
             // A version before the record stamped the profile's short name.
