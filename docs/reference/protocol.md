@@ -1013,7 +1013,7 @@ Step 3 is what actually brings a page up: in testing, a bare [`FF 02 02`](#0x02-
 
 This is the mechanism behind the [Control Model](#control-model) above. When the page changes — from a host [PageSet](#0x04--pageset) or the wheel button — the firmware *pushes* one or more `FF 05 01` reports on the col03 **input** endpoint, telling the host exactly which parameters to display at which handles. A host `PageSet` makes the firmware push the new page's subscription within tens of milliseconds (20–70 ms observed in testing; hosts should budget a comfortably larger deadline before treating a push as missed); the host then echoes [ValueUpdate](#0x01--valueupdate)s for those subscriptions.
 
-> **Fragmentation varies by setup.** One tested setup (Podium DD+ with a PBME) consolidates a push into 1–2 multi-entry reports; another (ClubSport DD with a GTSWX) sends **one entry per report** — 6–7 reports arriving ~2 ms apart for a single page change. Both wheelbase and wheel differ between those observations, so whether the framing is determined by the base or by the wheel/module is unknown. Accumulate across reports in all cases.
+> **Fragmentation varies by setup.** One tested setup (ClubSport DD+ with a PBME) consolidates a push into 1–2 multi-entry reports; another (ClubSport DD with a GTSWX) sends **one entry per report** — 6–7 reports arriving ~2 ms apart for a single page change. Both wheelbase and wheel differ between those observations, so whether the framing is determined by the base or by the wheel/module is unknown. Accumulate across reports in all cases.
 
 Each pushed report uses the same `FF 05 01` framing, with 5-byte entries:
 
@@ -1039,7 +1039,7 @@ FF 05 01  03 00 0001 34  03 01 0004 12  03 82 002A 32  03 83 0030 32 ...
 - **A handle number can be re-bound to a different parameter on any page change** — observed within a single session: `h9` = ERS_LEVEL while Fuel/ERS/DRS was up, then BEST_LAP_TIME after switching to Lap Times. This is the deeper reason to stop sending values the moment a page change begins: entries at the *old* page's handles may land on re-bound parameters, not just be ignored.
 - Handle numbers live in a small bounded space (≈`h0–h13`; no growth observed over 60 consecutive switches), every change unsubscribes what it replaces, and a [gate](#0x02--itm-mode-enable-gate) cycle resets the table.
 
-On top of those invariants, two different **allocation strategies** have been observed: one setup (Podium DD+ with a PBME) double-buffers between two regions (≈`h0–h5` / `h6–h13`), subscribing each new page into the currently-free region — the same page lands at different handles on successive visits (`6, 0, 6, 0 …` across a full cycle), and a 7th parameter spills into the far region. Another setup (ClubSport DD with a GTSWX) **reuses one region in place** for every page, rebinding the same handle numbers each change. Neither strategy should be assumed: follow the pushed handles after every change and never cache a page→handle map across visits.
+On top of those invariants, two different **allocation strategies** have been observed: one setup (ClubSport DD+ with a PBME) double-buffers between two regions (≈`h0–h5` / `h6–h13`), subscribing each new page into the currently-free region — the same page lands at different handles on successive visits (`6, 0, 6, 0 …` across a full cycle), and a 7th parameter spills into the far region. Another setup (ClubSport DD with a GTSWX) **reuses one region in place** for every page, rebinding the same handle numbers each change. Neither strategy should be assumed: follow the pushed handles after every change and never cache a page→handle map across visits.
 
 **Getting the first page.** The firmware pushes a subscription only when a page is *established or changed*. So after enabling, send a [PageSet](#0x04--pageset) (or wait for a wheel-button press) and populate the handles it pushes back; values sent before that push, at guessed handles, are ignored. See [Control Model](#control-model) for the full bring-up.
 
@@ -1082,7 +1082,7 @@ Each device has a configurable favorite page with a display duration (default 10
 
 #### Other Writers
 
-Nothing on the wire arbitrates between hosts: whoever writes last wins, and no query tells a host that another one is writing. Fanatec's background service (`FanatecService`) is the usual other writer. Observed on a Podium DD+ with a Podium Hub and PBME:
+Nothing on the wire arbitrates between hosts: whoever writes last wins, and no query tells a host that another one is writing. Fanatec's background service (`FanatecService`) is the usual other writer. Observed on a ClubSport DD+ with a Podium Hub and PBME:
 
 | When | What the service does to the display |
 |------|--------------------------------------|
