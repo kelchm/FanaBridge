@@ -17,6 +17,7 @@ The Fanatec ecosystem consists of four hardware categories:
 - [Wheelbases](#wheelbases)
   - [Known Wheelbases](#known-wheelbases)
   - [USB Product IDs](#usb-product-ids)
+    - [SRM Conversion Kits](#srm-conversion-kits)
   - [Base ITM Display](#base-itm-display)
   - [col03 Capability](#col03-capability)
   - [Base Rev LEDs](#base-rev-leds)
@@ -102,19 +103,16 @@ The SDK assigns a model number even to bases without a system report. For exampl
 
 ### USB Product IDs
 
-Both `0x0005` and `0x0020` have been observed on Fanatec wheelbases and SRM Conversion Kits. The four ClubSport DD+ entries came from one base in different modes.
+The GT DD PRO, ClubSport DD+ and Podium DD all reported `0x0020`. The four ClubSport DD+ entries came from one wheelbase in different operating modes.
 
 | Product ID | USB product string | Device and mode | BaseType |
 |---|---|---|---|
 | `0x0004` | `FANATEC Wheel` | ClubSport DD+, compatibility mode | Unread |
 | `0x0005` | `FANATEC CSL Elite Wheel Base PlayStation 4` | CSL Elite Wheel Base+ (PS4) | 5 |
-| `0x0005` | `FANATEC CSL Elite Wheel Base` | [SRM Conversion Kit](#srm-conversion-kits), firmware 6.10 and 6.12 | 5 in one 6.12 capture |
 | `0x0006` | `FANATEC Podium Wheel Base DD1` | [Podium DD1](https://github.com/kelchm/FanaBridge/issues/118#issuecomment-6895194705) | 6 |
 | `0x0020` | `FANATEC Wheel` | [GT DD PRO](https://github.com/kelchm/FanaBridge/issues/129#issuecomment-6954742467) | 9 |
 | `0x0020` | `FANATEC Wheel` | ClubSport DD+, PC mode | 12 |
 | `0x0020` | `FANATEC Wheel` | [Podium DD](https://github.com/kelchm/FanaBridge/issues/122#issuecomment-6911691079) | 13 |
-| `0x0020` | `Fanatec Wheel` | SRM Conversion Kit, firmware 7.06 | No system report captured |
-| `0x0020` | `FANATEC Wheel` | [SRM Conversion Kit, firmware 7.20](https://github.com/kelchm/FanaBridge/issues/120) | No system report captured |
 | `0x0E03` | `FANATEC CSL Elite Wheel Base` | [CSL Elite](https://github.com/kelchm/FanaBridge/issues/36#issuecomment-5199187514), including [rev 1.1](#col03-capability) | No col03 collection |
 | `0x0E04` | `FANATEC WHEEL(CSL E WB PS4 Comp. Mode)` | ClubSport DD+, PS4 compatibility mode | Unread |
 | `0x0E07` | `FANATEC WHEEL(PS5 MODE)` | ClubSport DD+, PS5 mode | Unread |
@@ -130,9 +128,16 @@ The [Linux `hid-fanatecff` driver](https://github.com/gotzl/hid-fanatecff/blob/2
 
 #### SRM Conversion Kits
 
-An SRM Conversion Kit can present itself as a Fanatec wheelbase. Two captures on firmware 6.12 illustrate why the USB ID and system report alone are insufficient. One contained `FF 08 05 00`, the same prefix as the CSL Elite+ (PS4). The other had no system report.
+An SRM Conversion Kit emulates a Fanatec wheelbase for both the attached wheel and the PC. That includes reporting a Fanatec USB product ID to the PC. The following combinations were observed on individual kits.
 
-Both captures included a reply to the SRM wheel identity query on col03 (`DE FA AD`). The `0xDD` reply identifies the kit firmware, wheel and button module. See [the request and reply layout](../../src/FanaBridge.Core/Devices/Identity/SrmConverterIdentity.cs). The firmware versions in the table are examples. Other kits may report different USB IDs.
+| Kit firmware | USB product ID | USB product string | System report observed |
+|---|---|---|---|
+| 6.10 | `0x0005` | `FANATEC CSL Elite Wheel Base` | None |
+| 6.12 | `0x0005` | `FANATEC CSL Elite Wheel Base` | One of two captures, BaseType 5 |
+| 7.06 | `0x0020` | `Fanatec Wheel` | None |
+| [7.20](https://github.com/kelchm/FanaBridge/issues/120) | `0x0020` | `FANATEC Wheel` | None |
+
+The 6.12 system report began with `FF 08 05 00`, the same prefix as the CSL Elite+ (PS4). Both 6.12 captures included a reply to the SRM wheel identity query on col03 (`DE FA AD`). Use its `0xDD` reply to identify the kit firmware, wheel and button module. See [the request and reply layout](../../src/FanaBridge.Core/Devices/Identity/SrmConverterIdentity.cs).
 
 ### Base ITM Display
 
@@ -151,8 +156,6 @@ Other wheelbases (CSDD, CSDDPlus, GTDDPRO, CSLDD, etc.) do not have a base displ
 The direct-drive bases listed above support col03. Check the [HID collections](protocol.md#col03-endpoint-discovery) when connecting, especially on older bases or in compatibility modes. A rim can use col01 for its LEDs while the base exposes col03 for identity and tuning.
 
 The **CSL Elite Wheel Base+ (PS4)** (`0x0005`) supports col03. The **CSL Elite Wheel Base rev 1.1** (`0x0E03`) does not. The rev 1.1 still has an on-wheel tuning menu, but the PC cannot use the col03 [tuning commands](protocol.md#0x03--tuning-menu) or request a [system report](protocol.md#0x08--system-report-identity).
-
-The [observed USB IDs](#usb-product-ids) include compatibility modes and converters that share an ID with a different base.
 
 ### Base Rev LEDs
 
