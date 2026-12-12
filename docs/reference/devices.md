@@ -29,7 +29,7 @@ The Fanatec ecosystem consists of four hardware categories:
   - [RGB LED Support](#rgb-led-support)
   - [Button LEDs](#button-leds)
   - [Display Capabilities](#display-capabilities)
-  - [APM (Advanced Paddle Mode)](#apm-advanced-paddle-mode)
+  - [Analog clutch paddle mode](#analog-clutch-paddle-mode)
   - [Wheel Protocol Summary](#wheel-protocol-summary)
 - [Hubs](#hubs)
   - [Hub Types](#hub-types)
@@ -346,17 +346,22 @@ Fanatec's [OLED Display Test](https://assets.fanatec.com/fanatec-pwa/image/uploa
 | GTSWX | OLED (ITM) | 3 | Dedicated GTSWX ITM pages |
 | PSWBENT | LCD | 4 | 3.4" 800x800, dedicated Bentley ITM pages |
 
-### APM (Advanced Paddle Mode)
+<a id="apm-advanced-paddle-mode"></a>
 
-Only wheels with a rotary encoder support the APM tuning parameter:
+<a id="analogue-clutch-paddle-mode"></a>
 
-| Code |
-|------|
-| CSLESWMCL |
-| CSSWFORMV2 |
-| CSLESWMCLV2 |
-| CSLSWGT3 |
-| CSSWFORMV3 |
+### Analog clutch paddle mode
+
+[Analog clutch paddle mode (ACP)](../terminology.md#analog-clutch-paddle-mode) works with built-in paddles as well as add-on paddles. For example, the [CSL GT3](https://www.fanatec.com/us/en/explorer/products/steering-wheel/csl-sw-gt3-s/) has its own analog paddles and a mode selector. Its design [does not accept a separate paddle module](https://help.fanatec.com/hc/en-us/articles/48647345990801-Paddle-Module-FAQ).
+
+| Wheel | Code | Paddle mode control |
+|---|---|---|
+| CSL Elite McLaren GT3 V1 and V2 | `CSLESWMCL`, `CSLESWMCLV2` | [Center selector](https://assets.fanatec.com/fanatec-pwa/image/upload/downloads-prod/pdfs/CSL-E-SWRMcL-V2-QG-EN_Web_08_MO.pdf#page=2) |
+| CSL GT3 | `CSLSWGT3` | Four-position selector for the built-in paddles |
+| ClubSport Formula V2 and V2.5 | `CSSWFORMV2` | [Center A–D selector](https://www.fanatec.com/us/en/explorer/products/shifters/p-apm/) with the [Advanced Paddle Module (APM)](../terminology.md#apm-advanced-paddle-module) fitted |
+| ClubSport Formula V3 | `CSSWFORMV3` | [Tuning menu](https://www.fanatec.com/uk/en/explorer/products/steering-wheel/formula-v3-and-formula-v25-compared/) with the APM fitted. The center dial is a 12-position switch for game inputs. |
+
+On a Podium Hub with the Button Module Endurance, changing ACP in the tuning menu changed [payload offset 17](protocol.md#tuning-payload-structure) (READ byte 19, WRITE byte 20).
 
 ### Wheel Protocol Summary
 

@@ -10,13 +10,16 @@ A reference glossary for Fanatec ecosystem concepts as used in this documentatio
 The motor unit that provides force feedback and connects the wheel, hub or button module to the PC over USB. Several [wheelbase models](reference/devices.md#known-wheelbases) share a USB product ID. The [system report](#system-report-identity) can help distinguish them.
 
 ### Wheel
-A self-contained steering wheel rim with a **passive** quick-release connection to the wheelbase. Contains built-in buttons and may include LEDs, displays, and encoders. A wheel's capabilities are **fixed** by its hardware — it cannot be extended. Wheels **cannot** accept button modules. Identified by the [system report](#system-report-identity) wire code (byte `0x18`), the same code space as hubs. See [Wheels](reference/devices.md#wheels).
+A self-contained steering wheel rim with built-in controls. Some wheels accept a [paddle module](#apm-advanced-paddle-module). Only hubs accept [button modules](#button-module). Wheels and hubs share the same [system report](#system-report-identity) byte (`0x18`). See [Wheels](reference/devices.md#wheels).
 
 ### Hub
 A mounting platform with an **active** PCB/MCU and a quick-release connection to the wheelbase. Designed for attaching third-party or custom steering wheels. Module-capable hubs have a USB-C interface for connecting a **button module** (not all hubs accept one). A hub's effective capabilities are **compositional** — the combination of its own native features plus whatever module is attached. Identified by the [system report](#system-report-identity) wire code (byte `0x18`), the same code space as wheels. See [Hubs](reference/devices.md#hubs).
 
 ### Button Module
 An accessory that attaches to a **hub** (never a standalone wheel) via USB-C. Provides LEDs, displays, buttons, and encoders. The module's capabilities become the hub's effective capabilities. Identified by the [system report](#system-report-identity) module byte (`0x1F`). See [Button Modules](reference/devices.md#button-modules) for specific modules and their capabilities.
+
+### APM (Advanced Paddle Module)
+The [Podium Advanced Paddle Module](https://www.fanatec.com/us/en/p/sim-racing-accessories/P_APM/podium-advanced-paddle-module) adds shifters and analog clutch paddles. [Compatible hardware](https://help.fanatec.com/hc/en-us/articles/48647345990801-Paddle-Module-FAQ) includes the Podium Hub, ClubSport Universal Hub V2 and several standalone wheels, including the ClubSport Formula V2.5 and V3.
 
 ### Compositional Capability Model
 The principle that a hub's effective capabilities are determined by the combination of its native features plus the attached module's features. This is not hardcoded to specific modules — if a new module were released, any compatible hub would gain its capabilities. See [Button Modules](reference/devices.md#button-modules).
@@ -114,16 +117,25 @@ The byte after a button LED report's payload (byte 27 for colors, byte 18 for in
 ## Tuning & Configuration
 
 ### Tuning Menu
-The wheelbase settings system (SEN, FF, SPR, DPR, etc.) controlled via col03 command class `0x03`. Uses a read-modify-write pattern — the device rejects writes that don't reflect the current state. See [Tuning Menu Protocol](reference/protocol.md#0x03--tuning-menu).
-
-### CBP (Clutch Bite Point)
-The engagement threshold for analog clutch paddles. Uses a completely separate command path from the tuning menu — sent via col01 through the WheelCommand interface (not the TuningMenu interface). Value range 0–100. See [Clutch Bite Point Protocol](reference/protocol.md#0x17--set-clutch-bite-point).
-
-### APM (Advanced Paddle Mode)
-A tuning parameter (struct offset 17) only relevant to wheels with a rotary encoder. Zero on all other devices. See [APM](reference/devices.md#apm-advanced-paddle-mode) for the specific wheels.
+The wheelbase menu for steering angle, force feedback, damping and other settings. The [tuning protocol](reference/protocol.md#0x03--tuning-menu) uses col03 command class `0x03`. A WRITE carries the whole setup, so changing one field requires a [read-modify-write cycle](reference/protocol.md#read-modify-write-pattern).
 
 ### Setup Slot
-The tuning menu supports 5 setup slots (index 0–4). Each slot stores a complete set of tuning parameters. The active slot can be switched via the SELECT SETUP subcmd (`0x01`) or by writing `UserSetupIndex` in the tuning data.
+A set of tuning values stored on the wheelbase. The Advanced menu offers Auto Setup and Setups 1–5. The Standard menu offers Auto Setup and Custom. The [setup byte](reference/protocol.md#setup-byte) identifies both the menu and the slot.
+
+### MPS (Multi-Position Switch)
+The setting that determines how rotary switches report their positions. Each setup has its own mode (Encoder, Pulse, Constant or Auto). See the [tuning field table](reference/protocol.md#tuning-payload-structure).
+
+<a id="apm-advanced-paddle-mode"></a>
+
+<a id="analogue-clutch-paddle-mode"></a>
+
+### Analog clutch paddle mode
+**ACP** controls how the analog clutch paddles behave, whether they are built into the wheel or supplied by an [APM](#apm-advanced-paddle-module). Depending on the [wheel](reference/devices.md#analog-clutch-paddle-mode), select the mode with a dedicated switch or in the tuning menu.
+
+Older Fanatec software used **APM** for analog paddle mode. [Fanatec later changed the abbreviation to ACP](https://forum.fanatec.com/topic/6790-fanatec-driver-431beta-for-csl-csw-and-podium-wb-all-wheels/). This guide uses **APM** for the [physical module](#apm-advanced-paddle-module).
+
+### CBP (Clutch Bite Point)
+The engagement threshold for analog clutch paddles, from 0 to 100. The [clutch bite point command](reference/protocol.md#0x17--set-clutch-bite-point) uses col01 independently of the col03 tuning report.
 
 ---
 
