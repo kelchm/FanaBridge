@@ -330,9 +330,7 @@ Subcommand `0x01` doesn't act on its own — byte[4] selects the operation:
 
 ##### 0x02 — 7-Segment Display Data
 
-Controls the 3-digit display found on many Fanatec wheels, hubs, and button modules. Typically used to show gear, speed, or short text strings.
-
-The same command is used regardless of the underlying display hardware — physical LED 7-segment displays and small OLED displays are both addressed identically. On devices with a larger ITM-capable OLED (e.g., PBME), this drives the **legacy mode** (the last ITM page), which renders 7-segment-style content. See [Display Capabilities](devices.md#display-capabilities) for per-device display types.
+Sends three character patterns for gear, speed or short text. A **7-segment LED** display lights physical segments. A **basic OLED** draws the same patterns with pixels. On ITM displays such as the Button Module Endurance, this command drives the Legacy page. See [display types](devices.md#display-types).
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x02, <seg1>, <seg2>, <seg3>]
@@ -476,7 +474,7 @@ Release to firmware:  [RID, F8, 09, 01, 18, 01, 00, 00]
 
 This is important during operations where the firmware needs to show its own content (e.g., [CBP adjustment](#0x17--set-clutch-bite-point), tuning menu navigation). The host should release control, wait for the operation to complete, then reclaim control.
 
-On every other device (LED 7-segment displays and basic OLED displays such as the PBMR's), this command is a no-op. Display conflict management on these devices must be handled by the host software.
+On every other device (7-segment LED displays and basic OLED displays such as the PBMR's), this command is a no-op. Display conflict management on these devices must be handled by the host software.
 
 ##### 0x50 — Built-In OLED Screen
 
@@ -1175,12 +1173,13 @@ See the [devices reference](devices.md#wheel-protocol-summary) for the per-wheel
 
 ### Displays
 
-Fanatec devices have two display protocols:
+The [panel type](devices.md#display-types) determines which commands apply. On an ITM display, the active page also matters.
 
-| Display Type | Protocol | Collection | Devices |
-|-------------|----------|------------|---------|
-| 3-digit (7-seg / small OLED) | [col01 group 0x01, subcmd 0x02](#0x02--7-segment-display-data) | col01 | Most wheels, hubs, button modules |
-| Multi-page telemetry (ITM) | [col03 0x05](#0x05--itm-display) + [0x02 enable](#0x02--itm-enable) | col03 | PDD1/PDD2 base, PBME, Bentley, GTSWX |
+| Content | Where it appears | Command |
+|---|---|---|
+| Gear, speed or short text | 7-segment LED, basic OLED or the Legacy page on an ITM display | [col01 group `0x01`, operation `0x02`](#0x02--7-segment-display-data) |
+| Built-in logo | Compatible basic OLED displays | [col01 group `0x01`, operation `0x50`](#0x50--built-in-oled-screen) |
+| Telemetry pages | ITM OLED and ITM LCD displays | [col03 `0x05`](#0x05--itm-display) and [ITM enable](#0x02--itm-enable) |
 
 **Display preemption:** The 7-segment display can be preempted by tuning menu navigation, [CBP adjustment](#0x17--set-clutch-bite-point), and firmware boot/init. During these periods, host display writes will conflict with firmware output. See [Display Ownership](#0x18--display-ownership) for OLED mitigation.
 

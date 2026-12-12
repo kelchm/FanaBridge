@@ -1,8 +1,18 @@
 # Displays
 
-How FanaBridge drives wheel and button-module displays on top of the HID commands in the [protocol reference](reference/protocol.md). Each wheel profile declares `"display"` as `"none"`, `"basic"` (a 3-digit LED 7-segment or basic OLED screen driven over col01), or `"itm"` (a graphical multi-page telemetry display driven over col03, with an optional col01 Legacy page).
+The [supported devices table](supported-devices.md) lists the panel on each wheel or button module. The profile's `display` field selects how FanaBridge drives it.
 
-## Basic displays (7-segment and basic OLED)
+| Display type | Profile settings | Output |
+|---|---|---|
+| 7-segment LED | `"display": "basic"`, `"displayPanel": "segment"` | Gear or speed on three LED digits |
+| Basic OLED | `"display": "basic"`, `"displayPanel": "oled"` | Gear or speed, plus built-in logo options |
+| ITM OLED or ITM LCD | `"display": "itm"` | Telemetry pages and an optional Legacy page |
+
+A profile with `"display": "none"` has no display output. See the [protocol reference](reference/protocol.md#displays) for the underlying commands.
+
+<a id="basic-displays-7-segment-and-basic-oled"></a>
+
+## 7-segment LED and basic OLED displays
 
 Basic displays are driven by `FanatecDisplayDriver` over `DisplayEncoder`. The **Screen** tab splits behavior into two independent settings:
 
