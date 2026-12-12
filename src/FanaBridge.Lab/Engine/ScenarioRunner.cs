@@ -4,13 +4,13 @@ using System.Diagnostics;
 using System.Linq;
 using System.Threading;
 using System.Threading.Tasks;
-using FanaBridge.HardwareLab.Scenarios;
+using FanaBridge.Lab.Scenarios;
 using Newtonsoft.Json.Linq;
 
-namespace FanaBridge.HardwareLab.Engine
+namespace FanaBridge.Lab.Engine
 {
     /// <summary>The outcome of one automated step.</summary>
-    internal sealed class StepResult
+    public sealed class StepResult
     {
         public bool Ok { get; private set; }
         public string? Error { get; private set; }
@@ -35,7 +35,7 @@ namespace FanaBridge.HardwareLab.Engine
     }
 
     /// <summary>Where step events go: the session's trace file.</summary>
-    internal interface ISessionLog
+    public interface ISessionLog
     {
         void Mark(string name, params (string Key, object? Value)[] fields);
     }

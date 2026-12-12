@@ -5,10 +5,10 @@ using System.Linq;
 using System.Reflection;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Core.Display.Session;
-using FanaBridge.HardwareLab.Scenarios;
+using FanaBridge.Lab.Scenarios;
 using Newtonsoft.Json.Linq;
 
-namespace FanaBridge.HardwareLab.Rig
+namespace FanaBridge.Lab.Rig
 {
     /// <summary>
     /// Brings ITM up and writes known field values, using the product's own

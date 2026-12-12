@@ -1,0 +1,172 @@
+using System;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+using FanaBridge.Lab.Engine;
+using FanaBridge.Lab.Hosting;
+using FanaBridge.Lab.Rig;
+using FanaBridge.Lab.Scenarios;
+using FanaBridge.Tests.Lab.Hosting;
+using Xunit;
+
+namespace FanaBridge.Tests.Lab.Engine
+{
+    /// <summary>
+    /// What a session does the same way in every host: it makes the folder,
+    /// saves the scenario into it, hands the host what identifies the session,
+    /// and closes the rig to work before the host closes its side.
+    /// </summary>
+    public class LabSessionTests : IDisposable
+    {
+        private readonly string _root = Path.Combine(Path.GetTempPath(), "fanabridge-lab-test-" + Guid.NewGuid().ToString("N"));
+
+        public void Dispose()
+        {
+            try { Directory.Delete(_root, recursive: true); } catch { }
+        }
+
+        private const string Json =
+            "{\"id\":\"my scenario\",\"title\":\"T\",\"mode\":\"standalone\",\"steps\":[\r\n" +
+            "  {\"type\":\"software\",\"id\":\"usb\",\"action\":\"usbRestart\"},\r\n" +
+            "  {\"type\":\"instruct\",\"id\":\"end\",\"text\":\"Done\"}\r\n]}";
+
+        [Fact]
+        public void A_scenario_from_text_is_saved_into_the_session_folder()
+        {
+            var host = new FakeLabHost(_root, "usbRestart");
+            using (var session = LabSession.Start(Scenario.Parse(Json), host, "pr 147", _ => { }))
+            {
+                Assert.Equal(_root, Path.GetDirectoryName(session.Directory));
+                Assert.EndsWith("-my-scenario-pr-147", session.Directory);
+                Assert.Equal(Json, File.ReadAllText(Path.Combine(session.Directory, "scenario.json")));
+            }
+        }
+
+        [Fact]
+        public void A_scenario_from_a_file_is_copied_as_it_is_on_disk()
+        {
+            Directory.CreateDirectory(_root);
+            string source = Path.Combine(_root, "source.json");
+            // A byte order mark and a trailing blank line: the copy keeps both.
+            var bytes = new byte[] { 0xEF, 0xBB, 0xBF }.Concat(System.Text.Encoding.UTF8.GetBytes(Json + "\r\n")).ToArray();
+            File.WriteAllBytes(source, bytes);
+
+            var host = new FakeLabHost(_root, "usbRestart");
+            using (var session = LabSession.Start(Scenario.Load(source), host, "", _ => { }))
+            {
+                Assert.EndsWith("-my-scenario-unlabelled", session.Directory);
+                Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(session.Directory, "scenario.json")));
+            }
+        }
+
+        [Fact]
+        public void The_host_is_handed_the_folder_and_what_identifies_the_session()
+        {
+            var host = new FakeLabHost(_root, "usbRestart");
+            using (var session = LabSession.Start(Scenario.Parse(Json), host, "main", _ => { }))
+            {
+                var opened = host.Opened!;
+                Assert.Equal(session.Directory, opened.Directory);
+                Assert.True(Directory.Exists(opened.Directory), "the folder must exist before the host starts its trace in it");
+                Assert.Equal("main", opened.Label);
+                Assert.Equal(new[] { "scenario", "scenarioTitle", "scenarioHash", "mode", "label" }, opened.Header.Select(h => h.Key).ToArray());
+                var header = opened.Header.ToDictionary(h => h.Key, h => h.Value);
+                Assert.Equal("my scenario", header["scenario"]);
+                Assert.Equal("Standalone", header["mode"]);
+                Assert.Equal("main", header["label"]);
+            }
+        }
+
+        [Fact]
+        public void The_scenario_hash_is_the_same_from_text_as_from_a_file_and_ignores_line_endings()
+        {
+            Directory.CreateDirectory(_root);
+            string source = Path.Combine(_root, "source.json");
+            File.WriteAllText(source, Json.Replace("\r\n", "\n"));
+
+            var fromText = new FakeLabHost(_root, "usbRestart");
+            LabSession.Start(Scenario.Parse(Json), fromText, "a", _ => { }).Dispose();
+            var fromFile = new FakeLabHost(_root, "usbRestart");
+            LabSession.Start(Scenario.Load(source), fromFile, "b", _ => { }).Dispose();
+
+            string? Hash(FakeLabHost h) => (string?)h.Opened!.Header.Single(x => x.Key == "scenarioHash").Value;
+            Assert.Equal(16, Hash(fromText)!.Length);
+            Assert.Equal(Hash(fromFile), Hash(fromText));
+        }
+
+        [Fact]
+        public void A_scenario_the_host_cannot_run_is_refused_before_anything_is_opened()
+        {
+            var host = new FakeLabHost(_root /* no software actions */);
+            var ex = Assert.Throws<InvalidOperationException>(() => LabSession.Start(Scenario.Parse(Json), host, "", _ => { }));
+            Assert.Contains("usbRestart", ex.Message);
+            Assert.Null(host.Opened);
+            Assert.False(Directory.Exists(_root), "no session folder for a session that never started");
+        }
+
+        [Fact]
+        public async Task Software_steps_go_to_the_host_and_step_events_to_its_log()
+        {
+            var host = new FakeLabHost(_root, "usbRestart");
+            using (var session = LabSession.Start(Scenario.Parse(Json), host, "", _ => { }))
+            {
+                await session.Runner.StartAsync();
+                Assert.Equal(new[] { "usbRestart" }, host.Actions);
+                Assert.Equal(RunnerState.AwaitingHuman, session.Runner.State);
+                Assert.Contains("session.start", host.Events);
+                Assert.Contains("step.start", host.Events);
+            }
+        }
+
+        [Fact]
+        public void A_scenario_in_a_mode_the_host_does_not_offer_is_refused_before_anything_is_opened()
+        {
+            var host = new FakeLabHost(_root, new[] { ScenarioMode.Standalone }, "usbRestart");
+            var manual = Scenario.Parse("{\"id\":\"m\",\"title\":\"T\",\"mode\":\"simHub\",\"steps\":[{\"type\":\"instruct\",\"text\":\"Look\"}]}");
+
+            var ex = Assert.Throws<InvalidOperationException>(() => LabSession.Start(manual, host, "", _ => { }));
+            Assert.Contains("SimHub mode", ex.Message);
+            Assert.Null(host.Opened);
+        }
+
+        [Fact]
+        public void Ending_a_session_closes_the_rig_to_work_before_the_host_closes_its_side()
+        {
+            var rig = new LabRig(_ => { });
+            var host = new FakeLabHost(_root, "usbRestart") { Rig = rig };
+            var queued = rig.BlankAsync("all", default);
+            var session = LabSession.Start(Scenario.Parse(Json), host, "", _ => { });
+            host.ProblemOnDispose = new LabNotice("Still disabled", "Run this by hand.");
+
+            // What the host finds when it comes to close its side. A step
+            // queued then is refused only if the rig was closed first, so this
+            // fails if the session closes the host before the rig.
+            bool? queuedWasSettled = null, newWorkWasRefused = null;
+            host.OnDispose = () =>
+            {
+                queuedWasSettled = queued.IsCanceled;
+                newWorkWasRefused = rig.BlankAsync("all", default).IsCanceled;
+            };
+
+            Assert.False(queued.IsCanceled);
+            session.Dispose();
+
+            Assert.True(queuedWasSettled, "the host closed its side with a step still waiting on the rig");
+            Assert.True(newWorkWasRefused, "the host closed its side while the rig still took work");
+            Assert.Equal("dispose", host.Events.Last());
+            Assert.Equal("Still disabled", session.Problem!.Title);
+        }
+
+        [Fact]
+        public void A_host_that_fails_to_close_still_leaves_no_step_waiting()
+        {
+            var rig = new LabRig(_ => { });
+            var host = new FakeLabHost(_root, "usbRestart") { Rig = rig, OnDispose = () => throw new InvalidOperationException("the trace would not close") };
+            var queued = rig.BlankAsync("all", default);
+            var session = LabSession.Start(Scenario.Parse(Json), host, "", _ => { });
+
+            Assert.Throws<InvalidOperationException>(() => session.Dispose());
+            Assert.True(queued.IsCanceled);
+        }
+    }
+}

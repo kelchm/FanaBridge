@@ -1,4 +1,4 @@
-<Window x:Class="FanaBridge.HardwareLab.UI.MainWindow"
+<Window x:Class="FanaBridge.Lab.UI.RunnerWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="FanaBridge Hardware Lab"
