@@ -128,6 +128,8 @@ The [Linux `hid-fanatecff` driver](https://github.com/gotzl/hid-fanatecff/blob/2
 
 #### SRM Conversion Kits
 
+> **[No known SRM Conversion Kit firmware supports ITM](https://github.com/kelchm/FanaBridge/issues/74).** Even on an ITM-capable wheel, display output through the kit is limited to basic functions such as gear and speed.
+
 An SRM Conversion Kit emulates a Fanatec wheelbase for both the attached wheel and the PC. That includes reporting a Fanatec USB product ID to the PC. The following combinations were observed on individual kits.
 
 | Kit firmware | USB product ID | USB product string | System report observed |
