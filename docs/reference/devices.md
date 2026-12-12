@@ -4,7 +4,7 @@ The Fanatec ecosystem consists of four hardware categories:
 
 - **Wheelbases** — The motor unit that connects to the PC via USB and provides force feedback. All HID communication flows through the wheelbase.
 - **Wheels** — Self-contained rims with built-in controls and a quick-release connection to the wheelbase. Some accept a paddle module. Only hubs accept button modules.
-- **Hubs** — Active mounting platforms with their own electronics. Some also provide a USB-C connection for a button module.
+- **Hubs** — Active mounts for attaching third-party or custom steering wheels to a wheelbase. Some also provide a USB-C connection for a button module.
 - **Button modules** — Attach to hubs via USB-C. Provide LEDs, displays, and additional buttons. A hub's effective capabilities are **compositional** — determined by the hub's native features plus the attached module's capabilities.
 
 > **Note:** Wheels and hubs share one identity code space (the byte-`0x18` wire code); modules use a separate space (byte `0x1F`). The rule that only certain hubs accept a module is physical — it is not encoded in the identity bytes themselves.
@@ -99,7 +99,9 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 
 The SDK assigns a model number even to bases without a system report. For example, `CSLE_1_1` is model 4 in the SDK. On a base that returns `FF 08`, the low byte of `SystemConfig` can provide a [BaseType hint](#identification-hierarchy) when its high byte is zero.
 
-**Inferred** entries are estimates based on the hardware generation and known tuning support. [Fanatec documents PC tuning sync](https://forum.fanatec.com/news/introducing-fanalab-beta-version-available-now/page/2/) for the ClubSport V2.5 and CSL Elite+ (PS4), and excludes the ClubSport V2 and CSL Elite rev 1.1. The [tuning protocol](protocol.md#0x03--tuning-menu) uses col03. The ClubSport V1 and CSL Elite rev 1.0 predate the V2 and rev 1.1 respectively. We have no USB captures for those earlier models.
+**col03 Support** describes the HID collection exposed on Windows. **Tuning over USB** covers tuning through Fanatec's Windows software. The [Linux driver](https://github.com/gotzl/hid-fanatecff/blob/22b21121e66f34140002a9d8651dbe0a684d3ac3/hid-ftec.c#L1237-L1242) enables tuning for `0x0E03`. We haven't tested that path.
+
+**Inferred** entries are estimates based on the hardware generation and known tuning support. [Fanatec documents PC tuning sync](https://forum.fanatec.com/news/introducing-fanalab-beta-version-available-now/page/2/) for the ClubSport V2.5 and CSL Elite+ (PS4), and excludes the ClubSport V2 and CSL Elite rev 1.1. The [tuning protocol](protocol.md#0x03--tuning-menu) uses col03. The ClubSport V1 and CSL Elite rev 1.0 predate the V2 and rev 1.1 respectively. We have no USB captures for these four models (ClubSport V1, V2, V2.5 and CSL Elite rev 1.0).
 
 ### USB Product IDs
 
@@ -139,7 +141,16 @@ An SRM Conversion Kit emulates a Fanatec wheelbase for both the attached wheel a
 | 7.06 | `0x0020` | `Fanatec Wheel` | None |
 | [7.20](https://github.com/kelchm/FanaBridge/issues/120) | `0x0020` | `FANATEC Wheel` | None |
 
-The 6.12 system report began with `FF 08 05 00`, the same prefix as the CSL Elite+ (PS4). Both 6.12 captures included a reply to the SRM wheel identity query on col03 (`DE FA AD`). Use its `0xDD` reply to identify the kit firmware, wheel and button module. See [the request and reply layout](../../src/FanaBridge.Core/Devices/Identity/SrmConverterIdentity.cs).
+The 6.12 system report began with `FF 08 05 00`, the same prefix as the CSL Elite+ (PS4). Both 6.12 captures included a reply to the SRM wheel identity query on col03 (`DE FA AD`). The first six bytes starting at `0xDD` identify the kit and attached hardware.
+
+| Offset | Field |
+|---|---|
+| 0 | `0xDD` reply signature |
+| 1 | Kit firmware major version |
+| 2 | Kit firmware minor version in binary-coded decimal (`06 12` in bytes 1–2 means version 6.12) |
+| 3 | Wheel or hub ID |
+| 4 | Wheel firmware version |
+| 5 | [Button module code](#module-types) (`0x00` if absent) |
 
 ### Base ITM Display
 
@@ -396,7 +407,9 @@ Button modules connect via USB-C to [compatible hubs](#hub-types). Standalone wh
 
 ### Compositional Capability Model
 
-The hub code identifies the mounting platform. The module code identifies the extra hardware available on it. For example, swapping an Endurance module for a Rally module leaves the Podium Hub code at `0x0C` but changes the module byte from `0x01` to `0x02`. The display and LED capabilities change with it.
+**Hub features + button module features = effective capabilities.** This rule applies to any compatible module. The hub supplies its own controls and electronics, and the attached module adds its buttons, display and LEDs.
+
+The system report identifies the hub and module separately. Swapping an Endurance module for a Rally module leaves the Podium Hub code at `0x0C` but changes the module byte from `0x01` to `0x02`. The display and LED capabilities change with it.
 
 ### Module Types
 

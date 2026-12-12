@@ -86,10 +86,10 @@ An encoding that packs three bits per color channel into two bytes. The [RevStri
 ## HID Protocol
 
 ### col01
-The HID collection for controller input and 8-byte legacy output commands. Most output reports begin `[ReportID, F8, 09, …]`. The report ID is typically `0x01` on col03-capable bases and `0x00` on col01-only bases. Input reports can be longer. See [col01 framing](reference/protocol.md#col01-reports).
+The HID joystick collection used for legacy control commands. FanaBridge reads the tuning-menu button here and uses 8-byte output reports for the 7-segment display, legacy LEDs, clutch bite point, display ownership and report triggers. Most output reports begin `[ReportID, F8, 09, …]`. The report ID is typically `0x01` on col03-capable bases and `0x00` on col01-only bases. Input reports can be longer. See [col01 framing](reference/protocol.md#col01-reports).
 
 ### col02
-The OS HID driver exposes button states, encoder positions and axis values as game controller input. The host sends display and lighting commands over col01 or col03. See [HID collections](reference/protocol.md#hid-collections) for report lengths.
+A second HID joystick collection alongside col01. Both advertised 34-byte input and 8-byte output reports on the [bases we checked](reference/protocol.md#col02--input). We haven't identified any other use for col02.
 
 ### col03
 The 64-byte HID collection for system reports, RGB565 LED control, ITM displays and tuning. Output reports start with `0xFF`. [Availability varies by device](reference/devices.md#col03-capability).
@@ -104,7 +104,7 @@ The second byte of a col03 report, identifying the protocol domain: `0x01` = LED
 A general-purpose, SubId-parameterized notification mechanism using col01 reports — not specific to any single function. Sends an ON/OFF pair: `[RID, F8, 09, 01, 06, FF, <SubId>, 00]` followed by `[RID, F8, 09, 01, 06, 00, 00, 00]`. The SubId selects the purpose: 1 = button-module re-detect, 2 = clutch bite point, 3 = legacy hardware-identity (superseded by the system report on modern bases). See [Report Trigger](reference/protocol.md#0x06--report-trigger--ack).
 
 ### System Report (Identity)
-A col03 report beginning with `FF 08`. Byte `0x18` identifies the wheel or hub and byte `0x1F` identifies the button module. Byte `0x02` also gives a wheelbase model hint when byte `0x03` is zero. See the [report layout and requests](reference/protocol.md#0x08--system-report-identity).
+A col03 report beginning with `FF 08`. Send `FF 08 01 FF` to enable automatic reports when the attached hardware changes and `FF 08 02` to request the current state. Byte `0x18` identifies the wheel or hub and byte `0x1F` identifies the button module. Byte `0x02` also gives a wheelbase model hint when byte `0x03` is zero. See the [report layout and requests](reference/protocol.md#0x08--system-report-identity).
 
 ### Save Flag
 The byte after a button LED report's payload (byte 27 for colors, byte 18 for intensities). `0x01` asks the wheel to keep the report as its power-on state; the report applies live either way. Earlier FanaBridge documentation called it a staged commit, which hardware testing disproved. See [Power-on state](reference/protocol.md#power-on-state-save-flags).

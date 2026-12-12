@@ -99,8 +99,6 @@ The host identifies each collection and its report lengths from the HID descript
 | **col02** | Game controller input | Read the input length from the descriptor. |
 | **col03** | System reports, modern LEDs, ITM and tuning | 64-byte input and output where present |
 
-For example, on a CSL Elite+ (PS4) with a P1 wheel, both col01 and col02 advertised 34-byte input and 8-byte output reports. The descriptor lists the output capacity of col02 even though the control commands documented here use col01 or col03.
-
 ### col01 — Legacy Control (8 bytes)
 
 The original control channel, used by older wheels and for commands that predate the 64-byte protocol. See [col01 Reference](#col01-reference) for all subcmds.
@@ -109,7 +107,7 @@ The original control channel, used by older wheels and for commands that predate
 
 ### col02 — Input
 
-The OS HID driver exposes button states, encoder positions and axis values to games through the standard game controller interface.
+col02 is a second HID joystick collection. On the CSL Elite+ (PS4) and ClubSport DD+ we checked, both col01 and col02 advertised joystick input (usage `0001/0004`), with 34-byte input reports and 8-byte output reports. FanaBridge reads the [tuning-menu button](#the-tuning-menu-button) on col01. Any additional role for col02 is unknown.
 
 ### col03 — Modern Control (64 bytes)
 
