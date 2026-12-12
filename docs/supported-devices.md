@@ -67,9 +67,9 @@ With the hub attached, click **Add to SimHub** if FanaBridge offers it. To add a
 | Podium Hub without a button module | Nothing to add. The hub has no display or LEDs of its own. |
 | [Fanatec Wheel Hub](https://help.fanatec.com/hc/en-us/articles/43914984975889-Modular-Wheels-A-FAQ) | Nothing to add. The hub has no display or LEDs and passes neither data nor power to the rim. |
 
-**With a module**, the profiles reuse the LED and display layouts tested on the Podium Hub. Owners have also shared working profiles for the ClubSport Universal Hub V2 with each module.
+**With a module**, SimHub saves settings separately for each hub and module combination. The Endurance and Rally modules have both been tested on the Podium Hub and the ClubSport Universal Hub V2.
 
-**Without a module**, the hub profile drives the hub's own digits. The ClubSport Universal Hub V2 and CSL Universal Hub profiles match owner submissions. The original ClubSport Universal Hub and Xbox One profiles follow Fanatec's specifications.
+**Without a module**, use the Universal Hub profile that matches your hub to show gear or speed on its own display.
 
 Check which name FanaBridge detects before creating a profile. These two possible matches still need confirmation.
 
