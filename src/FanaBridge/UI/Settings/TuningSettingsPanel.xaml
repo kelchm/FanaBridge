@@ -26,7 +26,7 @@
 
                 <styles:SHSubSection Title="Encoder Mode">
                     <StackPanel Orientation="Vertical">
-                        <TextBlock Text="Changes encoder behavior on the button module. Reads current tuning state and modifies only the encoder mode."
+                        <TextBlock Text="Changes encoder behavior on the button module. Each tuning setup keeps its own encoder mode, so this reads and changes the setup the base is using now. Press Refresh from device after switching setups."
                                    TextWrapping="Wrap" Margin="0,0,0,6" Opacity="0.7" />
                         <ComboBox x:Name="cmbEncoderMode"
                                   SelectionChanged="CmbEncoderMode_SelectionChanged"
@@ -36,6 +36,15 @@
                             <ComboBoxItem Content="Constant (Absolute)" Tag="Constant" />
                             <ComboBoxItem Content="Auto" Tag="Auto" />
                         </ComboBox>
+                        <TextBlock x:Name="txtSource" TextWrapping="Wrap" Margin="0,6,0,0" Opacity="0.7" />
+                        <!-- PROVISIONAL (issue 201): on Auto Setup the change is still sent, with this note. -->
+                        <TextBlock x:Name="txtAutoSetup" Visibility="Collapsed"
+                                   Text="The base appears to be on Auto Setup, where the game sets the tuning values. A change made here is still sent, but it may not last."
+                                   TextWrapping="Wrap" Margin="0,6,0,0" Foreground="#FFDDAA" />
+                        <Border x:Name="panelProblem" Visibility="Collapsed"
+                                Background="#332200" BorderBrush="#886600" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,8,0,0">
+                            <TextBlock x:Name="txtProblem" TextWrapping="Wrap" Foreground="#FFDDAA" />
+                        </Border>
                     </StackPanel>
                 </styles:SHSubSection>
 

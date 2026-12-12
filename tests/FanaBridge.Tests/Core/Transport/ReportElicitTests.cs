@@ -1,5 +1,7 @@
 using System;
 using System.Collections.Generic;
+using System.Threading;
+using System.Threading.Tasks;
 using FanaBridge.Tests.TestDoubles;
 using FanaBridge.Core.Transport;
 using Xunit;
@@ -144,6 +146,35 @@ namespace FanaBridge.Tests.Core.Transport
             Assert.Equal(1, t.Sent[0][0]);
             Assert.Equal(2, t.Sent[1][0]);
             Assert.All(t.SentAtBatchDepth, depth => Assert.Equal(1, depth));
+        }
+
+        // A stream the device never stops pushing on: every read has a frame.
+        private sealed class ChattyStream : IReportStream
+        {
+            public int TryRead(byte[] destination, int timeoutMs)
+            {
+                Thread.Sleep(2);
+                destination[0] = 7;
+                return destination.Length;
+            }
+
+            public void Flush() { }
+            public IDisposable Tap(Action<byte[]> observer) => throw new NotSupportedException();
+        }
+
+        [Fact]
+        public async Task Elicit_StopsWaitingForQuiet_OnAStreamThatNeverGoesQuiet()
+        {
+            var t = new StubTransport();
+            var buf = new byte[64];
+
+            var elicit = Task.Run(() => ReportElicit.Elicit(
+                t, new ChattyStream(), new[] { FrameOf(1) }, MatchMarker7, 100, buf, staleGraceMs: 50));
+
+            // Unbounded, the stale-frame wait would hold the write batch forever.
+            Assert.Same(elicit, await Task.WhenAny(elicit, Task.Delay(5000)));
+            Assert.Equal(64, await elicit);
+            Assert.Single(t.Sent);
         }
     }
 }
