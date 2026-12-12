@@ -105,8 +105,18 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
 
             // No reflection lookup of its own, and no quoted name handed to a helper.
             Assert.DoesNotMatch(new Regex(@"\.Get(Field|Property|Method|Member)s?\("), source);
-            Assert.DoesNotMatch(
-                new Regex(@"\b(GetProp|AsInt|AsString|HasAssigned)\((?:[^()""]|\([^()]*\))*"""), source);
+            Assert.DoesNotMatch(QuotedMemberLookup, source);
+        }
+
+        private static readonly Regex QuotedMemberLookup =
+            new Regex(@"\b(GetProp|AsInt|AsString|HasAssigned|Property)\s*\((?:[^()""]|\([^()]*\))*""");
+
+        [Fact]
+        public void QuotedMemberLookup_CatchesLiteralPassedToProperty()
+        {
+            Assert.Matches(QuotedMemberLookup, @"ControlMapperMembers.Property(desc.GetType(), ""CustomName"")");
+            Assert.DoesNotMatch(QuotedMemberLookup,
+                "ControlMapperMembers.Property(desc.GetType(), ControlMapperMembers.CustomName)");
         }
 
         private static string RepoRoot()
