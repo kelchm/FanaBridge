@@ -480,20 +480,22 @@ On every other device (LED 7-segment displays and basic OLED displays such as th
 
 ##### 0x50 — Built-In OLED Screen
 
-Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`). Behaviour on other basic OLED devices has not yet been confirmed on hardware.
+Selects a screen stored in the display firmware. The normal and inverted logos have been observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`).
 
+```text
+[ReportID, F8, 09, 01, 50, screen, 00, 00]
 ```
-[ReportID, 0xF8, 0x09, 0x01, 0x50, <screen>, 0x00, 0x00]
-```
 
-| Byte | Field | Values |
-|------|-------|--------|
-| 5 | screen | `0x00` = blank, `0x01` = Fanatec logo, `0x02` = Fanatec logo (inverted), `0x03` = full white |
+| Byte 5 | Screen |
+|---|---|
+| `0x00` | Blank |
+| `0x01` | Fanatec logo |
+| `0x02` | Inverted Fanatec logo |
+| `0x03` | Full white |
 
-**Observed behaviour:**
+The firmware returns to its normal display about 60 seconds after the last `0x50` command. A [7-segment write](#0x02--7-segment-display-data), including a blank, replaces the screen immediately.
 
-- The firmware reverts to its normal display content roughly 60 seconds after the last `0x50` command. To hold a built-in screen continuously, the host must resend the command periodically.
-- Any normal [7-segment display](#0x02--7-segment-display-data) write (`0x02`), including an all-blank write (`00 00 00`), immediately replaces the built-in screen.
+**Tuning menu on the PBMR.** A `0x50` refresh can cover the menu without closing it. The next button tap then closes the hidden menu and leaves the OLED blank. Suspend refreshes while the menu is open and resend the selected screen after it closes. See [The tuning-menu button](#the-tuning-menu-button) for the available signals.
 
 ### 0x13 / 0x14 — Base Rev LEDs
 
@@ -1096,9 +1098,18 @@ With the service stopped, nothing else was seen writing to the display, apart fr
 
 #### The Tuning-Menu Button
 
-On a PBME, a tap on the tuning-menu button by the display enters or leaves the wheel's tuning menu, and holding it while turning the funky switch changes the ITM page. In the tuning menu the base ignores PageSet and gate commands and sends no push. On leaving, it brings back the page that was showing by itself.
+The base reports a press as HID Button 28 (usage page 9) on col01. The bit stays set while the button is held. Read its position from the HID report descriptor. On a Podium DD+ it was bit `0x80` of byte 4 in report ID 1 (34 bytes).
 
-The base reports it in its col01 input report as HID Button 28 (usage page 9), set while held. On a Podium DD+ the report descriptor places it in report ID 1 (34 bytes) at byte 4, bit `0x80`; other bases may place it elsewhere, so read its place from the descriptor rather than assuming it. Read through Windows, the report came when something in it changed: none for seconds with the wheel still, tens to hundreds a second while it turned. Reading it on a second handle alongside the game controller and Fanatec's service worked. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software. Checked on a PBME on a Podium Hub; other wheels with a tuning-menu button are expected to report it the same way.
+Windows delivered reports when inputs changed. A stationary wheel could go seconds without a report, so silence does not imply a release. A second input handle worked alongside the game controller and Fanatec's service.
+
+| Module on Podium Hub | Observed behavior |
+|---|---|
+| Endurance (PBME) | A tap opens or closes the menu. While it is open, the base ignores PageSet and gate commands and sends no ITM subscription. Closing the menu restores the previous ITM page. |
+| Rally (PBMR) | A tap opens or closes the menu. Holding the button for about 2–3 seconds switches between Standard and Advanced while the menu stays open. Closing the menu leaves the screen blank after a [built-in logo](#0x50--built-in-oled-screen). |
+
+On the PBME, holding the button and turning the FunkySwitch changes the ITM page. The new subscription arrived while the button was held or within about 100 ms of release. That timing can help distinguish a page change at the wheel from a request by other software.
+
+On the PBMR with a ClubSport DD+, the menu stayed open for at least 30 seconds without input. The five trailing vendor bytes showed no menu-state flag. D-pad navigation produced no corresponding col01 button events, but changing a value or setup produced a col03 [tuning report](#0x03--tuning-menu).
 
 ### 0x08 — System Report (Identity)
 

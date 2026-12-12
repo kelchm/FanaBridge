@@ -13,9 +13,15 @@ When `displayMode` is `None` (and no idle screen is active), FanaBridge blanks a
 
 ### Built-in OLED screens
 
-FanaBridge offers the normal (`0x01`) and inverted (`0x02`) Fanatec logo screens of col01 [`0x50`](reference/protocol.md#0x50--built-in-oled-screen) on every wheel profile classified with `"display": "basic"` and `"displayPanel": "oled"`. Because the firmware drops a built-in screen about 60 s after the last `0x50`, `FanatecDisplayDriver` resends it every **15 s**. Switching back to gear or speed clears the driver's cached text latches so the first telemetry write always goes out, even when the value matches what was shown before the logo.
+On a basic OLED display, the **Screen** tab lets you choose the Fanatec logo or its inverse for driving, idle time, or both. The firmware drops the logo after about a minute, so FanaBridge [refreshes it](reference/protocol.md#0x50--built-in-oled-screen) every 15 seconds.
 
-In wheel profiles, `"displayPanel": "oled"` alongside `"display": "basic"` marks a basic OLED display and enables both logo options; `"displayPanel": "segment"` marks a physical LED 7-segment display. Profiles created by the New Profile Wizard omit `displayPanel`, and it can be added to a profile JSON file by hand. Changing a profile override in a way that adds or removes built-in screens requires a SimHub restart, because SimHub builds the Screen tab once per session.
+**Opening the tuning menu pauses logo refreshes.** On the Button Module Rally, a refresh would cover the menu while leaving it open. When you close the menu, the logo returns on the next frame. If the idle timer expired while you were in the menu, the display clears instead.
+
+FanaBridge watches the [tuning button](reference/protocol.md#the-tuning-menu-button) while either logo option is configured. It treats a short tap as opening or closing the menu. A hold of at least 1.5 seconds can switch menu modes, so releasing it leaves an open menu marked open. FanaBridge never assumes the menu closed just because you stopped pressing buttons.
+
+If the menu was already open when tracking began, FanaBridge can detect it when a setting changes at the wheel. It needs two different [tuning reports](threading.md#tracking-the-oled-tuning-menu) to do this. If FanaBridge cannot read the button, logo refreshes continue and may cover the menu.
+
+**Custom profiles.** Set `"display": "basic"` and `"displayPanel": "oled"` to enable the logo choices. Use `"segment"` for a physical 7-segment display. The New Profile Wizard omits `displayPanel`, so add it by hand if needed. Restart SimHub after a profile change that adds or removes the logo choices.
 
 ### Sharing the encoder across devices and tests
 

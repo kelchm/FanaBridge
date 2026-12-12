@@ -64,6 +64,10 @@ namespace FanaBridge.Devices
         private readonly DisplayButtonFollower _displayButton;
         private readonly Func<bool?> _displayButtonTouched;
         private readonly Action<byte[], long> _handleItmPushWithButton;
+
+        // Follows the tuning menu on basic OLED wheels using built-in logo screens
+        // so periodic 0x50 refreshes pause while the menu is open and repaint on close.
+        private readonly TuningMenuFollower _tuningMenu;
         // The display id the ITM driver was built against; an override changing
         // it hot-swaps the driver (deviceId is a ctor-fixed value).
         private byte _itmDeviceId;
@@ -113,6 +117,12 @@ namespace FanaBridge.Devices
 
         // Test seam for deterministic ITM lifecycle timing in end-to-end device tests.
         internal Func<long> ItmClockForTest;
+
+        // Test seams for deterministic basic-OLED tuning-menu tracking without hardware.
+        internal Func<object, Core.Transport.ButtonPlace?> LocateTuningButtonForTest;
+        internal Func<object, Action<byte[], int>, Core.Transport.IInputWatch> WatchCol01ForTest;
+        internal Func<long> TuningClockForTest;
+        internal Func<DateTime> DisplayClockForTest;
 
         /// <summary>Test hook: the generation the cached drivers were built against.</summary>
         internal FanatecPlugin BoundPluginForTest => _boundPlugin;
@@ -219,6 +229,19 @@ namespace FanaBridge.Devices
                 _displayButton.OnPushHandling(readAtMs);
                 _itmDisplay?.OnSubscriptionReport(report);
             };
+
+            _tuningMenu = new TuningMenuFollower(
+                transport => LocateTuningButtonForTest != null
+                    ? LocateTuningButtonForTest(transport)
+                    : (transport as Core.Transport.FanatecTransport)
+                        ?.LocateCol01Button(DisplayButtonTracker.TuningMenuButton),
+                (transport, onReport) => WatchCol01ForTest != null
+                    ? WatchCol01ForTest(transport, onReport)
+                    : (transport as Core.Transport.FanatecTransport)?.WatchCol01Input(onReport),
+                (transport, onReport) => (transport as Core.Transport.IDeviceTransport)?.TuningReports.Tap(onReport),
+                () => TuningClockForTest != null ? TuningClockForTest() : Core.Transport.ReportClock.NowMs,
+                () => PluginResolver()?.Tuning?.IsHostOperationActive == true,
+                message => SimHub.Logging.Current.Info("FanaBridge: " + message));
 
             // Everything SimHub raises has to reach subscribers of the hiding
             // event, or a device that hides one property would go quiet on all
@@ -404,6 +427,7 @@ namespace FanaBridge.Devices
             // lazily (DataUpdate builds them on demand from the live plugin).
             _displayManager = null;
             _itmDisplay = null;
+            _tuningMenu.Stop();
             // Clear the status cache the instant the driver is invalidated (not just at the
             // rebuild site) so the Device Status row can never read a disposed generation's
             // description in the window before the new driver publishes (issue #37 path).
@@ -682,9 +706,19 @@ namespace FanaBridge.Devices
             if (!displayTest && _displayTestWasActive)
             {
                 _displayManager?.OnDisplayTestEnded();
+                _tuningMenu.Reset();
                 _legacyBlanked = false;
             }
             _displayTestWasActive = displayTest;
+
+            // Follow the tuning menu only on basic OLED wheels that actually use a
+            // built-in logo screen (in-game or idle), so no extra col01 handle is
+            // opened for 7-segment or non-logo configurations. Include WheelChangeCount
+            // so reseating the same wheel starts a fresh tracker.
+            _tuningMenu.Follow(
+                frameCaps.HasLogoScreens && UsesBuiltInLogo(_displaySettings),
+                device,
+                snap.WheelCode + "/" + snap.ModuleCode + "#" + snap.WheelChangeCount);
 
             // Switched away from ITM (e.g. override to a basic-display profile,
             // or capabilities went empty after deleting the wheel's last profile):
@@ -904,6 +938,7 @@ namespace FanaBridge.Devices
                 _itmDisplay?.RestoreItmIfOwed();
             _itmDisplay?.Stop();
             _displayButton.Stop();
+            _tuningMenu.Stop();
             _itmWasRunning = false;
             // Reset the one-shot error latch so a reconnect can log again. Leave
             // _legacyBlanked intact: a display already blanked and released must
@@ -941,6 +976,15 @@ namespace FanaBridge.Devices
             }
         }
 
+        internal static bool UsesBuiltInLogo(DisplaySettings settings)
+        {
+            if (settings == null) return false;
+            return settings.DisplayMode == DisplaySettings.ModeLogo
+                || settings.DisplayMode == DisplaySettings.ModeLogoInverted
+                || settings.IdleDisplayMode == DisplaySettings.IdleModeLogo
+                || settings.IdleDisplayMode == DisplaySettings.IdleModeLogoInverted;
+        }
+
         /// <summary>
         /// Drives the 7-segment / basic OLED display (the legacy page on ITM wheels).
         /// Mode "None" and idle screens are decided inside <see cref="FanatecDisplayDriver"/>
@@ -953,7 +997,11 @@ namespace FanaBridge.Devices
             // a driver built around one could only throw.
             if (_displayManager == null && plugin.Display != null)
             {
-                _displayManager = new FanatecDisplayDriver(plugin.Display, _displaySettings, hasLogoScreens);
+                _displayManager = new FanatecDisplayDriver(
+                    plugin.Display, _displaySettings, hasLogoScreens,
+                    clock: DisplayClockForTest,
+                    isTuningMenuOpen: () => _tuningMenu.IsOpen,
+                    tuningMenuTransitionCount: () => _tuningMenu.TransitionCount);
                 SimHub.Logging.Current.Info(
                     "FanatecWheelDeviceInstance[" + _config.Capabilities.Name + "]: Created display manager");
             }
@@ -1007,6 +1055,7 @@ namespace FanaBridge.Devices
                     _itmDisplay?.RestoreItmIfOwed();
                 _itmDisplay?.Stop();
                 _displayButton.Stop();
+                _tuningMenu.Stop();
             }
             catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
 

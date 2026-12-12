@@ -17,6 +17,9 @@ namespace FanaBridge.Display.Drivers
 
         private readonly DisplayEncoder _display;
         private readonly Func<DateTime> _clock;
+        private readonly Func<bool> _isTuningMenuOpen;
+        private readonly Func<int> _tuningMenuTransitionCount;
+        private int _knownTuningTransitions;
         private volatile DisplaySettings _settings;
 
         private string _currentText = "";
@@ -60,12 +63,17 @@ namespace FanaBridge.Display.Drivers
             DisplayEncoder display,
             DisplaySettings settings,
             bool hasLogoScreens = false,
-            Func<DateTime> clock = null)
+            Func<DateTime> clock = null,
+            Func<bool> isTuningMenuOpen = null,
+            Func<int> tuningMenuTransitionCount = null)
         {
             _display = display ?? throw new ArgumentNullException(nameof(display));
             _settings = settings ?? new DisplaySettings();
             HasLogoScreens = hasLogoScreens;
             _clock = clock ?? (() => DateTime.UtcNow);
+            _isTuningMenuOpen = isTuningMenuOpen;
+            _tuningMenuTransitionCount = tuningMenuTransitionCount;
+            _knownTuningTransitions = tuningMenuTransitionCount != null ? tuningMenuTransitionCount() : 0;
             _knownWrites = display.WriteCount;
             _noGame = new NoGameTimer(_settings.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode,
                 _settings.IdleDisplayMinutes);
@@ -149,17 +157,33 @@ namespace FanaBridge.Display.Drivers
                 ResetRenderedState();
             }
 
+            // A tuning-menu open+close cycle may complete entirely between two display
+            // frames, leaving the OLED dark without Update ever seeing IsTuningMenuOpen()
+            // true. Drop the built-in screen latch so the logo repaints on this frame.
+            if (_tuningMenuTransitionCount != null)
+            {
+                int tuningTransitions = _tuningMenuTransitionCount();
+                if (tuningTransitions != _knownTuningTransitions)
+                {
+                    _knownTuningTransitions = tuningTransitions;
+                    _shownBuiltInScreen = null;
+                    _lastScreenSentAt = DateTime.MinValue;
+                }
+            }
+
             DisplayContent content = DisplayDecision.Decide(
                 gameRunning, hasTelemetry, settings, HasLogoScreens, idleElapsed);
 
             switch (content)
             {
                 case DisplayContent.LeaveAlone:
+                    if (_hasContent && IsTuningMenuOpen())
+                        return;
                     HandBack();
                     return;
 
                 case DisplayContent.Blank:
-                    if (_hasContent)
+                    if (_hasContent && !IsTuningMenuOpen())
                         Clear();
                     return;
 
@@ -242,8 +266,20 @@ namespace FanaBridge.Display.Drivers
         // DISPLAY MODES
         // =====================================================================
 
+        private bool IsTuningMenuOpen() => _isTuningMenuOpen != null && _isTuningMenuOpen();
+
         private void UpdateBuiltInScreen(byte screen, DateTime now)
         {
+            if (IsTuningMenuOpen())
+            {
+                // Hardware-confirmed on PBMR: col01 0x50 overwrites the OLED while leaving
+                // the firmware inside the tuning menu, and closing the menu leaves the OLED
+                // blank. Forget the last send so the first frame after close repaints at once.
+                _shownBuiltInScreen = null;
+                _lastScreenSentAt = DateTime.MinValue;
+                return;
+            }
+
             // A clock set backwards must not hold the resend off past the revert.
             TimeSpan sinceSent = now - _lastScreenSentAt;
             if (_shownBuiltInScreen == screen
