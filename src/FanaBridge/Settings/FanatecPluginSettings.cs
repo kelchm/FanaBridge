@@ -101,12 +101,13 @@ namespace FanaBridge.Settings
         }
 
         /// <summary>Records the last stamp for <paramref name="variant"/>; a null
-        /// <paramref name="name"/> with no pending name records user ownership.</summary>
-        internal void SetControlMapperStamp(string variant, string name, bool fromDevice, string pendingName = null)
+        /// <paramref name="name"/> with no pending names records user ownership.</summary>
+        internal void SetControlMapperStamp(string variant, string name, bool fromDevice,
+            HashSet<string> pendingNames = null)
         {
             if (string.IsNullOrEmpty(variant)) return;
             var next = CaseInsensitive(_controlMapperStamps);
-            next[variant] = new ControlMapperStamp { Name = name, FromDevice = fromDevice, PendingName = pendingName };
+            next[variant] = new ControlMapperStamp { Name = name, FromDevice = fromDevice, PendingNames = pendingNames };
             _controlMapperStamps = next;
         }
 
@@ -134,9 +135,9 @@ namespace FanaBridge.Settings
         /// </summary>
         public bool FromDevice { get; set; }
 
-        /// <summary>On upgrade, a possible old stamp awaiting the device's first name.</summary>
-        public string PendingName { get; set; }
+        /// <summary>On upgrade, names awaiting comparison with the first device name.</summary>
+        public HashSet<string> PendingNames { get; set; }
 
-        internal bool IsUsers => string.IsNullOrEmpty(Name) && string.IsNullOrEmpty(PendingName);
+        internal bool IsUsers => string.IsNullOrEmpty(Name) && (PendingNames == null || PendingNames.Count == 0);
     }
 }

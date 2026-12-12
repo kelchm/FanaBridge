@@ -422,7 +422,7 @@ namespace FanaBridge.ControlMapper
 
                 // Every mapping of this variant is judged against the same record.
                 bool sawMapping = false, carriesOurs = false;
-                string pendingName = null;
+                HashSet<string> pendingNames = null;
                 foreach (object csm in maps)
                 {
                     object desc = csm != null ? GetProp(csm, "ControllerDescription") : null;
@@ -436,10 +436,10 @@ namespace FanaBridge.ControlMapper
                     bool matches = string.Equals(current, friendly, StringComparison.Ordinal);
                     if (!IsOurs(current, matches && fromDevice, last, snap))
                     {
-                        // An old device stamp may precede registration. Only the unchanged
-                        // name can be adopted when the device first answers.
-                        if (!fromDevice && (last == null || current == last.PendingName))
-                            pendingName = current;
+                        // Until the device registers, any one of the original names
+                        // could be its old stamp. Never add a later user edit.
+                        if (!fromDevice && (last == null || last.PendingNames?.Contains(current) == true))
+                            (pendingNames ??= new HashSet<string>(StringComparer.Ordinal)).Add(current);
                         continue;
                     }
 
@@ -454,17 +454,16 @@ namespace FanaBridge.ControlMapper
                 }
                 if (!sawMapping) return;
 
-                if (carriesOurs)
-                {
-                    bool recorded = last != null && last.FromDevice == fromDevice
-                        && string.Equals(last.Name, friendly, StringComparison.Ordinal);
-                    if (!recorded) settings?.SetControlMapperStamp(id, friendly, fromDevice);
-                }
-                else if (last == null || last.Name != null || last.PendingName != pendingName)
-                {
-                    // With no pending upgrade, only clearing a user's name resumes stamping.
-                    settings?.SetControlMapperStamp(id, null, fromDevice: false, pendingName);
-                }
+                // A fallback stamp and a pending legacy name can coexist on
+                // different mappings. Keep both until the device first answers.
+                string stamp = carriesOurs ? friendly : null;
+                bool deviceStamp = carriesOurs && fromDevice;
+                if (last != null && last.Name == stamp && last.FromDevice == deviceStamp &&
+                    (pendingNames == null ? last.PendingNames == null :
+                        last.PendingNames != null && pendingNames.SetEquals(last.PendingNames)))
+                    return;
+
+                settings?.SetControlMapperStamp(id, stamp, deviceStamp, pendingNames);
             }
             catch (Exception ex)
             {
@@ -484,7 +483,7 @@ namespace FanaBridge.ControlMapper
             if (string.IsNullOrEmpty(current)) return true;
             if (last == null)
                 return matchesDeviceName || FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, current);
-            return current == last.Name || (matchesDeviceName && current == last.PendingName);
+            return current == last.Name || (matchesDeviceName && last.PendingNames?.Contains(current) == true);
         }
 
         private static bool SetCustomName(object desc, string name)

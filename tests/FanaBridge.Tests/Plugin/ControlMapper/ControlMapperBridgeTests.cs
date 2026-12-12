@@ -1023,6 +1023,43 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             Assert.Equal("Y", mapping.CustomName);
         }
 
+        [Theory]
+        [InlineData(false, "My GT3 Rim")]
+        [InlineData(true, "My GT3 Rim")]
+        [InlineData(false, null)]
+        [InlineData(true, null)]
+        public void StampFriendlyNames_LateRegistration_RecognisesLegacyStampInEitherOrder(
+            bool legacyFirst, string? otherName)
+        {
+            var (bridge, pm, _, _) = NewSetup();
+            Assert.True(bridge.EnsureRegistered(pm));
+            var maps = ((IFakeControlMapper)pm.Plugin!).Settings.ControllerMappings;
+            var legacy = new FakeControllerDescription
+            {
+                VendorID = FanaBridgeVariantProvider.FanatecVendorId, ProductId = 0x0020,
+                Variant = BmwVariant, CustomName = "Old device name",
+            };
+            var other = AddBmwMapping(legacy, otherName);
+            maps.Add(new FakeControllerSourceMapping { ControllerDescription = legacyFirst ? legacy : other });
+            maps.Add(new FakeControllerSourceMapping { ControllerDescription = legacyFirst ? other : legacy });
+            var settings = new FanatecPluginSettings();
+            var snap = BmwSnapshot();
+
+            bridge.StampFriendlyNames(snap, deviceName: null, settings);
+            var pending = settings.GetControlMapperStamp(BmwVariant);
+            bridge.StampFriendlyNames(snap, deviceName: null, settings);
+            Assert.Same(pending, settings.GetControlMapperStamp(BmwVariant));
+            // A newly stamped fallback can disappear before registration.
+            if (otherName == null)
+                maps.RemoveAt(legacyFirst ? 1 : 0);
+            bridge.StampFriendlyNames(snap, "Old device name", settings);
+            bridge.StampFriendlyNames(snap, "New device name", settings);
+
+            Assert.Equal("New device name", legacy.CustomName);
+            if (otherName != null)
+                Assert.Equal(otherName, other.CustomName);
+        }
+
         [Fact]
         public void StampFriendlyNames_TwoMappings_OnlyTheStampedOneFollows()
         {
