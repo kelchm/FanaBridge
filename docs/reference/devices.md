@@ -128,6 +128,8 @@ The Linux [`hid-fanatecff`](https://github.com/gotzl/hid-fanatecff) driver lists
 | `0x0005` | CSL Elite Wheel Base+ (PS4) |
 | `0x0007` | Podium Wheel Base DD2 |
 
+FanaBridge's [converter probe](../../src/FanaBridge.Core/Diagnostics/ConverterCaptureProbe.cs) also lists `0x0005` and `0x0020` for wired SRM converters. Only `0x0020` has appeared in an SRM hardware report here.
+
 ### Base ITM Display
 
 Only three wheelbases have a built-in ITM display:
