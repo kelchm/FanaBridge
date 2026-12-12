@@ -86,10 +86,10 @@ An encoding that packs three bits per color channel into two bytes. The [RevStri
 ## HID Protocol
 
 ### col01
-The HID collection that carries 8-byte output reports for 7-segment displays, legacy LEDs, clutch bite point, display ownership and report triggers. Its input reports can be longer. See [col01 framing](reference/protocol.md#col01-reports).
+The HID collection for controller input and 8-byte legacy output commands. Most output reports begin `[ReportID, F8, 09, …]`. The report ID is typically `0x01` on col03-capable bases and `0x00` on col01-only bases. Input reports can be longer. See [col01 framing](reference/protocol.md#col01-reports).
 
 ### col02
-The HID collection used for game controller input. Check the [input report length](reference/protocol.md#hid-collections) in the device descriptor.
+The OS HID driver exposes button states, encoder positions and axis values as game controller input. The host sends display and lighting commands over col01 or col03. See [HID collections](reference/protocol.md#hid-collections) for report lengths.
 
 ### col03
 The 64-byte HID collection for system reports, RGB565 LED control, ITM displays and tuning. Output reports start with `0xFF`. [Availability varies by device](reference/devices.md#col03-capability).

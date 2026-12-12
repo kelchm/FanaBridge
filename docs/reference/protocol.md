@@ -91,13 +91,15 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
 
 ## HID Collections
 
-Check the HID descriptor for the collections present and the input and output report lengths. The following sizes were observed on a CSL Elite+ (PS4) with a P1 wheel.
+The host identifies each collection and its report lengths from the HID descriptor. Check the input and output lengths separately.
 
-| Collection | Input (bytes) | Output (bytes) | Typical use |
-|---|---:|---:|---|
-| **col01** | 34 | 8 | Controller input, legacy LEDs, 7-segment display, configuration commands |
-| **col02** | 34 | 8 | Controller input |
-| **col03** | 64 | 64 | System reports, modern LEDs, ITM displays and tuning on compatible hardware |
+| Collection | Role | Reports |
+|---|---|---|
+| **col01** | Controller input and legacy control commands | 8-byte output. Input length varies by device. |
+| **col02** | Game controller input | Read the input length from the descriptor. |
+| **col03** | System reports, modern LEDs, ITM and tuning | 64-byte input and output where present |
+
+For example, on a CSL Elite+ (PS4) with a P1 wheel, both col01 and col02 advertised 34-byte input and 8-byte output reports. The descriptor lists the output capacity of col02 even though the control commands documented here use col01 or col03.
 
 ### col01 — Legacy Control (8 bytes)
 
@@ -107,7 +109,7 @@ The original control channel, used by older wheels and for commands that predate
 
 ### col02 — Input
 
-The OS HID driver exposes button states, encoder positions and axis values to games. The descriptor's output length does not describe the size of these input reports.
+The OS HID driver exposes button states, encoder positions and axis values to games through the standard game controller interface.
 
 ### col03 — Modern Control (64 bytes)
 
@@ -237,7 +239,9 @@ Selects how the rim interprets subsequent [`0x08`](#0x08--rev-led-data-bitmask--
 | `00 07` (blue) | `0x07` with `0x00` | color |
 | `00 38` (red) | `0x07` with `0x00` | color |
 
-The driver switches modes only on transitions. The bytes `01 00` can encode either the bitmask for LED 0 or an intermediate RGB333 green value (`r=0, g=4, b=0`). Sending them can put a RevStripe wheel into pattern mode. Subsequent writes act as bitmasks. The stripe lights in a fixed color when bit 0 of `data_lo` is set and stays dark otherwise. Pure red or pure blue returns it to color mode.
+Fanatec's driver infers the intended mode from the `0x08` payload because `01 00` is ambiguous. It can mean LED 0 alone in a bitmask or an intermediate RGB333 green value (`r=0, g=4, b=0`). The driver injects `0x07` only when the mode changes.
+
+In pattern mode, the stripe lights in a fixed color when bit 0 of `data_lo` is set. Green, cyan, yellow and white all set that bit. Pure red or pure blue switches the driver back to color mode.
 
 #### 0x08 — Rev LED Data (Bitmask / Color)
 
