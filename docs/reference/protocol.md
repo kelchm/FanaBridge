@@ -698,7 +698,7 @@ Live updates and READ replies share a layout and carry no request ID. Discard qu
 
 A WRITE starts with `FF 03 00` and carries 61 payload bytes. Keep the setup byte from the read. The effect of writing to an inactive setup is unknown.
 
-**Reports after a WRITE.** Fanatec's software sent the following sequences on hardware. In both, the [col01 trigger](#0x06--report-trigger--ack) uses SubId 2.
+**Reports after a WRITE.** Fanatec's software sent the following sequences on hardware. In both, the [col01 trigger](#0x06--report-trigger--ack) (`0x06`) uses SubId 2.
 
 | Operation | After each col03 WRITE | Tuning report from the base |
 |---|---|---|
