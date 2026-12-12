@@ -99,7 +99,7 @@ All Fanatec wheelbases connect to the host PC via USB and expose HID endpoints f
 
 The SDK assigns a model number even to bases without a system report. For example, `CSLE_1_1` is model 4 in the SDK. On a base that returns `FF 08`, the low byte of `SystemConfig` can provide a [BaseType hint](#identification-hierarchy) when its high byte is zero.
 
-**col03 Support** describes the HID collection exposed on Windows. **Tuning over USB** covers tuning through Fanatec's Windows software. The [Linux driver](https://github.com/gotzl/hid-fanatecff/blob/22b21121e66f34140002a9d8651dbe0a684d3ac3/hid-ftec.c#L1237-L1242) enables tuning for `0x0E03`. We haven't tested that path.
+**col03 Support** describes the HID collection exposed on Windows. **Tuning over USB** covers tuning through Fanatec's Windows software. The [Linux driver](https://github.com/gotzl/hid-fanatecff/blob/22b21121e66f34140002a9d8651dbe0a684d3ac3/hid-ftec.c#L1324-L1326) enables tuning for the CSL Elite (`0x0E03`). We haven't tested that path.
 
 **Inferred** entries are estimates based on the hardware generation and known tuning support. [Fanatec documents PC tuning sync](https://forum.fanatec.com/news/introducing-fanalab-beta-version-available-now/page/2/) for the ClubSport V2.5 and CSL Elite+ (PS4), and excludes the ClubSport V2 and CSL Elite rev 1.1. The [tuning protocol](protocol.md#0x03--tuning-menu) uses col03. The ClubSport V1 and CSL Elite rev 1.0 predate the V2 and rev 1.1 respectively. We have no USB captures for these four models (ClubSport V1, V2, V2.5 and CSL Elite rev 1.0).
 

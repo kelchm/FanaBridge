@@ -91,12 +91,12 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
 
 ## HID Collections
 
-The host identifies each collection and its report lengths from the HID descriptor. Check the input and output lengths separately.
+The host identifies each collection and its report lengths from the HID descriptor. Check the input and output lengths separately. The col01 and col02 lengths below were observed on the CSL Elite+ (PS4) and ClubSport DD+.
 
 | Collection | Role | Reports |
 |---|---|---|
-| **col01** | Controller input and legacy control commands | 8-byte output. Input length varies by device. |
-| **col02** | Game controller input | Read the input length from the descriptor. |
+| **col01** | Joystick input and legacy control commands | 34-byte input and 8-byte output |
+| **col02** | Joystick input | 34-byte input and 8-byte output |
 | **col03** | System reports, modern LEDs, ITM and tuning | 64-byte input and output where present |
 
 ### col01 — Legacy Control (8 bytes)
@@ -107,7 +107,7 @@ The original control channel, used by older wheels and for commands that predate
 
 ### col02 — Input
 
-col02 is a second HID joystick collection. On the CSL Elite+ (PS4) and ClubSport DD+ we checked, both col01 and col02 advertised joystick input (usage `0001/0004`), with 34-byte input reports and 8-byte output reports. FanaBridge reads the [tuning-menu button](#the-tuning-menu-button) on col01. Any additional role for col02 is unknown.
+col02 is a second HID joystick collection. Both collections advertised the same joystick usage (`0001/0004`) and report lengths on the tested bases. The [tuning-menu button](#the-tuning-menu-button) is reported on col01. Any additional role for col02 is unknown.
 
 ### col03 — Modern Control (64 bytes)
 
