@@ -28,7 +28,7 @@ The Fanatec ecosystem consists of four hardware categories:
   - [RGB LED Support](#rgb-led-support)
   - [Button LEDs](#button-leds)
   - [Display Capabilities](#display-capabilities)
-  - [APM (Advanced Paddle Mode)](#apm-advanced-paddle-mode)
+  - [Analogue clutch paddle mode](#analogue-clutch-paddle-mode)
   - [Wheel Protocol Summary](#wheel-protocol-summary)
 - [Hubs](#hubs)
   - [Hub Types](#hub-types)
@@ -306,17 +306,20 @@ Built-in logo screens via col01 operation [`0x50`](protocol.md#0x50--built-in-ol
 | GTSWX | OLED (ITM) | 3 | Dedicated GTSWX ITM pages |
 | PSWBENT | LCD | 4 | 3.4" 800x800, dedicated Bentley ITM pages |
 
-### APM (Advanced Paddle Mode)
+<a id="apm-advanced-paddle-mode"></a>
 
-These wheels have a rotary control for analogue paddle mode. The [APM tuning field](protocol.md#apm-capable-wheels) also responds to menu changes on a Podium Hub with the Button Module Endurance.
+### Analogue clutch paddle mode
 
-| Code |
-|------|
-| CSLESWMCL |
-| CSSWFORMV2 |
-| CSLESWMCLV2 |
-| CSLSWGT3 |
-| CSSWFORMV3 |
+These wheels have a rotary control for [analogue clutch paddle mode (ACP)](../terminology.md#analogue-clutch-paddle-mode). The available functions depend on the paddles fitted.
+
+| Wheel | Code |
+|---|---|
+| CSL Elite McLaren GT3 V1 and V2 | `CSLESWMCL`, `CSLESWMCLV2` |
+| ClubSport Formula V2 and V2.5 | `CSSWFORMV2` |
+| ClubSport Formula V3 | `CSSWFORMV3` |
+| CSL GT3 | `CSLSWGT3` |
+
+The [tuning field](protocol.md#tuning-payload-structure) can also change on a hub. On a Podium Hub with the Button Module Endurance, changing ACP in the tuning menu changed payload byte 17.
 
 ### Wheel Protocol Summary
 
