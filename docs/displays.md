@@ -1,8 +1,18 @@
 # Displays
 
-How FanaBridge drives wheel and button-module displays on top of the HID commands in the [protocol reference](reference/protocol.md). Each wheel profile declares `"display"` as `"none"`, `"basic"` (a 3-digit LED 7-segment or basic OLED screen driven over col01), or `"itm"` (a graphical multi-page telemetry display driven over col03, with an optional col01 Legacy page).
+The [supported devices table](supported-devices.md) lists the panel on each wheel or button module. The profile's `display` field selects how FanaBridge drives it.
 
-## Basic displays (7-segment and basic OLED)
+| Display type | Profile settings | Output |
+|---|---|---|
+| 7-segment LED | `"display": "basic"`, `"displayPanel": "segment"` | Gear or speed on three LED digits |
+| Basic OLED | `"display": "basic"`, `"displayPanel": "oled"` | Gear or speed, plus built-in logo options |
+| ITM OLED or ITM LCD | `"display": "itm"` | With ITM on, telemetry pages and the Legacy page. With ITM off, legacy mode. |
+
+A profile with `"display": "none"` has no display output. See the [protocol reference](reference/protocol.md#displays) for the underlying commands.
+
+<a id="basic-displays-7-segment-and-basic-oled"></a>
+
+## 7-segment LED and basic OLED displays
 
 Basic displays are driven by `FanatecDisplayDriver` over `DisplayEncoder`. The **Screen** tab splits behavior into two independent settings:
 
@@ -42,14 +52,21 @@ The firmware's col03 subscription push is the protocol's only acknowledgment. Fa
 ### No-game behavior and persistent gate cleanup
 
 - **Game exit and start** — when a game stops while **When no game is running** is set to keep the ITM page up, FanaBridge sends `DisplayReset` (`FF 05 05 01`) to clear fields to placeholders while leaving the ITM page visible. When a game starts again from a settled display, FanaBridge switches back to the configured **Starting Page**.
-- **Gating ITM off** — when **When no game is running** blanks the display (immediately or after its time limit), or when the user chooses Basic or Nothing on the Screen tab, FanaBridge sends gate-off (`FF 05 02 00`). While ITM stays disabled and `FanatecService` is running, FanaBridge queues a second gate-off once the 12 s settle window passes, since the service can switch ITM back on while greeting a wheel without emitting a push.
+- **Gating ITM off** — when **When no game is running** blanks the display (immediately or after its time limit), or when the user chooses **Basic (Legacy)** or **Nothing** on the Screen tab, FanaBridge sends gate-off (`FF 05 02 00`). While ITM stays disabled and `FanatecService` is running, FanaBridge queues a second gate-off once the 12 s settle window passes, since the service can switch ITM back on while greeting a wheel without emitting a push.
 - **Restoring the persistent gate on exit** — because the wheel remembers the `FF 05 02` gate across power cycles, any gate-off FanaBridge sent for a reason other than the user turning ITM off (waiting for a game, or an interrupted bring-up or gate cycle) marks a gate-on as owed. When output stops, the plugin shuts down, or the device switches away from ITM, FanaBridge sends gate-on (`FF 05 02 01`) — except when the wheelbase is still connected and now carries a different wheel.
 
 ### Page switching and the Legacy page
 
-Unexpected subscription pushes from the wheel's own controls are adopted immediately rather than fought, except when ITM Recovery identifies a drop to the Legacy page as coming from other software.
+On the **Screen** tab, there are two ways to show gear or speed on an ITM display.
 
-SimHub actions (`ItmNextPage`, `ItmPreviousPage`, `ItmPage*`) post into a thread-safe mailbox on `ItmDisplayDriver` and apply only in `Synced` or `Switching` without changing the saved **Starting Page**. On an ITM device, the optional col01 **Basic (Legacy)** mode drives the Legacy page alongside ITM when enabled, or writes nothing to it when set to `None`.
+- **Legacy page (ITM on).** Select **ITM** for driving. The **Basic (Legacy)** section controls what FanaBridge writes to the last page. Choosing **Nothing** in that section leaves the page available but stops FanaBridge from writing to it. Switch back to telemetry with the wheel or a SimHub control.
+- **Legacy mode (ITM off).** Select **Basic (Legacy)** for driving. FanaBridge switches ITM off and shows gear or speed directly. Select **ITM** again to use telemetry pages.
+
+Both use the same col01 display command, so the gear or speed can look identical. The **Legacy page** has a small **ITM** indicator. **Legacy mode** has no ITM indicator. Character output on the Bentley GT3 LCD is still unverified.
+
+FanaBridge adopts unexpected page changes as soon as it identifies the page from the firmware's subscription push. The exception is a drop to the Legacy page that [ITM Recovery](#itm-recovery) attributes to other software.
+
+SimHub page actions (`ItmNextPage`, `ItmPreviousPage`, `ItmPage*`) can run on any thread. They post requests to a mailbox on `ItmDisplayDriver` under `_actionLock`. The device update thread applies requests only in `Synced` or `Switching` and leaves the saved **Starting Page** unchanged.
 
 ### ITM Recovery
 

@@ -60,7 +60,11 @@ Domain-local fakes live next to their domain; multi-domain doubles live under `T
 
 ## Hub + module devices in SimHub's device list
 
-Every hub + button module is its own SimHub device (`Fanatec_<hub>_<module>`) with its own settings. Listing each of them in SimHub's manual Add-device list would grow it by hubs × modules, so the list shows one card per module and SimHub then asks which hub.
+Every hub + button module is its own SimHub device (`Fanatec_<hub>_<module>`) with its own settings.
+
+The hub-only profile matches when the module byte is zero. For an unrecognized nonzero byte, `FanatecIdentity` keeps the value in a placeholder code such as `UNKNOWN03` for `0x03`. This prevents the hub-only profile from claiming the device and lets a custom profile match that specific combination.
+
+Listing every combination in SimHub's manual Add-device list would repeat each module for every compatible hub. The list shows one card per module, then SimHub asks which hub is attached.
 
 - **The device** is registered as before, but flagged as a non-primary variant, which keeps it out of the manual list. It belongs to no variant group, so when it is attached, SimHub's "devices found on your system" list and FanaBridge's own "Add to SimHub" prompt add exactly that device. (A grouped device that is detected gets its group's primary added in its place, which would be another hub's device.)
 - **The catalog entry** (`ModuleCatalogDescriptor`, id `FanatecCatalog_<hub>_<module>`) exists only for the manual list. A module's entries form one variant group: the first is the module's card, and each is a tile in SimHub's variant chooser. Hubs whose profile is verified on hardware come first. An entry is never detected.

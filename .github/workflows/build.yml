@@ -42,7 +42,7 @@ jobs:
       artifact-name: ${{ steps.package.outputs.artifact-name }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
@@ -69,7 +69,7 @@ jobs:
 
       - name: Cache SimHub install directory
         id: cache-simhub-install
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/simhub-install
           key: ${{ runner.os }}-simhub-install-${{ env.SIMHUB_VERSION }}
@@ -254,7 +254,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ inputs.artifact-label }}
           path: TestResults/
@@ -321,7 +321,7 @@ jobs:
           Write-Host "Artifact: $ArtifactName"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.artifact-name }}
           path: dist/
