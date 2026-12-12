@@ -480,7 +480,7 @@ On every other device (7-segment LED displays and basic OLED displays such as th
 
 ##### 0x50 — Built-In OLED Screen
 
-Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`). Behaviour on other basic OLED devices has not yet been confirmed on hardware.
+Selects one of the four built-in screens used by Fanatec's OLED Display Test. These screens are expected on all known basic OLED displays. The normal and inverted logos have been verified on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and Podium Button Module Rally (`PBMR`).
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x50, <screen>, 0x00, 0x00]
