@@ -78,7 +78,7 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
   - [ITM Parameter IDs](#itm-parameter-ids)
   - [ITM Page Layouts](#itm-page-layouts)
   - [ITM Supported Devices](#itm-supported-devices)
-  - [Analogue clutch paddle mode](#analogue-clutch-paddle-mode)
+  - [Analog clutch paddle mode](#analog-clutch-paddle-mode)
 
 ---
 
@@ -754,7 +754,7 @@ A notification can arrive before the first trigger pair finishes. Whether the tr
 | 14 | 16 | 17 | BRG | Brake setting, assignment uncertain |
 | 15 | 17 | 18 | FEI | Force effect intensity. Raw values 0, 10, …, 100 map directly to the displayed value. |
 | 16 | 18 | 19 | MPS | Multi-position switch mode, 0 = Encoder, 1 = Pulse, 2 = Constant, 3 = Auto |
-| 17 | 19 | 20 | ACP | [Analogue clutch paddle mode](#analogue-clutch-paddle-mode), 1–4. Only 1 and 2 observed. |
+| 17 | 19 | 20 | ACP | [Analog clutch paddle mode](#analog-clutch-paddle-mode), 1–4. Only 1 and 2 observed. |
 | 18 | 20 | 21 | INT | Force feedback interpolation, 0–20 with 0 = Off |
 | 19 | 21 | 22 | NIN | Natural inertia, 0–100 |
 | 20 | 22 | 23 | FUL | FullForce, 0–100 |
@@ -1401,6 +1401,8 @@ ITM display support depends on the wheelbase, steering wheel, and button module 
 
 <a id="apm-capable-wheels"></a>
 
-### Analogue clutch paddle mode
+<a id="analogue-clutch-paddle-mode"></a>
 
-Payload offset 17 records the selected paddle mode. It does not indicate whether an [Advanced Paddle Module](../terminology.md#apm-advanced-paddle-module) is fitted. On a Podium Hub with a Button Module Endurance, changing ACP in the tuning menu switched this byte between `0x01` and `0x02`. No other payload byte changed. See [how to select ACP by wheel](devices.md#analogue-clutch-paddle-mode).
+### Analog clutch paddle mode
+
+Payload offset 17 records the selected paddle mode. It does not indicate whether an [Advanced Paddle Module](../terminology.md#apm-advanced-paddle-module) is fitted. On a Podium Hub with a Button Module Endurance, changing ACP in the tuning menu switched this byte between `0x01` and `0x02`. No other payload byte changed. See [how to select ACP by wheel](devices.md#analog-clutch-paddle-mode).

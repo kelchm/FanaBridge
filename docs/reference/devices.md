@@ -28,7 +28,7 @@ The Fanatec ecosystem consists of four hardware categories:
   - [RGB LED Support](#rgb-led-support)
   - [Button LEDs](#button-leds)
   - [Display Capabilities](#display-capabilities)
-  - [Analogue clutch paddle mode](#analogue-clutch-paddle-mode)
+  - [Analog clutch paddle mode](#analog-clutch-paddle-mode)
   - [Wheel Protocol Summary](#wheel-protocol-summary)
 - [Hubs](#hubs)
   - [Hub Types](#hub-types)
@@ -307,9 +307,11 @@ Built-in logo screens via col01 operation [`0x50`](protocol.md#0x50--built-in-ol
 
 <a id="apm-advanced-paddle-mode"></a>
 
-### Analogue clutch paddle mode
+<a id="analogue-clutch-paddle-mode"></a>
 
-[Analogue clutch paddle mode (ACP)](../terminology.md#analogue-clutch-paddle-mode) works with built-in paddles as well as add-on paddles. For example, the [CSL GT3](https://www.fanatec.com/us/en/explorer/products/steering-wheel/csl-sw-gt3-s/) has its own analogue paddles and a mode selector. Its design [does not accept a separate paddle module](https://help.fanatec.com/hc/en-us/articles/48647345990801-Paddle-Module-FAQ).
+### Analog clutch paddle mode
+
+[Analog clutch paddle mode (ACP)](../terminology.md#analog-clutch-paddle-mode) works with built-in paddles as well as add-on paddles. For example, the [CSL GT3](https://www.fanatec.com/us/en/explorer/products/steering-wheel/csl-sw-gt3-s/) has its own analog paddles and a mode selector. Its design [does not accept a separate paddle module](https://help.fanatec.com/hc/en-us/articles/48647345990801-Paddle-Module-FAQ).
 
 | Wheel | Code | Paddle mode control |
 |---|---|---|

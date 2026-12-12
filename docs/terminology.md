@@ -19,7 +19,7 @@ A mounting platform with an **active** PCB/MCU and a quick-release connection to
 An accessory that attaches to a **hub** (never a standalone wheel) via USB-C. Provides LEDs, displays, buttons, and encoders. The module's capabilities become the hub's effective capabilities. Identified by the [system report](#system-report-identity) module byte (`0x1F`). See [Button Modules](reference/devices.md#button-modules) for specific modules and their capabilities.
 
 ### APM (Advanced Paddle Module)
-The [Podium Advanced Paddle Module](https://www.fanatec.com/us/en/p/sim-racing-accessories/P_APM/podium-advanced-paddle-module) adds shifters and analogue clutch paddles. [Compatible hardware](https://help.fanatec.com/hc/en-us/articles/48647345990801-Paddle-Module-FAQ) includes the Podium Hub, ClubSport Universal Hub V2 and several standalone wheels, including the ClubSport Formula V2.5 and V3.
+The [Podium Advanced Paddle Module](https://www.fanatec.com/us/en/p/sim-racing-accessories/P_APM/podium-advanced-paddle-module) adds shifters and analog clutch paddles. [Compatible hardware](https://help.fanatec.com/hc/en-us/articles/48647345990801-Paddle-Module-FAQ) includes the Podium Hub, ClubSport Universal Hub V2 and several standalone wheels, including the ClubSport Formula V2.5 and V3.
 
 ### Compositional Capability Model
 The principle that a hub's effective capabilities are determined by the combination of its native features plus the attached module's features. This is not hardcoded to specific modules — if a new module were released, any compatible hub would gain its capabilities. See [Button Modules](reference/devices.md#button-modules).
@@ -127,13 +127,15 @@ The setting that determines how rotary switches report their positions. Each set
 
 <a id="apm-advanced-paddle-mode"></a>
 
-### Analogue clutch paddle mode
-**ACP** controls how the analogue clutch paddles behave, whether they are built into the wheel or supplied by an [APM](#apm-advanced-paddle-module). Depending on the [wheel](reference/devices.md#analogue-clutch-paddle-mode), select the mode with a dedicated switch or in the tuning menu.
+<a id="analogue-clutch-paddle-mode"></a>
 
-Older software called this setting **Analogue Paddle Mode** (`APM`). [Fanatec renamed the setting to ACP](https://forum.fanatec.com/topic/6790-fanatec-driver-431beta-for-csl-csw-and-podium-wb-all-wheels/). This guide uses **APM** for the [physical module](#apm-advanced-paddle-module).
+### Analog clutch paddle mode
+**ACP** controls how the analog clutch paddles behave, whether they are built into the wheel or supplied by an [APM](#apm-advanced-paddle-module). Depending on the [wheel](reference/devices.md#analog-clutch-paddle-mode), select the mode with a dedicated switch or in the tuning menu.
+
+Older software called this setting **Analog Paddle Mode** (`APM`). [Fanatec renamed the setting to ACP](https://forum.fanatec.com/topic/6790-fanatec-driver-431beta-for-csl-csw-and-podium-wb-all-wheels/). This guide uses **APM** for the [physical module](#apm-advanced-paddle-module).
 
 ### CBP (Clutch Bite Point)
-The engagement threshold for analogue clutch paddles, from 0 to 100. The [clutch bite point command](reference/protocol.md#0x17--set-clutch-bite-point) uses col01 independently of the col03 tuning report.
+The engagement threshold for analog clutch paddles, from 0 to 100. The [clutch bite point command](reference/protocol.md#0x17--set-clutch-bite-point) uses col01 independently of the col03 tuning report.
 
 ---
 
