@@ -1098,9 +1098,9 @@ With the service stopped, nothing else was seen writing to the display, apart fr
 
 #### The Tuning-Menu Button
 
-The base reports a press as HID Button 28 (usage page 9) on col01. The bit stays set while the button is held. Read its position from the HID report descriptor. On a Podium DD+ it was bit `0x80` of byte 4 in report ID 1 (34 bytes).
+On a Podium Hub with either the Endurance or Rally module, the tuning-menu button reports as HID Button 28 (usage page 9) on col01. The bit stays set while held. Other wheels with a tuning button are expected to use the same HID usage. Read its location from the descriptor. On the ClubSport DD+ it was mask `0x80` at byte 4 of report ID 1 (34 bytes).
 
-Windows delivered reports when inputs changed. A stationary wheel could go seconds without a report, so silence does not imply a release. A second input handle worked alongside the game controller and Fanatec's service.
+Windows delivered tens to hundreds of reports per second while the wheel turned. A stationary wheel could go seconds without a report, so silence does not imply a release. A second input handle worked alongside the game controller and Fanatec's service.
 
 | Module on Podium Hub | Observed behavior |
 |---|---|
@@ -1109,7 +1109,7 @@ Windows delivered reports when inputs changed. A stationary wheel could go secon
 
 On the PBME, holding the button and turning the FunkySwitch changes the ITM page. The new subscription arrived while the button was held or within about 100 ms of release. That timing can help distinguish a page change at the wheel from a request by other software.
 
-On the PBMR with a ClubSport DD+, the menu stayed open for at least 30 seconds without input. The five trailing vendor bytes showed no menu-state flag. D-pad navigation produced no corresponding col01 button events, but changing a value or setup produced a col03 [tuning report](#0x03--tuning-menu).
+On the PBMR with a ClubSport DD+, the menu stayed open for more than 50 seconds without input. The five trailing vendor bytes showed no menu-state flag. D-pad navigation produced no corresponding col01 button events, but changing a value or setup produced a col03 [tuning report](#0x03--tuning-menu).
 
 ### 0x08 — System Report (Identity)
 

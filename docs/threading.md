@@ -18,7 +18,7 @@ Observed with SimHub 9.13.7 (see `.simhub-version` for the version the build cur
 |--------|-------------|-------|
 | **Plugin update thread** (`FanatecPlugin.DataUpdate`) | `ConnectionMonitor` (connect, heartbeat, reconnect, pending `ForceReconnect`), `FanatecWheelbase.UpdateIdentity()` (drain identity/ITM/SRM queues, settle, commit), Control Mapper reconcile. | Never do unbounded work; never wait on the UI thread while holding a FanaBridge lock. |
 | **`Init`, `End`, `FinalizePlugin`** (SimHub) | `Init` builds the hardware core once per plugin object and attempts initial connect. `End` only saves settings (core stays alive across manager restarts). `FinalizePlugin` unpublishes `Instance`, retires Control Mapper, blanks active devices, and disposes the wheelbase. | Unpublish `FanatecPlugin.Instance` before blanking/disposing so in-flight device frames stop driving. |
-| **col03 reader thread** (one per connection) | `FanatecTransport` routes reports to family queues and calls observers, including the tuning-menu tracker. | Keep callbacks short. They may take a leaf lock but must never call back into the transport or write to HID. |
+| **col03 reader thread** (one per connection) | `FanatecTransport` performs blocking HID reads and routes reports to family queues. Non-consuming taps, including diagnostics and `TuningMenuFollower`'s tuning tap, receive separate copies outside the queue lock. | Keep callbacks short. They may take a leaf lock but must never call back into the transport or write to HID. |
 | **col01 watch thread** | `WatchCol01Input` reads a separate input stream for ITM Recovery or built-in OLED logos. It feeds `DisplayButtonTracker` or `TuningMenuTracker`. | Take only the tracker lock. Never write to HID. Disconnect closes the stream. The follower starts a replacement when needed. |
 | **Device update threads** (one per device) | `FanatecWheelDeviceInstance.DataUpdate` manages both followers, the display and LED drivers, and power-on lighting saves under `_outputGate`. `FanatecLedDriver.SendLeds` dispatches LED writes via `Task.Run`. | Capture one `WheelbaseSnapshot` per frame. Never touch another instance's drivers. |
 | **WPF UI thread** (+ display-test scroll timer & wizard blink workers) | WPF controls, profile store load/save/delete, copy-on-write override swaps (`SetProfileOverrides`), synchronous `RefreshCapabilities()`, tuning reads/writes, diagnostics capture, `WizardActive` / `DisplayTestActive` flags. | Never mutate the override dictionary in place; persist settings before `RefreshCapabilities()`. |
@@ -51,12 +51,17 @@ Observed with SimHub 9.13.7 (see `.simhub-version` for the version the build cur
 | `FanatecTransport` write lock | HID writes, multi-report batches, and stream teardown. | Below encoder locks and direct transport callers (tuning, diagnostics, identity enable/query); never takes locks above it. |
 | `FanatecPlugin._deviceInstancesLock` | Registered `FanatecWheelDeviceInstance` list. | Short reads/copies only; `FinalizePlugin` copies the list out before calling `BlankOutput()`, and ITM page actions copy it out before posting to `ItmDisplayDriver`. |
 | `ItmDisplayDriver._actionLock` | Cross-thread pending ITM page action mailbox (`_hasPendingAction`, `_pendingJump`, `_pendingSteps`). | **Leaf lock.** Taken by an action callback, by the device update thread each frame and when it stops the display, and by teardown; some of those hold `_outputGate` and some hold nothing. Nothing else is taken while it is held, and no call into `ItmLifecycleController` or the transport is made under it. |
-| `DisplayButtonFollower` / `TuningMenuFollower` lock | Button discovery, watch lifetime and tuning subscription. | May acquire the transport write lock, tuning queue lock or tracker lock. Callbacks never take the follower lock. |
-| `DisplayButtonTracker` / `TuningMenuTracker` lock | Button state and tuning-menu state shared by input callbacks and device updates. | **Leaf lock.** The tracker checks the watch identity and applies the input under the same lock. |
+| `DisplayButtonFollower` / `TuningMenuFollower` lock | Device updates and teardown use this lock for button discovery, watch lifetime and tuning subscriptions. | Acquire the follower lock before the transport write lock, tuning queue lock or tracker lock. Never take the follower lock while holding any of those locks or from a callback. |
+| `DisplayButtonTracker` lock | ITM button timing. Each replacement watch gets a fresh tracker. | **Leaf lock.** The device update thread compares button timing with the timestamp carried by the ITM push. |
+| `TuningMenuTracker` lock | Button state and tuning reports for a single attachment, including watch retries. | **Leaf lock.** Checking the watch identity and applying the input happen under this lock. |
 | `FanatecDeviceSettings` lock | Per-device settings snapshot and persistence. | See [Device Settings Lifecycle](device-settings-lifecycle.md); may be taken below `_outputGate`, and never takes locks above it. |
 | `ControlMapperBridge._sync` / `ControlMapperIntegration` lock | Provider registration and `CustomName` stamping. | May read `_deviceInstancesLock` (via `GetConnectedWheelDisplayName`) and SimHub's Control Mapper list lock; never held across `RequestReEnumerate()` (which dispatches to the UI thread). |
 
 `HidTrace` event recording is lock-free and safe to call under any lock above.
+
+### ITM button timing
+
+`HidReportQueue.Enqueue` timestamps each ITM push on the col03 reader thread. The device update thread passes that timestamp to `DisplayButtonFollower.OnPushHandling` so a delayed frame still checks the button at the time of the push. The col03 reader never needs the ITM button tracker.
 
 ### Tracking the OLED tuning menu
 
