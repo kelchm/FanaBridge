@@ -222,21 +222,33 @@ namespace FanaBridge.Devices
             var overrides = PersistedPluginSettings.ReadProfileOverrides();
             var configs = new List<DeviceConfig>();
 
+            // A throw from here reaches SimHub, so a profile that throws is
+            // skipped and costs only its own device.
             foreach (var first in ordered)
             {
-                // The resolver never picks a bare profile automatically while the
-                // group has one that can drive something, so a bare result here is
-                // an explicit override — the user's choice, registered as such.
-                var profile = ResolveProfileFor(first, overrides, Info, Warn);
-                var config = new DeviceConfig
+                var profile = first;
+                try
                 {
-                    Profile = profile,
-                    Capabilities = new WheelCapabilities(profile),
-                };
+                    // The resolver never picks a bare profile automatically while the
+                    // group has one that can drive something, so a bare result here is
+                    // an explicit override — the user's choice, registered as such.
+                    profile = ResolveProfileFor(first, overrides, Info, Warn);
+                    var config = new DeviceConfig
+                    {
+                        Profile = profile,
+                        Capabilities = new WheelCapabilities(profile),
+                    };
 
-                Info("Registering " + config.Capabilities.Name + " (" + config.DeviceTypeId +
-                    ") with profile '" + profile.Id + "' (" + profile.Source + ")");
-                configs.Add(config);
+                    Info("Registering " + config.Capabilities.Name + " (" + config.DeviceTypeId +
+                        ") with profile '" + profile.Id + "' (" + profile.Source + ")");
+                    configs.Add(config);
+                }
+                catch (Exception ex)
+                {
+                    Warn("No device for profile '" + profile.Id + "' (" +
+                        (profile.SourcePath ?? profile.Source.ToString()) + "): " +
+                        ex.GetType().Name + ": " + ex.Message);
+                }
             }
 
             LogIfChanged(decisions);

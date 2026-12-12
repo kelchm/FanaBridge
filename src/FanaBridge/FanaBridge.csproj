@@ -32,7 +32,7 @@
     <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies" Version="1.0.3" PrivateAssets="all" />
     <!-- Package-time merge tool (see the MergePlugin target): end users get a
          single FanaBridge.dll; the two-assembly split exists for development. -->
-    <PackageReference Include="ILRepack" Version="2.0.45" PrivateAssets="all" GeneratePathProperty="true" />
+    <PackageReference Include="ILRepack" Version="2.0.48" PrivateAssets="all" GeneratePathProperty="true" />
   </ItemGroup>
 
   <ItemGroup>

@@ -16,7 +16,7 @@ namespace FanaBridge.Core.Leds
         // ── Protocol constants (col03 report format) ─────────────────────
         private const int REPORT_LENGTH = 64;
         private const int HEADER_SIZE = 3;   // [0xFF, 0x01, subcmd]
-        private const int MAX_RGB565_PER_REPORT = (REPORT_LENGTH - HEADER_SIZE) / 2;  // 30
+        internal const int MAX_RGB565_PER_REPORT = (REPORT_LENGTH - HEADER_SIZE) / 2;  // 30
 
         // Col03 LED report sub-commands
         private const byte SUBCMD_REV_COLORS = 0x00;
@@ -32,7 +32,7 @@ namespace FanaBridge.Core.Leds
         // The flag's position limits button LEDs to MAX_BUTTON_LEDS.
         private const int BUTTON_COLOR_SAVE_OFFSET = 27;
         private const int BUTTON_INTENSITY_SAVE_OFFSET = 18;
-        private const int MAX_BUTTON_LEDS = (BUTTON_COLOR_SAVE_OFFSET - HEADER_SIZE) / 2;  // 12
+        internal const int MAX_BUTTON_LEDS = (BUTTON_COLOR_SAVE_OFFSET - HEADER_SIZE) / 2;  // 12
 
         /// <summary>
         /// Total bytes in the subcmd 0x03 intensity payload.
