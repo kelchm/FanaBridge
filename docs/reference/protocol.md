@@ -894,7 +894,7 @@ Each entry:
 
 #### 0x02 — ITM Mode (Enable Gate)
 
-The gate controls the same persistent setting as the ITM switch in Fanatec's software. The separate [session enable command](#0x02--itm-enable) (`FF 02 02`) has no measured effect on that setting. See [Control Model](#control-model).
+`FF 05 02` turns ITM on or off in the firmware. It controls the same persistent setting as the ITM switch in Fanatec's software. The separate [session enable command](#0x02--itm-enable) (`FF 02 02`) has no measured effect on that setting. See [Control Model](#control-model).
 
 The Legacy page and legacy mode can show the same [col01 characters](#0x02--7-segment-display-data). On the Button Module Endurance, the small ITM indicator is in the lower-right corner of the Legacy page. Legacy mode has no indicator. The following behavior was verified on that module.
 
@@ -906,7 +906,7 @@ The Legacy page and legacy mode can show the same [col01 characters](#0x02--7-se
 - **Gate off** (`FF 05 02 00`) enters legacy mode. A previously written gear or speed value can remain visible.
 - **Gate on** (`FF 05 02 01`) displays the most recent [PageSet](#0x04--pageset) requested while the gate was off. With no intervening PageSet, `gate off → gate on` leaves ITM enabled on the [Legacy page](#itm-page-layouts).
 
-When changing pages, the firmware sends an **unsubscribe-all** to clear the old handles, followed by new subscriptions for a telemetry page. Entering the Legacy page or switching ITM off can produce just the unsubscribe-all. If the page is unchanged there may be no push at all.
+When changing pages, the firmware sends an **unsubscribe-all** to clear the old handles, followed by new subscriptions for a telemetry page. Entering the Legacy page or switching ITM off can produce just the unsubscribe-all. When enabling ITM leaves the display on the same page, the firmware sends no subscription push.
 
 **An unsubscribe-all alone cannot distinguish the two states.** There is no state query. A PageSet for a telemetry page that produces a new subscription confirms ITM was enabled, but also changes the page. Silence can mean ITM was disabled or the command was lost. To reach a specific page from either state, use `gate off → PageSet(N) → gate on`.
 

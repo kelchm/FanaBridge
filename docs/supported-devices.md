@@ -30,7 +30,7 @@ These profiles have been verified on hardware.
 
 ## Unverified
 
-These profiles still need confirmation on the listed hardware. A [wheel compatibility report](https://github.com/kelchm/FanaBridge/issues/new?template=2-wheel-compatibility.yml) helps even when everything works. With the wheel or hub attached, click **Copy Debug Info** in FanaBridge settings and paste the result into the report.
+These built-in profiles are based on SDK data and should work. We still need confirmation from owners of the listed devices. A [wheel compatibility report](https://github.com/kelchm/FanaBridge/issues/new?template=2-wheel-compatibility.yml) helps even when everything works. With the wheel or hub attached, click **Copy Debug Info** in FanaBridge settings and paste the result into the report.
 
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|
