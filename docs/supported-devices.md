@@ -14,7 +14,7 @@ These profiles have been verified on hardware.
 | ClubSport Formula V2.5 | Full color | Full color | — | 3-digit |
 | ClubSport Formula V3 | Full color | Full color | — | ITM |
 | ClubSport RS | On/Off | — | — | 3-digit |
-| CSL Elite P1 (PS4) | 8 colors (RevStripe) | — | — | 3-digit |
+| CSL Elite P1 (PS4) | 7 colors + off (RevStripe) | — | — | 3-digit |
 | GT Extreme | Full color | Full color | Full color | ITM |
 | Podium BMW M4 GT3 | — | — | Full color | 3-digit |
 | Podium Hub + Button Module Endurance | Full color | Full color | — | ITM |
@@ -40,9 +40,9 @@ These profiles still need confirmation on the listed hardware. A [wheel compatib
 | ClubSport Universal Hub for Xbox One + Button Module Endurance | Full color | Full color | — | ITM |
 | CSL Elite McLaren GT3 V1.0 | — | — | — | 3-digit |
 | CSL Elite McLaren GT3 V2 | — | — | — | 3-digit |
-| CSL Elite P1 (Xbox) | 8 colors (RevStripe) | — | — | 3-digit |
+| CSL Elite P1 (Xbox) | 7 colors + off (RevStripe) | — | — | 3-digit |
 | CSL Elite Porsche Vision GT | — | — | — | 3-digit |
-| CSL Elite WRC | 8 colors (RevStripe) | — | — | 3-digit |
+| CSL Elite WRC | 7 colors + off (RevStripe) | — | — | 3-digit |
 | CSL GT3 | — | — | — | 3-digit |
 | CSL Universal Hub | — | — | — | 3-digit |
 | GT DD PRO | On/Off | — | — | 3-digit |
