@@ -114,7 +114,7 @@ The byte after a button LED report's payload (byte 27 for colors, byte 18 for in
 ## Tuning & Configuration
 
 ### Tuning Menu
-The wheelbase menu for steering angle, force feedback, damping and other settings. The [tuning protocol](reference/protocol.md#0x03--tuning-menu) transfers the active setup as a single report.
+The wheelbase menu for steering angle, force feedback, damping and other settings. The [tuning protocol](reference/protocol.md#0x03--tuning-menu) uses col03 command class `0x03`. A WRITE carries the whole setup, so changing one field requires a [read-modify-write cycle](reference/protocol.md#read-modify-write-pattern).
 
 ### Setup Slot
 A set of tuning values stored on the wheelbase. The Advanced menu offers Auto Setup and Setups 1–5. The Standard menu offers Auto Setup and Custom. The [setup byte](reference/protocol.md#setup-byte) identifies both the menu and the slot.
@@ -125,7 +125,7 @@ The setting that determines how rotary switches report their positions. Each set
 <a id="apm-advanced-paddle-mode"></a>
 
 ### Analogue clutch paddle mode
-**ACP** determines how the analogue paddles behave. Some [wheels](reference/devices.md#analogue-clutch-paddle-mode) have a rotary control for this setting. [Fanatec renamed it](https://forum.fanatec.com/topic/497-latest-official-release-drivers-bookmark-this-thread-to-be-notified-of-new-uploads/) from **Analogue Paddle Mode** (APM). In hardware descriptions, APM can also refer to the Podium Advanced Paddle Module.
+**ACP** determines how the analogue paddles behave. Depending on the [wheel](reference/devices.md#analogue-clutch-paddle-mode), select the mode with a dedicated switch or in the tuning menu. [Fanatec renamed it](https://forum.fanatec.com/topic/497-latest-official-release-drivers-bookmark-this-thread-to-be-notified-of-new-uploads/) from **Analogue Paddle Mode** (APM). In hardware descriptions, APM can also refer to the Podium Advanced Paddle Module.
 
 ### CBP (Clutch Bite Point)
 The engagement threshold for analogue clutch paddles, from 0 to 100. The [clutch bite point command](reference/protocol.md#0x17--set-clutch-bite-point) uses col01 independently of the col03 tuning report.

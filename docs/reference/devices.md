@@ -310,16 +310,16 @@ Built-in logo screens via col01 operation [`0x50`](protocol.md#0x50--built-in-ol
 
 ### Analogue clutch paddle mode
 
-These wheels have a rotary control for [analogue clutch paddle mode (ACP)](../terminology.md#analogue-clutch-paddle-mode). The available functions depend on the paddles fitted.
+With analogue paddles fitted, the control for [analogue clutch paddle mode (ACP)](../terminology.md#analogue-clutch-paddle-mode) depends on the wheel. A multi-position switch used for game inputs does not by itself indicate a dedicated paddle selector.
 
-| Wheel | Code |
-|---|---|
-| CSL Elite McLaren GT3 V1 and V2 | `CSLESWMCL`, `CSLESWMCLV2` |
-| ClubSport Formula V2 and V2.5 | `CSSWFORMV2` |
-| ClubSport Formula V3 | `CSSWFORMV3` |
-| CSL GT3 | `CSLSWGT3` |
+| Wheel | Code | Paddle mode control |
+|---|---|---|
+| CSL Elite McLaren GT3 V1 and V2 | `CSLESWMCL`, `CSLESWMCLV2` | [Center selector](https://assets.fanatec.com/fanatec-pwa/image/upload/downloads-prod/pdfs/CSL-E-SWRMcL-V2-QG-EN_Web_08_MO.pdf#page=2) |
+| CSL GT3 | `CSLSWGT3` | [Four-position selector](https://www.fanatec.com/us/en/explorer/products/steering-wheel/csl-sw-gt3-s/) |
+| ClubSport Formula V2 and V2.5 | `CSSWFORMV2` | [Center A–D selector](https://www.fanatec.com/us/en/explorer/products/shifters/p-apm/) with the Advanced Paddle Module |
+| ClubSport Formula V3 | `CSSWFORMV3` | [Tuning menu](https://www.fanatec.com/uk/en/explorer/products/steering-wheel/formula-v3-and-formula-v25-compared/). The center dial is a 12-position switch for game inputs. |
 
-The [tuning field](protocol.md#tuning-payload-structure) can also change on a hub. On a Podium Hub with the Button Module Endurance, changing ACP in the tuning menu changed payload byte 17.
+On a Podium Hub with the Button Module Endurance, changing ACP in the tuning menu changed [payload offset 17](protocol.md#tuning-payload-structure) (READ byte 19, WRITE byte 20).
 
 ### Wheel Protocol Summary
 
