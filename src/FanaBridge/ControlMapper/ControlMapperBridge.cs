@@ -15,7 +15,9 @@ namespace FanaBridge.ControlMapper
     /// provider (only the bundled Fanatec and Simucube providers are wired up by
     /// <c>VariantHelper.Start()</c>), so the bridge walks
     /// <c>ControlMapperPlugin → remapperWorker → variantHelper → VariantProviders</c>
-    /// by name and inserts our provider.
+    /// by name and inserts our provider. Every name it looks up lives in
+    /// <see cref="ControlMapperMembers"/>, which the artifact smoke test checks
+    /// against the SimHub build under test.
     ///
     /// FanaBridge is a <em>gap-filler</em>: ours is appended LAST, behind SimHub's
     /// built-in Fanatec provider. SimHub wins for every wheel it can already name;
@@ -76,9 +78,6 @@ namespace FanaBridge.ControlMapper
     /// </summary>
     public class ControlMapperBridge
     {
-        private const string ControlMapperPluginTypeName =
-            "SimHub.Plugins.OutputPlugins.ControlRemapper.ControlMapperPlugin";
-
         private readonly object _sync = new object();
         private readonly FanaBridgeVariantProvider _provider = new FanaBridgeVariantProvider();
 
@@ -344,10 +343,12 @@ namespace FanaBridge.ControlMapper
         /// Sets a friendly <c>CustomName</c> on the connected wheel's configured Control
         /// Mapper source(s) so the UI shows the SimHub device's name (the user's device
         /// rename if set, else its short name) while the match key stays the stable id.
-        /// Applies when the name is empty OR still holds a name FanaBridge itself stamped
-        /// (so a device rename propagates and older stamps migrate) — but never touches a
-        /// name the user typed in Control Mapper. SimHub's per-tick <c>CopyFrom</c> doesn't
-        /// touch <c>CustomName</c>, so it persists across re-enumeration and restarts.
+        /// Applies when the name is empty or is the name FanaBridge last stamped for that
+        /// variant (<see cref="Settings.FanatecPluginSettings.ControlMapperStamps"/>),
+        /// so the name keeps following device renames and profile changes — but never
+        /// touches a name the user typed in Control Mapper. SimHub's per-tick
+        /// <c>CopyFrom</c> doesn't touch <c>CustomName</c>, so it persists across
+        /// re-enumeration and restarts.
         /// Idempotent and cheap to call each reconcile; no-op until registered.
         /// </summary>
         public void StampFriendlyNames()
@@ -358,69 +359,110 @@ namespace FanaBridge.ControlMapper
                 var plugin = FanatecPlugin.Instance;
                 var wheelbase = plugin?.Wheelbase;
                 if (wheelbase == null || !wheelbase.IsConnected) return;
-                StampFriendlyNamesCore(plugin, wheelbase.Snapshot);
+                var snap = wheelbase.Snapshot;
+                string deviceName;
+                try { deviceName = plugin.GetConnectedWheelDisplayName(snap); }
+                catch { return; }
+                StampFriendlyNamesCore(snap, deviceName, plugin.Settings);
             }
         }
 
         /// <summary>
         /// Stamps Control Mapper's <c>CustomName</c> from one pre-captured snapshot so
-        /// the variant id, device display name, fallback friendly name, and default-name
-        /// check all come from the same attachment.
+        /// the variant id, fallback friendly name, and default-name check all come from
+        /// the same attachment.
         /// </summary>
-        internal void StampFriendlyNames(FanatecPlugin plugin, Core.Devices.WheelbaseSnapshot snap)
+        /// <param name="deviceName">The SimHub device's display name for that
+        /// attachment, or null when no added device matches it — which is also the case
+        /// for a moment while the identity settles and before a device registers.</param>
+        /// <param name="settings">Holds the last stamp per variant; null behaves as if
+        /// nothing had been stamped.</param>
+        internal void StampFriendlyNames(
+            Core.Devices.WheelbaseSnapshot snap, string deviceName, Settings.FanatecPluginSettings settings)
         {
             lock (_sync)
             {
                 if (!_registered || !_resolved || _pm == null) return;
-                StampFriendlyNamesCore(plugin, snap);
+                StampFriendlyNamesCore(snap, deviceName, settings);
             }
         }
 
-        private void StampFriendlyNamesCore(FanatecPlugin plugin, Core.Devices.WheelbaseSnapshot snap)
+        private void StampFriendlyNamesCore(
+            Core.Devices.WheelbaseSnapshot snap, string deviceName, Settings.FanatecPluginSettings settings)
         {
             if (snap == null || !snap.Connected || !snap.WheelDetected) return;
 
+            bool fromDevice = !string.IsNullOrEmpty(deviceName);
             string id, friendly;
             try
             {
                 id = FanaBridgeVariantProvider.ComputeCurrentVariant(snap);
-                // Prefer the SimHub device's own name — the user's rename if they set
-                // one, otherwise its short name — so the Control Mapper controller
-                // matches what's shown in the Devices view. Fall back to the computed
-                // short/friendly name if no device instance is connected.
-                friendly = plugin?.GetConnectedWheelDisplayName(snap);
-                if (string.IsNullOrEmpty(friendly))
-                    friendly = FanaBridgeVariantProvider.ComputeFriendlyName(snap);
+                friendly = fromDevice ? deviceName : FanaBridgeVariantProvider.ComputeFriendlyName(snap);
             }
             catch { return; }
-            if (string.IsNullOrEmpty(id) || string.IsNullOrEmpty(friendly)) return;
+            if (string.IsNullOrEmpty(id)) return;
+
+            Settings.ControlMapperStamp last = settings?.GetControlMapperStamp(id);
+            // No device answers for the wheel right now. If one named this variant before,
+            // keep to that name: the gap is usually the identity settling or a device not
+            // registered yet, and the profile's name must not override a device's.
+            if (!fromDevice && last != null && last.FromDevice && !string.IsNullOrEmpty(last.Name))
+            {
+                friendly = last.Name;
+                fromDevice = true;
+            }
+            if (string.IsNullOrEmpty(friendly)) return;
 
             try
             {
                 object cm = LiveControlMapper();
-                object settings = cm != null ? ReadSettings(cm) : null;
-                if (!(GetProp(settings, "ControllerMappings") is IEnumerable maps)) return;
+                object cmSettings = cm != null ? ReadSettings(cm) : null;
+                if (!(GetProp(cmSettings, ControlMapperMembers.ControllerMappings) is IEnumerable maps)) return;
 
+                // Every mapping of this variant is judged against the same record.
+                bool sawMapping = false, carriesOurs = false;
+                HashSet<string> pendingNames = null;
                 foreach (object csm in maps)
                 {
-                    object desc = csm != null ? GetProp(csm, "ControllerDescription") : null;
+                    object desc = csm != null ? GetProp(csm, ControlMapperMembers.ControllerDescription) : null;
                     if (desc == null) continue;
-                    if (AsInt(desc, "VendorID") != FanaBridgeVariantProvider.FanatecVendorId) continue;
+                    if (AsInt(desc, ControlMapperMembers.VendorId) != FanaBridgeVariantProvider.FanatecVendorId) continue;
                     // Only the connected wheel's mapping (variant == its id).
-                    if (!string.Equals(AsString(desc, "Variant"), id, StringComparison.OrdinalIgnoreCase)) continue;
+                    if (!string.Equals(AsString(desc, ControlMapperMembers.Variant), id, StringComparison.OrdinalIgnoreCase)) continue;
 
-                    string current = AsString(desc, "CustomName");
-                    // Set when unnamed, or refresh a name WE previously stamped (so a
-                    // device rename propagates and old stamps migrate) — but never a
-                    // name the user typed in Control Mapper.
-                    bool oursToSet = string.IsNullOrEmpty(current)
-                        || FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, current);
-                    if (!oursToSet) continue;
-                    if (string.Equals(current, friendly, StringComparison.Ordinal)) continue; // already correct
-                    if (SetCustomName(desc, friendly))
+                    sawMapping = true;
+                    string current = AsString(desc, ControlMapperMembers.CustomName);
+                    bool matches = string.Equals(current, friendly, StringComparison.Ordinal);
+                    if (!IsOurs(current, matches && fromDevice, last, snap))
+                    {
+                        // Until the device registers, any one of the original names
+                        // could be its old stamp. Never add a later user edit.
+                        if (!fromDevice && (last == null || last.PendingNames?.Contains(current) == true))
+                            (pendingNames ??= new HashSet<string>(StringComparer.Ordinal)).Add(current);
+                        continue;
+                    }
+
+                    if (matches)
+                        carriesOurs = true;
+                    else if (SetCustomName(desc, friendly))
+                    {
+                        carriesOurs = true;
                         SimHub.Logging.Current.Debug(
                             "FanaBridge: set Control Mapper display name \"" + friendly + "\" for " + id);
+                    }
                 }
+                if (!sawMapping) return;
+
+                // A fallback stamp and a pending legacy name can coexist on
+                // different mappings. Keep both until the device first answers.
+                string stamp = carriesOurs ? friendly : null;
+                bool deviceStamp = carriesOurs && fromDevice;
+                if (last != null && last.Name == stamp && last.FromDevice == deviceStamp &&
+                    (pendingNames == null ? last.PendingNames == null :
+                        last.PendingNames != null && pendingNames.SetEquals(last.PendingNames)))
+                    return;
+
+                settings?.SetControlMapperStamp(id, stamp, deviceStamp, pendingNames);
             }
             catch (Exception ex)
             {
@@ -428,11 +470,26 @@ namespace FanaBridge.ControlMapper
             }
         }
 
+        /// <summary>
+        /// Whether a Control Mapper name is FanaBridge's: unnamed, or the name last
+        /// stamped for the variant. Only on upgrade can today's defaults or the first
+        /// device name identify a stamp made before the record existed.
+        /// </summary>
+        private static bool IsOurs(
+            string current, bool matchesDeviceName,
+            Settings.ControlMapperStamp last, Core.Devices.WheelbaseSnapshot snap)
+        {
+            if (string.IsNullOrEmpty(current)) return true;
+            if (last == null)
+                return matchesDeviceName || FanaBridgeVariantProvider.IsFanaBridgeDefaultName(snap, current);
+            return current == last.Name || (matchesDeviceName && last.PendingNames?.Contains(current) == true);
+        }
+
         private static bool SetCustomName(object desc, string name)
         {
             try
             {
-                PropertyInfo p = desc.GetType().GetProperty("CustomName", BindingFlags.Public | BindingFlags.Instance);
+                PropertyInfo p = ControlMapperMembers.Property(desc.GetType(), ControlMapperMembers.CustomName);
                 if (p == null || !p.CanWrite) return false;
                 p.SetValue(desc, name);
                 return true;
@@ -566,7 +623,7 @@ namespace FanaBridge.ControlMapper
 
                     // Primary: read the actual setting. The property name mirrors SimHub's,
                     // including its spelling ("Indiviual").
-                    if (GetProp(ReadSettings(cm), "RecognizeIndiviualWheels") is bool on)
+                    if (GetProp(ReadSettings(cm), ControlMapperMembers.RecognizeIndividualWheels) is bool on)
                         return on;
 
                     // Fallback: the worker Stop()s the provider list when the setting is
@@ -591,30 +648,24 @@ namespace FanaBridge.ControlMapper
             try
             {
                 Assembly asm = pm.GetType().Assembly;
-                Type cmType = asm.GetType(ControlMapperPluginTypeName, throwOnError: false);
+                Type cmType = ControlMapperMembers.PluginType(asm);
                 if (cmType == null) { LogGiveUp("ControlMapperPlugin type not found in " + asm.GetName().Name); return false; }
 
-                MethodInfo getPluginDef = pm.GetType()
-                    .GetMethods(BindingFlags.Public | BindingFlags.Instance)
-                    .FirstOrDefault(m => m.Name == "GetPlugin"
-                                      && m.IsGenericMethodDefinition
-                                      && m.GetParameters().Length == 0
-                                      && m.GetGenericArguments().Length == 1);
+                MethodInfo getPluginDef = ControlMapperMembers.GetPluginMethod(pm.GetType());
                 if (getPluginDef == null) { LogGiveUp("PluginManager.GetPlugin<T>() not found"); return false; }
 
-                FieldInfo rwField = cmType.GetField("remapperWorker", BindingFlags.NonPublic | BindingFlags.Instance);
+                FieldInfo rwField = ControlMapperMembers.RemapperWorkerField(cmType);
                 if (rwField == null) { LogGiveUp("ControlMapperPlugin.remapperWorker field not found"); return false; }
 
                 Type rwType = rwField.FieldType;
-                FieldInfo vhField = rwType.GetField("variantHelper", BindingFlags.NonPublic | BindingFlags.Instance);
+                FieldInfo vhField = ControlMapperMembers.VariantHelperField(rwType);
                 if (vhField == null) { LogGiveUp("RemapperWorker.variantHelper field not found"); return false; }
 
                 Type vhType = vhField.FieldType;
-                FieldInfo provField = vhType.GetField("VariantProviders", BindingFlags.NonPublic | BindingFlags.Instance);
+                FieldInfo provField = ControlMapperMembers.VariantProvidersField(vhType);
                 if (provField == null) { LogGiveUp("VariantHelper.VariantProviders field not found"); return false; }
 
-                MethodInfo updList = rwType.GetMethod("UpdateControllerList",
-                    BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance);
+                MethodInfo updList = ControlMapperMembers.UpdateControllerListMethod(rwType);
                 if (updList == null)
                     SimHub.Logging.Current.Warn(
                         "FanaBridge: RemapperWorker.UpdateControllerList not found — rim hot-swap won't "
@@ -710,8 +761,8 @@ namespace FanaBridge.ControlMapper
             {
                 object settings = ReadSettings(cm);
                 foreach (object cd in EnumerateDescriptions(settings))
-                    if (AsInt(cd, "VendorID") == FanaBridgeVariantProvider.FanatecVendorId)
-                        return AsInt(cd, "ProductId");
+                    if (AsInt(cd, ControlMapperMembers.VendorId) == FanaBridgeVariantProvider.FanatecVendorId)
+                        return AsInt(cd, ControlMapperMembers.ProductId);
             }
             catch { }
             return 0;
@@ -750,7 +801,7 @@ namespace FanaBridge.ControlMapper
             try
             {
                 object settings = ReadSettings(cm);
-                if (!(GetProp(settings, "ControllerMappings") is IEnumerable maps))
+                if (!(GetProp(settings, ControlMapperMembers.ControllerMappings) is IEnumerable maps))
                 {
                     sb.AppendLine("    (unavailable)");
                     return 0;
@@ -758,12 +809,12 @@ namespace FanaBridge.ControlMapper
                 foreach (object csm in maps)
                 {
                     if (csm == null) continue;
-                    object desc = GetProp(csm, "ControllerDescription");
-                    if (desc == null || AsInt(desc, "VendorID") != FanaBridgeVariantProvider.FanatecVendorId) continue;
+                    object desc = GetProp(csm, ControlMapperMembers.ControllerDescription);
+                    if (desc == null || AsInt(desc, ControlMapperMembers.VendorId) != FanaBridgeVariantProvider.FanatecVendorId) continue;
                     count++;
-                    string variant = AsString(desc, "Variant");
+                    string variant = AsString(desc, ControlMapperMembers.Variant);
                     sb.AppendLine(string.Format("    - \"{0}\"  variant={1}  scheme={2}  bound={3}  connected={4}",
-                        AsString(desc, "ControllerName") ?? "?",
+                        AsString(desc, ControlMapperMembers.ControllerName) ?? "?",
                         string.IsNullOrEmpty(variant) ? "(none)" : variant,
                         Scheme(variant), ReadBound(csm), ReadConnected(csm)));
                 }
@@ -787,19 +838,18 @@ namespace FanaBridge.ControlMapper
 
         private static string ReadConnected(object csm)
         {
-            object st = GetProp(csm, "ControllerState");
+            object st = GetProp(csm, ControlMapperMembers.ControllerState);
             if (st == null) return "?";
-            if (GetProp(st, "IsConnected") is bool c) return c ? "yes" : "no";
-            if (GetProp(st, "Available") is bool a) return a ? "yes" : "no";
+            if (GetProp(st, ControlMapperMembers.IsConnected) is bool c) return c ? "yes" : "no";
+            if (GetProp(st, ControlMapperMembers.Available) is bool a) return a ? "yes" : "no";
             return "?";
         }
 
         private static string ReadBound(object csm)
         {
-            object map = GetProp(csm, "ControllerMapping");
+            object map = GetProp(csm, ControlMapperMembers.ControllerMapping);
             if (map == null) return "?";
-            if (HasAssigned(map, "Buttons") || HasAssigned(map, "Axis")
-                || HasAssigned(map, "Keys") || HasAssigned(map, "VirtualButtons"))
+            if (HasAssigned(map, ControlMapperMembers.Buttons) || HasAssigned(map, ControlMapperMembers.Axis))
                 return "yes";
             return "no";
         }
@@ -808,16 +858,15 @@ namespace FanaBridge.ControlMapper
         {
             if (!(GetProp(map, prop) is IEnumerable coll)) return false;
             foreach (var item in coll)
-                if (item != null && GetProp(item, "HasRoleAssigned") is bool b && b) return true;
+                if (item != null && GetProp(item, ControlMapperMembers.HasRoleAssigned) is bool b && b) return true;
             return false;
         }
 
         /// <summary>ControlMapperPlugin.controlMapperPluginSettings (public field).</summary>
         private static object ReadSettings(object cm)
         {
-            return cm?.GetType()
-                .GetField("controlMapperPluginSettings", BindingFlags.Public | BindingFlags.Instance)
-                ?.GetValue(cm);
+            if (cm == null) return null;
+            return ControlMapperMembers.PluginSettingsField(cm.GetType())?.GetValue(cm);
         }
 
         /// <summary>Yields every ControllerDescription reachable from the settings —
@@ -827,22 +876,22 @@ namespace FanaBridge.ControlMapper
         {
             if (settings == null) yield break;
 
-            if (GetProp(settings, "AvailableControllers") is IEnumerable avail)
+            if (GetProp(settings, ControlMapperMembers.AvailableControllers) is IEnumerable avail)
                 foreach (var d in avail)
                     if (d != null) yield return d;
 
-            if (GetProp(settings, "ControllerMappings") is IEnumerable maps)
+            if (GetProp(settings, ControlMapperMembers.ControllerMappings) is IEnumerable maps)
                 foreach (var m in maps)
                 {
                     if (m == null) continue;
-                    object d = GetProp(m, "ControllerDescription");
+                    object d = GetProp(m, ControlMapperMembers.ControllerDescription);
                     if (d != null) yield return d;
                 }
         }
 
         private static object GetProp(object o, string name)
         {
-            try { return o?.GetType().GetProperty(name, BindingFlags.Public | BindingFlags.Instance)?.GetValue(o); }
+            try { return o == null ? null : ControlMapperMembers.Property(o.GetType(), name)?.GetValue(o); }
             catch { return null; }
         }
 

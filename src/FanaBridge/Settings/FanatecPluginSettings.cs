@@ -41,11 +41,11 @@ namespace FanaBridge.Settings
             set => _profileOverrides = CaseInsensitive(value);
         }
 
-        private volatile Dictionary<string, string> _profileOverrides = CaseInsensitive(null);
+        private volatile Dictionary<string, string> _profileOverrides = CaseInsensitive<string>(null);
 
-        private static Dictionary<string, string> CaseInsensitive(IDictionary<string, string> source)
+        private static Dictionary<string, T> CaseInsensitive<T>(IDictionary<string, T> source)
         {
-            var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            var result = new Dictionary<string, T>(StringComparer.OrdinalIgnoreCase);
             if (source != null)
                 foreach (var kv in source)
                     if (kv.Key != null)
@@ -74,6 +74,43 @@ namespace FanaBridge.Settings
         /// </summary>
         public bool EnableControlMapperIntegration { get; set; } = true;
 
+        /// <summary>
+        /// What FanaBridge last stamped as a display name in Control Mapper, by variant
+        /// id. On upgrade, an unrecognised name may still be a device stamp until
+        /// the device registers. See <see cref="ControlMapper.ControlMapperBridge"/>.
+        /// </summary>
+        /// <remarks>
+        /// Written on the plugin update thread and serialized on others, so the map
+        /// is replaced on every change and never mutated once published.
+        /// </remarks>
+        public Dictionary<string, ControlMapperStamp> ControlMapperStamps
+        {
+            get => _controlMapperStamps;
+            set => _controlMapperStamps = CaseInsensitive(value);
+        }
+
+        private volatile Dictionary<string, ControlMapperStamp> _controlMapperStamps =
+            CaseInsensitive<ControlMapperStamp>(null);
+
+        /// <summary>The last stamp for <paramref name="variant"/>, or null if its
+        /// Control Mapper entries were never looked at.</summary>
+        internal ControlMapperStamp GetControlMapperStamp(string variant)
+        {
+            if (string.IsNullOrEmpty(variant)) return null;
+            return _controlMapperStamps.TryGetValue(variant, out var stamp) ? stamp : null;
+        }
+
+        /// <summary>Records the last stamp for <paramref name="variant"/>; a null
+        /// <paramref name="name"/> with no pending names records user ownership.</summary>
+        internal void SetControlMapperStamp(string variant, string name, bool fromDevice,
+            HashSet<string> pendingNames = null)
+        {
+            if (string.IsNullOrEmpty(variant)) return;
+            var next = CaseInsensitive(_controlMapperStamps);
+            next[variant] = new ControlMapperStamp { Name = name, FromDevice = fromDevice, PendingNames = pendingNames };
+            _controlMapperStamps = next;
+        }
+
         // ---- Updates ----
 
         /// <summary>
@@ -83,5 +120,24 @@ namespace FanaBridge.Settings
         /// the settings UI works regardless.
         /// </summary>
         public bool EnableUpdateCheck { get; set; } = true;
+    }
+
+    /// <summary>One Control Mapper stamp. Not changed once stored.</summary>
+    public sealed class ControlMapperStamp
+    {
+        /// <summary>The name stamped, or null when no stamp is recognised.</summary>
+        public string Name { get; set; }
+
+        /// <summary>
+        /// Whether the name was a SimHub device's, as opposed to the fallback computed
+        /// from the profile. The fallback never replaces a device's name, because the
+        /// device's name is briefly unavailable while the identity settles.
+        /// </summary>
+        public bool FromDevice { get; set; }
+
+        /// <summary>On upgrade, names awaiting comparison with the first device name.</summary>
+        public HashSet<string> PendingNames { get; set; }
+
+        internal bool IsUsers => string.IsNullOrEmpty(Name) && (PendingNames == null || PendingNames.Count == 0);
     }
 }
