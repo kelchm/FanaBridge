@@ -7,7 +7,7 @@ A reference glossary for Fanatec ecosystem concepts as used in this documentatio
 ## Hardware
 
 ### Wheelbase
-The motor unit that connects to the host PC via USB. All HID communication flows through the wheelbase — it acts as the communication bridge between the host and all attached peripherals (wheels, hubs, modules). Provides force feedback. Identified by the [system report](#system-report-identity) BaseType byte (`0x02`). See [Wheelbases](reference/devices.md#wheelbases).
+The motor unit that provides force feedback and connects the wheel, hub or button module to the PC over USB. Several [wheelbase models](reference/devices.md#known-wheelbases) share a USB product ID. The [system report](#system-report-identity) can help distinguish them.
 
 ### Wheel
 A self-contained steering wheel rim with a **passive** quick-release connection to the wheelbase. Contains built-in buttons and may include LEDs, displays, and encoders. A wheel's capabilities are **fixed** by its hardware — it cannot be extended. Wheels **cannot** accept button modules. Identified by the [system report](#system-report-identity) wire code (byte `0x18`), the same code space as hubs. See [Wheels](reference/devices.md#wheels).
@@ -104,7 +104,7 @@ The second byte of a col03 report, identifying the protocol domain: `0x01` = LED
 A general-purpose, SubId-parameterized notification mechanism using col01 reports — not specific to any single function. Sends an ON/OFF pair: `[RID, F8, 09, 01, 06, FF, <SubId>, 00]` followed by `[RID, F8, 09, 01, 06, 00, 00, 00]`. The SubId selects the purpose: 1 = button-module re-detect, 2 = clutch bite point, 3 = legacy hardware-identity (superseded by the system report on modern bases). See [Report Trigger](reference/protocol.md#0x06--report-trigger--ack).
 
 ### System Report (Identity)
-The identity/configuration report a modern col03-capable wheelbase emits, beginning `0xFF 0x08`. It carries the wheelbase code (byte `0x02`), the attached wheel/hub code (byte `0x18`), and button-module presence (byte `0x1F`). Enabled with `FF 08 01 FF` (push-on-change) and requested once with `FF 08 02`; the base then pushes a fresh report on every attachment change. This is how FanaBridge identifies connected hardware. See [System Report (Identity)](reference/protocol.md#0x08--system-report-identity).
+A col03 report beginning with `FF 08`. Byte `0x18` identifies the wheel or hub and byte `0x1F` identifies the button module. Byte `0x02` also gives a wheelbase model hint when byte `0x03` is zero. See the [report layout and requests](reference/protocol.md#0x08--system-report-identity).
 
 ### Save Flag
 The byte after a button LED report's payload (byte 27 for colors, byte 18 for intensities). `0x01` asks the wheel to keep the report as its power-on state; the report applies live either way. Earlier FanaBridge documentation called it a staged commit, which hardware testing disproved. See [Power-on state](reference/protocol.md#power-on-state-save-flags).
