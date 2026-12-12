@@ -114,16 +114,21 @@ The byte after a button LED report's payload (byte 27 for colors, byte 18 for in
 ## Tuning & Configuration
 
 ### Tuning Menu
-The wheelbase settings system (SEN, FF, SPR, DPR, etc.) controlled via col03 command class `0x03`. Uses a read-modify-write pattern — the device rejects writes that don't reflect the current state. See [Tuning Menu Protocol](reference/protocol.md#0x03--tuning-menu).
-
-### CBP (Clutch Bite Point)
-The engagement threshold for analog clutch paddles. Uses a completely separate command path from the tuning menu — sent via col01 through the WheelCommand interface (not the TuningMenu interface). Value range 0–100. See [Clutch Bite Point Protocol](reference/protocol.md#0x17--set-clutch-bite-point).
-
-### APM (Advanced Paddle Mode)
-A tuning parameter (struct offset 17) only relevant to wheels with a rotary encoder. Zero on all other devices. See [APM](reference/devices.md#apm-advanced-paddle-mode) for the specific wheels.
+The wheelbase menu for steering angle, force feedback, damping and other settings. The [tuning protocol](reference/protocol.md#0x03--tuning-menu) transfers the active setup as a single report.
 
 ### Setup Slot
-The tuning menu supports 5 setup slots (index 0–4). Each slot stores a complete set of tuning parameters. The active slot can be switched via the SELECT SETUP subcmd (`0x01`) or by writing `UserSetupIndex` in the tuning data.
+A set of tuning values stored on the wheelbase. The Advanced menu offers Auto Setup and Setups 1–5. The Standard menu offers Auto Setup and Custom. The [setup byte](reference/protocol.md#setup-byte) identifies both the menu and the slot.
+
+### MPS (Multi-Position Switch)
+The setting that determines how rotary switches report their positions. Each setup has its own mode (Encoder, Pulse, Constant or Auto). See the [tuning field table](reference/protocol.md#tuning-payload-structure).
+
+<a id="apm-advanced-paddle-mode"></a>
+
+### Analogue clutch paddle mode
+**ACP** determines how the analogue paddles behave. Some [wheels](reference/devices.md#analogue-clutch-paddle-mode) have a rotary control for this setting. [Fanatec renamed it](https://forum.fanatec.com/topic/497-latest-official-release-drivers-bookmark-this-thread-to-be-notified-of-new-uploads/) from **Analogue Paddle Mode** (APM). In hardware descriptions, APM can also refer to the Podium Advanced Paddle Module.
+
+### CBP (Clutch Bite Point)
+The engagement threshold for analogue clutch paddles, from 0 to 100. The [clutch bite point command](reference/protocol.md#0x17--set-clutch-bite-point) uses col01 independently of the col03 tuning report.
 
 ---
 

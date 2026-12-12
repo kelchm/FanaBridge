@@ -38,17 +38,17 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
     - [Power-on state (save flags)](#power-on-state-save-flags)
   - [0x02 — ITM Enable](#0x02--itm-enable)
   - [0x03 — Tuning Menu](#0x03--tuning-menu)
-    - [0x00 — WRITE](#0x00--write)
-    - [0x01 — SELECT SETUP](#0x01--select-setup)
+    - [READ vs WRITE Report Layout](#read-vs-write-report-layout)
     - [0x02 — READ](#0x02--read)
+    - [Setup Byte](#setup-byte)
+    - [0x01 — SELECT SETUP](#0x01--select-setup)
+    - [0x06 — TOGGLE](#0x06--toggle)
+    - [Live Change Notifications](#live-change-notifications)
+    - [0x00 — WRITE](#0x00--write)
+    - [Read-Modify-Write Pattern](#read-modify-write-pattern)
     - [0x03 — SAVE](#0x03--save)
     - [0x04 — RESET](#0x04--reset)
-    - [0x06 — TOGGLE](#0x06--toggle)
     - [Tuning Payload Structure](#tuning-payload-structure)
-    - [READ vs WRITE Report Layout](#read-vs-write-report-layout)
-    - [Read-Modify-Write Pattern](#read-modify-write-pattern)
-    - [WRITE Report Byte Map](#write-report-byte-map)
-    - [Live Change Notifications](#live-change-notifications)
     - [CBP in Tuning Context](#cbp-in-tuning-context)
   - [0x05 — ITM Display](#0x05--itm-display)
     - [0x01 — ValueUpdate](#0x01--valueupdate)
@@ -78,7 +78,7 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
   - [ITM Parameter IDs](#itm-parameter-ids)
   - [ITM Page Layouts](#itm-page-layouts)
   - [ITM Supported Devices](#itm-supported-devices)
-  - [APM-Capable Wheels](#apm-capable-wheels)
+  - [Analogue clutch paddle mode](#analogue-clutch-paddle-mode)
 
 ---
 
@@ -635,229 +635,139 @@ FF 02 02 00 [00 x60]
 
 ### 0x03 — Tuning Menu
 
-Controls all wheelbase settings (SEN, FF, damper, spring, etc.) via command class `0x03`.
-
-```
-Byte:  [0]   [1]   [2]      [3]      [4..63]
-       0xFF  0x03  subcmd   devId    payload (zero-padded to 64 bytes)
-```
-
-#### 0x00 — WRITE
-
-Sets tuning parameters.
-
-```
-[FF 03 00 devId data[0] data[1] ... data[59]]     (64 bytes)
-```
-
-The tuning data starts at **byte[4]** in WRITE commands. See [Tuning Payload Structure](#tuning-payload-structure) for field offsets and [WRITE Report Byte Map](#write-report-byte-map) for the complete byte-level layout.
-
-The device **rejects WRITE commands** that don't reflect the current state. Always use the [Read-Modify-Write Pattern](#read-modify-write-pattern). The WRITE itself produces no response — once sent, no trigger or acknowledgment is needed.
-
-> **Subcmd `0x06` disambiguation:** Two unrelated commands share the number `0x06`. Neither is part of the WRITE flow:
-> - [TOGGLE](#0x06--toggle) (`FF 03 06`) — col03 tuning subcmd that switches between standard and simplified tuning mode.
-> - [Report Trigger](#0x06--report-trigger--ack) (`RID F8 09 01 06`) — col01 group 0x01 subcmd used for CBP operations.
-
-#### 0x01 — SELECT SETUP
-
-Switches the active setup index (0–4).
-
-```
-[FF 03 01 devId setupIndex 00 ... 00]
-```
-
-#### 0x02 — READ
-
-Requests the current tuning state. Triggers a response on the col03 IN endpoint.
-
-**Request:**
-```
-[FF 03 02 00 00 00 ... 00]     (64 bytes)
-```
-
-**Response:**
-```
-[FF 03 devId data[0] data[1] ... data[60]]     (64 bytes)
-```
-
-In the READ response, tuning data starts at **byte[3]** — shifted by 1 byte relative to the WRITE command. See [READ vs WRITE Report Layout](#read-vs-write-report-layout) for details.
-
-#### 0x03 — SAVE
-
-Persists current tuning state to device flash.
-
-```
-[FF 03 03 devId 00 ... 00]
-```
-
-#### 0x04 — RESET
-
-Restores factory defaults for tuning parameters.
-
-```
-[FF 03 04 devId 00 ... 00]
-```
-
-#### 0x06 — TOGGLE
-
-Toggles between standard and simplified tuning mode.
-
-```
-[FF 03 06 devId 00 ... 00]
-```
-
-#### Tuning Payload Structure
-
-The tuning payload is embedded in both READ responses and WRITE commands at different byte offsets (see [READ vs WRITE Report Layout](#read-vs-write-report-layout)). The offsets below are relative to the start of the payload, not the HID report:
-
-| Offset | Field | Type | Range | Description |
-|--------|-------|------|-------|-------------|
-| 0 | UserSetupIndex | byte | 0–4 | Active setup slot |
-| 1 | SEN | byte | 0–255 | Steering Sensitivity |
-| 2 | FF | byte | 0–255 | Force Feedback strength |
-| 3 | SHO | byte | 0–255 | Shock / vibration intensity |
-| 4 | BLI | byte | 0–255 | Brake Linearity |
-| 5 | LIN | byte | 0–255 | Linearity (aliased as FFS in some variants) |
-| 6 | DEA | byte | 0–255 | Dead Zone |
-| 7 | DRI | **sbyte** | -128–127 | Drift Mode (**signed** — the only signed field) |
-| 8 | FOR | byte | 0–255 | Force |
-| 9 | SPR | byte | 0–255 | Spring |
-| 10 | DPR | byte | 0–255 | Damper |
-| 11 | NDP | byte | 0–255 | Natural Damper |
-| 12 | NFR | byte | 0–255 | Natural Friction |
-| 13 | BRF | byte | 0–255 | Brake Force |
-| 14 | BRG | byte | 0–255 | Brake Gain |
-| 15 | FEI | byte | 0–255 | Force Effect Intensity |
-| 16 | MPS | byte | 0–255 | Max Power Supply / Motor Protection |
-| 17 | APM | byte | 0–255 | Advanced Paddle Mode ([rotary wheels only](#apm-capable-wheels)) |
-| 18 | INT | byte | 0–255 | Interactivity |
-| 19 | NIN | byte | 0–255 | Natural Inertia |
-| 20 | FUL | byte | 0–255 | Full Lock (steering angle) |
-| 21 | BIL | byte | 0–255 | Bilateral / Balance |
-| 22 | ROT | byte | 0–255 | Rotation |
-
-**Notes:**
-
-- **DRI (offset 7)** is the only signed byte in the structure.
-- **LIN vs FFS**: Two variants of this data structure exist in the official software — one names offset 5 `LIN`, the other calls it `FFS`. Same byte position, same semantics.
-- **APM (offset 17)**: Only populated on [APM-capable wheels](#apm-capable-wheels). Zero on all other wheels.
-- Payload offsets 23–59 are reserved and always zero in WRITE commands (60 payload bytes at HID bytes 4–63). READ responses carry one additional trailing byte (offset 60 at HID byte 63). The SDK's internal managed struct is 65 bytes (offsets 0–64), but only offsets 0–59 appear on the wire in a WRITE.
+The wheelbase keeps a set of tuning values for each setup. A read returns the active setup and its values together. A write sends the whole setup back, even when only one setting changes.
 
 #### READ vs WRITE Report Layout
 
-**Critical:** READ responses and WRITE commands place the tuning data at **different byte offsets** within the 64-byte HID report.
+Count bytes from `FF` at offset 0. Each report is 64 bytes. If the HID API supplies a prefix before `FF 03`, exclude it from the count.
 
-| Direction | Header | Data Start | Reason |
-|-----------|--------|------------|--------|
-| READ response | `[FF 03 devId ...]` | **byte[3]** | No subcmd byte in response |
-| WRITE command | `[FF 03 00 devId ...]` | **byte[4]** | Subcmd `0x00` occupies byte[2] |
+| Direction | First bytes | Meaning of byte 2 | First payload byte |
+|---|---|---|---|
+| Host → base, READ | `FF 03 02 00 …` | READ command | — |
+| Base → host, reply or live update | `FF 03 SS …` | Setup byte `SS` | 2 |
+| Host → base, WRITE | `FF 03 00 SS …` | WRITE command | 3 |
 
-**Conversion from READ → WRITE buffer:**
+On Advanced Setup 1, the request and reply both start with `FF 03 02`. The third byte of the reply identifies the setup. A reader that expects an echo of the command will miss every other setup.
 
-```
-writeBuf[0]     = 0xFF
-writeBuf[1]     = 0x03
-writeBuf[2]     = 0x00              // subcmd = WRITE
-writeBuf[3]     = readBuf[2]        // device ID
-writeBuf[4..63] = readBuf[3..62]    // tuning data (shifted by 1)
-```
+#### 0x02 — READ
 
-#### Read-Modify-Write Pattern
+Send `FF 03 02` followed by zeros. Here is the start of a reply captured on a ClubSport DD+ with Advanced Setup 2 active.
 
-```
-Step 1: Send READ
-  → [FF 03 02 00 ... 00]
-
-Step 2: Receive response
-  ← [FF 03 02 XX YY ZZ ...]    (devId=0x02, data follows)
-
-Step 3: Build WRITE buffer
-  writeBuf = [FF 03 00 02 XX YY ZZ ...]
-  (copy readBuf[2..62] → writeBuf[3..63])
-
-Step 4: Modify desired fields
-  e.g., writeBuf[4 + field_offset] = newValue
-
-Step 5: Send WRITE
-  → [FF 03 00 02 XX YY' ZZ ...]
+```text
+Byte         0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18
+Reply       FF 03 03 7E 3C 0A 65 01 00 00 0A 0A 0A 32 00 32 32 64 03 …
 ```
 
-**Example — Changing Force Feedback Strength:**
+Byte 2 identifies Setup 2 (`0x03`). Byte 3 reports automatic steering sensitivity (`0x7E`), byte 4 reports 60% force feedback (`0x3C`), and byte 18 reports Auto mode for the multi-position switches (`0x03`).
 
-FF is at struct offset 2. In the WRITE buffer: `writeBuf[4 + 2] = writeBuf[6]`:
+#### Setup Byte
 
-```
-writeBuf[6] = 80;    // Set FF to 80
-```
+Bit 7 selects the menu. Bits 0–6 identify the setup within that menu.
 
-**Example — Switching Setup Slot:**
+| Selection on the wheel | Advanced | Standard |
+|---|---|---|
+| Auto Setup | `0x01` | `0x81` |
+| Setup 1 / Custom | `0x02` | `0x82` |
+| Setups 2–5 | `0x03`–`0x06` | Unavailable in the menu |
 
-UserSetupIndex is at struct offset 0. In the WRITE buffer: `writeBuf[4]`:
+#### 0x01 — SELECT SETUP
 
-```
-writeBuf[4] = 2;     // Switch to setup slot 2
-```
+Send `FF 03 01 NN` followed by zeros. Use the low seven bits of the desired setup for `NN`. The base retains the current menu bit and reports the newly selected setup.
 
-The dedicated [SELECT SETUP](#0x01--select-setup) subcmd can also be used for this.
+Use only `01` or `02` in Standard mode. A ClubSport DD+ accepted `03` in that mode and reported `0x83`, a selection the wheel's menu does not offer.
 
-#### WRITE Report Byte Map
+#### 0x06 — TOGGLE
 
-Quick reference mapping HID byte positions to tuning fields:
+> **Changing menus can reset Setup 1.** On a ClubSport DD+, switching to Standard with `FF 03 06` replaced Setup 1 values with defaults. Switching back to Advanced did not restore them.
 
-| HID Byte | Content | Struct Offset | Field |
-|----------|---------|---------------|-------|
-| 0 | `0xFF` (report ID) | — | — |
-| 1 | `0x03` (cmd class) | — | — |
-| 2 | `0x00` (WRITE subcmd) | — | — |
-| 3 | device ID | — | — |
-| 4 | UserSetupIndex | 0 | Setup slot |
-| 5 | SEN | 1 | Sensitivity |
-| 6 | FF | 2 | Force Feedback |
-| 7 | SHO | 3 | Shock |
-| 8 | BLI | 4 | Brake Linearity |
-| 9 | LIN/FFS | 5 | Linearity |
-| 10 | DEA | 6 | Dead Zone |
-| 11 | DRI (signed) | 7 | Drift |
-| 12 | FOR | 8 | Force |
-| 13 | SPR | 9 | Spring |
-| 14 | DPR | 10 | Damper |
-| 15 | NDP | 11 | Natural Damper |
-| 16 | NFR | 12 | Natural Friction |
-| 17 | BRF | 13 | Brake Force |
-| 18 | BRG | 14 | Brake Gain |
-| 19 | FEI | 15 | Force Effect Int. |
-| 20 | MPS | 16 | Max Power Supply |
-| 21 | APM | 17 | Adv Paddle Mode |
-| 22 | INT | 18 | Interactivity |
-| 23 | NIN | 19 | Natural Inertia |
-| 24 | FUL | 20 | Full Lock |
-| 25 | BIL | 21 | Bilateral |
-| 26 | ROT | 22 | Rotation |
-| 27–63 | `0x00` | 23–59 | Reserved |
+TOGGLE changes the menu and triggers a tuning report. In that test the new values included FF 60%, LIN/FFS 1, NDP 50, MPS 3, INT 11 and `01 01` at payload offsets 21–22. To select a different setup in the same menu, use [SELECT SETUP](#0x01--select-setup).
 
 #### Live Change Notifications
 
-The firmware supports event-driven tuning change notification — no polling required:
+The ClubSport DD+ sent a report whenever a setting changed at the wheel, the driver switched setups, or the host issued SELECT SETUP or TOGGLE. A write can also trigger a report.
 
-| Event | Description |
-|-------|-------------|
-| TuningMenuDataChanged | Tuning parameters changed (user adjusted via wheel controls) |
-| ITMPageChanged | ITM page subscription changed |
-| AnalysisPageChanged | Analysis page updated |
-| DeviceSettingsChanged | CBP / TorqueMode / MaxTorque / FFS changed |
+These updates use the same layout as a READ reply. There is no request identifier. Discard queued reports before requesting a fresh value and check the [setup byte](#setup-byte) on the response.
+
+#### 0x00 — WRITE
+
+A WRITE starts with `FF 03 00` and carries 61 payload bytes. Keep the setup byte from the read. The effect of writing to an inactive setup is unknown.
+
+In one ClubSport DD+ test, a WRITE followed by a [col01 trigger pair](#0x06--report-trigger--ack) with SubId 2 restored Setup 1. The values survived a power cycle without an explicit SAVE. Whether the trigger is required and when the base writes to flash remain unknown. The col01 trigger and the col03 [TOGGLE](#0x06--toggle) command both use `0x06` and have different effects.
+
+#### Read-Modify-Write Pattern
+
+1. Read the active setup. Discard incomplete reports. Padding a short reply with zeros would overwrite settings that the host never read.
+2. Build a 64-byte WRITE with header `FF 03 00`. Copy bytes 2 through 62 of the reply into bytes 3 through 63 of the WRITE. The last byte of the reply has no slot in the WRITE.
+3. Change the intended field and preserve all other bytes, including unknown fields. A field at payload offset *n* moves from reply byte *n* + 2 to WRITE byte *n* + 3.
+4. After writing, read the setup again. Compare the **entire setup byte**, including bit 7, before checking the value. A different setup leaves the write unconfirmed.
+
+For example, MPS has payload offset 16. To request Constant mode, set WRITE byte 19 to `02` and check byte 18 of the reply. For 80% force feedback, set WRITE byte 5 to `50` and check byte 4. These examples illustrate the layout using values observed during wheel-side edits.
+
+#### 0x03 — SAVE
+
+`FF 03 03` is believed to save the current tuning state to flash. Its effect has not been verified separately from WRITE.
+
+#### 0x04 — RESET
+
+`FF 03 04` is believed to restore factory tuning defaults. Its scope and effect remain unverified.
+
+<a id="write-report-byte-map"></a>
+
+#### Tuning Payload Structure
+
+**Read** and **Write** give zero-based byte positions in the complete report. Each field occupies one unsigned byte unless marked otherwise. Hardware tests covered the setup byte, SEN, FF, MPS and two ACP values. Treat the remaining ranges and labels as provisional.
+
+| Payload | Read | Write | Field | Meaning and encoding |
+|---:|---:|---:|---|---|
+| 0 | 2 | 3 | Setup | [Menu and setup number](#setup-byte) |
+| 1 | 3 | 4 | SEN | Steering angle. See [sensitivity](#sensitivity-sen). |
+| 2 | 4 | 5 | FF | Force feedback strength, 0–100% |
+| 3 | 5 | 6 | SHO | Vibration strength, 0–10 in steps of 10% |
+| 4 | 6 | 7 | BLI | Brake level indicator, 0–100 or 101 for Off |
+| 5 | 7 | 8 | LIN / FFS | Force feedback scaling, 0 = linear, 1 = peak |
+| 6 | 8 | 9 | DEA | Possibly dead zone |
+| 7 | 9 | 10 | DRI | Drift mode, **signed** byte from −5 to 3 |
+| 8 | 10 | 11 | FOR | Force effect, 0–12 in steps of 10% |
+| 9 | 11 | 12 | SPR | Spring effect, 0–12 in steps of 10% |
+| 10 | 12 | 13 | DPR | Damper effect, 0–12 in steps of 10% |
+| 11 | 13 | 14 | NDP | Natural damper, 0–100 |
+| 12 | 14 | 15 | NFR | Natural friction, 0–100 |
+| 13 | 15 | 16 | BRF | Brake setting, assignment uncertain |
+| 14 | 16 | 17 | BRG | Brake setting, assignment uncertain |
+| 15 | 17 | 18 | FEI | Force effect intensity, 0–100 in steps of 10 |
+| 16 | 18 | 19 | MPS | Multi-position switch mode, 0 = Encoder, 1 = Pulse, 2 = Constant, 3 = Auto |
+| 17 | 19 | 20 | ACP (formerly APM) | [Analogue clutch paddle mode](#analogue-clutch-paddle-mode), 1–4. Only 1 and 2 observed. |
+| 18 | 20 | 21 | INT | Force feedback interpolation, 0–20 with 0 = Off |
+| 19 | 21 | 22 | NIN | Natural inertia, 0–100 |
+| 20 | 22 | 23 | FUL | FullForce, 0–100 |
+| 21 | 23 | 24 | BIL | Unknown |
+| 22 | 24 | 25 | ROT | Unknown |
+| 23–25 | 25–27 | 26–28 | — | Varies across reports. Preserve all three bytes. |
+| 26–60 | 28–62 | 29–63 | — | Zero in the captures examined |
+| 61 | 63 | — | — | Read only |
+
+##### Sensitivity (SEN)
+
+On the ClubSport DD+, `0x7E` means Auto. For fixed angles, subtract `0x8A` with unsigned 8-bit wraparound, then convert to degrees.
+
+```text
+degrees = 90 + 10 × ((SEN − 0x8A) & 0xFF)
+```
+
+For example, `0x7D` represents 2520°, `0xED` represents 1080° and `0xDB` represents 900°.
+
+The captured sweep moved in 90° steps from 2520° to 1080°, then in 10° steps down to 900°. Bases limited to 1080° may use 10° per count with no offset. That encoding remains unverified.
+
+##### Field observations
+
+- **FF** changed in single percentage points from `0x64` (100%) to `0x50` (80%).
+- **MPS** is stored per setup. Setup 1 retained Constant while Setup 2 used Auto.
+- **BRF and BRG** both read `0x32` (50) throughout the test. These reports cannot distinguish brake force from brake gain.
+- **Offsets 23–25** have appeared as `01 01 01` in writes from Fanatec's software and `03 03 03` in replies. Their meaning is unknown.
 
 #### CBP in Tuning Context
 
-CBP is **not** part of the tuning data structure. It uses a completely separate command path via col01. See [Set Clutch Bite Point](#0x17--set-clutch-bite-point).
-
-When setting multiple tuning parameters at once, CBP should be sent **after** the col03 tuning data write. This matches the ordering observed in the official software — tuning data first, then CBP:
-
-```
-1. Send tuning data via col03  (FF 03 00 ...)    ← WRITE command
-2. Send CBP via col01          (RID F8 09 01 17 ...)
-3. Send trigger pair           (SubId=2)
-4. Wait 100ms
-```
+[Clutch bite point](#0x17--set-clutch-bite-point) uses col01. It has no field in the col03 tuning payload. When updating both, Fanatec's software sends the col03 WRITE first, then the col01 CBP command, a trigger pair with SubId 2 and a 100 ms wait.
 
 ### 0x05 — ITM Display
 
@@ -1469,16 +1379,8 @@ ITM display support depends on the wheelbase, steering wheel, and button module 
 
 > **Note:** BME and GTSWX share Device ID 3 on the wire. They are mutually exclusive — a setup will have one or the other, never both.
 
-### APM-Capable Wheels
+<a id="apm-capable-wheels"></a>
 
-Only these steering wheels report APM (Advanced Paddle Mode) via the tuning menu:
+### Analogue clutch paddle mode
 
-| Code |
-|------|
-| CSLESWMCL |
-| CSSWFORMV2 |
-| CSLESWMCLV2 |
-| CSLSWGT3 |
-| CSSWFORMV3 |
-
-For all other wheels, APM is ignored (always zero).
+On a Podium Hub with a Button Module Endurance, changing ACP in the tuning menu switched payload offset 17 between `0x01` and `0x02`. No other payload byte changed. See [wheels with a rotary control](devices.md#analogue-clutch-paddle-mode) and the [older APM terminology](../terminology.md#analogue-clutch-paddle-mode).
