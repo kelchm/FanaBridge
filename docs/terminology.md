@@ -7,7 +7,7 @@ A reference glossary for Fanatec ecosystem concepts as used in this documentatio
 ## Hardware
 
 ### Wheelbase
-The motor unit that connects to the host PC via USB. All HID communication flows through the wheelbase — it acts as the communication bridge between the host and all attached peripherals (wheels, hubs, modules). Provides force feedback. Identified by the [system report](#system-report-identity) BaseType byte (`0x02`). See [Wheelbases](reference/devices.md#wheelbases).
+The motor unit that provides force feedback and connects the wheel, hub or button module to the PC over USB. Several [wheelbase models](reference/devices.md#known-wheelbases) share a USB product ID. The [system report](#system-report-identity) can help distinguish them.
 
 ### Wheel
 A self-contained steering wheel rim with a **passive** quick-release connection to the wheelbase. Contains built-in buttons and may include LEDs, displays, and encoders. A wheel's capabilities are **fixed** by its hardware — it cannot be extended. Wheels **cannot** accept button modules. Identified by the [system report](#system-report-identity) wire code (byte `0x18`), the same code space as hubs. See [Wheels](reference/devices.md#wheels).
@@ -63,7 +63,7 @@ Per-button backlight LEDs. Found on some wheels and modules. Driven on col03 by 
 What a wheel's button and encoder LEDs show when no effect lights them: the first layer of the device's LEDs tab, with SimHub's button effects drawn on top. Its **Base lighting** section, which replaces SimHub's own lighting presets, sets one color per button LED (a brightness for brightness-only encoder rings) in an editor on the device photo, starting from the profile's `defaultColor` values and full brightness for encoder rings, whose color (`fixedColor`) is fixed; whether SimHub shows them always, only during a game, or not at all; and whether the wheel keeps them or goes dark once SimHub closes. FanaBridge saves that last choice to the wheel as its power-on lighting. See [Button Lighting](button-lighting.md).
 
 ### RevStripe
-A single-color LED strip (not individually-addressable) found on a small number of wheels. Controlled as a single unit with RGB333 color encoding. Uses inverted enable semantics (`0x00` = on, `0x01` = off). See [devices](reference/devices.md#revstripe) for the specific wheels.
+The illuminated stripe at the top of the [P1 and WRC rims](reference/devices.md#revstripe). It shows one of seven colors at a time. The [enable setting](reference/protocol.md#0x06--revstripe-enabledisable-setting) uses `0x00` for on and `0x01` for off.
 
 ### Encoder LEDs
 LEDs associated with rotary encoders. Some are ordinary color button LEDs (`buttonRgb`), like the PBMR's. Others, like the PSWBMW's three rings, are brightness-only (`buttonAuxIntensity`): set through the extra slots of the button intensity payload on col03, with a fixed color of their own (`fixedColor`), so intensity 0 is the only way to turn them off. The PSWBMW's rings always come on bright at power-on, whatever was saved.
@@ -79,20 +79,20 @@ LEDs associated with rotary encoders. Some are ordinary color button LEDs (`butt
 15-bit color encoding: 5 bits per channel. Slightly reduced color range vs RGB565 (green channel has 5 bits instead of 6).
 
 ### RGB333
-9-bit color encoding: 3 bits per channel, packed across 2 bytes. Used by the legacy col01 LED protocol for RevStripe color. 512 values are representable, but no hardware tested to date renders more than the eight fully saturated combinations — seven colors plus off. Official software emits no others, and at least one of the remainder switches the rim into pattern mode. See [RGB333 Color Encoding](reference/protocol.md#rgb333-color-encoding).
+An encoding that packs three bits per color channel into two bytes. The [RevStripe palette](reference/protocol.md#rgb333-color-encoding) uses only the minimum and maximum channel values for seven colors plus off.
 
 ---
 
 ## HID Protocol
 
 ### col01
-The legacy 8-byte HID collection. Used for: 7-segment display commands, legacy LED control, clutch bite point, display ownership, and the report trigger mechanism. All col01 output reports use the `[ReportID, 0xF8, 0x09, ...]` framing. The report ID is device-specific and assigned at initialization: use `0x01` on col03-capable devices and `0x00` on col01-only devices.
+The HID joystick collection used for legacy control commands. FanaBridge reads the tuning-menu button here and uses 8-byte output reports for the 7-segment display, legacy LEDs, clutch bite point, display ownership and report triggers. Most output reports begin `[ReportID, F8, 09, …]`. The report ID is typically `0x01` on col03-capable bases and `0x00` on col01-only bases. Input reports can be longer. See [col01 framing](reference/protocol.md#col01-reports).
 
 ### col02
-The 8-byte input HID collection. Carries button states, encoder positions, and axis values from device to host. Read by the OS HID driver and exposed as a standard game controller. Not directly controlled by the host.
+A second HID joystick collection alongside col01. Both advertised 34-byte input and 8-byte output reports on the [bases we checked](reference/protocol.md#col02--input). We haven't identified any other use for col02.
 
 ### col03
-The modern 64-byte HID collection. Used for: modern LED control (RGB565), ITM display commands, and tuning menu read/write. All col03 output reports start with `0xFF`. Not all devices support col03 — older wheelbases and wheels operate exclusively through col01.
+The 64-byte HID collection for system reports, RGB565 LED control, ITM displays and tuning. Output reports start with `0xFF`. [Availability varies by device](reference/devices.md#col03-capability).
 
 ### Collection Routing
 col01 and col03 are separate HID interfaces. The host opens and writes to each independently. The Fanatec SDK provides a single send path that uses the first byte of the application buffer as a routing hint (`0xFF` → col03, anything else → col01), but this is an SDK convenience — on the wire, the collection is determined by which interface the host writes to.
@@ -104,7 +104,7 @@ The second byte of a col03 report, identifying the protocol domain: `0x01` = LED
 A general-purpose, SubId-parameterized notification mechanism using col01 reports — not specific to any single function. Sends an ON/OFF pair: `[RID, F8, 09, 01, 06, FF, <SubId>, 00]` followed by `[RID, F8, 09, 01, 06, 00, 00, 00]`. The SubId selects the purpose: 1 = button-module re-detect, 2 = clutch bite point, 3 = legacy hardware-identity (superseded by the system report on modern bases). See [Report Trigger](reference/protocol.md#0x06--report-trigger--ack).
 
 ### System Report (Identity)
-The identity/configuration report a modern col03-capable wheelbase emits, beginning `0xFF 0x08`. It carries the wheelbase code (byte `0x02`), the attached wheel/hub code (byte `0x18`), and button-module presence (byte `0x1F`). Enabled with `FF 08 01 FF` (push-on-change) and requested once with `FF 08 02`; the base then pushes a fresh report on every attachment change. This is how FanaBridge identifies connected hardware. See [System Report (Identity)](reference/protocol.md#0x08--system-report-identity).
+A col03 report beginning with `FF 08`. Send `FF 08 01 FF` to enable automatic reports when the attached hardware changes and `FF 08 02` to request the current state. Byte `0x18` identifies the wheel or hub and byte `0x1F` identifies the button module. Byte `0x02` also gives a wheelbase model hint when byte `0x03` is zero. See the [report layout and requests](reference/protocol.md#0x08--system-report-identity).
 
 ### Save Flag
 The byte after a button LED report's payload (byte 27 for colors, byte 18 for intensities). `0x01` asks the wheel to keep the report as its power-on state; the report applies live either way. Earlier FanaBridge documentation called it a staged commit, which hardware testing disproved. See [Power-on state](reference/protocol.md#power-on-state-save-flags).
