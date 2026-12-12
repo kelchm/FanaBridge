@@ -120,7 +120,7 @@ The wheelbase settings system (SEN, FF, SPR, DPR, etc.) controlled via col03 com
 The engagement threshold for analog clutch paddles. Uses a completely separate command path from the tuning menu — sent via col01 through the WheelCommand interface (not the TuningMenu interface). Value range 0–100. See [Clutch Bite Point Protocol](reference/protocol.md#0x17--set-clutch-bite-point).
 
 ### APM (Advanced Paddle Mode)
-A tuning parameter (payload offset 17). Listed for wheels with a rotary encoder in [APM](reference/devices.md#apm-advanced-paddle-mode), though on hardware observed so far it is active outside that list too (reading `0x01` and toggling to `0x02` on Podium Hub + PBME).
+The analogue paddle setting (also called ACP) at tuning payload offset 17. Some [wheels have a rotary control](reference/devices.md#apm-advanced-paddle-mode) for it. On a Podium Hub with PBME, changing it in the tuning menu switched the field between `0x01` and `0x02`.
 
 ### Setup Slot
 The tuning menu holds a full set of tuning parameters per setup: Auto Setup and five custom setups (Setup 1–5) in the advanced menu, or Auto Setup and one custom setup in the standard menu. On the wire, the first payload byte is the [setup byte](reference/protocol.md#setup-byte) (`1` = Auto Setup, `2`–`6` = Setup 1–5, with bit 7 set in the standard menu; confirmed on hardware). Switching the active setup uses the [SELECT SETUP](reference/protocol.md#0x01--select-setup) subcmd (`0x01`); leave the setup byte as read in WRITE reports.

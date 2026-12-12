@@ -308,7 +308,7 @@ Built-in logo screens via col01 operation [`0x50`](protocol.md#0x50--built-in-ol
 
 ### APM (Advanced Paddle Mode)
 
-Only wheels with a rotary encoder support the APM tuning parameter:
+These wheels have a rotary control for analogue paddle mode. The [APM tuning field](protocol.md#apm-capable-wheels) also responds to menu changes on a Podium Hub with the Button Module Endurance.
 
 | Code |
 |------|

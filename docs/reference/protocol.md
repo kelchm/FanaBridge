@@ -655,13 +655,11 @@ Sets tuning parameters.
 
 The tuning data starts at **byte[3]** in WRITE commands, with the [setup byte](#setup-byte) first. See [Tuning Payload Structure](#tuning-payload-structure) for field offsets and [WRITE Report Byte Map](#write-report-byte-map) for the complete byte-level layout.
 
-A WRITE carries the whole payload, so build it from a fresh READ response and change only the fields you mean to: always use the [Read-Modify-Write Pattern](#read-modify-write-pattern). How the base treats a WRITE whose setup byte is not the active setup has not yet been confirmed on hardware.
+A WRITE carries the whole payload. Use a fresh, complete READ response and [change only the intended fields](#read-modify-write-pattern). The effect of writing to an inactive setup is unknown.
 
-When a WRITE changes a value, the base sends a tuning report in the [READ response](#0x02--read) format a few milliseconds later, carrying the new state. A WRITE that changes nothing draws no report (observed on hardware). Values written via WRITE followed by the col01 trigger pair persist across a wheelbase power cycle with no [SAVE](#0x03--save) command (observed on hardware). The official software follows each WRITE with the col01 sequence in [CBP in Tuning Context](#cbp-in-tuning-context); whether a WRITE takes effect or persists without that follow-up has not yet been confirmed on hardware.
+FanaBridge follows a tuning WRITE with four [col01 trigger pairs](#0x06--report-trigger--ack) (SubId 2). The col03 command [TOGGLE](#0x06--toggle) also uses subcommand `0x06`, but it switches tuning menus and can reset Setup 1. It has no role in a WRITE.
 
-> **Subcmd `0x06` disambiguation:** Two unrelated commands share the number `0x06`. Neither is part of the WRITE flow:
-> - [TOGGLE](#0x06--toggle) (`FF 03 06`) — col03 tuning subcmd that switches between the standard and advanced tuning menu.
-> - [Report Trigger](#0x06--report-trigger--ack) (`RID F8 09 01 06`) — col01 group 0x01 subcmd used for CBP operations.
+In one ClubSport DD+ test, a WRITE followed by a col01 trigger pair restored Setup 1. The restored values survived a power cycle without an explicit [SAVE](#0x03--save). Whether the trigger is required and when the base writes to flash remain unknown.
 
 #### 0x01 — SELECT SETUP
 
@@ -691,7 +689,7 @@ The response has no subcmd byte: tuning data starts at **byte[2]**, one byte ear
 
 #### 0x03 — SAVE
 
-Persists current tuning state to device flash. On hardware observed so far, [WRITE](#0x00--write) changes already survive a wheelbase power cycle without sending `SAVE`.
+Presumed to save the current tuning state to flash. Its effect has yet to be isolated from [WRITE](#0x00--write).
 
 ```
 [FF 03 03 00 ... 00]
@@ -794,7 +792,7 @@ writeBuf[3..63] = readBuf[2..62]    // tuning data, setup byte first (shifted by
 Step 1: Send READ
   → [FF 03 02 00 ... 00]
 
-Step 2: Receive response
+Step 2: Require a complete 64-byte response after removing any report ID
   ← [FF 03 SS XX YY ZZ ...]    (SS = setup byte, data follows)
 
 Step 3: Build WRITE buffer
@@ -808,7 +806,11 @@ Step 5: Send WRITE
   → [FF 03 00 SS XX YY' ZZ ...]
 ```
 
-**Example — Changing the Multi Position Switch Mode** (hardware-verified):
+After the [col01 follow-up](#0x00--write), request a fresh READ. Check the entire setup byte, including the menu bit, before comparing the changed field. A reply for another setup leaves the write unconfirmed.
+
+The examples below show how to build the WRITE buffer. Wheel-side edits confirmed the offsets and values. The SimHub encoder-mode test captured reads only, so it could not confirm a write from the dropdown or its persistence.
+
+**Example — Changing the Multi Position Switch Mode**
 
 MPS is at payload offset 16. In the WRITE buffer: `writeBuf[3 + 16] = writeBuf[19]`:
 
@@ -816,7 +818,7 @@ MPS is at payload offset 16. In the WRITE buffer: `writeBuf[3 + 16] = writeBuf[1
 writeBuf[19] = 2;    // Set MPS to Constant
 ```
 
-**Example — Changing Force Feedback Strength** (hardware-verified):
+**Example — Changing Force Feedback Strength**
 
 FF is at payload offset 2. In the WRITE buffer: `writeBuf[3 + 2] = writeBuf[5]`:
 
@@ -863,7 +865,7 @@ Quick reference mapping HID byte positions to tuning fields. A READ response hol
 
 #### Live Change Notifications
 
-Wheel-side parameter edits (each increment), wheel-side setup switches, host-sent [SELECT SETUP](#0x01--select-setup) and [TOGGLE](#0x06--toggle) commands, and [WRITE](#0x00--write) commands that change a value all emit an unsolicited 64-byte tuning report in the exact [READ response](#0x02--read) layout and setup byte (observed on hardware).
+On the ClubSport DD+, each wheel-side edit or setup switch and each host [SELECT SETUP](#0x01--select-setup) or [TOGGLE](#0x06--toggle) produced a 64-byte report in the [READ response](#0x02--read) layout. A [WRITE](#0x00--write) can also produce a report. Use a fresh readback to confirm a change.
 
 The firmware supports event-driven tuning change notification — no polling required:
 
@@ -1499,14 +1501,4 @@ ITM display support depends on the wheelbase, steering wheel, and button module 
 
 ### APM-Capable Wheels
 
-Only these steering wheels report APM (Advanced Paddle Mode) via the tuning menu:
-
-| Code |
-|------|
-| CSLESWMCL |
-| CSSWFORMV2 |
-| CSLESWMCLV2 |
-| CSLSWGT3 |
-| CSSWFORMV3 |
-
-On hardware observed so far, offset 17 is active even outside this list: on a Podium Hub with PBME it reads `0x01` and changes to `0x02` when the tuning menu's analogue paddle setting is changed.
+See the [wheel list](devices.md#apm-advanced-paddle-mode) for models with a rotary control. The analogue paddle setting (APM, also called ACP) also works on a Podium Hub with PBME. Changing it in the tuning menu switched payload offset 17 between `0x01` and `0x02`.
