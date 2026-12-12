@@ -22,11 +22,11 @@ namespace FanaBridge.Tests.Core.Display.Session
             return r;
         }
 
-        private static void Tap(TuningMenuTracker t, Clock clock, int holdMs = 120)
+        private static void Tap(Action<byte[], int> input, Clock clock, int holdMs = 120)
         {
-            t.OnInputReport(InputReport(true), 34);
+            input(InputReport(true), 34);
             clock.T += holdMs;
-            t.OnInputReport(InputReport(false), 34);
+            input(InputReport(false), 34);
         }
 
         [Fact]
@@ -34,13 +34,14 @@ namespace FanaBridge.Tests.Core.Display.Session
         {
             var clock = new Clock();
             var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
+            var input = t.BeginInputWatch();
             Assert.False(t.IsOpen);
 
             // Opening press immediately marks open while held, and stays open on release.
-            t.OnInputReport(InputReport(true), 34);
+            input(InputReport(true), 34);
             Assert.True(t.IsOpen);
             clock.T += 120;
-            t.OnInputReport(InputReport(false), 34);
+            input(InputReport(false), 34);
             Assert.True(t.IsOpen);
 
             // PBMR does not auto-close: still open 5 minutes later with no input.
@@ -48,10 +49,10 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.True(t.IsOpen);
 
             // Closing press keeps IsOpen true while held, clears on short release.
-            t.OnInputReport(InputReport(true), 34);
+            input(InputReport(true), 34);
             Assert.True(t.IsOpen);
             clock.T += 130;
-            t.OnInputReport(InputReport(false), 34);
+            input(InputReport(false), 34);
             Assert.False(t.IsOpen);
         }
 
@@ -60,22 +61,24 @@ namespace FanaBridge.Tests.Core.Display.Session
         {
             var clock = new Clock();
             var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
+            var input = t.BeginInputWatch();
+            t.OnTuningReport(TuningReport());
 
             // Open via short tap.
-            Tap(t, clock);
+            Tap(input, clock);
             Assert.True(t.IsOpen);
 
             // Hold 3 s (Standard ↔ Advanced): must stay open on release.
-            Tap(t, clock, holdMs: 3_000);
+            Tap(input, clock, holdMs: 3_000);
             Assert.True(t.IsOpen);
 
             // Next short tap closes cleanly.
-            Tap(t, clock);
+            Tap(input, clock);
             Assert.False(t.IsOpen);
 
             // Long hold from closed leaves latched state closed (so a closed-menu hold
             // that does not open the menu never wedges logo resends paused).
-            Tap(t, clock, holdMs: 2_500);
+            Tap(input, clock, holdMs: 2_500);
             Assert.False(t.IsOpen);
 
             // If a closed-menu long hold DOES switch Standard ↔ Advanced on hardware,
@@ -85,7 +88,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.True(t.IsOpen);
 
             // Short tap closes again.
-            Tap(t, clock);
+            Tap(input, clock);
             Assert.False(t.IsOpen);
         }
 
@@ -94,6 +97,7 @@ namespace FanaBridge.Tests.Core.Display.Session
         {
             var clock = new Clock();
             var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
+            var input = t.BeginInputWatch();
 
             // Connect-time FF 03 push (~100 ms to <2 s after start) is ignored,
             // and seeds the baseline payload for read-poll deduplication.
@@ -117,7 +121,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.True(t.IsOpen);
 
             // Closing via Button 28 clears it cleanly.
-            Tap(t, clock);
+            Tap(input, clock);
             Assert.False(t.IsOpen);
         }
 
@@ -126,17 +130,60 @@ namespace FanaBridge.Tests.Core.Display.Session
         {
             var clock = new Clock();
             var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
-
+            var input = t.BeginInputWatch();
+            t.OnTuningReport(TuningReport(ff: 0x63));
             clock.T += TuningMenuTracker.DefaultConnectGraceMs;
-            t.OnInputReport(InputReport(true), 34);
+            input(InputReport(true), 34);
             Assert.True(t.IsOpen);
 
             t.Reset();
             Assert.False(t.IsOpen);
 
-            // Connect grace is still elapsed, so a subsequent FF 03 still catches desync.
+            // Reset retains the comparison baseline and elapsed grace.
+            t.OnTuningReport(TuningReport(ff: 0x63));
+            Assert.False(t.IsOpen);
             t.OnTuningReport(TuningReport());
             Assert.True(t.IsOpen);
+        }
+
+        [Fact]
+        public void FirstReportAfterGrace_SeedsBaseline_ThenAnEditRecoversTheMenu()
+        {
+            var clock = new Clock();
+            var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
+            clock.T += TuningMenuTracker.DefaultConnectGraceMs;
+
+            var poll = TuningReport();
+            t.OnTuningReport(poll);
+            t.OnTuningReport(TuningReport());
+            Assert.False(t.IsOpen);
+            Assert.Equal(0, t.TransitionCount);
+
+            // The reader can reuse its buffer without changing the saved baseline.
+            poll[4]--;
+            t.OnTuningReport(poll);
+            Assert.True(t.IsOpen);
+            Assert.Equal(1, t.TransitionCount);
+        }
+
+        [Fact]
+        public void ChangedReportDuringOpeningTap_DoesNotToggleBackOnRelease()
+        {
+            var clock = new Clock();
+            var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
+            var input = t.BeginInputWatch();
+            t.OnTuningReport(TuningReport());
+            clock.T += TuningMenuTracker.DefaultConnectGraceMs;
+
+            input(InputReport(true), 34);
+            t.OnTuningReport(TuningReport(ff: 0x63));
+            clock.T += 120;
+            input(InputReport(false), 34);
+            Assert.True(t.IsOpen);
+            Assert.Equal(1, t.TransitionCount);
+
+            Tap(input, clock);
+            Assert.False(t.IsOpen);
         }
 
         [Fact]
@@ -144,12 +191,13 @@ namespace FanaBridge.Tests.Core.Display.Session
         {
             var clock = new Clock();
             var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now);
+            var input = t.BeginInputWatch();
 
             var wrongId = InputReport(true);
             wrongId[0] = 2;
-            t.OnInputReport(wrongId, 34);
-            t.OnInputReport(InputReport(true), 4);
-            t.OnInputReport(null, 0);
+            input(wrongId, 34);
+            input(InputReport(true), 4);
+            input(null!, 0);
             t.OnTuningReport(null);
             t.OnTuningReport(Array.Empty<byte>());
 
@@ -263,14 +311,16 @@ namespace FanaBridge.Tests.Core.Display.Session
             r.TapButton28();
             Assert.False(r.F.IsOpen);
 
-            // Past connect grace: host-elicited FF 03 is ignored, unsolicited FF 03 marks open.
+            // A host read can supply the first baseline even after connect grace.
             r.Clock.T += TuningMenuTracker.DefaultConnectGraceMs;
             r.HostTuningActive = true;
-            r.TuningTap!(new byte[] { 0xFF, 0x03, 0x02 });
+            r.TuningTap!(SampleReport(1));
             Assert.False(r.F.IsOpen);
 
             r.HostTuningActive = false;
-            r.TuningTap!(new byte[] { 0xFF, 0x03, 0x02 });
+            r.TuningTap!(SampleReport(1));
+            Assert.False(r.F.IsOpen);
+            r.TuningTap!(SampleReport(2));
             Assert.True(r.F.IsOpen);
 
             // Closing via Button 28 clears it.
@@ -296,6 +346,9 @@ namespace FanaBridge.Tests.Core.Display.Session
             r.Clock.T = 10_000 + TuningMenuFollower.RetryMs - 1;
             r.F.Follow(true, TransportA, "PHUB/PBMR#1");
             Assert.Single(r.Watches);
+            Assert.True(r.Watches[0].Disposed);
+            r.TapButton28(); // A late callback during the retry delay.
+            Assert.Equal(transitionsBeforeDrop, r.F.TransitionCount);
 
             // Same transport + same attachment restart preserves the latched open state and
             // keeps TransitionCount monotonic, so the user's closing tap closes cleanly
@@ -303,11 +356,11 @@ namespace FanaBridge.Tests.Core.Display.Session
             r.Clock.T += 1;
             r.F.Follow(true, TransportA, "PHUB/PBMR#1");
             Assert.Equal(2, r.Watches.Count);
-            Assert.Equal(2, r.Taps.Count);
+            Assert.Single(r.Taps);
             Assert.True(r.Watches[0].Disposed);
-            Assert.True(r.Taps[0].Disposed);
+            Assert.False(r.Taps[0].Disposed);
             Assert.True(r.F.IsOpen);
-            Assert.True(r.F.TransitionCount >= transitionsBeforeDrop);
+            Assert.Equal(transitionsBeforeDrop, r.F.TransitionCount);
 
             r.TapButton28();
             Assert.False(r.F.IsOpen);
@@ -363,6 +416,154 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.True(r.Watches[2].Disposed);
             Assert.True(r.Taps[2].Disposed);
             Assert.False(r.F.IsOpen);
+        }
+
+        private static byte[] SampleReport(byte encoderMode)
+        {
+            var buf = new byte[64];
+            buf[0] = 0xFF;
+            buf[1] = 0x03;
+            buf[2] = 0x02;
+            buf[18] = encoderMode;
+            return buf;
+        }
+
+        [Fact]
+        public void HostWrite_UpdatesBaseline_WithoutLatchingOnWriteOrLaterPoll()
+        {
+            var r = new Rig();
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            r.TuningTap!(SampleReport(1));
+            r.Clock.T += TuningMenuTracker.DefaultConnectGraceMs;
+            r.HostTuningActive = true;
+            r.TuningTap!(SampleReport(2));
+            Assert.False(r.F.IsOpen);
+
+            r.HostTuningActive = false;
+            r.TuningTap!(SampleReport(2));
+            Assert.False(r.F.IsOpen);
+            Assert.Equal(0, r.F.TransitionCount);
+
+            r.TuningTap!(SampleReport(1));
+            Assert.True(r.F.IsOpen);
+            Assert.Equal(1, r.F.TransitionCount);
+        }
+
+        [Fact]
+        public void Restart_PreservesBaseline_AndDoesNotRestartConnectGrace()
+        {
+            var r = new Rig();
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            r.TuningTap!(SampleReport(1));
+            r.Watches[0].IsAlive = false;
+            r.Clock.T += TuningMenuFollower.RetryMs;
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            Assert.Equal(2, r.Watches.Count);
+            r.TuningTap!(SampleReport(1));
+            Assert.False(r.F.IsOpen);
+            Assert.Equal(0, r.F.TransitionCount);
+
+            r.TuningTap!(SampleReport(2));
+            Assert.True(r.F.IsOpen);
+            r.TapButton28();
+            Assert.False(r.F.IsOpen);
+            Assert.Equal(2, r.F.TransitionCount);
+        }
+
+        [Fact]
+        public void Restart_DeliversInFlightEdit_AndNextTapClosesMenu()
+        {
+            var r = new Rig();
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            r.TuningTap!(SampleReport(1));
+            r.Clock.T += TuningMenuFollower.RetryMs;
+            var captured = r.TuningTap!;
+            r.Watches[0].IsAlive = false;
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            Assert.Equal(2, r.Watches.Count);
+            captured(SampleReport(2));
+            Assert.True(r.F.IsOpen);
+            Assert.Equal(1, r.F.TransitionCount);
+
+            r.TapButton28();
+            r.TuningTap!(SampleReport(2));
+            Assert.False(r.F.IsOpen);
+            Assert.Equal(2, r.F.TransitionCount);
+        }
+
+        [Fact]
+        public void FailedRestart_KeepsEditsWhileDown_AndRejectsRetiredButtonCallbacks()
+        {
+            var r = new Rig();
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            r.TuningTap!(SampleReport(1));
+            var oldInput = r.Input!;
+            r.Watches[0].IsAlive = false;
+            r.Clock.T += TuningMenuFollower.RetryMs;
+            r.WatchDiesAtOnce = true;
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            Assert.True(r.Watches[1].Disposed);
+            var failedInput = r.Input!;
+            r.TuningTap!(SampleReport(2));
+            Assert.False(r.F.IsOpen);
+
+            r.WatchDiesAtOnce = false;
+            r.Clock.T += TuningMenuFollower.RetryMs;
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            Assert.True(r.F.IsOpen);
+            Assert.Single(r.Taps);
+            r.TapButton28();
+            oldInput(DisplayButtonTrackerTests.Report(true), 34);
+            Assert.False(r.F.IsOpen);
+            failedInput(DisplayButtonTrackerTests.Report(true), 34);
+            Assert.False(r.F.IsOpen);
+            Assert.Equal(2, r.F.TransitionCount);
+        }
+
+        [Fact]
+        public void Restart_DropsInterruptedPress_AndIgnoresLateReleaseDuringNewPress()
+        {
+            var r = new Rig();
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            r.Clock.T += TuningMenuFollower.RetryMs;
+            var oldInput = r.Input!;
+            oldInput(DisplayButtonTrackerTests.Report(true), 34);
+            Assert.True(r.F.IsOpen);
+            r.Watches[0].IsAlive = false;
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            Assert.False(r.F.IsOpen);
+            r.Input!(DisplayButtonTrackerTests.Report(false), 34);
+            Assert.False(r.F.IsOpen);
+
+            r.Input!(DisplayButtonTrackerTests.Report(true), 34);
+            oldInput(DisplayButtonTrackerTests.Report(false), 34);
+            Assert.Equal(0, r.F.TransitionCount);
+            r.Input!(DisplayButtonTrackerTests.Report(false), 34);
+            Assert.True(r.F.IsOpen);
+            Assert.Equal(1, r.F.TransitionCount);
+        }
+
+        [Fact]
+        public void Reseat_DiscardsBaselineAndLateCallbacks_ButKeepsTransitionCount()
+        {
+            var r = new Rig();
+            r.F.Follow(true, TransportA, "PHUB/PBMR#1");
+            r.TuningTap!(SampleReport(1));
+            r.TapButton28();
+            var oldInput = r.Input!;
+            var oldTap = r.TuningTap!;
+
+            r.F.Follow(true, TransportA, "PHUB/PBMR#2");
+            r.Clock.T += TuningMenuTracker.DefaultConnectGraceMs;
+            r.TuningTap!(SampleReport(2));
+            oldInput(DisplayButtonTrackerTests.Report(true), 34);
+            oldTap(SampleReport(3));
+            Assert.False(r.F.IsOpen);
+            Assert.Equal(1, r.F.TransitionCount);
+
+            r.TuningTap!(SampleReport(3));
+            Assert.True(r.F.IsOpen);
+            Assert.Equal(2, r.F.TransitionCount);
         }
     }
 }

@@ -8,8 +8,8 @@ namespace FanaBridge.Core.Display.Session
     /// Tracks whether the wheel's on-screen tuning/setup menu is open so a basic
     /// OLED display's periodic built-in logo refresh (<c>0x50</c>) does not
     /// overwrite it. Fed from the col01 input watch thread (HID Button 28) and
-    /// optionally from the col03 reader thread (unsolicited <c>FF 03</c> tuning
-    /// pushes); asked from the device update thread.
+    /// optionally from the col03 reader thread (<c>FF 03</c> tuning
+    /// reports); asked from the device update thread.
     ///
     /// Hardware-grounded on CS DD+ + Podium Hub + PBMR:
     /// - HID Button 28 fires cleanly on every tuning-menu press and release.
@@ -22,7 +22,7 @@ namespace FanaBridge.Core.Display.Session
     /// - In-menu navigation inputs are swallowed by firmware; editing a value emits
     ///   an unsolicited col03 <c>FF 03</c> report, which recovers from desync if the
     ///   menu was already open before watching started (after the initial connect-time
-    ///   <c>FF 03</c> push window, ignoring identical read-poll replies).
+    ///   <c>FF 03</c> push window, once a comparison baseline exists).
     /// </summary>
     public sealed class TuningMenuTracker
     {
@@ -33,9 +33,9 @@ namespace FanaBridge.Core.Display.Session
         public const int DefaultLongHoldMs = 1_500;
 
         /// <summary>
-        /// Grace window after tracker creation during which an unsolicited
-        /// <c>FF 03</c> report is ignored: wheelbases push one tuning report
-        /// ~0.1–1 s after connect/power-on without the tuning menu being open.
+        /// Initial window in which <c>FF 03</c> reports only seed the baseline.
+        /// Wheelbases push a report ~0.1–1 s after connect/power-on even when
+        /// the tuning menu is closed.
         /// </summary>
         public const int DefaultConnectGraceMs = 2_000;
 
@@ -49,6 +49,9 @@ namespace FanaBridge.Core.Display.Session
         // Under _lock:
         private bool _open;
         private bool _held;
+        private bool _openAtPress;
+        private object _inputSource;
+        private bool _retired;
         private long _pressStartMs;
         private byte[] _lastTuningReport;
         private int _transitionCount;
@@ -56,19 +59,15 @@ namespace FanaBridge.Core.Display.Session
         /// <summary>Minimum hold duration (ms) treated as a Standard/Advanced mode hold rather than a close tap.</summary>
         public int LongHoldMs { get; set; } = DefaultLongHoldMs;
 
-        /// <summary>Initial window (ms) after creation in which <c>FF 03</c> reports are ignored as connect-time pushes.</summary>
-        public int ConnectGraceMs { get; set; }
+        /// <summary>Initial window (ms) after creation in which <c>FF 03</c> reports only seed the baseline.</summary>
+        public int ConnectGraceMs { get; set; } = DefaultConnectGraceMs;
 
         /// <param name="place">Where HID Button 28 sits in the col01 input report.</param>
         /// <param name="nowMs">Monotonic millisecond clock.</param>
-        /// <param name="initialOpen">Optional carried-over open state across a transient col01 watch restart.</param>
-        /// <param name="connectGraceMs">Initial connect-grace window (pass 0 on same-connection watch restarts).</param>
         /// <param name="initialTransitionCount">Starting value for <see cref="TransitionCount"/> so counts stay monotonic across restarts.</param>
         public TuningMenuTracker(
             ButtonPlace place,
             Func<long> nowMs,
-            bool initialOpen = false,
-            int connectGraceMs = DefaultConnectGraceMs,
             int initialTransitionCount = 0)
         {
             _reportId = place.ReportId;
@@ -76,8 +75,6 @@ namespace FanaBridge.Core.Display.Session
             _mask = place.Mask;
             _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
             _startedAtMs = _now();
-            _open = initialOpen;
-            ConnectGraceMs = connectGraceMs;
             _transitionCount = initialTransitionCount;
         }
 
@@ -95,27 +92,46 @@ namespace FanaBridge.Core.Display.Session
         }
 
         /// <summary>
-        /// The latched open/closed state excluding a transient button hold —
-        /// used to preserve menu state across a same-connection col01 watch restart.
-        /// </summary>
-        internal bool LatchedOpen
-        {
-            get
-            {
-                lock (_lock)
-                    return _open;
-            }
-        }
-
-        /// <summary>
         /// Monotonic count of tuning-menu state transitions (button open/close
         /// cycles and desync open detections). Lets frame-rate display drivers
         /// detect a complete open+close cycle that happened between two frames.
         /// </summary>
         public int TransitionCount => Volatile.Read(ref _transitionCount);
 
-        /// <summary>Takes one col01 input report, report id first.</summary>
-        public void OnInputReport(byte[] report, int length)
+        /// <summary>
+        /// Starts a fresh Button 28 stream. A release from the previous watch
+        /// must never complete a press on this one, or vice versa.
+        /// </summary>
+        public Action<byte[], int> BeginInputWatch()
+        {
+            var source = new object();
+            lock (_lock)
+            {
+                _inputSource = source;
+                _held = false;
+            }
+            return (report, length) => OnInputReport(source, report, length);
+        }
+
+        internal void EndInputWatch()
+        {
+            lock (_lock)
+            {
+                _inputSource = null;
+                _held = false;
+            }
+        }
+
+        internal int Retire()
+        {
+            lock (_lock)
+            {
+                _retired = true;
+                return _transitionCount;
+            }
+        }
+
+        private void OnInputReport(object source, byte[] report, int length)
         {
             if (report == null || length <= _index || (_reportId != 0 && report[0] != _reportId))
                 return;
@@ -125,16 +141,22 @@ namespace FanaBridge.Core.Display.Session
 
             lock (_lock)
             {
+                if (_retired || source != _inputSource)
+                    return;
+
                 if (held && !_held)
                 {
                     _held = true;
+                    _openAtPress = _open;
                     _pressStartMs = now;
                 }
                 else if (!held && _held)
                 {
                     _held = false;
                     long heldMs = now - _pressStartMs;
-                    if (heldMs < LongHoldMs)
+                    // An edit can confirm an opening between press and release.
+                    // Don't toggle it closed again on the same tap.
+                    if (heldMs < LongHoldMs && _open == _openAtPress)
                     {
                         _open = !_open;
                         Interlocked.Increment(ref _transitionCount);
@@ -144,13 +166,11 @@ namespace FanaBridge.Core.Display.Session
         }
 
         /// <summary>
-        /// Notifies the tracker of an unsolicited col03 <c>FF 03</c> tuning report
-        /// (after filtering out FanaBridge's own tuning reads). Outside the initial
-        /// connect grace window, a changed report marks the menu open to recover
-        /// from desync when the menu was already open before watching started.
-        /// Identical reports (such as external read polls) are ignored.
+        /// Learns the latest tuning state from every col03 <c>FF 03</c> report.
+        /// A first report could just be a read poll. Only an observed change
+        /// outside connect grace and host operations can recover an open menu.
         /// </summary>
-        public void OnTuningReport(byte[] report)
+        public void OnTuningReport(byte[] report, bool hostOperationActive = false)
         {
             if (report == null || report.Length == 0)
                 return;
@@ -158,13 +178,12 @@ namespace FanaBridge.Core.Display.Session
             long now = _now();
             lock (_lock)
             {
-                bool sameAsLast = ReportsEqual(_lastTuningReport, report);
-                _lastTuningReport = (byte[])report.Clone();
-
-                if (now - _startedAtMs < ConnectGraceMs)
+                if (_retired || ReportsEqual(_lastTuningReport, report))
                     return;
 
-                if (sameAsLast)
+                bool hasBaseline = _lastTuningReport != null;
+                _lastTuningReport = (byte[])report.Clone();
+                if (!hasBaseline || hostOperationActive || now - _startedAtMs < ConnectGraceMs)
                     return;
 
                 if (!_open)
@@ -177,7 +196,7 @@ namespace FanaBridge.Core.Display.Session
 
         /// <summary>
         /// Clears the open/held state (e.g. after a display test overwrote the
-        /// screen) without restarting the initial connect grace window.
+        /// screen). The attachment keeps its tuning baseline and elapsed grace.
         /// </summary>
         public void Reset()
         {
