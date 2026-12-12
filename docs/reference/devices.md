@@ -148,7 +148,7 @@ The 6.12 system report began with `FF 08 05 00`, the same prefix as the CSL Elit
 | 0 | `0xDD` reply signature |
 | 1 | Kit firmware major version |
 | 2 | Kit firmware minor version in binary-coded decimal (`06 12` in bytes 1–2 means version 6.12) |
-| 3 | Wheel or hub ID |
+| 3 | Wheel or hub ID. For `0x17`, FanaBridge uses CSL Elite WRC on SRM kits (unverified on hardware). The [Fanatec code](#known-wheels) identifies the BMW M4 GT3. |
 | 4 | Wheel firmware version |
 | 5 | [Button module code](#module-types) (`0x00` if absent) |
 
