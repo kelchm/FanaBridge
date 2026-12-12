@@ -48,8 +48,11 @@ An LCD panel with [ITM telemetry pages](#itm-display), such as the circular scre
 ### ITM Display
 Any display capable of showing multi-page telemetry dashboards via the col03 ITM protocol. Supported on certain wheelbases, wheels, and button modules. See [ITM Display Protocol](reference/protocol.md#0x05--itm-display).
 
-### Legacy Mode
-The last page on an ITM display. It shows gear or speed using the same col01 command as a 7-segment LED or basic OLED display. Switching to Legacy changes the active page, leaving the panel type unchanged.
+### Legacy page
+The last page in the ITM page list. **ITM stays enabled.** The page shows gear or speed from col01 instead of subscribing to telemetry fields. On the Button Module Endurance, this is page 6. You can switch straight back to a telemetry page.
+
+### Legacy mode
+**ITM is disabled.** The display shows the same col01 content directly. To see telemetry pages again, [enable ITM](reference/protocol.md#0x02--itm-mode-enable-gate).
 
 ### Display Ownership
 A mechanism (subcmd `0x18`) allowing the host to explicitly take or release control of a display. When the firmware needs to show its own content (e.g., during CBP adjustment or tuning menu navigation), the host should release ownership. See [Display Ownership](reference/protocol.md#0x18--display-ownership).
@@ -153,7 +156,7 @@ Parameter value reports (`FF 05 01 ...`) that send actual telemetry data for dis
 Historically a periodic `FF 05 04 02 0B` packet thought to keep the ITM display alive. It is actually a [PageSet](reference/protocol.md#0x04--pageset) to 'device 2' (seemingly absent on current hardware); captures show the official software does not send it, and the ValueUpdate stream is what keeps the display fed. Hardware testing indicates the display has no idle timeout, so no keepalive is needed; FanaBridge no longer sends one.
 
 ### Page
-An ITM display layout showing a specific set of telemetry parameters. Most devices have 6 pages (page 6 = legacy), some have 5 (page 5 = legacy). Pages contain SPEED and GEAR as persistent headers plus page-specific parameters. See [Page Layouts](reference/protocol.md#itm-page-layouts).
+An ITM display layout. Telemetry pages subscribe to speed, gear and page-specific parameters. The [Legacy page](#legacy-page) has no telemetry subscriptions. See [page layouts](reference/protocol.md#itm-page-layouts).
 
 ### Subscription Table
 The firmware's internal table of up to 16 parameter slots. In the SDK approach, the host queries this table to learn what parameters the firmware expects. In the raw HID approach (FanaBridge), the host defines the slots directly via ParamDefs.

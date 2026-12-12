@@ -8,7 +8,7 @@ Using a hub? See [which device to add in SimHub](#choosing-a-hub-or-button-modul
 
 - **7-segment LED** displays use three physical digits for gear or speed.
 - **Basic OLED** displays draw gear or speed using pixels. FanaBridge also offers built-in logo options.
-- **ITM OLED** and **ITM LCD** displays show live telemetry pages and can show gear or speed on the Legacy page.
+- **ITM OLED** and **ITM LCD** displays have telemetry pages and a [Legacy page](displays.md#page-switching-and-the-legacy-page) for gear or speed. Selecting that page keeps ITM on.
 
 See [Displays](displays.md) for the settings available on each type.
 

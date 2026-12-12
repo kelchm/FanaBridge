@@ -273,14 +273,14 @@ The display type describes the physical panel and whether it supports Intelligen
 |---|---|---|
 | 7-segment LED | Three digits made of LED segments | col01 for gear, speed or short text |
 | Basic OLED | Dot-matrix OLED, typically about 1 inch | col01 for the same characters, plus built-in screens on compatible models |
-| ITM OLED | Graphical OLED, such as the 2.7-inch Button Module Endurance display | col03 for telemetry pages, col01 for Legacy |
-| ITM LCD | Graphical LCD, such as the 3.4-inch Bentley GT3 display | col03 for telemetry pages, col01 for Legacy |
+| ITM OLED | Graphical OLED, such as the 2.7-inch Button Module Endurance display | col03 for telemetry, col01 for gear or speed |
+| ITM LCD | Graphical LCD, such as the 3.4-inch Bentley GT3 display | col03 for telemetry, col01 for gear or speed |
 
 The SDK defines an 11-page SmallOLED layout (device ID 2), but current firmware disables it on basic OLED displays.
 
 Built-in logo screens via col01 operation [`0x50`](protocol.md#0x50--built-in-oled-screen) (normal Fanatec logo `0x01` and inverted Fanatec logo `0x02`) have been seen on the **Podium Steering Wheel BMW M4 GT3 (`PSWBMW`)** and the **Podium Button Module Rally (`PBMR`)**. FanaBridge offers both logo options on every display classified in its profile as a basic OLED (`"display": "basic"` with `"displayPanel": "oled"`); behaviour on the other basic OLED devices has not been confirmed on hardware. Profiles created by the Wheel Profile Wizard do not set `displayPanel`, and the field (`"oled"` or `"segment"`) can be added to a profile by hand.
 
-On ITM OLED and ITM LCD displays, the last page is the Legacy page. It shows 7-segment-style characters. The other pages show [ITM telemetry](protocol.md#0x05--itm-display).
+With ITM enabled, the last page is the [Legacy page](../terminology.md#legacy-page). It shows the same col01 characters as [legacy mode](../terminology.md#legacy-mode), where ITM is disabled. Selecting the Legacy page leaves the other [ITM pages](protocol.md#itm-page-layouts) available.
 
 #### Per-Wheel Display Matrix
 
@@ -401,11 +401,11 @@ The PBME is the more capable of the two modules, featuring a 2.7" 256x64 OLED di
 |---------|---------|----------|
 | Rev LEDs | 9 LEDs, per-LED RGB565 color | Modern (col03) |
 | Flag LEDs | 6 LEDs, per-LED RGB565 color | Modern (col03) |
-| Display | ITM OLED — 2.7" 256x64, ITM mode + legacy mode | col03 (ITM) / col01 (legacy) |
+| Display | ITM OLED — 2.7" 256×64 | col03 for telemetry, col01 for gear or speed |
 
 #### Device-Specific Notes
 
-- The OLED display operates in two modes: **ITM mode** (telemetry dashboards, pages 1–5, Device ID 3) and **legacy mode** (page 6, 7-segment-style content via col01). See [ITM Display](protocol.md#0x05--itm-display).
+- With ITM enabled (device ID 3), pages 1–5 show telemetry and page 6 is the Legacy page. [Switching ITM off](protocol.md#0x02--itm-mode-enable-gate) enters legacy mode. The small ITM indicator disappears, but the same gear or speed value can remain visible.
 - Supports display ownership control via subcmd `0x18`. See [Display Ownership](protocol.md#0x18--display-ownership).
 - **Compatible hubs** (per Fanatec): ClubSport Universal Hub for Xbox One, ClubSport Universal Hub V2, ClubSport Universal Hub V2 for Xbox, and Podium Hub. See [Hub Types](#hub-types).
 
