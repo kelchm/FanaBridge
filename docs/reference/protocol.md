@@ -1089,12 +1089,12 @@ Nothing on the wire arbitrates between hosts: whoever writes last wins, and no q
 | It starts | About 5 s in, a PageSet to the Legacy page; about 8 s in, the gate on. |
 | A wheel is attached | For about 4 s: two DisplayResets, gate off and on, and about eight PageSets to the Legacy page (page 6 on a PBME). |
 | A wheel is removed | The gate off. |
-| A game starts from its launcher, and that game has a favourite profile | Applying the profile moves the display to the Legacy page. Without a favourite profile, nothing. |
+| A game starts from its launcher, and that game has a favorite profile | Applying the profile moves the display to the Legacy page. Without a favorite profile, nothing. |
 | The Fanatec App's ITM option is on | About 30 writes a second for as long as a session runs. |
 
 A page sent while one of these bursts is still going is overwritten by the rest of it. One sent after it has finished holds, so a host restoring its page has to wait the burst out.
 
-With the service stopped, nothing else was seen writing to the display, apart from a game with its own Fanatec support (iRacing), which sends a short burst at session start. iRacing also sets the rev LEDs to their default colours when it exits.
+With the service stopped, nothing else was seen writing to the display, apart from a game with its own Fanatec support (iRacing), which sends a short burst at session start. iRacing also sets the rev LEDs to their default colors when it exits.
 
 #### The Tuning-Menu Button
 
