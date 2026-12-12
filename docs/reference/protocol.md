@@ -38,17 +38,17 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
     - [Power-on state (save flags)](#power-on-state-save-flags)
   - [0x02 — ITM Enable](#0x02--itm-enable)
   - [0x03 — Tuning Menu](#0x03--tuning-menu)
-    - [0x00 — WRITE](#0x00--write)
-    - [0x01 — SELECT SETUP](#0x01--select-setup)
+    - [READ vs WRITE Report Layout](#read-vs-write-report-layout)
     - [0x02 — READ](#0x02--read)
+    - [Setup Byte](#setup-byte)
+    - [0x01 — SELECT SETUP](#0x01--select-setup)
+    - [0x06 — TOGGLE](#0x06--toggle)
+    - [Live Change Notifications](#live-change-notifications)
+    - [0x00 — WRITE](#0x00--write)
+    - [Read-Modify-Write Pattern](#read-modify-write-pattern)
     - [0x03 — SAVE](#0x03--save)
     - [0x04 — RESET](#0x04--reset)
-    - [0x06 — TOGGLE](#0x06--toggle)
     - [Tuning Payload Structure](#tuning-payload-structure)
-    - [READ vs WRITE Report Layout](#read-vs-write-report-layout)
-    - [Read-Modify-Write Pattern](#read-modify-write-pattern)
-    - [WRITE Report Byte Map](#write-report-byte-map)
-    - [Live Change Notifications](#live-change-notifications)
     - [CBP in Tuning Context](#cbp-in-tuning-context)
   - [0x05 — ITM Display](#0x05--itm-display)
     - [0x01 — ValueUpdate](#0x01--valueupdate)
@@ -78,7 +78,7 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
   - [ITM Parameter IDs](#itm-parameter-ids)
   - [ITM Page Layouts](#itm-page-layouts)
   - [ITM Supported Devices](#itm-supported-devices)
-  - [APM-Capable Wheels](#apm-capable-wheels)
+  - [Analog clutch paddle mode](#analog-clutch-paddle-mode)
 
 ---
 
@@ -87,29 +87,31 @@ Fanatec wheelbases communicate with the host PC over USB HID (Human Interface De
 | Field | Value |
 |-------|-------|
 | Vendor ID | `0x0EB7` (Endor AG / Fanatec) |
-| Product ID | Varies by wheelbase (e.g., `0x0020` = ClubSport DD+) |
+| Product ID | [Varies with the device and mode](devices.md#usb-product-ids). Several models share the same ID. |
 
 ## HID Collections
 
-Fanatec devices expose three HID collections:
+The host identifies each collection and its report lengths from the HID descriptor. Check the input and output lengths separately. The col01 and col02 lengths below were observed on the CSL Elite+ (PS4) and ClubSport DD+.
 
-| Collection | Report Size | Direction | Purpose |
-|------------|-------------|-----------|---------|
-| **col01** | 8 bytes | Bidirectional | Legacy LED control, 7-segment display, configuration commands |
-| **col02** | 8 bytes | Device → Host | Input reports (buttons, encoders, axes) |
-| **col03** | 64 bytes | Bidirectional | Modern LED control, ITM display, tuning menu |
+| Collection | Role | Reports |
+|---|---|---|
+| **col01** | Joystick input and legacy control commands | 34-byte input and 8-byte output |
+| **col02** | Joystick input | 34-byte input and 8-byte output |
+| **col03** | System reports, modern LEDs, ITM and tuning | 64-byte input and output where present |
 
 ### col01 — Legacy Control (8 bytes)
 
 The original control channel, used by older wheels and for commands that predate the 64-byte protocol. See [col01 Reference](#col01-reference) for all subcmds.
 
-### col02 — Input (8 bytes)
+<a id="col02--input-8-bytes"></a>
 
-Device-to-host input reports carrying button states, encoder positions, and axis values. Not covered in detail here — this channel is read by the OS HID driver and exposed as a standard game controller.
+### col02 — Input
+
+col02 is a second HID joystick collection. Both collections advertised the same joystick usage (`0001/0004`) and report lengths on the tested bases. The [tuning-menu button](#the-tuning-menu-button) is reported on col01. Any additional role for col02 is unknown.
 
 ### col03 — Modern Control (64 bytes)
 
-The extended control channel, used by newer devices for features requiring larger payloads. Not all devices support col03. Older wheelbases and rims operate exclusively through col01. See [col03 Reference](#col03-reference) for all command classes.
+The extended control channel carries larger payloads. A base can expose col03 even when the attached wheel uses col01 for its LEDs. See [col03 Reference](#col03-reference) for the command classes.
 
 ## Report Framing
 
@@ -153,7 +155,7 @@ The **command class** (byte[1]) determines the protocol domain:
 
 ## Collection Routing
 
-col01 and col03 are separate HID interfaces — the host opens and writes to each one independently. The two are distinguished by their framing:
+The host opens col01 and col03 independently. Their output reports use different framing.
 
 | Collection | First Byte | Report Size |
 |------------|-----------|-------------|
@@ -166,9 +168,7 @@ col01 and col03 are separate HID interfaces — the host opens and writes to eac
 
 The col03 collection is a separate HID interface from col01. On Windows, col03 device paths typically contain `"col03"` in the path string and can also be identified by a 64-byte maximum output report length.
 
-Whether col03 availability is determined by the **wheelbase** (always present on modern bases) or the **wheel** (only present when a col03-capable rim is connected) has not been verified. In practice, col03 should be discovered dynamically at connection time rather than assumed.
-
-<!-- TODO: Verify col03 availability behavior — does a modern wheelbase always expose the col03 interface, or only when a col03-capable wheel is attached? -->
+Enumerate the collections at connection time. The [CSL Elite captures](devices.md#col03-capability) show why the family name alone is insufficient. Whether changing the rim on a given base can affect col03 availability remains unverified.
 
 ---
 
@@ -196,7 +196,7 @@ Thought to correspond to the small status LED next to the XBox button on some wh
 
 #### 0x06 — RevStripe Enable/Disable (Setting)
 
-Enables or disables the RevStripe LED strip. Found on three rims: CSLESWP1X, CSLESWP1PS4, CSLESWWRC.
+Enables or disables the RevStripe on the [P1 and WRC wheels](devices.md#revstripe).
 
 **Inverted semantics** — `0x00` means ON:
 
@@ -209,7 +209,7 @@ Disable: [ReportID, 0xF8, 0x09, 0x06, 0x01, 0x00, 0x00, 0x00]
 |------|-------|--------|
 | 4 | enable | `0x00` = on, `0x01` = off (inverted) |
 
-**Typical RevStripe sequence**, as captured from official software driving the strip:
+**RevStripe sequence captured from Fanatec's software**
 
 ```
 1. Base rev LEDs off: [RID, F8, 14, FF, 00, 00, 00, 00]
@@ -237,7 +237,9 @@ Selects how the rim interprets subsequent [`0x08`](#0x08--rev-led-data-bitmask--
 | `00 07` (blue) | `0x07` with `0x00` | color |
 | `00 38` (red) | `0x07` with `0x00` | color |
 
-This is edge-triggered, so it fires only on transitions. `0x08` is ambiguous — `01 00` is both a valid color and the "LED 0 only" pattern — so the driver infers intent from the payload. RGB333 `r=0, g=4, b=0` encodes to `01 00`, which puts the rim into pattern mode. Later color writes are then read as bitmasks: on a RevStripe rim the strip lights in its fixed pattern color whenever `data_lo` bit 0 is set (green, cyan, yellow, white) and stays dark otherwise. Pure red or pure blue returns it to color mode.
+Fanatec's driver infers the intended mode from the `0x08` payload because `01 00` is ambiguous. It can mean LED 0 alone in a bitmask or an intermediate RGB333 green value (`r=0, g=4, b=0`). The driver injects `0x07` only when the mode changes.
+
+In pattern mode, the stripe lights in a fixed color when bit 0 of `data_lo` is set. Green, cyan, yellow and white all set that bit. Pure red or pure blue switches the driver back to color mode.
 
 #### 0x08 — Rev LED Data (Bitmask / Color)
 
@@ -257,7 +259,7 @@ Example: All 9 LEDs on
   data_lo = 0x01, data_hi = 0xFF
 ```
 
-**RevStripe rims** (CSLESWP1X, CSLESWP1PS4, CSLESWWRC): [RGB333](#rgb333-color-encoding) color value controlling the entire strip as one unit:
+**RevStripe wheels** (`CSLESWP1X`, `CSLESWP1PS4`, `CSLESWWRC`) use one [palette value](#rgb333-color-encoding) for the whole stripe.
 
 ```
 Example: Red     → data_lo = 0x00, data_hi = 0x38
@@ -330,9 +332,9 @@ Subcommand `0x01` doesn't act on its own — byte[4] selects the operation:
 
 ##### 0x02 — 7-Segment Display Data
 
-Controls the 3-digit display found on many Fanatec wheels, hubs, and button modules. Typically used to show gear, speed, or short text strings.
+Sends three character patterns for gear, speed or short text. A **7-segment LED** display lights physical segments. A **basic OLED** draws the same patterns with pixels.
 
-The same command is used regardless of the underlying display hardware — physical LED 7-segment displays and small OLED displays are both addressed identically. On devices with a larger ITM-capable OLED (e.g., PBME), this drives the **legacy mode** (the last ITM page), which renders 7-segment-style content. See [Display Capabilities](devices.md#display-capabilities) for per-device display types.
+On ITM displays that accept col01 character data, this command supplies the characters shown on the **Legacy page** when ITM is enabled and in **legacy mode** when ITM is disabled. It neither selects a page nor changes the [ITM gate](#0x02--itm-mode-enable-gate). The [Legacy page number](#itm-page-layouts) varies by display. The Bentley GT3's col01 behavior remains unverified.
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x02, <seg1>, <seg2>, <seg3>]
@@ -476,11 +478,11 @@ Release to firmware:  [RID, F8, 09, 01, 18, 01, 00, 00]
 
 This is important during operations where the firmware needs to show its own content (e.g., [CBP adjustment](#0x17--set-clutch-bite-point), tuning menu navigation). The host should release control, wait for the operation to complete, then reclaim control.
 
-On every other device (LED 7-segment displays and basic OLED displays such as the PBMR's), this command is a no-op. Display conflict management on these devices must be handled by the host software.
+On every other device (7-segment LED displays and basic OLED displays such as the PBMR's), this command is a no-op. Display conflict management on these devices must be handled by the host software.
 
 ##### 0x50 — Built-In OLED Screen
 
-Selects a firmware built-in screen on basic OLED displays. Observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`). Behaviour on other basic OLED devices has not yet been confirmed on hardware.
+Selects one of the four built-in screens used by Fanatec's OLED Display Test. These screens are expected on all known basic OLED displays. The normal and inverted logos have been verified on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and Podium Button Module Rally (`PBMR`).
 
 ```
 [ReportID, 0xF8, 0x09, 0x01, 0x50, <screen>, 0x00, 0x00]
@@ -635,229 +637,159 @@ FF 02 02 00 [00 x60]
 
 ### 0x03 — Tuning Menu
 
-Controls all wheelbase settings (SEN, FF, damper, spring, etc.) via command class `0x03`.
-
-```
-Byte:  [0]   [1]   [2]      [3]      [4..63]
-       0xFF  0x03  subcmd   devId    payload (zero-padded to 64 bytes)
-```
-
-#### 0x00 — WRITE
-
-Sets tuning parameters.
-
-```
-[FF 03 00 devId data[0] data[1] ... data[59]]     (64 bytes)
-```
-
-The tuning data starts at **byte[4]** in WRITE commands. See [Tuning Payload Structure](#tuning-payload-structure) for field offsets and [WRITE Report Byte Map](#write-report-byte-map) for the complete byte-level layout.
-
-The device **rejects WRITE commands** that don't reflect the current state. Always use the [Read-Modify-Write Pattern](#read-modify-write-pattern). The WRITE itself produces no response — once sent, no trigger or acknowledgment is needed.
-
-> **Subcmd `0x06` disambiguation:** Two unrelated commands share the number `0x06`. Neither is part of the WRITE flow:
-> - [TOGGLE](#0x06--toggle) (`FF 03 06`) — col03 tuning subcmd that switches between standard and simplified tuning mode.
-> - [Report Trigger](#0x06--report-trigger--ack) (`RID F8 09 01 06`) — col01 group 0x01 subcmd used for CBP operations.
-
-#### 0x01 — SELECT SETUP
-
-Switches the active setup index (0–4).
-
-```
-[FF 03 01 devId setupIndex 00 ... 00]
-```
-
-#### 0x02 — READ
-
-Requests the current tuning state. Triggers a response on the col03 IN endpoint.
-
-**Request:**
-```
-[FF 03 02 00 00 00 ... 00]     (64 bytes)
-```
-
-**Response:**
-```
-[FF 03 devId data[0] data[1] ... data[60]]     (64 bytes)
-```
-
-In the READ response, tuning data starts at **byte[3]** — shifted by 1 byte relative to the WRITE command. See [READ vs WRITE Report Layout](#read-vs-write-report-layout) for details.
-
-#### 0x03 — SAVE
-
-Persists current tuning state to device flash.
-
-```
-[FF 03 03 devId 00 ... 00]
-```
-
-#### 0x04 — RESET
-
-Restores factory defaults for tuning parameters.
-
-```
-[FF 03 04 devId 00 ... 00]
-```
-
-#### 0x06 — TOGGLE
-
-Toggles between standard and simplified tuning mode.
-
-```
-[FF 03 06 devId 00 ... 00]
-```
-
-#### Tuning Payload Structure
-
-The tuning payload is embedded in both READ responses and WRITE commands at different byte offsets (see [READ vs WRITE Report Layout](#read-vs-write-report-layout)). The offsets below are relative to the start of the payload, not the HID report:
-
-| Offset | Field | Type | Range | Description |
-|--------|-------|------|-------|-------------|
-| 0 | UserSetupIndex | byte | 0–4 | Active setup slot |
-| 1 | SEN | byte | 0–255 | Steering Sensitivity |
-| 2 | FF | byte | 0–255 | Force Feedback strength |
-| 3 | SHO | byte | 0–255 | Shock / vibration intensity |
-| 4 | BLI | byte | 0–255 | Brake Linearity |
-| 5 | LIN | byte | 0–255 | Linearity (aliased as FFS in some variants) |
-| 6 | DEA | byte | 0–255 | Dead Zone |
-| 7 | DRI | **sbyte** | -128–127 | Drift Mode (**signed** — the only signed field) |
-| 8 | FOR | byte | 0–255 | Force |
-| 9 | SPR | byte | 0–255 | Spring |
-| 10 | DPR | byte | 0–255 | Damper |
-| 11 | NDP | byte | 0–255 | Natural Damper |
-| 12 | NFR | byte | 0–255 | Natural Friction |
-| 13 | BRF | byte | 0–255 | Brake Force |
-| 14 | BRG | byte | 0–255 | Brake Gain |
-| 15 | FEI | byte | 0–255 | Force Effect Intensity |
-| 16 | MPS | byte | 0–255 | Max Power Supply / Motor Protection |
-| 17 | APM | byte | 0–255 | Advanced Paddle Mode ([rotary wheels only](#apm-capable-wheels)) |
-| 18 | INT | byte | 0–255 | Interactivity |
-| 19 | NIN | byte | 0–255 | Natural Inertia |
-| 20 | FUL | byte | 0–255 | Full Lock (steering angle) |
-| 21 | BIL | byte | 0–255 | Bilateral / Balance |
-| 22 | ROT | byte | 0–255 | Rotation |
-
-**Notes:**
-
-- **DRI (offset 7)** is the only signed byte in the structure.
-- **LIN vs FFS**: Two variants of this data structure exist in the official software — one names offset 5 `LIN`, the other calls it `FFS`. Same byte position, same semantics.
-- **APM (offset 17)**: Only populated on [APM-capable wheels](#apm-capable-wheels). Zero on all other wheels.
-- Payload offsets 23–59 are reserved and always zero in WRITE commands (60 payload bytes at HID bytes 4–63). READ responses carry one additional trailing byte (offset 60 at HID byte 63). The SDK's internal managed struct is 65 bytes (offsets 0–64), but only offsets 0–59 appear on the wire in a WRITE.
+The wheelbase keeps a set of tuning values for each setup. A read returns the active setup and its values together. A write sends the whole setup back, even when only one setting changes.
 
 #### READ vs WRITE Report Layout
 
-**Critical:** READ responses and WRITE commands place the tuning data at **different byte offsets** within the 64-byte HID report.
+Count bytes from `FF` at offset 0. Each col03 report is 64 bytes. If the HID API supplies a prefix before `FF 03`, exclude it from the count.
 
-| Direction | Header | Data Start | Reason |
-|-----------|--------|------------|--------|
-| READ response | `[FF 03 devId ...]` | **byte[3]** | No subcmd byte in response |
-| WRITE command | `[FF 03 00 devId ...]` | **byte[4]** | Subcmd `0x00` occupies byte[2] |
+Each row below accounts for all 64 bytes. `SS` is the full [setup byte](#setup-byte), `NN` is the setup number and `data[n]` is a byte at payload offset *n*. Offset 0 of the payload is `SS`.
 
-**Conversion from READ → WRITE buffer:**
+| Report | Leading bytes (hex) | Remaining bytes |
+|---|---|---|
+| WRITE | `FF 03 00 SS` | 60 bytes, `data[1]` through `data[60]` |
+| SELECT SETUP | `FF 03 01 NN` | 60 zero bytes |
+| READ request | `FF 03 02` | 61 zero bytes |
+| READ reply or live update | `FF 03 SS` | 61 bytes, `data[1]` through `data[61]` |
+| SAVE | `FF 03 03` | 61 zero bytes |
+| RESET | `FF 03 04` | 61 zero bytes |
+| TOGGLE | `FF 03 06` | 61 zero bytes |
 
-```
-writeBuf[0]     = 0xFF
-writeBuf[1]     = 0x03
-writeBuf[2]     = 0x00              // subcmd = WRITE
-writeBuf[3]     = readBuf[2]        // device ID
-writeBuf[4..63] = readBuf[3..62]    // tuning data (shifted by 1)
-```
+On Advanced Setup 1, the request and reply both start with `FF 03 02`. The third byte of the reply identifies the setup. A reader that expects an echo of the command will miss every other setup.
 
-#### Read-Modify-Write Pattern
+#### 0x02 — READ
 
-```
-Step 1: Send READ
-  → [FF 03 02 00 ... 00]
+Send `FF 03 02` followed by zeros. Here is the start of a reply captured on a ClubSport DD+ with Advanced Setup 2 active.
 
-Step 2: Receive response
-  ← [FF 03 02 XX YY ZZ ...]    (devId=0x02, data follows)
-
-Step 3: Build WRITE buffer
-  writeBuf = [FF 03 00 02 XX YY ZZ ...]
-  (copy readBuf[2..62] → writeBuf[3..63])
-
-Step 4: Modify desired fields
-  e.g., writeBuf[4 + field_offset] = newValue
-
-Step 5: Send WRITE
-  → [FF 03 00 02 XX YY' ZZ ...]
+```text
+Byte         0  1  2  3  4  5  6  7  8  9 10 11 12 13 14 15 16 17 18
+Reply       FF 03 03 7E 3C 0A 65 01 00 00 0A 0A 0A 32 00 32 32 64 03 …
 ```
 
-**Example — Changing Force Feedback Strength:**
+Byte 2 identifies Setup 2 (`0x03`). Byte 3 reports automatic steering sensitivity (`0x7E`), byte 4 reports 60% force feedback (`0x3C`), and byte 18 reports Auto mode for the multi-position switches (`0x03`).
 
-FF is at struct offset 2. In the WRITE buffer: `writeBuf[4 + 2] = writeBuf[6]`:
+#### Setup Byte
 
-```
-writeBuf[6] = 80;    // Set FF to 80
-```
+Bit 7 selects the menu. Bits 0–6 identify the setup within that menu.
 
-**Example — Switching Setup Slot:**
+| Selection on the wheel | Advanced | Standard |
+|---|---|---|
+| Auto Setup | `0x01` | `0x81` |
+| Setup 1 / Custom | `0x02` | `0x82` |
+| Setups 2–5 | `0x03`–`0x06` | Unavailable in the menu |
 
-UserSetupIndex is at struct offset 0. In the WRITE buffer: `writeBuf[4]`:
+#### 0x01 — SELECT SETUP
 
-```
-writeBuf[4] = 2;     // Switch to setup slot 2
-```
+Send `FF 03 01 NN` followed by zeros. Use the low seven bits of the desired setup for `NN`. The base retains the current menu bit and reports the newly selected setup.
 
-The dedicated [SELECT SETUP](#0x01--select-setup) subcmd can also be used for this.
+Use only `0x01` or `0x02` in Standard mode. A ClubSport DD+ accepted `0x03` in that mode and reported `0x83`, a selection the wheel's menu does not offer.
 
-#### WRITE Report Byte Map
+#### 0x06 — TOGGLE
 
-Quick reference mapping HID byte positions to tuning fields:
+> **Changing menus can reset Setup 1.** On a ClubSport DD+, switching to Standard with `FF 03 06` replaced Setup 1 values with defaults. Switching back to Advanced did not restore them.
 
-| HID Byte | Content | Struct Offset | Field |
-|----------|---------|---------------|-------|
-| 0 | `0xFF` (report ID) | — | — |
-| 1 | `0x03` (cmd class) | — | — |
-| 2 | `0x00` (WRITE subcmd) | — | — |
-| 3 | device ID | — | — |
-| 4 | UserSetupIndex | 0 | Setup slot |
-| 5 | SEN | 1 | Sensitivity |
-| 6 | FF | 2 | Force Feedback |
-| 7 | SHO | 3 | Shock |
-| 8 | BLI | 4 | Brake Linearity |
-| 9 | LIN/FFS | 5 | Linearity |
-| 10 | DEA | 6 | Dead Zone |
-| 11 | DRI (signed) | 7 | Drift |
-| 12 | FOR | 8 | Force |
-| 13 | SPR | 9 | Spring |
-| 14 | DPR | 10 | Damper |
-| 15 | NDP | 11 | Natural Damper |
-| 16 | NFR | 12 | Natural Friction |
-| 17 | BRF | 13 | Brake Force |
-| 18 | BRG | 14 | Brake Gain |
-| 19 | FEI | 15 | Force Effect Int. |
-| 20 | MPS | 16 | Max Power Supply |
-| 21 | APM | 17 | Adv Paddle Mode |
-| 22 | INT | 18 | Interactivity |
-| 23 | NIN | 19 | Natural Inertia |
-| 24 | FUL | 20 | Full Lock |
-| 25 | BIL | 21 | Bilateral |
-| 26 | ROT | 22 | Rotation |
-| 27–63 | `0x00` | 23–59 | Reserved |
+TOGGLE changes the menu and triggers a tuning report. In that test the new values included FF 60%, LIN/FFS 1, NDP 50, MPS 3, INT 11 and `01 01` at payload offsets 21–22. To select a different setup in the same menu, use [SELECT SETUP](#0x01--select-setup).
 
 #### Live Change Notifications
 
-The firmware supports event-driven tuning change notification — no polling required:
+The ClubSport DD+ sent a report when the user changed a setting or switched setups at the wheel, or when the host issued SELECT SETUP or TOGGLE. A [WRITE](#0x00--write) that changes a value can also produce a report.
 
-| Event | Description |
-|-------|-------------|
-| TuningMenuDataChanged | Tuning parameters changed (user adjusted via wheel controls) |
-| ITMPageChanged | ITM page subscription changed |
-| AnalysisPageChanged | Analysis page updated |
-| DeviceSettingsChanged | CBP / TorqueMode / MaxTorque / FFS changed |
+Live updates and READ replies share a layout and carry no request ID. Discard queued reports before sending a READ and check the [setup byte](#setup-byte) on the response. A delayed update from an earlier WRITE can still arrive first, even if the user has since changed the value on the same setup.
+
+#### 0x00 — WRITE
+
+A WRITE starts with `FF 03 00` and carries 61 payload bytes. Keep the setup byte from the read. The effect of writing to an inactive setup is unknown.
+
+**Reports after a WRITE.** Fanatec's software sent the following sequences on hardware. In both, the [col01 trigger](#0x06--report-trigger--ack) (`0x06`) uses SubId 2.
+
+| Operation | After each col03 WRITE | Tuning report from the base |
+|---|---|---|
+| Change MPS (four writes) | Four col01 trigger pairs without a CBP command | Each write produced a report with the new mode 1.5–4.7 ms later. |
+| Resend unchanged settings while setting [clutch bite point](#cbp-in-tuning-context) (two writes) | One col01 CBP command, then one trigger pair | Neither write produced a tuning report. The next report followed an explicit READ. |
+
+A notification can arrive before the first trigger pair finishes. Whether the trigger is required remains unverified. The col03 [TOGGLE](#0x06--toggle) command also uses `0x06` but switches menus.
+
+**Persistence.** On a ClubSport DD+, Setup 1 values restored with a WRITE and col01 triggers survived a power cycle without an explicit SAVE. The timing and frequency of flash writes remain unknown.
+
+#### Read-Modify-Write Pattern
+
+1. Read the active setup. Discard incomplete reports. Padding a short reply with zeros would overwrite settings that the host never read.
+2. Build a 64-byte WRITE with header `FF 03 00`. Copy bytes 2 through 62 of the reply into bytes 3 through 63 of the WRITE. The last byte of the reply has no slot in the WRITE.
+3. Change the intended field and preserve all other bytes, including unknown fields. A field at payload offset *n* moves from reply byte *n* + 2 to WRITE byte *n* + 3.
+4. After writing, read the setup again. Compare the **entire setup byte**, including bit 7, before checking the value. A different setup leaves the write unconfirmed.
+
+| Requested change | Payload offset | WRITE | Verify in the READ reply |
+|---|---:|---|---|
+| MPS to Constant | 16 | `writeBuf[19] = 0x02` | `readBuf[18] == 0x02` |
+| FF to 80% | 2 | `writeBuf[5] = 0x50` (80 decimal) | `readBuf[4] == 0x50` |
+
+#### 0x03 — SAVE
+
+`FF 03 03` is believed to save the current tuning state to flash. Its effect has not been verified separately from WRITE.
+
+#### 0x04 — RESET
+
+`FF 03 04` is believed to restore factory tuning defaults. Its scope and effect remain unverified.
+
+<a id="write-report-byte-map"></a>
+
+#### Tuning Payload Structure
+
+**Read** and **Write** give zero-based byte positions in the complete report. Each field occupies one unsigned byte unless marked otherwise. Hardware tests covered the setup byte, SEN, FF, MPS and two ACP values. Treat the remaining ranges and labels as provisional.
+
+| Payload | Read | Write | Field | Meaning and encoding |
+|---:|---:|---:|---|---|
+| 0 | 2 | 3 | Setup | [Menu and setup number](#setup-byte) |
+| 1 | 3 | 4 | SEN | Steering angle. See [sensitivity](#sensitivity-sen). |
+| 2 | 4 | 5 | FF | Force feedback strength, 0–100% |
+| 3 | 5 | 6 | SHO | Vibration strength, 0–100%. Each raw count (0–10) adds 10%. |
+| 4 | 6 | 7 | BLI | Brake level indicator, 0–100 or 101 for Off |
+| 5 | 7 | 8 | LIN / FFS | Force feedback scaling, 0 = linear, 1 = peak |
+| 6 | 8 | 9 | DEA | Possibly dead zone |
+| 7 | 9 | 10 | DRI | Drift mode, **signed** byte from −5 to 3 |
+| 8 | 10 | 11 | FOR | Force effect, 0–120%. Each raw count (0–12) adds 10%. |
+| 9 | 11 | 12 | SPR | Spring effect, 0–120%. Each raw count (0–12) adds 10%. |
+| 10 | 12 | 13 | DPR | Damper effect, 0–120%. Each raw count (0–12) adds 10%. |
+| 11 | 13 | 14 | NDP | Natural damper, 0–100 |
+| 12 | 14 | 15 | NFR | Natural friction, 0–100 |
+| 13 | 15 | 16 | BRF | Brake setting, assignment uncertain |
+| 14 | 16 | 17 | BRG | Brake setting, assignment uncertain |
+| 15 | 17 | 18 | FEI | Force effect intensity. Raw values 0, 10, …, 100 map directly to the displayed value. |
+| 16 | 18 | 19 | MPS | Multi-position switch mode, 0 = Encoder, 1 = Pulse, 2 = Constant, 3 = Auto |
+| 17 | 19 | 20 | ACP | [Analog clutch paddle mode](#analog-clutch-paddle-mode), 1–4. Only 1 and 2 observed. |
+| 18 | 20 | 21 | INT | Force feedback interpolation, 0–20 with 0 = Off |
+| 19 | 21 | 22 | NIN | Natural inertia, 0–100 |
+| 20 | 22 | 23 | FUL | FullForce, 0–100 |
+| 21 | 23 | 24 | BIL | Unknown |
+| 22 | 24 | 25 | ROT | Unknown |
+| 23–25 | 25–27 | 26–28 | — | Varies across reports. Preserve all three bytes. |
+| 26–60 | 28–62 | 29–63 | — | Zero in the captures examined |
+| 61 | 63 | — | — | Read only |
+
+##### Sensitivity (SEN)
+
+On the ClubSport DD+, `0x7E` means Auto. For fixed angles, subtract `0x8A` with unsigned 8-bit wraparound, then convert to degrees.
+
+```text
+degrees = 90 + 10 × ((SEN − 0x8A) & 0xFF)
+SEN     = (0x8A + (degrees − 90) / 10) & 0xFF
+```
+
+The formula maps 90° to `0x8A`, 900° to `0xDB`, 1080° to `0xED` and 2520° to `0x7D`.
+
+The captured sweep moved in 90° steps from 2520° to 1080°, then in 10° steps down to 900°. Bases limited to 1080° may use 10° per count with no offset. That encoding remains unverified.
+
+##### Field observations
+
+- **FF** changed in single percentage points from `0x64` (100%) to `0x50` (80%).
+- **Scaling.** At 100%, SHO, FOR, SPR and DPR were `0x0A` (10). FF and FEI were `0x64` (100).
+- **MPS** is stored per setup. Setup 1 retained Constant while Setup 2 used Auto.
+- **BRF and BRG** both read `0x32` (50) throughout the test. These reports cannot distinguish brake force from brake gain.
+- **Offsets 23–25** have appeared as `01 01 01` in writes from Fanatec's software and `03 03 03` in replies. Their meaning is unknown.
 
 #### CBP in Tuning Context
 
-CBP is **not** part of the tuning data structure. It uses a completely separate command path via col01. See [Set Clutch Bite Point](#0x17--set-clutch-bite-point).
-
-When setting multiple tuning parameters at once, CBP should be sent **after** the col03 tuning data write. This matches the ordering observed in the official software — tuning data first, then CBP:
-
-```
-1. Send tuning data via col03  (FF 03 00 ...)    ← WRITE command
-2. Send CBP via col01          (RID F8 09 01 17 ...)
-3. Send trigger pair           (SubId=2)
-4. Wait 100ms
-```
+[Clutch bite point](#0x17--set-clutch-bite-point) uses col01. It has no field in the col03 tuning payload. When updating both, Fanatec's software sends the col03 WRITE first, then the col01 CBP command, a trigger pair with SubId 2 and a 100 ms wait.
 
 ### 0x05 — ITM Display
 
@@ -894,14 +826,21 @@ Each entry:
 
 #### 0x02 — ITM Mode (Enable Gate)
 
-Turns ITM on or off at the firmware level — the same persistent state the Fanatec software's "ITM" switch sets; the small "ITM" text in the lower-right of the display reflects it. This is the persistent `FF 05 02` gate, **not** the session [Enable](#0x02--itm-enable) (`FF 02 02`); bring-up sequences conventionally include both, though only the gate has a measured effect — see [Control Model](#control-model).
+`FF 05 02` turns ITM on or off in the firmware. It controls the same persistent setting as the ITM switch in Fanatec's software. The separate [session enable command](#0x02--itm-enable) (`FF 02 02`) has no measured effect on that setting. See [Control Model](#control-model).
 
-- **`FF 05 02 00` (off):** the display drops to the true [legacy](#col01--legacy-control-8-bytes) 7-segment view and the "ITM" indicator disappears (any cached 7-seg value already on screen persists).
-- **`FF 05 02 01` (on):** ITM turns on and shows the page from the most recent [PageSet](#0x04--pageset) since the gate-off — **or the legacy ITM page if none** (page 6 on BME/GTSWX; the number varies by display — see [ITM Page Layouts](#itm-page-layouts)). If that lands on a *different* page than before, the firmware emits the page's subscription push: an **unsubscribe-all** clearing the old handles, then the new page's handles. Landing on the legacy ITM page — which carries no telemetry parameters — pushes only the unsubscribe-all. A gate-on that lands where the display already was — e.g. a bare gate cycle from legacy — emits nothing.
+The Legacy page and legacy mode can show the same [col01 characters](#0x02--7-segment-display-data). On the Button Module Endurance, the small ITM indicator is in the lower-right corner of the Legacy page. Legacy mode has no indicator. The following behavior was verified on that module.
 
-A [PageSet](#0x04--pageset) works **even while gated off**: it's recorded (no visual, ITM is off) and applied on the next gate-on. So `gate off → PageSet(N) → gate on` lands directly on page N, whereas a bare `gate off → gate on` lands on legacy. There is always a current page — the legacy ITM page is the fallback, never "no page." (Hardware-confirmed.)
+| State | ITM gate | ITM indicator | Effect of a PageSet for a telemetry page |
+|---|---|---|---|
+| Legacy page | On | Present | Switches to the requested page immediately |
+| Legacy mode | Off | Absent | Records the requested page for the next gate-on |
 
-> **Don't conflate the two legacy-looking states.** The **legacy ITM page** (gate on, session live) and **true legacy** (gate off) are easy to mistake for each other: both render 7-segment-style col01 content, and the visible difference is the small **"ITM" text in the lower-right of the screen** — shown on the legacy ITM page, absent in true legacy. On the wire they are worse than similar: entering either state produces at most an unsubscribe-all, so **an unsubscribe-all with no subscriptions following does not identify which state the display entered**, and this protocol has no state query. To disambiguate actively, send a `PageSet` targeting a telemetry page: a subscription push back means the session was live (and the display is now on that page); silence means gated off (the PageSet was recorded, not applied) — or a lost command. The `gate off → PageSet → gate on` sequence converges from *either* state, which is why recovery procedures prefer it over diagnosis.
+- **Gate off** (`FF 05 02 00`) enters legacy mode. A previously written gear or speed value can remain visible.
+- **Gate on** (`FF 05 02 01`) displays the most recent [PageSet](#0x04--pageset) requested while the gate was off. With no intervening PageSet, `gate off → gate on` leaves ITM enabled on the [Legacy page](#itm-page-layouts).
+
+When changing pages, the firmware sends an **unsubscribe-all** to clear the old handles, followed by new subscriptions for a telemetry page. Entering the Legacy page or switching ITM off can produce just the unsubscribe-all. When enabling ITM leaves the display on the same page, the firmware sends no subscription push.
+
+**An unsubscribe-all alone cannot distinguish the two states.** There is no state query. A PageSet for a telemetry page that produces a new subscription confirms ITM was enabled, but also changes the page. Silence can mean ITM was disabled or the command was lost. To reach a specific page from either state, use `gate off → PageSet(N) → gate on`.
 
 ```
 Enable:   FF 05 02 01 [00 x60]
@@ -956,7 +895,7 @@ FF 05 04 <deviceId> <page> [00 x59]
 
 | Byte | Field | Description |
 |------|-------|-------------|
-| 3 | Device ID | Target display: 1=Base, 3=BME/GTSWX, 4=Bentley — see [ITM Supported Devices](#itm-supported-devices). Device 2 ("SmallOLED") exists in the protocol's device numbering but no known hardware implements it; frames addressed to it are seemingly accepted, but have no effect. |
+| 3 | Device ID | Target display: 1=Base, 3=PBME/GTSWX/Formula V3, 4=Bentley — see [ITM Supported Devices](#itm-supported-devices). Device 2 ("SmallOLED") exists in the protocol's device numbering but no known hardware implements it; frames addressed to it are seemingly accepted, but have no effect. |
 | 4 | Page number | Page to display (1–6, device-dependent). See [ITM Page Layouts](#itm-page-layouts). |
 
 Space page-change commands at least ~100 ms apart — an established convention that matches official-software pacing; tighter spacing has not been probed.
@@ -981,7 +920,7 @@ What it does and doesn't touch (hardware-verified):
 
 - **Cleared:** every field value previously written by [ValueUpdate](#0x01--valueupdate), on every ITM page.
 - **Untouched:** the ITM Mode gate, the session enable, the active page, and the firmware's current subscriptions — no subscription push is emitted, and value flow resumes at the existing handles. (The reset elicits nothing on the input endpoint; it is a command, not a query.)
-- **Untouched:** the legacy ITM page — its 7-segment-style content is rendered from [col01 display writes](#0x02--7-segment-display-data) and is cleared through that path instead.
+- **Untouched:** the col01 characters shown on the Legacy page or in legacy mode. Clear them with a [col01 display write](#0x02--7-segment-display-data).
 
 This is the **only known way to clear already-written field values**: gating ITM off and back on does *not* clear them — the firmware retains every field's value across the off→on cycle and shows it again on re-enable (hardware-verified). The official software issues a reset during its own ITM initialization. Because subscriptions survive the reset, subsequent [ValueUpdate](#0x01--valueupdate)s repaint the same handles with no re-bring-up.
 
@@ -1121,15 +1060,22 @@ The base replies on col03 with a 64-byte report beginning `FF 08`. Identity-bear
 
 | Offset | Field | Description |
 |--------|-------|-------------|
-| `0x02`–`0x03` | SystemConfig | 16-bit little-endian (`byte[3] << 8 \| byte[2]`). Its only effect is selecting the firmware-version field widths: legacy (`< 6`) uses 1-byte version fields, extended (`≥ 6`) uses 4-byte blocks. It does **not** affect the identity offsets below. Every base observed reports the extended layout with `byte[3] = 0x00`; the legacy layout is inferred from the field structure, not yet observed. `byte[0x02]` is the **low byte** of this word and doubles as a [BaseType](devices.md#wheelbases) (wheelbase model) hint — but only while `byte[0x03]` is `0x00`; if a base ever set `byte[0x03]` nonzero, `byte[0x02]` would be a version low-byte, not a base code. |
+| `0x02`–`0x03` | SystemConfig | A 16-bit little-endian value that selects the firmware version layout below. The low byte at `0x02` can also serve as a [wheelbase model hint](devices.md#known-wheelbases) when byte `0x03` is zero. |
 | `0x18` | WheelCode | Attached wheel or hub, as a single-byte code. `0x00` = nothing attached; `0xFF` = `EXT_INFO`, a reserved escape for devices that report identity through extended fields instead. Code → device: see [devices.md](devices.md). |
 | `0x1F` | Module | Button-module presence, read whenever a **hub** is attached: `0x00` = none, `0x01` = PBME, `0x02` = PBMR. Other values are not known. Not all hubs accept modules, and what a hub that takes none sends here has not been reported; `0x00` is assumed. |
 
-The `WheelCode` (`0x18`) and `Module` (`0x1F`) bytes sit at fixed offsets, outside the firmware-version fields and read independently of `SystemConfig`, so they decode identically on either layout. Remaining offsets carry firmware-version fields (widths set by `SystemConfig`) and transient status bytes that are **not** part of identity and may differ between consecutive reports.
+The wheel and module codes stay at the same offsets in both layouts. Only the firmware version fields change width. Other bytes carry transient status and can change between reports even when the hardware stays connected. Compare the identity fields above to detect a change of attachment.
+
+| SystemConfig | Layout | Wheelbase firmware at `0x05` | Other component versions |
+|---|---|---|---|
+| Below 6 | Legacy | Two bytes, little-endian | One byte each |
+| 6 or higher | Extended | Four bytes | Four bytes each |
+
+For example, a CSL Elite+ (PS4) with a P1 wheel returned `FF 08 05 00 01 C4 02 …`. Bytes 2–3 give `SystemConfig = 0x0005`, so bytes 5–6 encode firmware `0x02C4` (708). The wheel code at `0x18` was `0x08` (`CSLESWP1PS4`).
 
 #### Identity codes
 
-The numeric codes above map to specific hardware. The wheel/hub code (`0x18`) is a single byte, with `0xFF` reserved as the `EXT_INFO` escape, so treat the published list as the **currently-known set, not a closed enumeration**. A code that isn't in the known set is not a protocol error: a consumer should fall back to a generic identity and continue rather than reject the report. The wheel/hub and module codes are the reliable identity signals here; the BaseType hint (`byte[0x02]`) is best treated as advisory, since it is only valid while `byte[0x03]` is `0x00` (see the row above). The complete code → device tables (BaseType, wheel/hub codes, modules, and which hubs accept a module) live in **[devices.md](devices.md)**.
+Use the [device tables](devices.md#identification-hierarchy) to decode the wheel, hub and module. Preserve unknown codes and continue processing the report. Treat the base code as advisory even when the high byte is zero. An [SRM Conversion Kit](devices.md#srm-conversion-kits) can return the same `SystemConfig` as a Fanatec wheelbase.
 
 > **Worked example.** `FF 08 0C 00 00 … 0C … 02 …` → BaseType `0x0C`, WheelCode `0x0C`, Module `0x02` = a ClubSport DD+ base with a Podium Hub and a Podium Button Module Rally attached.
 
@@ -1158,7 +1104,7 @@ Fanatec steering wheels support several types of LEDs controlled through two dis
 | **Rev LEDs** | RPM / shift indicator strip | 9 | Per-LED RGB (modern) or on/off (legacy) |
 | **Flag LEDs** | Status / warning indicators | 6 | Per-LED RGB (modern) or single color (legacy) |
 | **Button LEDs** | Button backlighting (RGB devices only) | Up to 12 | Per-LED RGB + intensity |
-| **RevStripe** | Single-color LED strip | 1 (entire strip) | RGB333, 7 colors plus off |
+| **RevStripe** | Illuminated stripe on the rim | 1 (whole stripe) | RGB333, 7 colors plus off |
 
 **Protocol selection by wheel type:**
 
@@ -1175,12 +1121,13 @@ See the [devices reference](devices.md#wheel-protocol-summary) for the per-wheel
 
 ### Displays
 
-Fanatec devices have two display protocols:
+The [panel type](devices.md#display-types) determines which commands apply. On an ITM display, the active page also matters.
 
-| Display Type | Protocol | Collection | Devices |
-|-------------|----------|------------|---------|
-| 3-digit (7-seg / small OLED) | [col01 group 0x01, subcmd 0x02](#0x02--7-segment-display-data) | col01 | Most wheels, hubs, button modules |
-| Multi-page telemetry (ITM) | [col03 0x05](#0x05--itm-display) + [0x02 enable](#0x02--itm-enable) | col03 | PDD1/PDD2 base, PBME, Bentley, GTSWX |
+| Content | Where it appears | Command |
+|---|---|---|
+| Gear, speed or short text | 7-segment LED, basic OLED, or a supported ITM display on the Legacy page (ITM on) or in legacy mode (ITM off) | [col01 group `0x01`, operation `0x02`](#0x02--7-segment-display-data) |
+| Built-in test screens (all pixels off, logo, inverted logo, all pixels on) | Basic OLED displays | [col01 group `0x01`, operation `0x50`](#0x50--built-in-oled-screen) |
+| Telemetry pages | ITM OLED and ITM LCD displays | [col03 `0x05`](#0x05--itm-display) and the [ITM gate](#0x02--itm-mode-enable-gate) |
 
 **Display preemption:** The 7-segment display can be preempted by tuning menu navigation, [CBP adjustment](#0x17--set-clutch-bite-point), and firmware boot/init. During these periods, host display writes will conflict with firmware output. See [Display Ownership](#0x18--display-ownership) for OLED mitigation.
 
@@ -1209,7 +1156,7 @@ byte[5] (data_hi):  [ G1 G0 | R2 R1 R0 | B2 B1 B0 ]   (GG_RRR_BBB)
 byte[4] (data_lo):  [  0  0   0  0  0   0  0  G2  ]   (.......G)
 ```
 
-Each channel has 3 bits (0–7), so 512 values are representable, but no hardware tested to date renders more than the eight fully saturated combinations — seven colors plus off. Those eight are also the only values official software emits, and at least one of the remainder (`01 00`) puts the rim into pattern mode, see [`0x07`](#0x07--rev-led-mode-color--bitmask).
+**RevStripe supports seven colors plus off.** Fanatec's software uses only `0` and `7` for each channel. Use the palette below. Intermediate values can trigger [pattern mode](#0x07--rev-led-mode-color--bitmask) instead of producing a different shade.
 
 | Color | R | G | B | data_lo (byte[4]) | data_hi (byte[5]) |
 |-------|---|---|---|-------------------|-------------------|
@@ -1308,10 +1255,10 @@ The firmware recognizes a vocabulary of parameter IDs. Only a subset is confirme
 
 | ID | Name | Size | Type | Notes |
 |----|------|------|------|-------|
-| 1 | SPEED | 2 | Int16 LE | Present on all pages as header |
+| 1 | SPEED | 2 | Int16 LE | Header field on telemetry pages |
 | 2 | RPM | 4 | Int32 | |
 | 3 | RPM_MAX | 4 | Int32 | |
-| 4 | GEAR | 1 | **Per-display** | Present on all pages as header. **The wire form differs by display and is dictated by the Type byte in the [subscription push](#firmware-subscription-pushes-device--host)**: displays declaring a Uint8 type (e.g. PBME) take numeric — `0x00` renders "n", `1–9` literal digits, **`0xFF` renders "r"** (reverse) — and **ignore ASCII bytes**; displays declaring a text type (e.g. GTSWX, Formula V3) take a single ASCII char — `'n'`, `'1'`–`'9'`, `'r'` (lowercase) — as the official software sends. Both capture-confirmed. Sending the wrong form renders nothing. |
+| 4 | GEAR | 1 | **Per-display** | Header field on telemetry pages. **The wire form differs by display and is dictated by the Type byte in the [subscription push](#firmware-subscription-pushes-device--host)**: displays declaring a Uint8 type (e.g. PBME) take numeric — `0x00` renders "n", `1–9` literal digits, **`0xFF` renders "r"** (reverse) — and **ignore ASCII bytes**; displays declaring a text type (e.g. GTSWX, Formula V3) take a single ASCII char — `'n'`, `'1'`–`'9'`, `'r'` (lowercase) — as the official software sends. Both capture-confirmed. Sending the wrong form renders nothing. |
 | 5 | FUEL | 4 | Float32 LE | Supports total (FUEL_MAX) |
 | 6 | FUEL_MAX | 4 | Float32 LE | |
 | 7 | FUEL_PER_LAP | 4 | Float32 LE | |
@@ -1352,11 +1299,11 @@ The full parameter vocabulary includes 120+ IDs covering tyre pressures, brake t
 
 ### ITM Page Layouts
 
-SPEED and GEAR appear on **every page** as persistent header fields.
+Telemetry pages include SPEED and GEAR as header fields. The Legacy page receives its characters over col01 and has no telemetry subscriptions.
 
 #### Base / BME Pages (1–6)
 
-Base and BME use identical page layouts. Page 6 is the legacy/default fallback.
+Base and BME use identical page layouts. Page 6 is the Legacy page.
 
 **Page 1 — Lap Info:**
 
@@ -1427,13 +1374,13 @@ Detection signature: CAR_AHEAD (519).
 
 Detection signature: TYRE_FL_C_TEMP (42).
 
-**Page 6 — Legacy / Default:**
+**Page 6 — Legacy**
 
-No telemetry parameters. Fallback page when ITM is inactive.
+ITM remains enabled. This page has no telemetry parameters and shows [col01 display data](#0x02--7-segment-display-data). Disabling ITM enters [legacy mode](#0x02--itm-mode-enable-gate).
 
 #### Bentley Pages (1–5)
 
-Bentley uses the same parameters but with **no Car Settings page** and only 5 pages total:
+The inferred Bentley GT3 layout omits Car Settings and has five pages. The page assignments and col01 character output on page 5 still need hardware verification.
 
 | Page | Content | Detection |
 |------|---------|-----------|
@@ -1441,7 +1388,7 @@ Bentley uses the same parameters but with **no Car Settings page** and only 5 pa
 | 2 | Fuel / ERS / DRS | ERS_LEVEL (9) |
 | 3 | Lap Times | CAR_AHEAD (519) |
 | 4 | Tyre Temps | TYRE_FL_C_TEMP (42) |
-| 5 | Legacy / Default | — |
+| 5 | Legacy page | — |
 
 #### GTSWX Pages (1–6)
 
@@ -1454,7 +1401,7 @@ GTSWX uses the same page content as Base/BME but with **multi-parameter detectio
 | 3 | Car Settings | TC_SETTING + ABS_SETTING + ENGINE_MAPPING + OIL_TEMP + BRAKE_BIAS |
 | 4 | Lap Times (compact) | LAST_LAP_TIME + BEST_LAP_TIME + CAR_AHEAD (no CAR_BEHIND) |
 | 5 | Tyre Temps | Any one of: TYRE_FL/FR/RL_C_TEMP |
-| 6 | Legacy / Default | — |
+| 6 | Legacy page | — |
 
 ### ITM Supported Devices
 
@@ -1463,22 +1410,17 @@ ITM display support depends on the wheelbase, steering wheel, and button module 
 | ITM Device | Detection | Device ID | Notes |
 |------------|-----------|-----------|-------|
 | **Base** | Wheelbase is PDD1, PDD1 (PS4), or PDD2 | 1 | Wheelbase's own display |
-| **BME** | Button Module Endurance connected | 3 | PBME's large OLED |
+| **PBME** | Button Module Endurance connected | 3 | PBME's large OLED |
 | **Bentley** | Bentley GT3 steering wheel | 4 | Bentley wheel's built-in display |
 | **GTSWX** | GT Steering Wheel Extreme | 3 | GTSWX's built-in display |
+| **CSSWFORMV3** | ClubSport Steering Wheel Formula V3 | 3 | Formula V3's built-in OLED |
 
-> **Note:** BME and GTSWX share Device ID 3 on the wire. They are mutually exclusive — a setup will have one or the other, never both.
+Device ID 3 addresses the OLED on the attached Button Module Endurance, GT Extreme or Formula V3. Only one of these displays can be attached at a time.
 
-### APM-Capable Wheels
+<a id="apm-capable-wheels"></a>
 
-Only these steering wheels report APM (Advanced Paddle Mode) via the tuning menu:
+<a id="analogue-clutch-paddle-mode"></a>
 
-| Code |
-|------|
-| CSLESWMCL |
-| CSSWFORMV2 |
-| CSLESWMCLV2 |
-| CSLSWGT3 |
-| CSSWFORMV3 |
+### Analog clutch paddle mode
 
-For all other wheels, APM is ignored (always zero).
+Payload offset 17 records the selected paddle mode. It does not indicate whether an [Advanced Paddle Module](../terminology.md#apm-advanced-paddle-module) is fitted. On a Podium Hub with a Button Module Endurance, changing ACP in the tuning menu switched this byte between `0x01` and `0x02`. No other payload byte changed. See [how to select ACP by wheel](devices.md#analog-clutch-paddle-mode).

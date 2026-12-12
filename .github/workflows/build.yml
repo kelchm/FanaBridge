@@ -16,7 +16,15 @@ on:
         type: string
         default: ''
       simhub-version:
-        description: 'SimHub release tag to build against. Empty = pin from .simhub-version.'
+        description: 'SimHub release tag to build against. Empty = read simhub-version-file.'
+        type: string
+        default: ''
+      simhub-version-file:
+        description: 'File holding the SimHub release tag to build against.'
+        type: string
+        default: '.simhub-version'
+      test-filter:
+        description: 'Optional dotnet test filter expression.'
         type: string
         default: ''
     outputs:
@@ -34,7 +42,7 @@ jobs:
       artifact-name: ${{ steps.package.outputs.artifact-name }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
 
@@ -48,9 +56,10 @@ jobs:
           # Passed via env, not template expansion, so the value can't break out
           # of the script's quoting.
           SIMHUB_VERSION_INPUT: ${{ inputs.simhub-version }}
+          SIMHUB_VERSION_FILE: ${{ inputs.simhub-version-file }}
         run: |
           $Version = "$env:SIMHUB_VERSION_INPUT".Trim()
-          if (-not $Version) { $Version = (Get-Content .simhub-version -Raw).Trim() }
+          if (-not $Version) { $Version = (Get-Content $env:SIMHUB_VERSION_FILE -Raw).Trim() }
           if ($Version -notmatch '^\d+(\.\d+)+$') {
             Write-Error "Invalid SimHub version '$Version'."
             exit 1
@@ -60,7 +69,7 @@ jobs:
 
       - name: Cache SimHub install directory
         id: cache-simhub-install
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ runner.temp }}/simhub-install
           key: ${{ runner.os }}-simhub-install-${{ env.SIMHUB_VERSION }}
@@ -207,12 +216,17 @@ jobs:
           # Via env, not template expansion, so the value can't break out of
           # the script's quoting (same rule as SIMHUB_VERSION_INPUT above).
           CONFIGURATION: ${{ inputs.configuration }}
-        run: >-
-          dotnet test tests\FanaBridge.Tests\FanaBridge.Tests.csproj --no-build
-          -c $env:CONFIGURATION --verbosity normal
-          --logger "trx;LogFileName=test-results.trx"
-          --collect "XPlat Code Coverage"
-          --results-directory TestResults
+          TEST_FILTER: ${{ inputs.test-filter }}
+        run: |
+          $TestArgs = @(
+            'test', 'tests\FanaBridge.Tests\FanaBridge.Tests.csproj', '--no-build',
+            '-c', "$env:CONFIGURATION", '--verbosity', 'normal',
+            '--logger', 'trx;LogFileName=test-results.trx',
+            '--collect', 'XPlat Code Coverage',
+            '--results-directory', 'TestResults'
+          )
+          if ($env:TEST_FILTER) { $TestArgs += @('--filter', "$env:TEST_FILTER") }
+          dotnet @TestArgs
 
       - name: Coverage summary
         if: always()
@@ -240,7 +254,7 @@ jobs:
 
       - name: Upload test results
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: test-results-${{ inputs.artifact-label }}
           path: TestResults/
@@ -307,7 +321,7 @@ jobs:
           Write-Host "Artifact: $ArtifactName"
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.artifact-name }}
           path: dist/

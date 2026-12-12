@@ -42,6 +42,9 @@ namespace FanaBridge.Updater
         /// <summary>Human-readable reason when <see cref="CanSelfInstall"/> is false; null otherwise.</summary>
         public string? InstallBlockedReason { get; }
 
+        /// <summary>browser_download_url of the release manifest, the zip's name with <c>.json</c>; null when absent.</summary>
+        public string? ManifestUrl { get; }
+
         /// <summary>Creates an immutable release snapshot.</summary>
         public ReleaseInfo(
             string tagName,
@@ -52,7 +55,8 @@ namespace FanaBridge.Updater
             long zipSizeBytes,
             string? digestHex,
             bool canSelfInstall,
-            string? installBlockedReason)
+            string? installBlockedReason,
+            string? manifestUrl = null)
         {
             TagName = tagName ?? throw new ArgumentNullException(nameof(tagName));
             Version = version ?? throw new ArgumentNullException(nameof(version));
@@ -63,7 +67,13 @@ namespace FanaBridge.Updater
             DigestHex = digestHex;
             CanSelfInstall = canSelfInstall;
             InstallBlockedReason = installBlockedReason;
+            ManifestUrl = manifestUrl;
         }
+
+        /// <summary>Copy of this release that can only be installed manually, for <paramref name="reason"/>.</summary>
+        public ReleaseInfo WithInstallBlocked(string reason)
+            => new ReleaseInfo(TagName, Version, HtmlUrl, ZipName, ZipUrl, ZipSizeBytes, DigestHex,
+                canSelfInstall: false, installBlockedReason: reason, manifestUrl: ManifestUrl);
     }
 
     /// <summary>
@@ -137,6 +147,9 @@ namespace FanaBridge.Updater
             }
 
             string expectedZip = "FanaBridge-" + version + ".zip";
+            string expectedManifest = "FanaBridge-" + version + ".json";
+            string? manifestUrl = null;
+            bool manifestUnusable = false;
             string? zipName = null;
             string? zipUrl = null;
             long zipSize = 0;
@@ -150,6 +163,14 @@ namespace FanaBridge.Updater
                     if (asset is not JObject ao)
                         continue;
                     string? name = ao.Value<string>("name");
+                    if (string.Equals(name, expectedManifest, StringComparison.Ordinal))
+                    {
+                        string? url = ao.Value<string>("browser_download_url");
+                        manifestUrl = string.IsNullOrWhiteSpace(url) ? null : url;
+                        manifestUnusable = manifestUrl == null;
+                        continue;
+                    }
+
                     // Exact asset name — GitHub enforces unique names per release.
                     if (!string.Equals(name, expectedZip, StringComparison.Ordinal))
                         continue;
@@ -163,7 +184,6 @@ namespace FanaBridge.Updater
                         ? (long)sizeToken
                         : 0;
                     digestRaw = ao.Value<string>("digest");
-                    break;
                 }
             }
 
@@ -187,6 +207,10 @@ namespace FanaBridge.Updater
                 }
             }
 
+            // A manifest that is listed but can't be fetched must not skip the check.
+            if (blocked == null && manifestUnusable)
+                blocked = "Release manifest is unreadable; open the release page to install manually.";
+
             bool canInstall = blocked == null && digestHex != null && !string.IsNullOrWhiteSpace(zipUrl);
             return new ReleaseInfo(
                 tagName: tagName,
@@ -197,7 +221,8 @@ namespace FanaBridge.Updater
                 zipSizeBytes: zipSize,
                 digestHex: digestHex,
                 canSelfInstall: canInstall,
-                installBlockedReason: canInstall ? null : blocked);
+                installBlockedReason: canInstall ? null : blocked,
+                manifestUrl: manifestUrl);
         }
     }
 }

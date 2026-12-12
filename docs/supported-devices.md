@@ -1,8 +1,16 @@
 # Supported Devices
 
-FanaBridge includes built-in profiles for the devices listed below. Each profile tells FanaBridge what it can control on your wheel — which LEDs are addressable, whether color is supported, and what display modes are available.
+Look for your wheel or hub in the [tested](#tested) and [unverified](#unverified) tables. Both groups have built-in profiles. The columns show which LEDs and displays FanaBridge can drive.
 
-> **Don't see your wheel?** Use the **New Profile Wizard** in the FanaBridge settings tab to generate a profile for any wheel not listed here. See [Adding an unsupported wheel](../README.md#adding-an-unsupported-wheel) for details.
+Using a hub? See [which device to add in SimHub](#choosing-a-hub-or-button-module). If your wheel or module is missing, [check what FanaBridge detected](#if-your-device-is-missing) before creating a profile.
+
+## Display types
+
+- **7-segment LED** displays use three physical digits for gear or speed.
+- **Basic OLED** displays draw gear or speed using pixels. FanaBridge also offers built-in logo options.
+- **ITM OLED** and **ITM LCD** displays have live telemetry pages. Selecting the [Legacy page](displays.md#page-switching-and-the-legacy-page) keeps ITM on.
+
+See [Displays](displays.md) for the settings available on each type.
 
 ## Tested
 
@@ -10,46 +18,68 @@ These profiles have been verified on hardware.
 
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|
-| ClubSport BMW M3 GT2 V2 | On/Off | — | — | 3-digit |
-| ClubSport Formula V2.5 | Full color | Full color | — | 3-digit |
-| ClubSport Formula V3 | Full color | Full color | — | ITM |
-| ClubSport RS | On/Off | — | — | 3-digit |
-| CSL Elite P1 (PS4) | 8 colors (RevStripe) | — | — | 3-digit |
-| GT Extreme | Full color | Full color | Full color | ITM |
-| Podium BMW M4 GT3 | — | — | Full color | 3-digit |
-| Podium Hub + Button Module Endurance | Full color | Full color | — | ITM |
-| Podium Hub + Button Module Rally | — | — | Full color | 3-digit |
-
-> **ITM displays:** devices marked *ITM* show live telemetry pages on their graphical display, plus a legacy page with the classic gear/speed modes. Tested on the Podium Hub + Button Module Endurance, GT Extreme and ClubSport Formula V3; the Podium Bentley GT3's page layout is inferred and not yet tested on hardware.
+| ClubSport BMW M3 GT2 V2 | On/Off | — | — | 7-segment LED |
+| ClubSport F1 Esports V2 | Full color | Full color | — | 7-segment LED |
+| ClubSport Formula V2.5 | Full color | Full color | — | Basic OLED |
+| ClubSport Formula V3 | Full color | Full color | — | ITM OLED |
+| ClubSport Porsche 918 RSR | On/Off | — | — | 7-segment LED |
+| ClubSport RS | On/Off | — | — | 7-segment LED |
+| ClubSport Universal Hub V2 + Button Module Endurance | Full color | Full color | — | ITM OLED |
+| ClubSport Universal Hub V2 + Button Module Rally | — | — | Full color | Basic OLED |
+| CSL Elite P1 (PS4) | 7 colors (RevStripe) | — | — | 7-segment LED |
+| CSL Elite P1 (Xbox) | 7 colors (RevStripe) | — | — | 7-segment LED |
+| CSL Universal Hub | — | — | — | 7-segment LED |
+| GT DD PRO | On/Off | — | — | Basic OLED |
+| GT Extreme | Full color | Full color | Full color | ITM OLED |
+| Podium BMW M4 GT3 | — | — | Full color | Basic OLED |
+| Podium Hub + Button Module Endurance | Full color | Full color | — | ITM OLED |
+| Podium Hub + Button Module Rally | — | — | Full color | Basic OLED |
 
 ## Unverified
 
-These profiles are based on SDK data and should work, but have not been tested on hardware. If you have one of these devices, please [submit a report](https://github.com/kelchm/FanaBridge/issues/new/choose) (choose **Wheel compatibility report**) — even if everything works.
+These built-in profiles are based on SDK data and should work. We still need confirmation from owners of the listed devices. A [wheel compatibility report](https://github.com/kelchm/FanaBridge/issues/new?template=2-wheel-compatibility.yml) helps even when everything works. With the wheel or hub attached, click **Copy Debug Info** in FanaBridge settings and paste the result into the report.
 
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|
-| ClubSport BMW M3 GT2 | On/Off | — | — | 3-digit |
-| ClubSport F1 Esports V2 | Full color | Full color | — | 3-digit |
-| ClubSport Formula Carbon | On/Off | — | — | 3-digit |
-| ClubSport Porsche 918 RSR | On/Off | — | — | 3-digit |
-| ClubSport Universal Hub | — | — | — | 3-digit |
-| ClubSport Universal Hub V2 | — | — | — | 3-digit |
-| ClubSport Universal Hub V2 + Button Module Endurance | Full color | Full color | — | ITM |
-| ClubSport Universal Hub V2 + Button Module Rally | — | — | Full color | 3-digit |
-| ClubSport Universal Hub for Xbox One | — | — | — | 3-digit |
-| ClubSport Universal Hub for Xbox One + Button Module Endurance | Full color | Full color | — | ITM |
-| CSL Elite McLaren GT3 V1.0 | — | — | — | 3-digit |
-| CSL Elite McLaren GT3 V2 | — | — | — | 3-digit |
-| CSL Elite P1 (Xbox) | 8 colors (RevStripe) | — | — | 3-digit |
-| CSL Elite Porsche Vision GT | — | — | — | 3-digit |
-| CSL Elite WRC | 8 colors (RevStripe) | — | — | 3-digit |
-| CSL GT3 | — | — | — | 3-digit |
-| CSL Universal Hub | — | — | — | 3-digit |
-| GT PRO | On/Off | — | — | 3-digit |
-| Podium Bentley GT3 | Full color | Full color | — | ITM |
+| ClubSport BMW M3 GT2 | On/Off | — | — | 7-segment LED |
+| ClubSport Formula Carbon | On/Off | — | — | 7-segment LED |
+| ClubSport Universal Hub | — | — | — | 7-segment LED |
+| ClubSport Universal Hub V2 | — | — | — | 7-segment LED |
+| ClubSport Universal Hub for Xbox One | — | — | — | 7-segment LED |
+| ClubSport Universal Hub for Xbox One + Button Module Endurance | Full color | Full color | — | ITM OLED |
+| CSL Elite McLaren GT3 V1.0 | — | — | — | Basic OLED |
+| CSL Elite McLaren GT3 V2 | — | — | — | Basic OLED |
+| CSL Elite Porsche Vision GT | — | — | — | Basic OLED |
+| CSL Elite WRC | 7 colors (RevStripe) | — | — | 7-segment LED |
+| CSL GT3 | — | — | — | Basic OLED |
+| Podium Bentley GT3 | Full color | Full color | — | ITM LCD |
 
-> **Hubs with a button module:** a button module is expected to behave the same on every hub it fits, so these profiles reuse what was tested on the Podium Hub. The ClubSport Universal Hub V2 profiles also match profiles their owners reported working. If you have one of these, please confirm it works.
+The Bentley GT3 page layout is inferred. Its Legacy page and gear or speed output with ITM off still need testing on hardware.
 
-> **Hubs without a button module:** these profiles drive the hub's own 3-digit display, and apply only while no button module is fitted. The ClubSport Universal Hub V2 and CSL Universal Hub profiles match profiles their owners posted; the other two follow Fanatec's documentation. If you have one of these, please confirm it works. The Podium Hub has nothing to drive without a module.
+## Choosing a hub or button module
 
-> **A button module FanaBridge doesn't recognize:** the hub is shown as carrying an unknown module and is not treated as a hub with no module, so nothing is driven until there is a profile for that hub with that module. The **New Profile Wizard** can create one in the meantime; please also [submit a report](https://github.com/kelchm/FanaBridge/issues/new/choose).
+With the hub attached, click **Add to SimHub** if FanaBridge offers it. To add a device manually, open **Devices → Add (+) → Add New Device** in SimHub.
+
+| What's attached | What to add |
+|---|---|
+| Button Module Endurance or Rally | Choose the **button module**, then the hub if prompted. If SimHub lists each combination separately, choose the entry matching both. |
+| Universal Hub without a button module | Choose the **hub** to drive its own 7-segment LED display. |
+| Podium Hub without a button module | Nothing to add. The hub has no display or LEDs of its own. |
+| [Fanatec Wheel Hub](https://help.fanatec.com/hc/en-us/articles/43914984975889-Modular-Wheels-A-FAQ) | Nothing to add. The hub has no display or LEDs and passes neither data nor power to the rim. |
+
+**With a module**, SimHub saves settings separately for each hub and module combination. The Endurance and Rally modules have both been tested on the Podium Hub and the ClubSport Universal Hub V2.
+
+**Without a module**, use the Universal Hub profile that matches your hub to show gear or speed on its own display.
+
+Check which name FanaBridge detects before creating a profile. These two possible matches still need confirmation.
+
+- **ClubSport Universal Hub V2 for Xbox** may appear as **ClubSport Universal Hub V2**.
+- **CSL Universal Hub V2** may appear as **CSL Universal Hub**.
+
+## If your device is missing
+
+If you see a module code followed by **(please report)**, FanaBridge detected a module it doesn't recognize. The hub-only profile won't drive it. Please include that code in your compatibility report.
+
+If the wheel or hub itself is **Unrecognized**, include its code and **Copy Debug Info** in a compatibility report. The wizard needs a recognized wheel or hub to match a profile.
+
+If FanaBridge recognizes the wheel or hub but has no profile for it or its attached module, use the [New Profile Wizard](../README.md#adding-an-unsupported-wheel).

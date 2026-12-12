@@ -1,0 +1,51 @@
+name: NuGet Audit
+
+on:
+  schedule:
+    - cron: '17 9 * * *'
+  push:
+    branches: [main]
+    paths:
+      - '**/*.csproj'
+      - 'Directory.Build.props'
+      - 'FanaBridge.sln'
+      - '.github/workflows/audit.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Restore NuGet packages
+        run: dotnet restore FanaBridge.sln -p:NuGetAuditMode=all '-warnAsError:NU1900,NU1905'
+
+      - name: Check direct and transitive packages for vulnerabilities
+        shell: pwsh
+        run: |
+          $json = dotnet list FanaBridge.sln package --vulnerable --include-transitive --format json --output-version 1
+          $json
+          if ($LASTEXITCODE -ne 0) {
+            throw "NuGet package listing failed (exit code $LASTEXITCODE)."
+          }
+
+          $report = $json | ConvertFrom-Json
+          if ($report.version -ne 1 -or -not $report.projects -or $report.problems) {
+            throw 'NuGet did not produce a complete vulnerability report.'
+          }
+          if ('https://api.nuget.org/v3/index.json' -notin $report.sources) {
+            throw 'NuGet did not query the nuget.org advisory source.'
+          }
+
+          $frameworks = $report.projects.frameworks
+          $packages = @($frameworks.topLevelPackages) + @($frameworks.transitivePackages)
+          if ($packages | Where-Object { $_.vulnerabilities }) {
+            throw 'NuGet reported vulnerable packages. See the package versions and advisory URLs above.'
+          }

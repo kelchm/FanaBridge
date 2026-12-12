@@ -1,0 +1,23 @@
+version: 2
+updates:
+  - package-ecosystem: nuget
+    directory: '/' # FanaBridge.sln includes all projects under src, tests, and tools.
+    schedule:
+      interval: weekly
+    groups:
+      test-and-coverage:
+        patterns:
+          - 'coverlet.collector'
+          - 'Microsoft.NET.Test.Sdk'
+          - 'xunit'
+          - 'xunit.runner.visualstudio'
+          - 'Xunit.SkippableFact'
+
+  - package-ecosystem: github-actions
+    directory: '/'
+    schedule:
+      interval: weekly
+    groups:
+      github-actions:
+        patterns:
+          - '*'
