@@ -107,6 +107,10 @@ The `SimHubDir` property defaults to `C:\Program Files (x86)\SimHub\`. Override 
 
 CI builds against the SimHub release pinned in [`.simhub-version`](.simhub-version); a weekly workflow opens a bump PR when SimHub publishes a new release. `SimHubEnumSnapshotTests` guards the public Fanatec enum metadata that FanaBridge's Control Mapper variant ids stay name-compatible with — after a SimHub update changes it, regenerate the snapshot with `.\scripts\update-simhub-enum-snapshot.ps1`.
 
+The oldest supported SimHub release is recorded in [`.simhub-min-version`](.simhub-min-version). CI also builds main against that release, so code that needs a newer SimHub fails there until the file is raised. Raising it means updating the version under [Requirements](#requirements) too; a test checks the two match.
+
+Each release carries a manifest beside its zip, `FanaBridge-<version>.json`, which the release workflow writes from that file with `scripts/write-release-manifest.ps1`. The self-updater reads it and won't install a release whose manifest asks for a newer SimHub than the one running. A release without a manifest installs as before, and so does any release when SimHub's version can't be read.
+
 ## Documentation
 
 Project documentation lives in [docs/](docs/):

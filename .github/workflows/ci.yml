@@ -16,3 +16,15 @@ jobs:
       configuration: Release
       version-suffix: preview
       artifact-label: ${{ github.event_name == 'pull_request' && format('pr{0}', github.event.pull_request.number) || 'ci' }}
+
+  # Builds against the oldest supported SimHub, so main fails when the code
+  # outgrows .simhub-min-version. The enum snapshot belongs to the pinned version.
+  build-min-simhub:
+    if: github.event_name != 'pull_request'
+    uses: ./.github/workflows/build.yml
+    with:
+      configuration: Release
+      version-suffix: preview
+      artifact-label: min-simhub
+      simhub-version-file: .simhub-min-version
+      test-filter: FullyQualifiedName!~SimHubEnumSnapshotTests
