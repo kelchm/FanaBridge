@@ -42,8 +42,8 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
         //          hub        module  display             rev flag button verified
         [InlineData("PHUB",    "PBME", DisplayType.Itm,    9,  6,   0,     true)]
         [InlineData("PHUB",    "PBMR", DisplayType.Basic,  0,  0,   12,    true)]
-        [InlineData("CSUHV2",  "PBME", DisplayType.Itm,    9,  6,   0,     false)]
-        [InlineData("CSUHV2",  "PBMR", DisplayType.Basic,  0,  0,   12,    false)]
+        [InlineData("CSUHV2",  "PBME", DisplayType.Itm,    9,  6,   0,     true)]
+        [InlineData("CSUHV2",  "PBMR", DisplayType.Basic,  0,  0,   12,    true)]
         [InlineData("CSSWUHX", "PBME", DisplayType.Itm,    9,  6,   0,     false)]
         public void AnAttachedHubAndModule_ResolveToTheirBuiltIn(
             string hub, string module, DisplayType display, int rev, int flag, int button, bool verified)
@@ -257,10 +257,8 @@ namespace FanaBridge.Tests.Core.Devices.Profiles
             Assert.Equal(Outputs(reported), Outputs(builtIn));
             Assert.Equal(reported.DisplayType, builtIn.DisplayType);
             Assert.Equal(reported.ColorFormat, builtIn.ColorFormat);
-            // The owner's file calls every LED a button. Which three sit on the
-            // encoders is taken from the Podium Hub and still to be confirmed,
-            // but it fits: those three are the ones they mapped to the three
-            // highest-numbered inputs.
+            // The owner's file labels all LEDs as buttons. Its three highest
+            // input numbers correspond to the Rally module's encoder LEDs.
             Assert.All(reported.Leds, l => Assert.Equal(LedRole.Button, l.Role));
             int InputNumber(LedDefinition led) => int.Parse(led.Input.Substring(led.Input.LastIndexOf('B') + 1));
             var highestInputs = reported.Leds.OrderByDescending(InputNumber).Take(3).Select(l => l.HwIndex);

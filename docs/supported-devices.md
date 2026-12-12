@@ -19,12 +19,17 @@ These profiles have been verified on hardware.
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|
 | ClubSport BMW M3 GT2 V2 | On/Off | — | — | 7-segment LED |
+| ClubSport F1 Esports V2 | Full color | Full color | — | 7-segment LED |
 | ClubSport Formula V2.5 | Full color | Full color | — | Basic OLED |
 | ClubSport Formula V3 | Full color | Full color | — | ITM OLED |
 | ClubSport Porsche 918 RSR | On/Off | — | — | 7-segment LED |
 | ClubSport RS | On/Off | — | — | 7-segment LED |
+| ClubSport Universal Hub V2 + Button Module Endurance | Full color | Full color | — | ITM OLED |
+| ClubSport Universal Hub V2 + Button Module Rally | — | — | Full color | Basic OLED |
 | CSL Elite P1 (PS4) | 7 colors (RevStripe) | — | — | 7-segment LED |
+| CSL Elite P1 (Xbox) | 7 colors (RevStripe) | — | — | 7-segment LED |
 | CSL Universal Hub | — | — | — | 7-segment LED |
+| GT DD PRO | On/Off | — | — | Basic OLED |
 | GT Extreme | Full color | Full color | Full color | ITM OLED |
 | Podium BMW M4 GT3 | — | — | Full color | Basic OLED |
 | Podium Hub + Button Module Endurance | Full color | Full color | — | ITM OLED |
@@ -37,21 +42,16 @@ These built-in profiles are based on SDK data and should work. We still need con
 | Device | Rev LEDs | Flag LEDs | Button LEDs | Display |
 |--------|:---:|:---:|:---:|:---:|
 | ClubSport BMW M3 GT2 | On/Off | — | — | 7-segment LED |
-| ClubSport F1 Esports V2 | Full color | Full color | — | 7-segment LED |
 | ClubSport Formula Carbon | On/Off | — | — | 7-segment LED |
 | ClubSport Universal Hub | — | — | — | 7-segment LED |
 | ClubSport Universal Hub V2 | — | — | — | 7-segment LED |
-| ClubSport Universal Hub V2 + Button Module Endurance | Full color | Full color | — | ITM OLED |
-| ClubSport Universal Hub V2 + Button Module Rally | — | — | Full color | Basic OLED |
 | ClubSport Universal Hub for Xbox One | — | — | — | 7-segment LED |
 | ClubSport Universal Hub for Xbox One + Button Module Endurance | Full color | Full color | — | ITM OLED |
 | CSL Elite McLaren GT3 V1.0 | — | — | — | Basic OLED |
 | CSL Elite McLaren GT3 V2 | — | — | — | Basic OLED |
-| CSL Elite P1 (Xbox) | 7 colors (RevStripe) | — | — | 7-segment LED |
 | CSL Elite Porsche Vision GT | — | — | — | Basic OLED |
 | CSL Elite WRC | 7 colors (RevStripe) | — | — | 7-segment LED |
 | CSL GT3 | — | — | — | Basic OLED |
-| GT DD PRO | On/Off | — | — | Basic OLED |
 | Podium Bentley GT3 | Full color | Full color | — | ITM LCD |
 
 The Bentley GT3 page layout is inferred. Its Legacy page and gear or speed output with ITM off still need testing on hardware.
