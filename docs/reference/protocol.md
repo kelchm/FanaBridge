@@ -480,7 +480,7 @@ On every other device (LED 7-segment displays and basic OLED displays such as th
 
 ##### 0x50 — Built-In OLED Screen
 
-Selects a screen stored in the display firmware. The normal and inverted logos have been observed on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and the Podium Button Module Rally (`PBMR`).
+Selects one of the four built-in screens used by Fanatec's OLED Display Test. These screens are expected on all known basic OLED displays. The normal and inverted logos have been verified on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and Podium Button Module Rally (`PBMR`).
 
 ```text
 [ReportID, F8, 09, 01, 50, screen, 00, 00]
@@ -488,12 +488,12 @@ Selects a screen stored in the display firmware. The normal and inverted logos h
 
 | Byte 5 | Screen |
 |---|---|
-| `0x00` | Blank |
+| `0x00` | All pixels off |
 | `0x01` | Fanatec logo |
 | `0x02` | Inverted Fanatec logo |
-| `0x03` | Full white |
+| `0x03` | All pixels on |
 
-The firmware returns to its normal display about 60 seconds after the last `0x50` command. A [7-segment write](#0x02--7-segment-display-data), including a blank, replaces the screen immediately.
+The firmware returns to its normal display about 60 seconds after the last `0x50` command. To keep a screen visible, resend the command before it expires. A [7-segment write](#0x02--7-segment-display-data), including a blank, replaces the screen immediately.
 
 **Tuning menu on the PBMR.** A `0x50` refresh can cover the menu without closing it. The next button tap then closes the hidden menu and leaves the OLED blank. Suspend refreshes while the menu is open and resend the selected screen after it closes. See [The tuning-menu button](#the-tuning-menu-button) for the available signals.
 
