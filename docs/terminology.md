@@ -132,7 +132,7 @@ The setting that determines how rotary switches report their positions. Each set
 ### Analog clutch paddle mode
 **ACP** controls how the analog clutch paddles behave, whether they are built into the wheel or supplied by an [APM](#apm-advanced-paddle-module). Depending on the [wheel](reference/devices.md#analog-clutch-paddle-mode), select the mode with a dedicated switch or in the tuning menu.
 
-Older software called this setting **Analog Paddle Mode** (`APM`). [Fanatec renamed the setting to ACP](https://forum.fanatec.com/topic/6790-fanatec-driver-431beta-for-csl-csw-and-podium-wb-all-wheels/). This guide uses **APM** for the [physical module](#apm-advanced-paddle-module).
+Older Fanatec software used **APM** for analog paddle mode. [Fanatec later changed the abbreviation to ACP](https://forum.fanatec.com/topic/6790-fanatec-driver-431beta-for-csl-csw-and-podium-wb-all-wheels/). This guide uses **APM** for the [physical module](#apm-advanced-paddle-module).
 
 ### CBP (Clutch Bite Point)
 The engagement threshold for analog clutch paddles, from 0 to 100. The [clutch bite point command](reference/protocol.md#0x17--set-clutch-bite-point) uses col01 independently of the col03 tuning report.

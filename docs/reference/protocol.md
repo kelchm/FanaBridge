@@ -692,7 +692,7 @@ TOGGLE changes the menu and triggers a tuning report. In that test the new value
 
 The ClubSport DD+ sent a report when the user changed a setting or switched setups at the wheel, or when the host issued SELECT SETUP or TOGGLE. A [WRITE](#0x00--write) that changes a value can also produce a report.
 
-These updates use the same layout as a READ reply. There is no request identifier. Discard queued reports before requesting a fresh value and check the [setup byte](#setup-byte) on the response.
+Live updates and READ replies share a layout and carry no request ID. Discard queued reports before sending a READ and check the [setup byte](#setup-byte) on the response. A delayed update from an earlier WRITE can still arrive first, even if the user has since changed the value on the same setup.
 
 #### 0x00 — WRITE
 
