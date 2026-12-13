@@ -214,16 +214,36 @@ namespace FanaBridge.Settings
             RaiseChanged();
         }
 
-        /// <summary>Replaces the display-related settings and notifies panels.</summary>
-        public void UpdateDisplay(DisplaySettings display)
+        /// <summary>
+        /// Edits the display settings and notifies panels when they changed.
+        /// <paramref name="edit"/> is given the current ones and returns what
+        /// replaces them. It runs under the lock, so it changes whatever is
+        /// current when it runs, and must do nothing else. Returns the
+        /// display settings as they now stand.
+        /// </summary>
+        public DisplaySettings UpdateDisplay(Func<DisplaySettings, DisplaySettings> edit)
         {
-            if (display == null)
-                return;
+            if (edit == null)
+                throw new ArgumentNullException(nameof(edit));
 
+            DisplaySettings committed;
             lock (_gate)
-                _current = _current.WithDisplay(display);
+            {
+                var before = _current.Display;
+                var edited = edit(before);
+                if (edited == null)
+                    return before;
+
+                var next = _current.WithDisplay(edited);
+                committed = next.Display;
+                if (committed.Equals(before))
+                    return before;
+
+                _current = next;
+            }
 
             RaiseChanged();
+            return committed;
         }
 
         /// <summary>Replaces the tuning-related settings and notifies panels.</summary>

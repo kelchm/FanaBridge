@@ -9,21 +9,15 @@ namespace FanaBridge.Settings
     /// The FanaBridge-owned settings of one device, as an immutable value.
     /// </summary>
     /// <remarks>
-    /// Immutability is what lets a save read a coherent set of values without
-    /// holding a lock across serialization, and what stops a cached settings
-    /// panel from editing an object the device has already replaced.
+    /// Immutability is what lets a save, a frame of output and a settings
+    /// panel each read a coherent set of values without holding a lock while
+    /// they use them, and what stops a cached settings panel from editing an
+    /// object the device has already replaced.
     /// </remarks>
     internal sealed class FanatecSettingsSnapshot
     {
-        public string DisplayMode { get; private set; }
-        public string IdleDisplayMode { get; private set; }
-        public int IdleDisplayMinutes { get; private set; }
-        public bool ItmEnabled { get; private set; }
-        public bool ItmShowLapTotal { get; private set; }
-        public bool ItmShowPositionTotal { get; private set; }
-        public bool ItmShowClassPosition { get; private set; }
-        public byte ItmDefaultPage { get; private set; }
-        public bool ItmKeepOnDuringGame { get; private set; }
+        /// <summary>The Screen page's settings. Never null.</summary>
+        public DisplaySettings Display { get; private set; } = new DisplaySettings();
 
         /// <summary>
         /// The wheel's encoder mode, or null when the stored document never had
@@ -36,19 +30,7 @@ namespace FanaBridge.Settings
         /// <summary>The Base lighting section's settings. Never null.</summary>
         public ButtonLightingSettings ButtonLighting { get; private set; } = ButtonLightingSettings.Default;
 
-        public static FanatecSettingsSnapshot Defaults() => new FanatecSettingsSnapshot
-        {
-            DisplayMode = DisplaySettings.DefaultMode,
-            IdleDisplayMode = DisplaySettings.DefaultIdleMode,
-            IdleDisplayMinutes = DisplaySettings.DefaultIdleMinutes,
-            ItmEnabled = DisplaySettings.DefaultItmEnabled,
-            ItmShowLapTotal = DisplaySettings.DefaultShowLapTotal,
-            ItmShowPositionTotal = DisplaySettings.DefaultShowPositionTotal,
-            ItmShowClassPosition = DisplaySettings.DefaultShowClassPosition,
-            ItmDefaultPage = DisplaySettings.DefaultItmDefaultPage,
-            ItmKeepOnDuringGame = DisplaySettings.DefaultItmKeepOnDuringGame,
-            EncoderMode = null,
-        };
+        public static FanatecSettingsSnapshot Defaults() => new FanatecSettingsSnapshot();
 
         /// <summary>
         /// Reads the typed settings out of a stored document. Missing or null
@@ -64,18 +46,21 @@ namespace FanaBridge.Settings
 
             return new FanatecSettingsSnapshot
             {
-                DisplayMode = (string)source["displayMode"] ?? DisplaySettings.DefaultMode,
-                IdleDisplayMode = (string)source["idleDisplayMode"] ?? DisplaySettings.DefaultIdleMode,
-                IdleDisplayMinutes = idleMinutes,
-                ItmEnabled = (bool?)source["itmEnabled"] ?? DisplaySettings.DefaultItmEnabled,
-                ItmShowLapTotal = (bool?)source["itmShowLapTotal"] ?? DisplaySettings.DefaultShowLapTotal,
-                ItmShowPositionTotal =
-                    (bool?)source["itmShowPositionTotal"] ?? DisplaySettings.DefaultShowPositionTotal,
-                ItmShowClassPosition =
-                    (bool?)source["itmShowClassPosition"] ?? DisplaySettings.DefaultShowClassPosition,
-                ItmDefaultPage = (byte?)source["itmDefaultPage"] ?? DisplaySettings.DefaultItmDefaultPage,
-                ItmKeepOnDuringGame =
-                    (bool?)source["itmKeepOnDuringGame"] ?? DisplaySettings.DefaultItmKeepOnDuringGame,
+                Display = new DisplaySettings
+                {
+                    DisplayMode = (string)source["displayMode"] ?? DisplaySettings.DefaultMode,
+                    IdleDisplayMode = (string)source["idleDisplayMode"] ?? DisplaySettings.DefaultIdleMode,
+                    IdleDisplayMinutes = idleMinutes,
+                    ItmEnabled = (bool?)source["itmEnabled"] ?? DisplaySettings.DefaultItmEnabled,
+                    ItmShowLapTotal = (bool?)source["itmShowLapTotal"] ?? DisplaySettings.DefaultShowLapTotal,
+                    ItmShowPositionTotal =
+                        (bool?)source["itmShowPositionTotal"] ?? DisplaySettings.DefaultShowPositionTotal,
+                    ItmShowClassPosition =
+                        (bool?)source["itmShowClassPosition"] ?? DisplaySettings.DefaultShowClassPosition,
+                    ItmDefaultPage = (byte?)source["itmDefaultPage"] ?? DisplaySettings.DefaultItmDefaultPage,
+                    ItmKeepOnDuringGame =
+                        (bool?)source["itmKeepOnDuringGame"] ?? DisplaySettings.DefaultItmKeepOnDuringGame,
+                },
                 EncoderMode = (string)source["encoderMode"],
                 ButtonLighting = ReadButtonLighting(source["buttonLighting"] as JObject),
             };
@@ -144,15 +129,15 @@ namespace FanaBridge.Settings
         /// <summary>Writes these values into a document being persisted.</summary>
         public void WriteTo(JObject target, bool forTemplate = false)
         {
-            target["displayMode"] = DisplayMode;
-            target["idleDisplayMode"] = IdleDisplayMode;
-            target["idleDisplayMinutes"] = IdleDisplayMinutes;
-            target["itmEnabled"] = ItmEnabled;
-            target["itmShowLapTotal"] = ItmShowLapTotal;
-            target["itmShowPositionTotal"] = ItmShowPositionTotal;
-            target["itmShowClassPosition"] = ItmShowClassPosition;
-            target["itmDefaultPage"] = ItmDefaultPage;
-            target["itmKeepOnDuringGame"] = ItmKeepOnDuringGame;
+            target["displayMode"] = Display.DisplayMode;
+            target["idleDisplayMode"] = Display.IdleDisplayMode;
+            target["idleDisplayMinutes"] = Display.IdleDisplayMinutes;
+            target["itmEnabled"] = Display.ItmEnabled;
+            target["itmShowLapTotal"] = Display.ItmShowLapTotal;
+            target["itmShowPositionTotal"] = Display.ItmShowPositionTotal;
+            target["itmShowClassPosition"] = Display.ItmShowClassPosition;
+            target["itmDefaultPage"] = Display.ItmDefaultPage;
+            target["itmKeepOnDuringGame"] = Display.ItmKeepOnDuringGame;
             // All defaults stays absent, like the encoder mode below.
             WriteButtonLighting(target, ButtonLighting, forTemplate);
 
@@ -164,25 +149,23 @@ namespace FanaBridge.Settings
                 target.Remove("encoderMode");
         }
 
-        // Deliberately no ToDisplaySettings(): the live DisplaySettings is
-        // never replaced, so it is copied into field by field.
-
         private FanatecSettingsSnapshot Copy() => (FanatecSettingsSnapshot)MemberwiseClone();
 
+        /// <summary>
+        /// Replaces the display settings. A missing mode or a negative time
+        /// limit becomes its default, as it does when a document is read.
+        /// </summary>
         public FanatecSettingsSnapshot WithDisplay(DisplaySettings display)
         {
             var copy = Copy();
-            copy.DisplayMode = display.DisplayMode ?? DisplaySettings.DefaultMode;
-            copy.IdleDisplayMode = display.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode;
-            copy.IdleDisplayMinutes = display.IdleDisplayMinutes >= 0
-                ? display.IdleDisplayMinutes
-                : DisplaySettings.DefaultIdleMinutes;
-            copy.ItmEnabled = display.ItmEnabled;
-            copy.ItmShowLapTotal = display.ItmShowLapTotal;
-            copy.ItmShowPositionTotal = display.ItmShowPositionTotal;
-            copy.ItmShowClassPosition = display.ItmShowClassPosition;
-            copy.ItmDefaultPage = display.ItmDefaultPage;
-            copy.ItmKeepOnDuringGame = display.ItmKeepOnDuringGame;
+            copy.Display = display with
+            {
+                DisplayMode = display.DisplayMode ?? DisplaySettings.DefaultMode,
+                IdleDisplayMode = display.IdleDisplayMode ?? DisplaySettings.DefaultIdleMode,
+                IdleDisplayMinutes = display.IdleDisplayMinutes >= 0
+                    ? display.IdleDisplayMinutes
+                    : DisplaySettings.DefaultIdleMinutes,
+            };
             return copy;
         }
 

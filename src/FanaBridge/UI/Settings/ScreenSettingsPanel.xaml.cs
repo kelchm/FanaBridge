@@ -5,18 +5,33 @@ using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Display.Catalog;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Display;
+using FanaBridge.Settings;
 
 namespace FanaBridge.UI.Settings
 {
+    /// <summary>
+    /// The Screen tab. It keeps no settings of its own: it shows the device's
+    /// stored display settings, and each choice made here asks the settings
+    /// owner to change the settings that choice is about.
+    /// </summary>
     public partial class ScreenSettingsPanel : UserControl
     {
         // Minutes offered for the no-game time limit; 0 is no limit.
         private static readonly int[] IdleTimeoutChoices = { 1, 5, 15, 60, 0 };
 
-        private DisplaySettings _settings;
+        private FanatecDeviceSettings _settings;
+
+        // The stored settings the page was last filled from, or last left them as.
+        // _needsRefresh is set whenever an edit commits something other than what
+        // the page's controls expected, so a later refresh redraws even if the
+        // owner returns to _shown before the dispatcher runs.
+        private DisplaySettings _shown;
+        private bool _needsRefresh;
+        private bool _attached;
         private bool _suppressEvents;
         private bool _logoOptions;
         private bool _isItm;
+        private byte _itmDeviceId;
 
         // What the display shows in a game, other than nothing; on ITM devices, what the
         // Basic mode shows. And what the no-game list shows where it counts.
@@ -30,39 +45,102 @@ namespace FanaBridge.UI.Settings
         private string _itmMode = ModeItm;
         private bool _legacyPage = true;
 
-        /// <summary>Fired when the user changes a setting. The parent should persist.</summary>
-        public event Action SettingsChanged;
-
         public ScreenSettingsPanel()
         {
             InitializeComponent();
+
+            // The stored settings can be replaced while the page is open, by
+            // SimHub applying another document or resetting the device, so the
+            // page follows them while it is on screen. SimHub can build the tab
+            // more than once, so that is attached on load and detached on unload.
+            Loaded += (s, e) =>
+            {
+                if (_settings == null || _attached)
+                    return;
+                _attached = true;
+                _settings.Changed += OnSettingsChanged;
+                Refresh();
+            };
+            Unloaded += (s, e) =>
+            {
+                if (_attached)
+                    _settings.Changed -= OnSettingsChanged;
+                _attached = false;
+            };
         }
 
         /// <summary>
-        /// Binds the panel to a DisplaySettings instance.
-        /// Call once after construction, before the panel is displayed.
+        /// Binds the panel to the device's settings owner, and says what kind
+        /// of display the device has. Call once after construction, before the
+        /// panel is displayed.
         /// </summary>
-        public void Bind(DisplaySettings settings, DisplayType displayType = DisplayType.Basic,
+        internal void Bind(FanatecDeviceSettings settings, DisplayType displayType = DisplayType.Basic,
             byte itmDeviceId = ItmEncoder.DefaultDeviceId,
             bool hasLogoScreens = false)
         {
-            _settings = settings ?? new DisplaySettings();
-            _suppressEvents = true;
+            _settings = settings ?? throw new ArgumentNullException(nameof(settings));
 
             // ITM devices pick a mode, ITM or Basic, and get a settings section for
             // each. Built-in screens are offered only on basic OLED displays.
             _isItm = displayType == DisplayType.Itm;
             _logoOptions = displayType == DisplayType.Basic && hasLogoScreens;
+            _itmDeviceId = itmDeviceId;
+
+            Show(_settings.Current.Display);
+        }
+
+        // Settings are committed on whichever thread changed them.
+        private void OnSettingsChanged(object sender, EventArgs e) =>
+            Dispatcher.BeginInvoke(new Action(Refresh));
+
+        // Fills the page again when the stored settings are no longer the ones it
+        // shows. A choice made here leaves them as shown, so it is not redrawn,
+        // and what the page remembers between choices is kept.
+        private void Refresh()
+        {
+            // One queued before the page left the screen has nothing to redraw;
+            // the page catches up when it is shown again.
+            if (_settings == null || !_attached)
+                return;
+
+            var stored = _settings.Current.Display;
+            if (_needsRefresh || !stored.Equals(_shown))
+                Show(stored);
+        }
+
+        // Asks the owner to make one change to the stored settings, whatever they
+        // now are. If they were replaced since the page was filled, the result is
+        // not what the page shows, so the page is marked stale for the refresh to
+        // redraw — even if the owner returns to _shown before the refresh runs.
+        private DisplaySettings Store(Func<DisplaySettings, DisplaySettings> edit)
+        {
+            var expected = edit(_shown);
+            var stored = _settings.UpdateDisplay(edit);
+            if (stored.Equals(expected) && !_needsRefresh)
+                _shown = stored;
+            else
+                _needsRefresh = true;
+            return stored;
+        }
+
+        private void Show(DisplaySettings stored)
+        {
+            _shown = stored;
+            _needsRefresh = false;
+            _suppressEvents = true;
 
             // A stored value this wheel cannot show is left as stored: the lists
             // show what the display does instead, and only a choice made here
             // replaces it.
-            string storedMode = _settings.DisplayMode ?? DisplaySettings.DefaultMode;
-            _lastMode = IsTelemetryMode(storedMode) || (_logoOptions && IsScreen(storedMode))
-                ? storedMode
-                : DisplaySettings.DefaultMode;
+            // "None" says nothing about the mode to go back to, so the one the page
+            // remembers is kept when the page is filled again.
+            string storedMode = stored.DisplayMode ?? DisplaySettings.DefaultMode;
+            if (IsTelemetryMode(storedMode) || (_logoOptions && IsScreen(storedMode)))
+                _lastMode = storedMode;
+            else if (storedMode != DisplaySettings.ModeNone)
+                _lastMode = DisplaySettings.DefaultMode;
 
-            string idle = _settings.IdleDisplayMode;
+            string idle = stored.IdleDisplayMode;
             _idleChoice = (_isItm && idle == DisplaySettings.IdleModeItmPage) || (_logoOptions && IsScreen(idle))
                 ? idle
                 : DisplaySettings.IdleModeBlank;
@@ -72,10 +150,12 @@ namespace FanaBridge.UI.Settings
             {
                 // ITM on is the ITM mode, where the stored mode says whether the Legacy
                 // page is drawn on. ITM off with a mode stored is Basic, and with
-                // "None" nothing is in use.
+                // "None" nothing is in use. Outside the ITM mode nothing stored says
+                // whether the Legacy page is drawn on, so what the page remembers is kept.
                 bool drawsBasic = storedMode != DisplaySettings.ModeNone;
-                _itmMode = _settings.ItmEnabled ? ModeItm : drawsBasic ? ModeBasic : DisplaySettings.ModeNone;
-                _legacyPage = !_settings.ItmEnabled || drawsBasic;
+                _itmMode = stored.ItmEnabled ? ModeItm : drawsBasic ? ModeBasic : DisplaySettings.ModeNone;
+                if (stored.ItmEnabled)
+                    _legacyPage = drawsBasic;
                 shown = _itmMode;
             }
             else
@@ -90,16 +170,16 @@ namespace FanaBridge.UI.Settings
             cmbBasicMode.Items.Add(new ComboBoxItem { Content = "Nothing", Tag = DisplaySettings.ModeNone });
 
             FillIdleChoices();
-            FillIdleTimeouts(_settings.IdleDisplayMinutes);
+            FillIdleTimeouts(stored.IdleDisplayMinutes);
 
-            chkKeepOnDuringGame.IsChecked = _settings.ItmKeepOnDuringGame;
-            chkShowLapTotal.IsChecked = _settings.ItmShowLapTotal;
-            chkShowPositionTotal.IsChecked = _settings.ItmShowPositionTotal;
-            chkShowClassPosition.IsChecked = _settings.ItmShowClassPosition;
+            chkKeepOnDuringGame.IsChecked = stored.ItmKeepOnDuringGame;
+            chkShowLapTotal.IsChecked = stored.ItmShowLapTotal;
+            chkShowPositionTotal.IsChecked = stored.ItmShowPositionTotal;
+            chkShowClassPosition.IsChecked = stored.ItmShowClassPosition;
 
             // Default-page choices depend on the display device (e.g. Bentley has fewer pages).
-            PopulateDefaultPages(itmDeviceId);
-            SelectByPageNumber(cmbDefaultPage, _settings.ItmDefaultPage);
+            PopulateDefaultPages(_itmDeviceId);
+            SelectByPageNumber(cmbDefaultPage, stored.ItmDefaultPage);
 
             sectionItmOptions.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
             sectionBasic.Visibility = _isItm ? Visibility.Visible : Visibility.Collapsed;
@@ -331,20 +411,50 @@ namespace FanaBridge.UI.Settings
             {
                 if (mode != DisplaySettings.ModeNone)
                     _lastMode = mode;
-                _settings.DisplayMode = mode;
+                Store(d => d with { DisplayMode = mode });
             }
             UpdateHelp();
-            SettingsChanged?.Invoke();
         }
 
         // ITM devices: ITM is on only in the ITM mode, and the stored display mode is
         // what the Basic display shows wherever it is in use, "None" where it is not.
+        // Any telemetry mode already stored is preserved under the owner's lock so a
+        // mode switch made before a refresh does not overwrite a newer mode with what
+        // the page last showed.
         private void StoreItmMode()
         {
             bool itm = _itmMode == ModeItm;
             bool basic = _itmMode == ModeBasic;
-            _settings.ItmEnabled = itm;
-            _settings.DisplayMode = basic || (itm && _legacyPage) ? _lastMode : DisplaySettings.ModeNone;
+            string fallback = _lastMode;
+            bool legacyPage = _legacyPage;
+            bool? leftItmWithLegacy = null;
+            string observedTelemetry = null;
+            Store(d =>
+            {
+                string current = d.DisplayMode ?? DisplaySettings.DefaultMode;
+                observedTelemetry = IsTelemetryMode(current) ? current : null;
+
+                if (itm && d.ItmEnabled)
+                {
+                    leftItmWithLegacy = null;
+                    return d;
+                }
+
+                // Leaving ITM: remember whether the Legacy page was drawn on in what
+                // was actually stored, not what the page last showed before a refresh.
+                leftItmWithLegacy = !itm && d.ItmEnabled
+                    ? current != DisplaySettings.ModeNone
+                    : (bool?)null;
+
+                string telemetry = observedTelemetry
+                    ?? (current == DisplaySettings.ModeNone ? fallback : DisplaySettings.DefaultMode);
+                string displayMode = basic || (itm && legacyPage) ? telemetry : DisplaySettings.ModeNone;
+                return d with { ItmEnabled = itm, DisplayMode = displayMode };
+            });
+            if (observedTelemetry != null)
+                _lastMode = observedTelemetry;
+            if (leftItmWithLegacy.HasValue)
+                _legacyPage = leftItmWithLegacy.Value;
             UpdateItmModeState();
         }
 
@@ -381,17 +491,41 @@ namespace FanaBridge.UI.Settings
             string mode = SelectedTag(cmbBasicMode);
             if (mode == null) return;
 
-            if (mode == DisplaySettings.ModeNone)
-                _legacyPage = false;
-            else
-            {
-                _lastMode = mode;
-                if (_itmMode == ModeItm)
-                    _legacyPage = true;
-            }
-            StoreItmMode();
+            StoreBasicMode(mode);
             UpdateHelp();
-            SettingsChanged?.Invoke();
+        }
+
+        // A pick in the Basic list is about the stored display mode only, never the ITM
+        // switch. What it means depends on the mode the device is in, so that is read from
+        // the settings as they are when the change is made, not from what the page shows:
+        // "Nothing" is the Legacy page's choice, which only the ITM mode has, and a telemetry
+        // mode applies wherever the Basic display is in use. If the device was put in another
+        // mode since the page was filled and the pick no longer applies, nothing is stored
+        // and the page's remembered choices are left alone.
+        private void StoreBasicMode(string mode)
+        {
+            var stored = Store(d =>
+            {
+                bool basicInUse = d.ItmEnabled || d.DisplayMode != DisplaySettings.ModeNone;
+                bool applies = mode == DisplaySettings.ModeNone ? d.ItmEnabled : basicInUse;
+                return applies ? d with { DisplayMode = mode } : d;
+            });
+
+            bool applied = mode == DisplaySettings.ModeNone
+                ? stored.ItmEnabled
+                : stored.ItmEnabled || stored.DisplayMode != DisplaySettings.ModeNone;
+            if (applied)
+            {
+                if (mode == DisplaySettings.ModeNone)
+                    _legacyPage = false;
+                else
+                {
+                    _lastMode = mode;
+                    if (stored.ItmEnabled)
+                        _legacyPage = true;
+                }
+            }
+            UpdateItmModeState();
         }
 
         private void CmbIdleDisplayMode_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -402,10 +536,9 @@ namespace FanaBridge.UI.Settings
             if (choice == null) return;
 
             _idleChoice = choice;
-            _settings.IdleDisplayMode = choice;
+            Store(d => d with { IdleDisplayMode = choice });
             UpdateIdleState();
             UpdateHelp();
-            SettingsChanged?.Invoke();
         }
 
         private void CmbIdleDisplayMinutes_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -414,9 +547,8 @@ namespace FanaBridge.UI.Settings
 
             if (cmbIdleDisplayMinutes.SelectedItem is ComboBoxItem selected && selected.Tag is int minutes)
             {
-                _settings.IdleDisplayMinutes = minutes;
+                Store(d => d with { IdleDisplayMinutes = minutes });
                 UpdateHelp();
-                SettingsChanged?.Invoke();
             }
         }
 
@@ -424,12 +556,18 @@ namespace FanaBridge.UI.Settings
         {
             if (_suppressEvents || _settings == null) return;
 
-            _settings.ItmKeepOnDuringGame = chkKeepOnDuringGame.IsChecked == true;
-            _settings.ItmShowLapTotal = chkShowLapTotal.IsChecked == true;
-            _settings.ItmShowPositionTotal = chkShowPositionTotal.IsChecked == true;
-            _settings.ItmShowClassPosition = chkShowClassPosition.IsChecked == true;
+            // Only the box that was clicked: the others may not have caught up
+            // with settings that were replaced a moment ago.
+            bool on = (sender as CheckBox)?.IsChecked == true;
+            if (sender == chkKeepOnDuringGame)
+                Store(d => d with { ItmKeepOnDuringGame = on });
+            else if (sender == chkShowLapTotal)
+                Store(d => d with { ItmShowLapTotal = on });
+            else if (sender == chkShowPositionTotal)
+                Store(d => d with { ItmShowPositionTotal = on });
+            else if (sender == chkShowClassPosition)
+                Store(d => d with { ItmShowClassPosition = on });
             UpdateItmHelp();
-            SettingsChanged?.Invoke();
         }
 
         // Populate the default-page choices for the given display device — name shown, wire page
@@ -451,15 +589,11 @@ namespace FanaBridge.UI.Settings
                     return;
                 }
             }
-            // Stored page isn't offered by this device — fall back to the first page AND correct the
-            // backing setting, so it can't persist a page this device doesn't have. (SelectionChanged
-            // is suppressed during Bind, so the setting is synced here directly.)
+            // A stored page this display doesn't have is left as stored, like the other values
+            // the page is filled from. The list shows the display's first page, which is the
+            // page the display starts on in that case, and only a choice made here replaces it.
             if (combo.Items.Count > 0)
-            {
                 combo.SelectedIndex = 0;
-                if (_settings != null && ((ComboBoxItem)combo.Items[0]).Tag is byte first)
-                    _settings.ItmDefaultPage = first;
-            }
         }
 
         private void CmbDefaultPage_SelectionChanged(object sender, SelectionChangedEventArgs e)
@@ -468,9 +602,8 @@ namespace FanaBridge.UI.Settings
 
             if (cmbDefaultPage.SelectedItem is ComboBoxItem selected && selected.Tag is byte pageNumber)
             {
-                _settings.ItmDefaultPage = pageNumber;
+                Store(d => d with { ItmDefaultPage = pageNumber });
                 UpdateItmHelp();
-                SettingsChanged?.Invoke();
             }
         }
 

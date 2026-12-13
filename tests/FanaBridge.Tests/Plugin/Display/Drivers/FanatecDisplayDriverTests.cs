@@ -674,7 +674,8 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
 
             // 2 s later (well inside the 15 s resend window): switch to inverted.
             clock.Advance(TimeSpan.FromSeconds(2));
-            settings.DisplayMode = DisplaySettings.ModeLogoInverted;
+            settings = settings with { DisplayMode = DisplaySettings.ModeLogoInverted };
+            driver.UpdateSettings(settings);
             driver.Update(MakeData(gear: "2"));
 
             Assert.Equal(2, transport.SentCol01Reports.Count);
@@ -682,7 +683,8 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
 
             // 2 s later: switch back to normal logo.
             clock.Advance(TimeSpan.FromSeconds(2));
-            settings.DisplayMode = DisplaySettings.ModeLogo;
+            settings = settings with { DisplayMode = DisplaySettings.ModeLogo };
+            driver.UpdateSettings(settings);
             driver.Update(MakeData(gear: "2"));
 
             Assert.Equal(3, transport.SentCol01Reports.Count);
@@ -703,12 +705,14 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             driver.Update(MakeData(gear: "4"));
             Assert.Single(transport.SentCol01Reports);
 
-            settings.DisplayMode = logoMode;
+            settings = settings with { DisplayMode = logoMode };
+            driver.UpdateSettings(settings);
             driver.Update(MakeData(gear: "4"));
             Assert.Equal(2, transport.SentCol01Reports.Count);
 
             // Returning to Gear with the exact same value must still send.
-            settings.DisplayMode = "Gear";
+            settings = settings with { DisplayMode = "Gear" };
+            driver.UpdateSettings(settings);
             driver.Update(MakeData(gear: "4"));
             Assert.Equal(3, transport.SentCol01Reports.Count);
             Assert.Equal((SevenSegment.Blank, SevenSegment.Digit4, SevenSegment.Blank), transport.LastSegments);
@@ -806,7 +810,7 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
 
             // Changing idle timeout restarts the limit immediately.
             transport.SentCol01Reports.Clear();
-            settings.IdleDisplayMinutes = 15;
+            settings = settings with { IdleDisplayMinutes = 15 };
             driver.UpdateSettings(settings);
             driver.Update(NotRunningData());
             Assert.Single(transport.SentCol01Reports);
@@ -816,7 +820,7 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             clock.Advance(TimeSpan.FromMinutes(15));
             driver.Update(NotRunningData()); // blanked
             transport.SentCol01Reports.Clear();
-            settings.IdleDisplayMode = DisplaySettings.IdleModeLogoInverted;
+            settings = settings with { IdleDisplayMode = DisplaySettings.IdleModeLogoInverted };
             driver.UpdateSettings(settings);
             driver.Update(NotRunningData());
             Assert.Single(transport.SentCol01Reports);
@@ -970,7 +974,8 @@ namespace FanaBridge.Tests.Plugin.Display.Drivers
             Assert.True(encoder.HasWritten);
             transport.SentCol01Reports.Clear();
 
-            settings.DisplayMode = DisplaySettings.ModeNone;
+            settings = settings with { DisplayMode = DisplaySettings.ModeNone };
+            driver.UpdateSettings(settings);
             driver.Update(NotRunningData());
 
             // Already blank, so nothing more is written, and shutdown must not
