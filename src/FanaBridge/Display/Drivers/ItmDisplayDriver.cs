@@ -99,8 +99,7 @@ namespace FanaBridge.Display.Drivers
         /// Whether the ITM display is enabled. Set false to turn ITM off (the display is gated
         /// off — the same persistent state the vendor software's ITM switch sets — and the
         /// driver goes dormant); set true to re-enable. Read live each frame; applied to the
-        /// lifecycle inside <see cref="Update"/> so all controller mutation stays on the
-        /// update thread.
+        /// lifecycle inside <see cref="Update"/> under <see cref="ItmSession.Sync"/>.
         /// </summary>
         public bool Enabled { get; set; } = true;
 

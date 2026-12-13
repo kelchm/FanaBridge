@@ -278,8 +278,11 @@ namespace FanaBridge.Core.Display.Session
         /// The firmware's replies name a display id and nothing else, so they cannot be told
         /// apart between two displays that share one; they go to the later of the two. That
         /// is the arriving wheel's display in a wheel swap, where the departing wheel's device
-        /// may run one more frame before it is stopped. A display that is not on the session
-        /// is not superseded: it is handed nothing either way.
+        /// may run one more frame before it is stopped. Outgoing sends are intentionally not
+        /// suppressed here: a departing device already sends during the identity settle window
+        /// before its next frame stops it, and the arriving display's cold start and recovery
+        /// ladder handle any stray frame. A display that is not on the session is not
+        /// superseded: it is handed nothing either way.
         /// </summary>
         internal bool Superseded(Seat seat)
         {

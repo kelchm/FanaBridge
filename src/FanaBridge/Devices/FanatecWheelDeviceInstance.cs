@@ -965,10 +965,10 @@ namespace FanaBridge.Devices
 
         private void StopDrivingHardware(bool restoreItm)
         {
-            _ledHost.StopDriving();
-
             try
             {
+                _ledHost.StopDriving();
+
                 // Skip the display blank when nothing is ours on the display (mode
                 // "None" while in-game, already blanked/released, or idle-off) — on an
                 // identity transition the transport may still be live.
