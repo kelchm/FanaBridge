@@ -9,6 +9,7 @@ using FanaBridge.Core.Display.Session;
 using FanaBridge.Core.Leds;
 using FanaBridge.Display;
 using FanaBridge.Display.Drivers;
+using FanaBridge.HardwareTest;
 using FanaBridge.Leds;
 using FanaBridge.Settings;
 using FanaBridge.UI.Devices;
@@ -87,6 +88,10 @@ namespace FanaBridge.Devices
 
         // Track connection state transitions for cleanup on disconnect.
         private bool _wasConnected;
+
+        // The base this device last drove, kept after it stops: an ITM gate-on it
+        // still owes is owed to that base and no other. Under _outputGate.
+        private BaseIdentity _drivenBase;
 
         // Serializes hardware output against teardown: a frame that captured a
         // generation being finalized must not draw after BlankOutput ran.
@@ -639,6 +644,10 @@ namespace FanaBridge.Devices
 
                 // Edge recorded before acting, so a throwing teardown can't re-arm it.
                 bool lostConnection = _wasConnected && !isConnected;
+                // Which base this device drives, and so switches ITM off on,
+                // from the frame it starts driving it.
+                if (isConnected && !_wasConnected)
+                    _drivenBase = BaseIdentity.Of(wheelbase);
                 _wasConnected = isConnected;
 
                 if (lostConnection)
@@ -925,12 +934,15 @@ namespace FanaBridge.Devices
             _displayManager != null
             && (_displayTestWasActive || (_displayManager.HasActiveContent && !_legacyBlanked));
 
-        // A live transport that now carries another wheel is the one place ITM must
-        // not be switched back on: the switch there is that wheel's.
+        // A live transport that now carries another wheel, or is another base with
+        // the same wheel on it, is the one place ITM must not be switched back on:
+        // the switch there is not the one this device turned.
         private bool ItmSwitchIsStillOurs()
         {
             var wheelbase = _boundPlugin?.Wheelbase;
-            return wheelbase == null || !wheelbase.IsConnected || IsAttached(wheelbase.Snapshot, _config);
+            if (wheelbase == null || !wheelbase.IsConnected) return true;
+            return IsAttached(wheelbase.Snapshot, _config)
+                && _drivenBase?.Compare(wheelbase) != BaseMatch.Different;
         }
 
         private void StopDrivingHardware(bool restoreItm)
@@ -1156,13 +1168,10 @@ namespace FanaBridge.Devices
             return null;
         }
 
-        // True while this device has ITM switched off on a wheel that is
-        // still the one fitted.
-        private bool ItmGateOnIsOwed()
-        {
-            var display = _itmDisplay;
-            return display != null && display.ItmRestoreOwed && ItmSwitchIsStillOurs();
-        }
+        // True while this device has ITM switched off. Whether the base and
+        // wheel it did that on are the ones connected is asked when the
+        // gate-on is sent: the plugin waits for them if they are away.
+        private bool ItmGateOnIsOwed() => _itmDisplay?.ItmRestoreOwed == true;
 
         // Leaves the ITM gate-on this device owes with the plugin that lent
         // the base. False when the base is not lent (any more).
@@ -1171,7 +1180,7 @@ namespace FanaBridge.Devices
             // Asked again when the debt is paid: by then the hand-over's own
             // blank may have sent the gate-on, or the wheel may have gone.
             var display = _itmDisplay;
-            return lender.TakeItmRestoreDebt(() => display.ItmRestoreOwed && ItmSwitchIsStillOurs());
+            return lender.TakeItmRestoreDebt(_drivenBase, () => display.ItmRestoreOwed && ItmSwitchIsStillOurs());
         }
 
         private void LogCleanupFailure(string what, Exception ex)

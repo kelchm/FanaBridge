@@ -840,7 +840,16 @@ namespace FanaBridge.Lab.UI
             if (runner?.Current == null || !_words.CanSkip(runner.Current)) return;
             await runner.SkipAsync();
         }
-        private async void Back_Click(object sender, RoutedEventArgs e) { ClearQuestions(); if (Runner != null) await Runner.RedoPreviousAsync(); }
+        private async void Back_Click(object sender, RoutedEventArgs e)
+        {
+            // Backspace comes here too, whether or not the button is on. With
+            // nowhere to go back to, the questions on screen must stay.
+            if (!BackButton.IsEnabled) return;
+            var runner = Runner;
+            if (runner == null || runner.PreviousHumanStep(runner.Index) < 0) return;
+            ClearQuestions();
+            await runner.RedoPreviousAsync();
+        }
         private void Pause_Click(object sender, RoutedEventArgs e) => TogglePause();
         private void Abort_Click(object sender, RoutedEventArgs e) => ConfirmAbort();
 

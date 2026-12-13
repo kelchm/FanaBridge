@@ -231,9 +231,47 @@ namespace FanaBridge
         private readonly object _loanLock = new object();
 
         // ITM gate-ons that devices owed and could not send because the base
-        // was lent: each with the device's own check that the switch is
-        // still its to turn. Under _loanLock.
-        private readonly List<Func<bool>> _itmRestoreDebts = new List<Func<bool>>();
+        // was lent. Under _loanLock.
+        private readonly List<ItmRestoreDebt> _itmRestoreDebts = new List<ItmRestoreDebt>();
+
+        // One removed device's gate-on: the base it is owed to, and the
+        // device's own check that the switch there is still its to turn.
+        private sealed class ItmRestoreDebt
+        {
+            public BaseIdentity Base;
+            public Func<bool> StillOwed;
+        }
+
+        private enum DebtStanding
+        {
+            /// <summary>The base and wheel it is owed to are connected: send it.</summary>
+            Due,
+
+            /// <summary>That base is away, or what is connected has not yet said what it is: keep it, send nothing.</summary>
+            Waiting,
+
+            /// <summary>No longer owed, or owed to a base or wheel that another has replaced: drop it.</summary>
+            Void,
+        }
+
+        // The wheel keeps the ITM switch, so a gate-on sent to the wrong base
+        // would change that base's own setting for good.
+        private static DebtStanding StandingOf(ItmRestoreDebt debt, FanatecWheelbase wheelbase)
+        {
+            if (wheelbase == null) return DebtStanding.Waiting;
+            switch (debt.Base.Compare(wheelbase))
+            {
+                case BaseMatch.Different:
+                    return DebtStanding.Void;
+                case BaseMatch.Same:
+                    // Just reconnected: the wheel on it has not been read yet.
+                    var snap = wheelbase.Snapshot;
+                    if (!snap.HasIdentity || !snap.IdentityStable) return DebtStanding.Waiting;
+                    return debt.StillOwed() ? DebtStanding.Due : DebtStanding.Void;
+                default:
+                    return DebtStanding.Waiting;
+            }
+        }
 
         /// <summary>
         /// For a device that owes ITM its gate-on and may not send it because
@@ -245,7 +283,12 @@ namespace FanaBridge
         /// gave up before it had paused the output pays nothing: the debt is
         /// kept for the next of those.
         /// </summary>
-        /// <param name="switchIsStillTheirs">
+        /// <param name="owedTo">
+        /// The base the device switched ITM off on. The gate-on goes to that
+        /// base or to none: it waits while that base is away, and is dropped
+        /// when another one is connected in its place.
+        /// </param>
+        /// <param name="stillOwed">
         /// The device's own check, made again when the debt is paid: false
         /// when the wheel whose ITM it switched off is no longer the one
         /// fitted, and the gate-on is then not sent.
@@ -255,13 +298,14 @@ namespace FanaBridge
         /// taken, and the device sends its gate-on itself, as it would
         /// outside a test.
         /// </returns>
-        internal bool TakeItmRestoreDebt(Func<bool> switchIsStillTheirs)
+        internal bool TakeItmRestoreDebt(BaseIdentity owedTo, Func<bool> stillOwed)
         {
-            if (switchIsStillTheirs == null) throw new ArgumentNullException(nameof(switchIsStillTheirs));
+            if (owedTo == null) throw new ArgumentNullException(nameof(owedTo));
+            if (stillOwed == null) throw new ArgumentNullException(nameof(stillOwed));
             lock (_loanLock)
             {
                 if (!_hardwareTestActive) return false;
-                _itmRestoreDebts.Add(switchIsStillTheirs);
+                _itmRestoreDebts.Add(new ItmRestoreDebt { Base = owedTo, StillOwed = stillOwed });
                 return true;
             }
         }
@@ -272,30 +316,34 @@ namespace FanaBridge
         // delivered stays owed.
         private void PayItmRestoreDebts()
         {
-            Func<bool>[] debts;
+            ItmRestoreDebt[] debts;
             lock (_loanLock)
             {
                 if (_itmRestoreDebts.Count == 0) return;
                 debts = _itmRestoreDebts.ToArray();
             }
 
-            bool owed = false;
-            foreach (var stillTheirs in debts)
+            var wheelbase = _wheelbase;
+            var due = new List<ItmRestoreDebt>();
+            var settledDebts = new List<ItmRestoreDebt>();
+            foreach (var debt in debts)
             {
-                try { owed |= stillTheirs(); }
+                var standing = DebtStanding.Void;
+                try { standing = StandingOf(debt, wheelbase); }
                 catch (Exception ex)
                 {
                     SimHub.Logging.Current.Warn("FanaBridge: checking an ITM gate-on a removed device left: " + ex.Message);
                 }
+                if (standing == DebtStanding.Due) due.Add(debt);
+                else if (standing == DebtStanding.Void) settledDebts.Add(debt);
             }
 
-            bool settled = !owed;
-            if (owed)
+            if (due.Count > 0)
             {
+                bool settled = false;
                 try
                 {
-                    var wheelbase = _wheelbase;
-                    settled = wheelbase != null && wheelbase.IsConnected && _itm != null && _itm.SetItmMode(true);
+                    settled = _itm != null && _itm.SetItmMode(true);
                 }
                 catch (Exception ex)
                 {
@@ -304,11 +352,11 @@ namespace FanaBridge
                 SimHub.Logging.Current.Info(settled
                     ? "FanaBridge: a device removed while a hardware test had the wheel base owed ITM its gate-on; it has been sent."
                     : "FanaBridge: a device removed while a hardware test had the wheel base owed ITM its gate-on, and it could not be sent yet.");
+                if (settled) settledDebts.AddRange(due);
             }
-            if (!settled) return;
             lock (_loanLock)
             {
-                foreach (var debt in debts) _itmRestoreDebts.Remove(debt);
+                foreach (var debt in settledDebts) _itmRestoreDebts.Remove(debt);
             }
         }
 

@@ -1115,20 +1115,75 @@ namespace FanaBridge.Tests.Lab.UI
             }
         }
 
-        // What a yes to the stop question does; the question itself is a dialog.
+        // The first screen has nothing before it. Backspace there once took
+        // the questions away and left the step waiting for answers to them.
+        [Theory]
+        [InlineData(false, Key.Space)]
+        [InlineData(false, Key.Enter)]
+        [InlineData(true, Key.Space)]
+        [InlineData(true, Key.Enter)]
+        public void Backspace_on_the_first_questions_leaves_them_to_be_answered(bool answeredFirst, Key submit)
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root);
+                host.Listed.Add(ScenarioEntry.FromText("ask.json",
+                    "{\"id\":\"t\",\"title\":\"T\",\"mode\":\"standalone\",\"steps\":[" +
+                    "{\"type\":\"observe\",\"id\":\"look\",\"text\":\"Look\",\"questions\":[" +
+                    "{\"id\":\"one\",\"prompt\":\"One?\",\"answers\":[\"Dark\",\"Lit\"]}," +
+                    "{\"id\":\"two\",\"prompt\":\"Two?\",\"answers\":[\"Dark\",\"Lit\"]}]}," +
+                    "{\"type\":\"instruct\",\"id\":\"after\",\"text\":\"After\"}]}"));
+                var window = new RunnerWindow(host);
+                var questions = (Panel)window.FindName("QuestionsPanel");
+                var done = (Button)window.FindName("DoneButton");
+                void Answer()
+                {
+                    Press(window, Key.D1);
+                    Press(window, Key.D2);
+                    Settle();
+                    Assert.True(done.IsEnabled);
+                }
+
+                Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Settle();
+                Assert.Equal(2, questions.Children.Count);
+                Assert.False(((Button)window.FindName("BackButton")).IsEnabled);
+
+                if (answeredFirst) Answer();
+                Press(window, Key.Back);
+                Settle();
+                Assert.Equal(2, questions.Children.Count);
+                Assert.Equal(answeredFirst, done.IsEnabled);
+                if (!answeredFirst)
+                {
+                    Press(window, submit);   // nothing is answered yet, so nothing is saved
+                    Settle();
+                    Assert.Equal("Look", Text(window, "StepText"));
+                    Answer();
+                }
+
+                Press(window, submit);
+                Settle();
+                Assert.Equal("After", Text(window, "StepText"));
+                Assert.Single(host.Events, e => e == "step.end");
+                window.EndWithoutAsking();
+            }));
+        }
+
+        // Esc, and a yes to the stop question.
         private static void Stop(RunnerWindow window)
         {
-            Assert.True(((Button)window.FindName("AbortButton")).IsEnabled);
-            var runner = (ScenarioRunner)typeof(RunnerWindow)
-                .GetProperty("Runner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
-            runner.Abort();
+            int asked = 0;
+            window.AskForTest = (text, caption) => { asked++; return true; };
+            Press(window, Key.Escape);
+            Assert.Equal(1, asked);
         }
 
         /// <summary>Presses a key in a window that is not shown.</summary>
         private static void Press(RunnerWindow window, Key key)
         {
             using (var source = new HwndSource(0, 0, 0, 0, 0, "keys", IntPtr.Zero))
-                window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+                Sta.Do(() => window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent }));
         }
 
         /// <summary>Runs what the window has queued on its dispatcher.</summary>

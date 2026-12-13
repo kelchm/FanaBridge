@@ -442,6 +442,76 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.DoesNotContain(GateOn, bench.Wire.Since(mark));
         }
 
+        // The same wheel can be on another base: one wheelbase is switched
+        // off during the test and another, with the same hub and module on
+        // it, connects. The gate is that base's own setting, kept for good,
+        // and FanaBridge never switched it off there.
+        [Theory]
+        [InlineData("removed, then the other base")]
+        [InlineData("the other base, then removed")]
+        [InlineData("removed while no base is connected")]
+        [InlineData("removed after the base is back")]
+        public void A_removed_devices_itm_gate_on_is_not_sent_to_another_base_with_the_same_wheel(string order)
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+            LendWithTheGateOnDeclined(bench);
+
+            if (order == "removed, then the other base") device.End();
+            bench.Wire.Disconnect();
+            if (order == "removed while no base is connected") device.End();
+            bench.Wire.Path = @"\\?\hid#vid_0eb7&pid_0020&mi_00&col03#port-2";
+            bench.Reconnect();
+            bench.Attach(Bench.HubFrame("PHUB", "PBME"));
+            if (order == "the other base, then removed") device.End();
+
+            bench.Plugin.TakeBackFromHardwareTest();
+            if (order == "removed after the base is back") device.End();
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(0));
+
+            // Not at a later chance on that base either.
+            bench.Plugin.LendToHardwareTest();
+            bench.Plugin.TakeBackFromHardwareTest();
+            bench.Plugin.FinalizePlugin();
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(0));
+        }
+
+        // The base the gate-on is owed to can be away when the test stops,
+        // or only just back and not yet saying what wheel is on it. The
+        // gate-on waits for it.
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void A_removed_devices_itm_gate_on_waits_for_its_own_base(bool reconnectedButNotIdentified)
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+            LendWithTheGateOnDeclined(bench);
+
+            bench.Wire.Disconnect();
+            if (reconnectedButNotIdentified) bench.Reconnect();
+            device.End();
+            bench.Plugin.TakeBackFromHardwareTest();
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(0));
+
+            if (!reconnectedButNotIdentified) bench.Reconnect();
+            bench.Attach(Bench.HubFrame("PHUB", "PBME"));
+            bench.Plugin.LendToHardwareTest();
+            Assert.Single(bench.Wire.Since(0), r => r == GateOn);
+            bench.Plugin.TakeBackFromHardwareTest();
+            Assert.Single(bench.Wire.Since(0), r => r == GateOn);
+        }
+
+        // The wheel declines the gate-on the hand-over's blank sends, so the device still owes it.
+        private static void LendWithTheGateOnDeclined(Bench bench)
+        {
+            bench.Wire.Decline = report => report.Hex.StartsWith("FF050201", StringComparison.Ordinal);
+            bench.Plugin.LendToHardwareTest();
+            bench.Wire.Decline = null;
+        }
+
         // A device removed just after the base went back finds it no longer
         // lent, and sends its gate-on itself, as it does outside a test.
         [Fact]
@@ -450,7 +520,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             using var noSettings = NoPersistedSettings();
             var bench = Bench.WithHub("PHUB", "PBME");
             var device = ItmSwitchedOffUntilAGame(bench);
-            Assert.False(bench.Plugin.TakeItmRestoreDebt(() => true));   // not lent: nothing is taken
+            var owedTo = FanaBridge.HardwareTest.BaseIdentity.Of(bench.Wheelbase);
+            Assert.False(bench.Plugin.TakeItmRestoreDebt(owedTo, () => true));   // not lent: nothing is taken
             int mark = bench.Wire.Count;
 
             device.End();
