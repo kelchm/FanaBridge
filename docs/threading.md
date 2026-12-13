@@ -67,9 +67,9 @@ Observed with SimHub 9.13.7 (see `.simhub-version` for the version the build cur
 
 `TuningMenuFollower` keeps one tracker and one col03 tuning subscription per attachment. A col01 watch can stop and restart during that lifetime. Keeping the tracker lets a tuning callback already in flight finish against the same state. A replacement watch starts with no button held. The tracker ignores input from the old watch.
 
-- **col01** supplies button presses and releases. **col03** supplies tuning reports. The first report sets the comparison baseline, and a non-host report arriving while Button 28 is held in an open menu confirms a Standard ↔ Advanced mode switch so release keeps the menu open. Outside a hold, a change can reveal an open menu unless it arrives in the first 2 seconds, during a host tuning operation or within 500 ms afterward. Reports in those windows still update the baseline.
+- **col01** supplies button presses and releases. **col03** supplies tuning reports so `TuningMenuTracker` can track the setup byte (byte 2) and confirm a Standard ↔ Advanced mode switch (bit 7 flip after at least 1 s of holding Button 28 in an open menu) while ignoring FanaBridge's own host tuning operations (and a 500 ms settle window afterward). Unsolicited `FF 03` reports never open a closed menu.
 - **Device updates** check the menu's transition count as well as its current state. An open and close between frames still invalidates the cached logo. While the button watch is unavailable, refreshes continue.
-- **Teardown** retires the tracker under its lock before disposing either subscription. Late callbacks cannot change a new attachment's state. Ending Display Test only clears the open and held flags, preserving the comparison baseline.
+- **Teardown** retires the tracker under its lock before disposing either subscription. Late callbacks cannot change a new attachment's state. Ending Display Test invalidates the display driver's cached output without clearing the tracked menu state.
 
 ## Practical notes and boundaries
 

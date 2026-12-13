@@ -2958,15 +2958,10 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(3, transport.Col01Sent.Count);
             Assert.Equal(0x50, transport.Col01Sent[2][4]);
 
-            // A first external poll past grace must still allow the scheduled resend.
+            // External FF 03 edits (e.g. Fanatec App / FanaLab) while closed must never
+            // pause scheduled 0x50 resends or invert Button 28 tracking.
             var ff03 = new byte[64]; ff03[0] = 0xFF; ff03[1] = 0x03; ff03[2] = 0x02;
             transport.Tuning.Enqueue(ff03);
-            displayNow = displayNow.AddSeconds(20);
-            tuningNowMs += 20_000;
-            inst.DataUpdate(null, ref idleData);
-            Assert.Equal(4, transport.Col01Sent.Count);
-
-            // A changed FF 03 recovers from desync and pauses 0x50.
             var edit = (byte[])ff03.Clone();
             edit[18] = 1;
             transport.Tuning.Enqueue(edit);
@@ -2975,13 +2970,31 @@ namespace FanaBridge.Tests.Plugin.Devices
             inst.DataUpdate(null, ref idleData);
             Assert.Equal(4, transport.Col01Sent.Count);
 
-            // Display test ending resets stale open state so logo resumes cleanly.
+            // Display test ending repaints the logo cleanly when the menu is closed.
             plugin.DisplayTestActive = true;
             inst.DataUpdate(null, ref idleData);
             plugin.DisplayTestActive = false;
             inst.DataUpdate(null, ref idleData);
             Assert.Equal(5, transport.Col01Sent.Count);
             Assert.Equal(0x50, transport.Col01Sent[4][4]);
+
+            // Display test ending while the tuning menu is open preserves the open state
+            // so logo refreshes remain paused until the user closes the menu.
+            feedInput!(pressed, 34);
+            tuningNowMs += 120;
+            feedInput!(released, 34);
+            plugin.DisplayTestActive = true;
+            inst.DataUpdate(null, ref idleData);
+            plugin.DisplayTestActive = false;
+            inst.DataUpdate(null, ref idleData);
+            Assert.Equal(5, transport.Col01Sent.Count);
+
+            feedInput!(pressed, 34);
+            tuningNowMs += 120;
+            feedInput!(released, 34);
+            inst.DataUpdate(null, ref idleData);
+            Assert.Equal(6, transport.Col01Sent.Count);
+            Assert.Equal(0x50, transport.Col01Sent[5][4]);
 
             // Leaving logo modes disposes the watch cleanly.
             inst.DisplaySettingsForTest.IdleDisplayMode = DisplaySettings.IdleModeBlank;

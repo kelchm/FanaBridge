@@ -170,13 +170,6 @@ namespace FanaBridge.Core.Display.Session
             }
         }
 
-        /// <summary>Clears any open state on the active tracker without restarting the watch.</summary>
-        public void Reset()
-        {
-            lock (_lock)
-                _tracker?.Reset();
-        }
-
         /// <summary>Stops following until the next <see cref="Follow"/>.</summary>
         public void Stop()
         {

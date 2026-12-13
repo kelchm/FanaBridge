@@ -708,7 +708,6 @@ namespace FanaBridge.Devices
             if (!displayTest && _displayTestWasActive)
             {
                 _displayManager?.OnDisplayTestEnded();
-                _tuningMenu.Reset();
                 _legacyBlanked = false;
             }
             _displayTestWasActive = displayTest;

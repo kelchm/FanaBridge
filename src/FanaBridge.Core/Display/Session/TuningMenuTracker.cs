@@ -15,39 +15,38 @@ namespace FanaBridge.Core.Display.Session
     /// - HID Button 28 fires cleanly on every tuning-menu press and release.
     /// - The PBMR tuning menu does NOT auto-close (observed >50 s with hands off),
     ///   so there is no short inactivity timeout.
-    /// - Holding Button 28 (~3 s) toggles Standard ↔ Advanced menu mode only when
-    ///   already inside the tuning menu (leaving it open) and emits a changed col03
-    ///   <c>FF 03</c> report when the switch fires. Releasing before the switch fires
-    ///   closes the menu, while any press from closed opens it. When col03 tuning
-    ///   reports are wired (<see cref="HasTuningStream"/>), an in-menu hold stays
-    ///   open only if a non-host <c>FF 03</c> change arrived while held (avoiding any
-    ///   fixed timer dead zone); without col03, <see cref="LongHoldMs"/> is used as a
-    ///   fallback.
-    /// - In-menu navigation inputs are swallowed by firmware; editing a value emits
-    ///   an unsolicited col03 <c>FF 03</c> report, which recovers from desync if the
-    ///   menu was already open before watching started (after the initial connect-time
-    ///   <c>FF 03</c> push window, once a comparison baseline exists).
+    /// - Holding Button 28 (~2–3 s) toggles Standard ↔ Advanced menu mode only when
+    ///   already inside the tuning menu (leaving it open) and emits a col03
+    ///   <c>FF 03</c> report with bit 7 of the setup byte (byte 2) flipped.
+    ///   Releasing before the switch fires closes the menu, while any press from
+    ///   closed opens it. When col03 tuning reports are wired
+    ///   (<see cref="HasTuningStream"/>), an in-menu hold stays open only if a
+    ///   non-host <c>FF 03</c> mode-bit flip arrived after at least
+    ///   <see cref="MinModeSwitchHoldMs"/> of holding; without col03,
+    ///   <see cref="LongHoldMs"/> is used as a fallback.
+    /// - Unsolicited <c>FF 03</c> reports never open a closed menu, so external
+    ///   software (Fanatec App / FanaLab) and volatile payload bytes (25–27)
+    ///   cannot pause logo refreshes or invert Button 28 tracking.
     /// </summary>
     public sealed class TuningMenuTracker
     {
         /// <summary>
+        /// Minimum hold duration (ms) before a col03 <c>FF 03</c> mode-bit flip
+        /// counts as a Standard ↔ Advanced hold rather than a stray report during
+        /// a closing tap. Well below the ~2–3 s firmware threshold.
+        /// </summary>
+        public const int DefaultMinModeSwitchHoldMs = 1_000;
+
+        /// <summary>
         /// Fallback hold duration (ms) used only when <see cref="HasTuningStream"/> is
         /// false (no col03 <c>FF 03</c> stream to confirm a Standard ↔ Advanced switch).
         /// </summary>
-        public const int DefaultLongHoldMs = 3_000;
-
-        /// <summary>
-        /// Initial window in which <c>FF 03</c> reports only seed the baseline.
-        /// Wheelbases push a report ~0.1–1 s after connect/power-on even when
-        /// the tuning menu is closed.
-        /// </summary>
-        public const int DefaultConnectGraceMs = 2_000;
+        public const int DefaultLongHoldMs = 2_500;
 
         private readonly byte _reportId;
         private readonly int _index;
         private readonly byte _mask;
         private readonly Func<long> _now;
-        private readonly long _startedAtMs;
         private readonly object _lock = new object();
 
         // Under _lock:
@@ -55,18 +54,19 @@ namespace FanaBridge.Core.Display.Session
         private bool _held;
         private bool _openAtPress;
         private bool _hasTuningStream;
-        private bool _tuningChangedWhileHeld;
+        private bool _modeSwitchedWhileHeld;
         private object _inputSource;
         private bool _retired;
         private long _pressStartMs;
-        private byte[] _lastTuningReport;
+        private bool _hasSetupBaseline;
+        private byte _lastSetupByte;
         private int _transitionCount;
 
         /// <summary>
         /// When true, an in-menu hold stays open only if a non-host <c>FF 03</c>
-        /// tuning report arrived while Button 28 was held; otherwise release closes
-        /// the menu regardless of hold duration. When false, <see cref="LongHoldMs"/>
-        /// is used as a fallback.
+        /// report flipped the Standard/Advanced setup bit (byte 2, bit 7) after at
+        /// least <see cref="MinModeSwitchHoldMs"/> of holding; otherwise release
+        /// closes the menu. When false, <see cref="LongHoldMs"/> is used as a fallback.
         /// </summary>
         public bool HasTuningStream
         {
@@ -74,11 +74,11 @@ namespace FanaBridge.Core.Display.Session
             set { lock (_lock) _hasTuningStream = value; }
         }
 
+        /// <summary>Minimum hold duration (ms) for a col03 mode-switch confirmation.</summary>
+        public int MinModeSwitchHoldMs { get; set; } = DefaultMinModeSwitchHoldMs;
+
         /// <summary>Fallback hold duration (ms) when <see cref="HasTuningStream"/> is false.</summary>
         public int LongHoldMs { get; set; } = DefaultLongHoldMs;
-
-        /// <summary>Initial window (ms) after creation in which <c>FF 03</c> reports only seed the baseline.</summary>
-        public int ConnectGraceMs { get; set; } = DefaultConnectGraceMs;
 
         /// <param name="place">Where HID Button 28 sits in the col01 input report.</param>
         /// <param name="nowMs">Monotonic millisecond clock.</param>
@@ -92,7 +92,6 @@ namespace FanaBridge.Core.Display.Session
             _index = place.ByteIndex;
             _mask = place.Mask;
             _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
-            _startedAtMs = _now();
             _transitionCount = initialTransitionCount;
         }
 
@@ -111,8 +110,8 @@ namespace FanaBridge.Core.Display.Session
 
         /// <summary>
         /// Monotonic count of tuning-menu state transitions (button open/close
-        /// cycles and desync open detections). Lets frame-rate display drivers
-        /// detect a complete open+close cycle that happened between two frames.
+        /// cycles). Lets frame-rate display drivers detect a complete open+close
+        /// cycle that happened between two frames.
         /// </summary>
         public int TransitionCount => Volatile.Read(ref _transitionCount);
 
@@ -127,7 +126,7 @@ namespace FanaBridge.Core.Display.Session
             {
                 _inputSource = source;
                 _held = false;
-                _tuningChangedWhileHeld = false;
+                _modeSwitchedWhileHeld = false;
             }
             return (report, length) => OnInputReport(source, report, length);
         }
@@ -138,7 +137,7 @@ namespace FanaBridge.Core.Display.Session
             {
                 _inputSource = null;
                 _held = false;
-                _tuningChangedWhileHeld = false;
+                _modeSwitchedWhileHeld = false;
             }
         }
 
@@ -168,21 +167,20 @@ namespace FanaBridge.Core.Display.Session
                 {
                     _held = true;
                     _openAtPress = _open;
-                    _tuningChangedWhileHeld = false;
+                    _modeSwitchedWhileHeld = false;
                     _pressStartMs = now;
                 }
                 else if (!held && _held)
                 {
                     _held = false;
-                    bool modeSwitched = _tuningChangedWhileHeld;
-                    _tuningChangedWhileHeld = false;
+                    bool modeSwitched = _modeSwitchedWhileHeld;
+                    _modeSwitchedWhileHeld = false;
                     long heldMs = now - _pressStartMs;
                     if (!_openAtPress)
                     {
                         // Starting from closed, any press (short tap or long hold) opens
                         // the menu — hold-to-switch Standard ↔ Advanced only activates
-                        // once already inside the menu. If an FF 03 report already marked
-                        // it open while held, keep it open without double-counting.
+                        // once already inside the menu.
                         if (!_open)
                         {
                             _open = true;
@@ -191,10 +189,10 @@ namespace FanaBridge.Core.Display.Session
                     }
                     else
                     {
-                        // Starting from open: with a live col03 tuning stream, only an
-                        // actual non-host FF 03 change during the hold means the firmware
-                        // switched Standard ↔ Advanced (leaving the menu open). Releasing
-                        // before it fires closes the menu with no timer dead zone.
+                        // Starting from open: with a live col03 tuning stream, only a
+                        // non-host FF 03 mode-bit flip arriving after MinModeSwitchHoldMs
+                        // confirms the firmware switched Standard ↔ Advanced (leaving the
+                        // menu open). Releasing before it fires closes the menu.
                         bool stayedOpen = _hasTuningStream ? modeSwitched : heldMs >= LongHoldMs;
                         if (!stayedOpen)
                         {
@@ -207,66 +205,36 @@ namespace FanaBridge.Core.Display.Session
         }
 
         /// <summary>
-        /// Learns the latest tuning state from every col03 <c>FF 03</c> report.
-        /// A first report could just be a read poll. Only an observed change
-        /// outside connect grace and host operations can recover an open menu.
+        /// Learns the setup byte (byte 2) from col03 <c>FF 03</c> reports so an
+        /// in-menu Button 28 hold can confirm a Standard ↔ Advanced mode switch
+        /// (bit 7 flip). Never opens a closed menu.
         /// </summary>
         public void OnTuningReport(byte[] report, bool hostOperationActive = false)
         {
-            if (report == null || report.Length == 0)
+            if (report == null || report.Length < 3)
                 return;
 
+            byte setupByte = report[2];
             long now = _now();
             lock (_lock)
             {
-                if (_retired || ReportsEqual(_lastTuningReport, report))
+                if (_retired)
                     return;
 
-                bool hasBaseline = _lastTuningReport != null;
-                _lastTuningReport = (byte[])report.Clone();
-                // While Button 28 is held in an open menu, a non-host FF 03 report
-                // confirms the firmware's Standard ↔ Advanced switch actually fired
-                // (even if no baseline report was seen before this hold).
-                if (_held && _openAtPress && !hostOperationActive)
-                    _tuningChangedWhileHeld = true;
+                bool modeBitFlipped = !_hasSetupBaseline || ((setupByte ^ _lastSetupByte) & 0x80) != 0;
+                _hasSetupBaseline = true;
+                _lastSetupByte = setupByte;
 
-                if (!hasBaseline || hostOperationActive || now - _startedAtMs < ConnectGraceMs)
-                    return;
-
-                if (!_open)
+                // While Button 28 is held in an open menu past MinModeSwitchHoldMs,
+                // a non-host FF 03 report that flips the Standard/Advanced bit
+                // (or the session's first report if no baseline was seen yet)
+                // confirms the firmware's mode switch fired.
+                if (_held && _openAtPress && !hostOperationActive
+                    && modeBitFlipped && now - _pressStartMs >= MinModeSwitchHoldMs)
                 {
-                    _open = true;
-                    Interlocked.Increment(ref _transitionCount);
+                    _modeSwitchedWhileHeld = true;
                 }
             }
-        }
-
-        /// <summary>
-        /// Clears the open/held state (e.g. after a display test overwrote the
-        /// screen). The attachment keeps its tuning baseline and elapsed grace.
-        /// </summary>
-        public void Reset()
-        {
-            lock (_lock)
-            {
-                if (_open || _held)
-                    Interlocked.Increment(ref _transitionCount);
-                _open = false;
-                _held = false;
-                _tuningChangedWhileHeld = false;
-            }
-        }
-
-        private static bool ReportsEqual(byte[] a, byte[] b)
-        {
-            if (a == null || b == null || a.Length != b.Length)
-                return false;
-            for (int i = 0; i < a.Length; i++)
-            {
-                if (a[i] != b[i])
-                    return false;
-            }
-            return true;
         }
     }
 }
