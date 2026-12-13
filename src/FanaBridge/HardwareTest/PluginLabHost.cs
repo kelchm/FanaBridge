@@ -250,7 +250,7 @@ namespace FanaBridge.HardwareTest
             GettingReady = "Preparing your wheelbase — waiting for FanaBridge to pause output…",
             CancelStartButton = "Cancel",
             StopButton = "Stop",
-            StopQuestion = "Stop this test? Your answers so far will be saved. " + ResumesOnceFinished,
+            StopQuestion = "Stop this test? Your completed steps so far will be saved. " + ResumesOnceFinished,
             StopCaption = "Stop test",
             PausedHint = "Press P to resume.",
             CompleteTitle = "Test complete",

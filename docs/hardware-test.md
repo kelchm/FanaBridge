@@ -27,7 +27,7 @@ Everything runs inside FanaBridge and SimHub — nothing extra to download or in
 
 If an automated step fails, the window explains what happened and what to do next. Steps that send commands to the wheelbase can be retried with **R** — if a retry still fails, press **Esc** to stop and share what you have. Command steps cannot be skipped because the next screen asks about their effect. Wait-only steps can be skipped with **S**.
 
-While the test window is open, the rest of SimHub is intentionally locked so nothing else in SimHub can send commands to your wheelbase mid-test.
+While the test window is open, SimHub's UI is locked so you can't accidentally trigger FanaBridge settings, profile saves, or display tests mid-run (and FanaBridge pauses its own wheel output).
 
 ### Keyboard shortcuts
 
@@ -41,7 +41,7 @@ While the test window is open, the rest of SimHub is intentionally locked so not
 | `P` | Pause or resume |
 | `R` | Retry a failed automated step |
 | `S` | Skip a failed wait step (not available for command steps) |
-| `Esc` | Stop the test (answers so far are saved), or cancel setup before it starts |
+| `Esc` | Stop the test (completed steps so far are saved), or cancel setup before it starts |
 
 ## Send the results
 
@@ -69,8 +69,8 @@ Nothing else from your PC is collected: no Windows account or computer names, no
 - **A display or LED stays stuck after a test.** Power-cycle the wheelbase. If it still looks wrong afterward, mention it in the GitHub issue.
 - **"The test is still finishing."** The test hadn't finished releasing the wheelbase when it ended or was stopped (it may still be sending a command, cleaning up, or closing files). FanaBridge resumes its wheel output once it finishes, and **Save as zip** enables as soon as the files are ready. If it stays stuck, power-cycle the wheelbase.
 - **"ITM was left off."** The test turned off ITM (Fanatec's telemetry display mode) and couldn't turn it back on — the wheelbase disconnected, changed, or didn't accept the command. ITM stays off across power cycles until something turns it back on: use the ITM switch in the Fanatec App, or let FanaBridge drive a telemetry display on an attached steering wheel. Please mention this in the GitHub issue. FanaBridge shows this notice as soon as it knows — on the final screen, in a dialog, or on FanaBridge's settings page if the test window already closed (late notices include the time you started the test).
-- **SimHub closed mid-test.** FanaBridge tries to finish cleanup and restore ITM before closing its USB connection. If the wheelbase couldn't be reached or a command was still in flight, details are logged to SimHub's log and FanaBridge notifies you the next time you open its settings page (see *"ITM was left off"* above). Anything still lit clears on a wheelbase power cycle, and everything recorded up to that point remains in the results folder.
-- **The wheelbase lost power or USB disconnected mid-test.** The active step fails. Reconnect the wheelbase, wait for its name to reappear in the top-right status pill, and press **R** to retry — or press **Esc** to stop. Reconnecting the same wheelbase still lets cleanup run normally when you stop.
-- **A different wheelbase was connected mid-test.** Tests only ever send commands to the wheelbase they started on. Steps fail and nothing is sent until you reconnect the original wheelbase and press **R** (or stop the test).
+- **SimHub closed or FanaBridge was disabled mid-test.** FanaBridge tries to finish cleanup and restore ITM before closing its USB connection. If the wheelbase couldn't be reached or a command was still in flight, details are written to SimHub's log — and if FanaBridge was disabled and re-enabled within the same SimHub session, FanaBridge also shows a notice the next time you open its settings page (see *"ITM was left off"* above). Anything still lit clears on a wheelbase power cycle, and everything recorded up to that point remains in the results folder.
+- **The wheelbase lost power or USB disconnected mid-test.** The next command step fails (wait and observation screens remain on screen until a command runs). Reconnect the wheelbase, wait for its name to reappear in the top-right status pill, and press **R** to retry — or press **Esc** to stop. Reconnecting the same wheelbase still lets cleanup run normally when you stop.
+- **A different wheelbase was connected mid-test.** Tests only ever send commands to the wheelbase they started on. Command steps fail and nothing is sent until you reconnect the original wheelbase and press **R** (or stop the test).
 - **"The test couldn't start."** The message explains why and whether FanaBridge's wheel output was paused. Usually nothing was sent and FanaBridge continues normally; if output had already been paused, it resumes automatically. If FanaBridge couldn't finish an in-flight frame in time or the wheelbase changed during setup, simply try again.
 - **The test window won't open.** An error dialog appears and the details are written to SimHub's log. Please open a GitHub issue and describe what you did.
