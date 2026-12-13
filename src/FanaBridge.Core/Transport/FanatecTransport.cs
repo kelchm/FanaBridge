@@ -561,8 +561,13 @@ namespace FanaBridge.Core.Transport
         public IDisposable TapLiveTuningReports(Action<byte[]> observer)
         {
             if (observer == null) throw new ArgumentNullException(nameof(observer));
-            var queues = _col03Queues;
-            return queues == null || _col03ReaderFaulted ? null : queues.Get(Col03Family.Tuning).Tap(observer);
+            lock (_writeLock)
+            {
+                var queues = _col03Queues;
+                return queues == null || _col03Stopping || _col03ReaderFaulted
+                    ? null
+                    : queues.Get(Col03Family.Tuning).Tap(observer);
+            }
         }
 
         // ── col01 input watches ────────────────────────────────────────────
