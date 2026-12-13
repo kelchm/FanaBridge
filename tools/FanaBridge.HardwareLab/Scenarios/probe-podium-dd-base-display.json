@@ -4,6 +4,7 @@
   "description": "Tests how the Podium DD base OLED responds to ITM mode, page switches, and wheel removal. Requires a ClubSport Formula V3 or a hub with a Button Module Endurance.",
   "mode": "standalone",
   "estimatedMinutes": 5,
+  "wheelbases": ["PDD1", "PDD1_PS4", "PDD2"],
   "templates": {
     "bothNow": [
       {

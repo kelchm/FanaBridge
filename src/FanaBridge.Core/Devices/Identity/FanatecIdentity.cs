@@ -71,6 +71,13 @@ namespace FanaBridge.Core.Devices.Identity
         public static string DecodeBaseCode(byte baseType)
             => FanatecDeviceTables.Wheelbases.TryGetValue(baseType, out var b) ? b : null;
 
+        /// <summary>
+        /// Every wheelbase code <see cref="DecodeBaseCode"/> can return, for a
+        /// caller that has to check a code someone wrote down.
+        /// </summary>
+        public static System.Collections.Generic.IReadOnlyCollection<string> KnownBaseCodes { get; } =
+            new System.Collections.Generic.List<string>(FanatecDeviceTables.Wheelbases.Values).AsReadOnly();
+
         // ── Friendly display names (UI only) ──────────────────────────────
 
         /// <summary>Friendly display name for a wheelbase code, or null if unmapped.</summary>

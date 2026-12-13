@@ -31,6 +31,20 @@ namespace FanaBridge.Lab.Hosting
         /// <summary>Shown in place of <see cref="StartNotice"/> when the list comes back empty.</summary>
         string NoScenariosNotice { get; }
 
+        /// <summary>What the runner window says that depends on the program it runs in.</summary>
+        LabWording Wording { get; }
+
+        /// <summary>
+        /// Why a scenario this host is able to run cannot be started as
+        /// things stand, in words for the person, or null when it can: the
+        /// base that is connected is not one the scenario is for, say (see
+        /// <see cref="Scenario.Wheelbases"/>). Such a scenario is listed with
+        /// the reason and cannot be started. Asked whenever the list is shown
+        /// or refreshed, and again at Start. A host that leaves the choice to
+        /// the person returns null.
+        /// </summary>
+        string? WhyNotNow(Scenario scenario);
+
         /// <summary>
         /// Asked when the person presses Start. Returns null to go ahead, or
         /// what to tell them instead (something to close or connect first).
@@ -93,6 +107,25 @@ namespace FanaBridge.Lab.Hosting
 
         /// <summary>Set by Dispose when something was left for the person to put right.</summary>
         LabNotice? Problem { get; }
+
+        /// <summary>
+        /// Completes when the host's side is ready for the first step. A
+        /// host that is ready as soon as <see cref="ILabHost.Open"/> returns
+        /// gives a completed task. One that finishes getting ready afterwards,
+        /// on a thread of its own, completes it then, and fails it when it
+        /// could not: the runner waits for it before it shows the first step,
+        /// and treats a failure as a start that did not happen. It tells the
+        /// person why, with the exception's message, and disposes the session.
+        /// </summary>
+        Task Ready { get; }
+
+        /// <summary>
+        /// True once everything the host writes into the session folder is
+        /// written and closed, which can be some time after Dispose when a
+        /// step was still running. Until then the folder is not packed into a
+        /// zip.
+        /// </summary>
+        bool FilesClosed { get; }
     }
 
     /// <summary>What the runner hands the host when a session opens.</summary>

@@ -323,6 +323,21 @@
                 </StackPanel>
             </styles:SHSection>
 
+            <!-- Hardware test (docs/hardware-test.md). Its notices, when a test
+                 left something to say, are dialogs over this page. -->
+            <styles:SHSection Title="HARDWARE TEST" ShowSeparator="True">
+                <StackPanel>
+                    <TextBlock Text="Run a guided wheelbase test when requested on a GitHub issue." TextWrapping="Wrap" Margin="0,0,0,6" />
+                    <TextBlock>
+                      <Hyperlink x:Name="lnkHardwareTest" Click="BtnHardwareTest_Click"
+                                 Foreground="#4FC3F7" TextDecorations="None"
+                                 ToolTip="Runs a guided hardware test and saves your answers with a USB trace to attach to a GitHub issue. FanaBridge pauses its wheel LED and display output during the test — don't run while driving.">
+                          Run a Hardware Test
+                      </Hyperlink>
+                    </TextBlock>
+                </StackPanel>
+            </styles:SHSection>
+
             <!-- Experimental Features (last section — no trailing separator) -->
             <styles:SHSection Title="EXPERIMENTAL FEATURES" ShowSeparator="False">
                 <StackPanel>

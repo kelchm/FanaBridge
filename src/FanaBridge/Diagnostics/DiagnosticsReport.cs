@@ -36,10 +36,15 @@ namespace FanaBridge.Diagnostics
                 statusDetail, buildInfo, controlMapperSection, itmSection);
         }
 
+        /// <param name="probeHeld">
+        /// When set, why the converter identity probe must not run now. The
+        /// probe is the one part of the report that sends to the device, so it
+        /// is left out, with this as the reason, and the rest is built as usual.
+        /// </param>
         internal static string Build(
             FanatecWheelbase wheelbase, WheelbaseSnapshot snap, byte[] lastRawReport,
             bool connected, string statusDetail, string buildInfo,
-            string controlMapperSection = null, string itmSection = null)
+            string controlMapperSection = null, string itmSection = null, string probeHeld = null)
         {
             var sb = new StringBuilder();
 
@@ -61,7 +66,7 @@ namespace FanaBridge.Diagnostics
             sb.AppendLine();
             AppendSystemReport(sb, snap, lastRawReport, connected, statusDetail);
             sb.AppendLine();
-            AppendConverterProbe(sb, wheelbase, connected);
+            AppendConverterProbe(sb, wheelbase, connected, probeHeld);
             sb.AppendLine();
             AppendInputProbe(sb);
             sb.AppendLine();
@@ -93,9 +98,14 @@ namespace FanaBridge.Diagnostics
         // handshake and dumps what the device volunteers on both surfaces (col01 records + the col03
         // FF 08 report) plus the SRM DE FA AD -> 0xDD channel, so a single report from an SRM Conversion
         // Kit user carries everything needed to identify it. Read-only; a genuine base answers no 0xDD.
-        private static void AppendConverterProbe(StringBuilder sb, FanatecWheelbase wb, bool connected)
+        private static void AppendConverterProbe(StringBuilder sb, FanatecWheelbase wb, bool connected, string held = null)
         {
             sb.AppendLine("Converter identity probe (active engage — read-only):");
+            if (held != null)
+            {
+                sb.AppendLine("  (not run: " + held + ")");
+                return;
+            }
             if (!connected || wb?.Transport == null || !wb.Transport.IsConnected)
             {
                 sb.AppendLine("  (not connected — connect the device and re-capture)");

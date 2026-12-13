@@ -41,8 +41,10 @@
     <Reference Include="SimHub.Plugins">
       <HintPath>$(SimHubDir)SimHub.Plugins.dll</HintPath>
     </Reference>
-    <!-- Framework assembly: updater tests build release zips in memory. -->
+    <!-- Framework assemblies: updater tests build release zips in memory, and
+         the hardware lab's tests open the zip of a session folder. -->
     <Reference Include="System.IO.Compression" />
+    <Reference Include="System.IO.Compression.FileSystem" />
   </ItemGroup>
 
   <ItemGroup>

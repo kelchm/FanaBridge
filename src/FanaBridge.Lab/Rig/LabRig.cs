@@ -30,6 +30,27 @@ namespace FanaBridge.Lab.Rig
     /// Steps are queued from any thread. Everything else here belongs to the
     /// hardware thread, except <see cref="CloseToWork"/>.
     /// </summary>
+    /// <summary>What became of the ITM gate when an owner sealed the rig (<see cref="LabRig.SealAndSettleGate"/>).</summary>
+    public enum GateSettlement
+    {
+        /// <summary>The lab had not left the gate off.</summary>
+        NothingOwed,
+
+        /// <summary>The lab had left the gate off, and the gate-on was delivered.</summary>
+        TurnedBackOn,
+
+        /// <summary>The lab had left the gate off, and the gate-on could not be delivered.</summary>
+        LeftOff,
+
+        /// <summary>
+        /// A report of the lab's was still being written when the wait ran
+        /// out, so nothing could be sent behind it. ITM is off if the lab had
+        /// left it off, or if that report switches it off, and nothing of the
+        /// lab's will switch it back on.
+        /// </summary>
+        WriteStuck,
+    }
+
     public sealed class LabRig
     {
         private readonly Action<string> _log;
@@ -46,7 +67,11 @@ namespace FanaBridge.Lab.Rig
         private FanatecWheelbase? _wheelbase;
         private OutputCommands? _outputs;
         private LabItm? _itm;
-        private ItmGateGuard? _gate;
+        private volatile ItmGateGuard? _gate;
+        private Func<bool>? _stillThisBase;
+        private Func<StepFailureKind?>? _baseProblem;
+        private bool _sealed;                    // under _sync
+        private GateSettlement? _settlement;     // under _sync
         private int _wheelChanged;
         private int _hardwareThread;
         private volatile bool _exited;
@@ -65,19 +90,63 @@ namespace FanaBridge.Lab.Rig
         /// once, on the hardware thread, before the first <see cref="Tick"/>.
         /// Steps queued before this wait for it.
         /// </summary>
-        public void Attach(FanatecWheelbase wheelbase)
+        /// <param name="wheelbase">The connection.</param>
+        /// <param name="stillThisBase">
+        /// For an owner whose connection can come back as a different base
+        /// (it reconnects by itself to whatever Fanatec base it finds): asked
+        /// whenever the rig is about to send, and false while the base on the
+        /// connection is not the one the session started on. The rig then
+        /// treats the base as gone: steps fail as they do with nothing
+        /// connected, and nothing, the exit rules included, is sent to a base
+        /// the session did not set up. Null when the connection can only ever
+        /// be the one base.
+        /// </param>
+        public void Attach(FanatecWheelbase wheelbase, Func<bool>? stillThisBase = null) =>
+            Attach(wheelbase, stillThisBase, null);
+
+        /// <summary>
+        /// As <see cref="Attach(FanatecWheelbase, Func{bool})"/>, for an owner
+        /// that can also say why the base on its connection cannot be sent
+        /// to: <paramref name="baseProblem"/> returns null while it is the
+        /// session's base, and otherwise which of
+        /// <see cref="StepFailureKind.BaseNotConnected"/>,
+        /// <see cref="StepFailureKind.AnotherBase"/> and
+        /// <see cref="StepFailureKind.BaseNotIdentified"/> it is. A step that
+        /// fails for want of the base then carries the reason it failed for,
+        /// as it was at that moment.
+        /// </summary>
+        public void Attach(FanatecWheelbase wheelbase, Func<StepFailureKind?> baseProblem)
+        {
+            if (baseProblem == null) throw new ArgumentNullException(nameof(baseProblem));
+            Attach(wheelbase, () => baseProblem() == null, baseProblem);
+        }
+
+        private void Attach(FanatecWheelbase wheelbase, Func<bool>? stillThisBase, Func<StepFailureKind?>? baseProblem)
         {
             if (_wheelbase != null) throw new InvalidOperationException("The rig already has a connection.");
             if (_exited) throw new InvalidOperationException("The rig has finished.");
             _wheelbase = wheelbase ?? throw new ArgumentNullException(nameof(wheelbase));
+            _stillThisBase = stillThisBase;
+            _baseProblem = baseProblem;
             Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
             _wheelbase.WheelChanged += OnWheelChanged;
             // Everything the lab sends goes through the gate guard, raw steps
-            // included, so a gate-off from any of it is undone when the session ends.
-            _gate = new ItmGateGuard(_wheelbase.Transport);
-            _outputs = new OutputCommands(_gate.ForOutputs());
-            _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
+            // included, so a gate-off from any of it is undone when the session
+            // ends, and so the owner can stop all of it in one place.
+            var gate = new ItmGateGuard(_wheelbase.Transport, stillThisBase);
+            lock (_sync)
+            {
+                // Sealed before it had a connection: it gets one that sends nothing.
+                if (_sealed) gate.Seal(0);
+                _gate = gate;
+            }
+            _outputs = new OutputCommands(gate.ForOutputs());
+            _itm = new LabItm(new ItmEncoder(gate), () => _clock.ElapsedMilliseconds, _log);
         }
+
+        // Whether the base can be sent to: connected, and still the one the
+        // session is for.
+        private bool Reachable(FanatecWheelbase wb) => wb.IsConnected && (_stillThisBase == null || _stillThisBase());
 
         public Task<StepResult> SetAsync(Step step, CancellationToken ct)
         {
@@ -115,7 +184,7 @@ namespace FanaBridge.Lab.Rig
         {
             var wb = _wheelbase;
             if (wb != null && !_exited && Volatile.Read(ref _hardwareThread) == Environment.CurrentManagedThreadId)
-                ReleaseItm(wb.IsConnected);
+                ReleaseItm(Reachable(wb));
             else
                 Interlocked.Exchange(ref _wheelChanged, 1);
         }
@@ -180,7 +249,7 @@ namespace FanaBridge.Lab.Rig
             Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
             try
             {
-                Work(wb, connected);
+                Work(wb, connected && (_stillThisBase == null || _stillThisBase()));
             }
             catch (Exception ex)
             {
@@ -192,7 +261,7 @@ namespace FanaBridge.Lab.Rig
         private void Work(FanatecWheelbase wb, bool connected)
         {
             if (Interlocked.Exchange(ref _wheelChanged, 0) != 0)
-                ReleaseItm(connected && wb.IsConnected);
+                ReleaseItm(connected && Reachable(wb));
 
             if (connected)
             {
@@ -249,7 +318,8 @@ namespace FanaBridge.Lab.Rig
             // What the step had started must not carry on behind a failed
             // step: an ITM lifecycle would keep climbing its recovery ladder.
             if (!job.Begun) return;
-            try { job.Abandon(this, _wheelbase?.IsConnected ?? false); }
+            var wb = _wheelbase;
+            try { job.Abandon(this, wb != null && Reachable(wb)); }
             catch (Exception ex) { _log("Stopping the failed step's work failed: " + ex.Message); }
         }
 
@@ -277,7 +347,7 @@ namespace FanaBridge.Lab.Rig
 
             try
             {
-                bool connected = wb.IsConnected;
+                bool connected = Reachable(wb);
                 try
                 {
                     if (connected) DoBlank("all");
@@ -300,7 +370,75 @@ namespace FanaBridge.Lab.Rig
         /// declined the report. The gate is persistent, so the host tells the
         /// person.
         /// </summary>
-        public bool GateLeftOff => _gate != null && _gate.GatedOff;
+        public bool GateLeftOff
+        {
+            get
+            {
+                var gate = _gate;
+                return gate != null && gate.GatedOff;
+            }
+        }
+
+        /// <summary>
+        /// For an owner that has to close the connection now and cannot wait
+        /// any longer for the hardware thread, which may still be in a step.
+        /// Call it from the thread that will close the connection, before it
+        /// does.
+        ///
+        /// It seals the rig: from here on nothing more is sent through it, by
+        /// any thread, so a step still running and the exit rules that follow
+        /// it reach nothing. Then it settles the one debt that outlives the
+        /// connection. If the lab turned the ITM gate off and no gate-on has
+        /// been delivered since, this sends the gate-on itself, once, on the
+        /// calling thread. A sealed rig cannot send it again.
+        ///
+        /// A report that is being written when this is called is waited for,
+        /// for <paramref name="waitMs"/>. If it is still being written then,
+        /// nothing is sent: a gate-on sent now could land ahead of it, and
+        /// the connection is held by it in any case. That is
+        /// <see cref="GateSettlement.WriteStuck"/>, and the log says what it
+        /// means for ITM.
+        ///
+        /// What the lab lit is not blanked here: that is lost with the
+        /// connection, and a power cycle clears it. The gate is not.
+        /// </summary>
+        /// <param name="waitMs">How long a report already being written is given to finish.</param>
+        public GateSettlement SealAndSettleGate(int waitMs = 250)
+        {
+            CloseToWork();
+            ItmGateGuard? gate;
+            lock (_sync)
+            {
+                _sealed = true;
+                if (_settlement != null) return _settlement.Value;
+                gate = _gate;
+            }
+
+            var settlement = GateSettlement.NothingOwed;
+            // Never attached: nothing was sent, so nothing is owed.
+            switch (gate?.Seal(waitMs) ?? SealOutcome.NothingOwed)
+            {
+                case SealOutcome.GateOwed:
+                    bool ok = false;
+                    try { ok = gate!.SendGateOnAfterSeal(); }
+                    catch (Exception ex) { _log("Gate-on failed: " + ex.Message); }
+                    settlement = ok ? GateSettlement.TurnedBackOn : GateSettlement.LeftOff;
+                    _log(ok
+                        ? "The session was still in a step when the connection had to be closed, and had left ITM gated off; gate-on (FF 05 02 01) was sent in its place."
+                        : "The session was still in a step when the connection had to be closed, and had left ITM gated off. The base could not be reached to turn it back on. It stays off until FanaBridge or the Fanatec app turns it on.");
+                    break;
+
+                case SealOutcome.WriteStuck:
+                    _log(gate!.GatedOff
+                        ? "A report of the session's was still being written when the connection had to be closed, and ITM is gated off or about to be. Nothing can be sent behind that report, so no gate-on was sent. ITM stays off until FanaBridge or the Fanatec app turns it on."
+                        : "A report of the session's was still being written when the connection had to be closed. Nothing can be sent behind it. The session had not left ITM gated off.");
+                    // Not remembered: a later call, once that report has
+                    // landed, can still settle the gate.
+                    return GateSettlement.WriteStuck;
+            }
+            lock (_sync) _settlement = _settlement ?? settlement;
+            return settlement;
+        }
 
         /// <summary>
         /// For an owner about to close the connection itself while the session
@@ -323,20 +461,21 @@ namespace FanaBridge.Lab.Rig
         private void ReleaseItm(bool connected, bool lastChance)
         {
             _itm?.Stop();
-            if (_gate == null || !_gate.GatedOff) return;
-            if (_gate.HeldOff && !lastChance) return;
+            var gate = _gate;
+            if (gate == null || !gate.GatedOff) return;
+            if (gate.HeldOff && !lastChance) return;
             if (!connected)
             {
                 if (lastChance)
                     _log("ITM is gated off and the base cannot be reached to turn it back on. It stays off until FanaBridge or the Fanatec app turns it on.");
                 return;
             }
-            _log(_gate.HeldOff
+            _log(gate.HeldOff
                 ? "A raw step left ITM gated off; sending gate-on (FF 05 02 01)."
                 : "ITM was left gated off by an interrupted gate cycle; sending gate-on (FF 05 02 01).");
             try
             {
-                if (!new ItmEncoder(_gate).SetItmMode(true))
+                if (!new ItmEncoder(gate).SetItmMode(true))
                     _log("Gate-on was not delivered; ITM may stay gated off until FanaBridge or the Fanatec app turns it on.");
             }
             catch (Exception ex)
@@ -355,14 +494,16 @@ namespace FanaBridge.Lab.Rig
 
         private StepResult DoSet(Step step)
         {
-            if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
+            var unreachable = Unreachable();
+            if (unreachable != null) return unreachable;
             bool ok = _outputs!.Set(step);
-            return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
+            return ok ? StepResult.Success() : NotDelivered();
         }
 
         private StepResult DoBlank(string output)
         {
-            if (!(_wheelbase?.IsConnected ?? false)) return StepResult.Failure("The base is not connected.");
+            var unreachable = Unreachable();
+            if (unreachable != null) return unreachable;
             bool ok = true;
             if (output == "all")
             {
@@ -375,8 +516,52 @@ namespace FanaBridge.Lab.Rig
             else
                 ok = _outputs!.Blank(output);
             if (output == "all") ok &= _outputs!.ReleaseDisplay();
-            return ok ? StepResult.Success() : StepResult.Failure("The transport did not deliver every report (see the trace).");
+            return ok ? StepResult.Success() : NotDelivered();
         }
+
+        // Why the base cannot be sent to right now, as a failed step, or null
+        // when it can. One look decides both whether and why, so the reason a
+        // step fails for is the one that made it fail.
+        private StepResult? Unreachable()
+        {
+            var wb = _wheelbase;
+            if (wb == null || !wb.IsConnected) return NotConnected(StepFailureKind.BaseNotConnected);
+            if (_baseProblem != null)
+            {
+                var problem = _baseProblem();
+                return problem == null ? null : NotConnected(problem.Value);
+            }
+            return _stillThisBase == null || _stillThisBase() ? null : NotConnected(StepFailureKind.AnotherBase);
+        }
+
+        // The base could not be sent to when the step came to send. Asked
+        // again here because the tick's own look came first: the reason is
+        // the one that holds as the step fails.
+        private StepResult NotReachable() => Unreachable() ?? NotConnected(StepFailureKind.BaseNotConnected);
+
+        private static StepResult NotConnected(StepFailureKind why)
+        {
+            switch (why)
+            {
+                case StepFailureKind.AnotherBase:
+                    return StepResult.Failure("The base is not connected: the one on the connection is not the one the session started on.").As(why);
+                case StepFailureKind.BaseNotIdentified:
+                    return StepResult.Failure("The base is not connected: the one on the connection has not yet said which it is.").As(why);
+                default:
+                    return StepResult.Failure("The base is not connected.").As(StepFailureKind.BaseNotConnected);
+            }
+        }
+
+        // What a step that ran out of time waiting for the base was waiting
+        // for: a base at all, or the session's own.
+        private StepFailureKind WaitedInVainFor()
+        {
+            var why = Unreachable()?.Kind ?? StepFailureKind.BaseNotConnected;
+            return why == StepFailureKind.BaseNotConnected ? StepFailureKind.TimedOutWaitingForBase : why;
+        }
+
+        private static StepResult NotDelivered() =>
+            StepResult.Failure("The transport did not deliver every report (see the trace).").As(StepFailureKind.NotDelivered);
 
         // ── Jobs: multi-tick operations run on the hardware thread ───────
 
@@ -395,7 +580,9 @@ namespace FanaBridge.Lab.Rig
             public abstract StepResult? Tick(LabRig rig, bool connected);
 
             public virtual StepResult TimedOut(LabRig rig, bool connected) =>
-                StepResult.Failure(connected ? "Timed out." : "Timed out waiting for the base to connect.");
+                connected
+                    ? StepResult.Failure("Timed out.").As(StepFailureKind.TimedOut)
+                    : StepResult.Failure("Timed out waiting for the base to connect.").As(rig.WaitedInVainFor());
         }
 
         private sealed class OnceJob : RigJob
@@ -428,7 +615,7 @@ namespace FanaBridge.Lab.Rig
 
             public override StepResult? Tick(LabRig rig, bool connected)
             {
-                if (!connected) return StepResult.Failure("The base is not connected.");
+                if (!connected) return rig.NotReachable();
                 long now = rig._clock.ElapsedMilliseconds;
                 if (_startMs < 0) _startMs = now;
                 long elapsed = now - _startMs;
@@ -436,7 +623,7 @@ namespace FanaBridge.Lab.Rig
                 _frames++;
                 if (elapsed < _ms) return null;
                 string summary = _frames + " frames in " + elapsed + " ms, " + _failed + " not fully delivered";
-                return _failed == 0 ? StepResult.Success(summary) : StepResult.Failure(summary);
+                return _failed == 0 ? StepResult.Success(summary) : StepResult.Failure(summary).As(StepFailureKind.NotDelivered);
             }
         }
 
@@ -457,7 +644,8 @@ namespace FanaBridge.Lab.Rig
                     return null;
                 }
                 if (itm.Interrupted)
-                    return StepResult.Failure("ITM was stopped before the page was confirmed: the wheel changed or the base went away.");
+                    return StepResult.Failure("ITM was stopped before the page was confirmed: the wheel changed or the base went away.")
+                        .As(StepFailureKind.ItmInterrupted);
                 if (itm.Pending) return null;
                 return itm.NotOnPage.Count == 0
                     ? StepResult.Success(itm.Describe())
@@ -466,7 +654,9 @@ namespace FanaBridge.Lab.Rig
             }
 
             public override StepResult TimedOut(LabRig rig, bool connected) =>
-                StepResult.Failure("ITM did not confirm the page: " + rig._itm!.Describe());
+                connected
+                    ? StepResult.Failure("ITM did not confirm the page: " + rig._itm!.Describe()).As(StepFailureKind.ItmNotConfirmed)
+                    : StepResult.Failure("ITM did not confirm the page: " + rig._itm!.Describe()).As(rig.WaitedInVainFor());
 
             // A lifecycle left running would keep climbing its recovery ladder,
             // gate cycles included, through the steps that follow.
@@ -496,7 +686,8 @@ namespace FanaBridge.Lab.Rig
                     _before = wb.LastRawReport;
                     var trigger = new byte[64];
                     trigger[0] = 0xFF; trigger[1] = 0x08; trigger[2] = 0x02;
-                    wb.Transport.SendCol03(trigger);
+                    // Through the guard, as everything the rig sends is.
+                    rig._gate!.SendCol03(trigger);
                     _triggeredMs = now;
                     return null;
                 }
@@ -513,7 +704,7 @@ namespace FanaBridge.Lab.Rig
                 var expect = _step.Expect;
                 if (expect != null && (!Matches(expect.Wheel, id.Wheel) || !Matches(expect.Module, id.Module)))
                     return StepResult.Failure("Expected " + expect + ", but the base reports " + id.Attachment + ".",
-                        "found " + id.Attachment, fields);
+                        "found " + id.Attachment, fields).As(StepFailureKind.WrongAttachment);
                 return StepResult.Success("found " + id.Attachment, fields);
             }
 

@@ -41,6 +41,101 @@ namespace FanaBridge.Tests.Core.Tracing
             return TraceSessionTests.Lines(_writer.Text);
         }
 
+        // The plugin starts a trace for a hardware test long after it built its
+        // transport. The transport looks the session up at every send and read,
+        // so it is recorded from then on, with its instance number, although
+        // the trace never saw it being created.
+        [Fact]
+        public void A_session_started_after_a_transport_exists_still_records_that_transport()
+        {
+            using (var transport = new FanatecTransport())
+            {
+                Assert.Null(HidTrace.Session);
+                HidTrace.Install(_session);
+
+                var report = new byte[64];
+                report[0] = 0xFF; report[1] = 0x01; report[2] = 0x02;
+                Assert.False(((IDeviceTransport)transport).SendCol03(report));   // nothing is connected: refused, and recorded
+            }
+
+            var lines = CloseAndRead();
+            var sent = Assert.Single(lines.Where(l => (string?)l["kind"] == "out"));
+            Assert.Equal("col03", (string?)sent["ch"]);
+            Assert.StartsWith("FF0102", (string?)sent["hex"]);
+            Assert.Equal("refused", (string?)sent["result"]);
+            Assert.True((int?)sent["instance"] > 0, "the report does not say which transport sent it");
+            // It never registered with this session, so its disposal neither
+            // marks the session nor asks it to close its file.
+            Assert.DoesNotContain(lines, l => (string?)l["kind"] == "mark" && ((string?)l["name"] ?? "").StartsWith("transport.", StringComparison.Ordinal));
+        }
+
+        private static byte[] Report(byte sub)
+        {
+            var report = new byte[64];
+            report[0] = 0xFF; report[1] = 0x01; report[2] = sub;
+            return report;
+        }
+
+        // A hardware test has to know its trace can be written before it takes
+        // the base, and must not record what the plugin sends before then.
+        [Fact]
+        public void A_prepared_session_opens_its_file_and_takes_markers_but_no_transport_records_into_it_until_it_is_attached()
+        {
+            string directory = Path.Combine(Path.GetTempPath(), "fanabridge-trace-test-" + Guid.NewGuid().ToString("N"));
+            var prepared = HidTrace.Prepare(directory, "lab");
+            try
+            {
+                Assert.True(prepared.WaitUntilOpen(Wait));
+                Assert.True(File.Exists(prepared.Path));
+                Assert.Null(HidTrace.Session);
+
+                using (var transport = new FanatecTransport())
+                {
+                    ((IDeviceTransport)transport).SendCol03(Report(1));   // before: not this session's to record
+                    prepared.Mark("before");
+
+                    HidTrace.Attach(prepared);
+                    Assert.Same(prepared, HidTrace.Session);
+                    ((IDeviceTransport)transport).SendCol03(Report(2));
+                    Assert.Throws<InvalidOperationException>(() => HidTrace.Attach(prepared));
+                }
+                Assert.True(HidTrace.Stop(Wait));
+
+                var lines = TraceSessionTests.Lines(File.ReadAllText(prepared.Path!));
+                Assert.Contains(lines, l => (string?)l["name"] == "before");
+                var sent = Assert.Single(lines, l => (string?)l["kind"] == "out");
+                Assert.StartsWith("FF0102", (string?)sent["hex"]);
+                Assert.Equal("footer", (string?)lines.Last()["kind"]);
+            }
+            finally
+            {
+                HidTrace.Stop(Wait);
+                prepared.Close(Wait);
+                try { Directory.Delete(directory, recursive: true); } catch (IOException) { }
+            }
+        }
+
+        [Fact]
+        public void A_prepared_session_whose_file_cannot_be_made_says_so_instead_of_opening()
+        {
+            // A folder cannot be made inside a file.
+            string file = Path.GetTempFileName();
+            try
+            {
+                var prepared = HidTrace.Prepare(Path.Combine(file, "session"), "lab");
+
+                Assert.False(prepared.WaitUntilOpen(Wait));
+                Assert.True(prepared.Faulted);
+                Assert.False(string.IsNullOrEmpty(prepared.FaultReason));
+                Assert.Null(HidTrace.Session);
+                prepared.Close(Wait);
+            }
+            finally
+            {
+                File.Delete(file);
+            }
+        }
+
         [Fact]
         public void Tracing_is_off_without_the_environment_variable()
         {

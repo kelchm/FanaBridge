@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using FanaBridge.Lab.Engine;
 using FanaBridge.Lab.Hosting;
@@ -42,6 +43,85 @@ namespace FanaBridge.Tests.Lab.Engine
             }
         }
 
+        // Folders are named to the second. Two sessions in one second, or a
+        // folder or zip left under that name, must not end up sharing one:
+        // each would be sent with the other's files in it.
+        [Fact]
+        public void Two_sessions_started_in_the_same_second_get_folders_of_their_own()
+        {
+            var host = new FakeLabHost(_root, "usbRestart");
+            var at = new DateTime(2026, 12, 7, 10, 15, 0);
+
+            using (var first = LabSession.Start(Scenario.Parse(Json), host, "a", _ => { }, () => at))
+            using (var second = LabSession.Start(Scenario.Parse(Json), host, "a", _ => { }, () => at))
+            using (var third = LabSession.Start(Scenario.Parse(Json), host, "a", _ => { }, () => at))
+            {
+                Assert.Equal(Path.Combine(_root, "20261207-101500-my-scenario-a"), first.Directory);
+                Assert.Equal(Path.Combine(_root, "20261207-101500-my-scenario-a-2"), second.Directory);
+                Assert.Equal(Path.Combine(_root, "20261207-101500-my-scenario-a-3"), third.Directory);
+                Assert.All(new[] { first, second, third }, s => Assert.Single(Directory.GetFiles(s.Directory)));
+            }
+        }
+
+        // Looking for a free name and making the folder are two steps, and
+        // another program can take the name between them. Making a folder
+        // succeeds whether or not it was already there, so the name has to
+        // be claimed in one step that fails when it is taken.
+        [Fact]
+        public void A_name_taken_between_the_look_and_the_claim_is_not_shared()
+        {
+            string? taken = null;
+
+            string mine = LabSession.NewDirectory(_root, "20260102-030405-s", candidate =>
+            {
+                if (taken != null) return;
+                taken = candidate;
+                Directory.CreateDirectory(candidate);
+                File.WriteAllText(Path.Combine(candidate, "theirs.txt"), "someone else's session");
+            });
+
+            Assert.Equal(Path.Combine(_root, "20260102-030405-s"), taken);
+            Assert.Equal(Path.Combine(_root, "20260102-030405-s-2"), mine);
+            Assert.Empty(Directory.GetFileSystemEntries(mine));
+            Assert.Equal(new[] { "theirs.txt" }, Directory.GetFiles(taken!).Select(Path.GetFileName).ToArray());
+            // Nothing is left behind from the claim.
+            Assert.Equal(2, Directory.GetDirectories(_root).Length);
+        }
+
+        [Fact]
+        public void Sessions_started_at_the_same_moment_each_get_a_folder_of_their_own()
+        {
+            const int starters = 16;
+            var folders = new string[starters];
+            using (var together = new Barrier(starters))
+            {
+                var threads = Enumerable.Range(0, starters).Select(i => new Thread(() =>
+                {
+                    together.SignalAndWait();
+                    folders[i] = LabSession.NewDirectory(_root, "20260102-030405-s");
+                })).ToList();
+                threads.ForEach(t => t.Start());
+                threads.ForEach(t => t.Join());
+            }
+
+            Assert.Equal(starters, folders.Distinct(StringComparer.OrdinalIgnoreCase).Count());
+            Assert.All(folders, f => Assert.True(Directory.Exists(f)));
+            Assert.Equal(starters, Directory.GetDirectories(_root).Length);
+        }
+
+        [Fact]
+        public void A_name_whose_zip_is_already_there_is_not_used_again()
+        {
+            var host = new FakeLabHost(_root, "usbRestart");
+            var at = new DateTime(2026, 12, 7, 10, 15, 0);
+            Directory.CreateDirectory(_root);
+            // The folder was deleted; its zip was kept.
+            File.WriteAllText(Path.Combine(_root, "20261207-101500-my-scenario-a.zip"), "an earlier session");
+
+            using (var session = LabSession.Start(Scenario.Parse(Json), host, "a", _ => { }, () => at))
+                Assert.Equal(Path.Combine(_root, "20261207-101500-my-scenario-a-2"), session.Directory);
+        }
+
         [Fact]
         public void A_scenario_from_a_file_is_copied_as_it_is_on_disk()
         {
@@ -56,6 +136,18 @@ namespace FanaBridge.Tests.Lab.Engine
             {
                 Assert.EndsWith("-my-scenario-unlabelled", session.Directory);
                 Assert.Equal(bytes, File.ReadAllBytes(Path.Combine(session.Directory, "scenario.json")));
+            }
+        }
+
+        [Fact]
+        public void A_host_that_asks_for_no_label_names_the_folder_by_time_and_scenario()
+        {
+            var host = new FakeLabHost(_root, "usbRestart") { Wording = new LabWording { LabelPrompt = null } };
+            using (var session = LabSession.Start(Scenario.Parse(Json), host, "", _ => { }))
+            {
+                Assert.EndsWith("-my-scenario", session.Directory);
+                // No label in the trace header either, so a reader falls back to the folder's name.
+                Assert.Null(host.Opened!.Header.Single(h => h.Key == "label").Value);
             }
         }
 

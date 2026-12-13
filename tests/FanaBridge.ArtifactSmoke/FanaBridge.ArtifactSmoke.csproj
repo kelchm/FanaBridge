@@ -29,6 +29,10 @@
                      Exclude="..\..\src\FanaBridge.Core\Resources\Profiles\*.schema.json" />
     <ExpectedXaml Include="..\..\src\FanaBridge\**\*.xaml"
                   Exclude="..\..\src\FanaBridge\bin\**;..\..\src\FanaBridge\obj\**" />
+    <!-- The hardware lab's runner brings XAML of its own into the merge. Its
+         pages end up in the plugin's resources under the lab assembly's name. -->
+    <ExpectedLabXaml Include="..\..\src\FanaBridge.Lab\**\*.xaml"
+                     Exclude="..\..\src\FanaBridge.Lab\bin\**;..\..\src\FanaBridge.Lab\obj\**" />
   </ItemGroup>
 
   <Target Name="EmbedArtifactExpectations" BeforeTargets="GetAssemblyAttributes">
@@ -38,6 +42,11 @@
     <XmlPeek XmlInputPath="..\..\src\FanaBridge\FanaBridge.csproj"
              Query="/Project/ItemGroup/Resource/@Include">
       <Output TaskParameter="Result" ItemName="ExpectedWpfResource" />
+    </XmlPeek>
+    <!-- The hardware test scenarios FanaBridge.csproj embeds, by file. -->
+    <XmlPeek XmlInputPath="..\..\src\FanaBridge\FanaBridge.csproj"
+             Query="/Project/ItemGroup/EmbeddedResource/@Include">
+      <Output TaskParameter="Result" ItemName="ExpectedScenario" />
     </XmlPeek>
     <ItemGroup>
       <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
@@ -51,6 +60,14 @@
       <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
         <_Parameter1>ExpectedWpfResources</_Parameter1>
         <_Parameter2>@(ExpectedWpfResource)</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>ExpectedLabXaml</_Parameter1>
+        <_Parameter2>@(ExpectedLabXaml->'FanaBridge.Lab/%(RecursiveDir)%(Filename)%(Extension)')</_Parameter2>
+      </AssemblyAttribute>
+      <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
+        <_Parameter1>ExpectedScenarios</_Parameter1>
+        <_Parameter2>@(ExpectedScenario->'%(Filename)%(Extension)')</_Parameter2>
       </AssemblyAttribute>
       <AssemblyAttribute Include="System.Reflection.AssemblyMetadataAttribute">
         <_Parameter1>SimHubDir</_Parameter1>
