@@ -98,7 +98,7 @@ if ([string]::IsNullOrWhiteSpace($body)) {
 if (-not [string]::IsNullOrWhiteSpace($Repository)) {
     $body = [regex]::Replace(
         $body,
-        '\[([^\]]+)\]\((?!https?://|#|mailto:)([^)\s]+)\)',
+        '\[([^\]]+)\]\((?![A-Za-z][A-Za-z0-9+.-]*:|//|#|/)([^)\s]+)\)',
         {
             param($m)
             $label = $m.Groups[1].Value

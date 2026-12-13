@@ -66,6 +66,7 @@ jobs:
         run: ./scripts/write-release-manifest.ps1 -ZipPath "dist/$env:ARTIFACT_NAME.zip"
 
       - name: Extract release notes
+        id: notes
         shell: pwsh
         env:
           ARTIFACT_NAME: ${{ needs.build.outputs.artifact-name }}
@@ -78,6 +79,7 @@ jobs:
           } else {
             $env:REF_NAME
           }
+          "tag=$tag" >> $env:GITHUB_OUTPUT
           ./scripts/extract-release-notes.ps1 `
             -Tag $tag `
             -OutputPath "dist/release-notes.md" `
@@ -87,13 +89,14 @@ jobs:
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RELEASE_TAG: ${{ steps.notes.outputs.tag }}
         run: |
           if [[ -s dist/release-notes.md ]]; then
-            gh release create "${{ github.ref_name }}" dist/*.zip dist/*.json \
-              --title "FanaBridge ${{ github.ref_name }}" \
+            gh release create "$RELEASE_TAG" dist/*.zip dist/*.json \
+              --title "FanaBridge $RELEASE_TAG" \
               --notes-file dist/release-notes.md
           else
-            gh release create "${{ github.ref_name }}" dist/*.zip dist/*.json \
-              --title "FanaBridge ${{ github.ref_name }}" \
+            gh release create "$RELEASE_TAG" dist/*.zip dist/*.json \
+              --title "FanaBridge $RELEASE_TAG" \
               --generate-notes
           fi
