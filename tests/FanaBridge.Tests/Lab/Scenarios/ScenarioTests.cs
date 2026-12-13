@@ -35,7 +35,7 @@ namespace FanaBridge.Tests.Lab.Scenarios
             Assert.Equal("PSWBMW", s.Steps[5].Expect!.Wheel);
         }
 
-        // ── Which wheel bases a scenario is for ──────────────────────────
+        // ── Which wheelbases a scenario is for ──────────────────────────
 
         private static Scenario For(string wheelbases) =>
             Scenario.Parse("{\"id\":\"t\",\"title\":\"T\",\"mode\":\"standalone\",\"wheelbases\":" + wheelbases +
@@ -50,7 +50,7 @@ namespace FanaBridge.Tests.Lab.Scenarios
             Assert.True(s.IsFor("PDD2"));
             Assert.False(s.IsFor("CSDDPlus"));
             Assert.False(s.IsFor(null));   // a base that has not said what it is
-            Assert.Equal("a Podium DD1, Podium DD1 (PS4) or Podium DD2", s.DescribeWheelbases());
+            Assert.Equal("a Podium DD1, Podium DD1 (PS4), or Podium DD2", s.DescribeWheelbases());
             Assert.Equal("a ClubSport DD+", For("[\"CSDDPlus\"]").DescribeWheelbases());
         }
 
@@ -69,10 +69,10 @@ namespace FanaBridge.Tests.Lab.Scenarios
         public void The_wheel_bases_a_scenario_names_are_checked_like_the_rest_of_it()
         {
             var unknown = Assert.Throws<ScenarioException>(() => For("[\"PDD1\",\"Podium DD2\"]"));
-            Assert.Contains(unknown.Errors, e => e.Contains("'Podium DD2' is not a wheel base code") && e.Contains("PDD2"));
+            Assert.Contains(unknown.Errors, e => e.Contains("'Podium DD2' is not a wheelbase code") && e.Contains("PDD2"));
 
             var empty = Assert.Throws<ScenarioException>(() => For("[]"));
-            Assert.Contains(empty.Errors, e => e.Contains("at least one wheel base"));
+            Assert.Contains(empty.Errors, e => e.Contains("at least one wheelbase"));
 
             var twice = Assert.Throws<ScenarioException>(() => For("[\"PDD1\",\"PDD1\"]"));
             Assert.Contains(twice.Errors, e => e.Contains("more than once"));

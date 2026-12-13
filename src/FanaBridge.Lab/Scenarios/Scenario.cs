@@ -164,7 +164,7 @@ namespace FanaBridge.Lab.Scenarios
         public int? EstimatedMinutes { get; set; }
 
         /// <summary>
-        /// The wheel bases the scenario is for, by the codes the identity
+        /// The wheelbases the scenario is for, by the codes the identity
         /// layer gives them (<c>PDD1</c>, <c>PDD2</c>, <c>CSDDPlus</c> …), or
         /// null when it is for any base. A scenario that only makes sense on
         /// some bases, or that changes a setting a base keeps, names them
@@ -182,7 +182,7 @@ namespace FanaBridge.Lab.Scenarios
 
         /// <summary>
         /// The bases the scenario is for, by the names people know them by:
-        /// "a Podium DD1, Podium DD1 (PS4) or Podium DD2". Null when it is for any.
+        /// "a Podium DD1, Podium DD1 (PS4), or Podium DD2". Null when it is for any.
         /// </summary>
         public string? DescribeWheelbases()
         {
@@ -190,7 +190,9 @@ namespace FanaBridge.Lab.Scenarios
             var names = Wheelbases.Select(code => Core.Devices.Identity.FanatecIdentity.FriendlyBase(code) ?? code).ToList();
             string list = names.Count == 1
                 ? names[0]
-                : string.Join(", ", names.Take(names.Count - 1)) + " or " + names[names.Count - 1];
+                : names.Count == 2
+                    ? names[0] + " or " + names[1]
+                    : string.Join(", ", names.Take(names.Count - 1)) + ", or " + names[names.Count - 1];
             return "a " + list;
         }
 
@@ -401,11 +403,11 @@ namespace FanaBridge.Lab.Scenarios
             {
                 var known = Core.Devices.Identity.FanatecIdentity.KnownBaseCodes;
                 if (Wheelbases.Count == 0)
-                    errors.Add("wheelbases must name at least one wheel base; leave it out for a scenario that is for any.");
+                    errors.Add("wheelbases must name at least one wheelbase; leave it out for a scenario that is for any.");
                 foreach (string code in Wheelbases.Where(c => !known.Contains(c)).Distinct())
-                    errors.Add("wheelbases: '" + code + "' is not a wheel base code. The codes are " + string.Join(", ", known) + ".");
+                    errors.Add("wheelbases: '" + code + "' is not a wheelbase code. The codes are " + string.Join(", ", known) + ".");
                 if (Wheelbases.Distinct().Count() != Wheelbases.Count)
-                    errors.Add("wheelbases names a wheel base more than once.");
+                    errors.Add("wheelbases names a wheelbase more than once.");
             }
 
             var seen = new HashSet<string>();

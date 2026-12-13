@@ -327,11 +327,11 @@
                  left something to say, are dialogs over this page. -->
             <styles:SHSection Title="HARDWARE TEST" ShowSeparator="True">
                 <StackPanel>
-                    <TextBlock Text="A guided test of your wheel base, for when a GitHub issue asks you to run one." TextWrapping="Wrap" Margin="0,0,0,6" />
+                    <TextBlock Text="Run a guided wheelbase test when requested on a GitHub issue." TextWrapping="Wrap" Margin="0,0,0,6" />
                     <TextBlock>
                       <Hyperlink x:Name="lnkHardwareTest" Click="BtnHardwareTest_Click"
                                  Foreground="#4FC3F7" TextDecorations="None"
-                                 ToolTip="Run a guided test on your wheel base and save the results to attach to a GitHub issue. FanaBridge stops driving your wheel while the test runs, so don't start one during a race.">
+                                 ToolTip="Runs a guided hardware test and saves your answers with a USB trace to attach to a GitHub issue. FanaBridge pauses its wheel LED and display output during the test — don't run while driving.">
                           Run a Hardware Test
                       </Hyperlink>
                     </TextBlock>

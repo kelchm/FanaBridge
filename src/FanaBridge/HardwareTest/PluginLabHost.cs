@@ -36,7 +36,7 @@ namespace FanaBridge.HardwareTest
         internal const string TraceNoteFile = "trace-location.txt";
 
         /// <summary>
-        /// Set to 1 before SimHub starts to let a test run on a wheel base it
+        /// Set to 1 before SimHub starts to let a test run on a wheelbase it
         /// is not for (see <see cref="Scenario.Wheelbases"/>). For the
         /// maintainer, to try a scenario's flow on other hardware; it is not
         /// in anything a tester reads. Docs: docs/hardware-testing.md.
@@ -80,7 +80,7 @@ namespace FanaBridge.HardwareTest
         }
 
         /// <summary>
-        /// A test is refused on a wheel base it is not for. It can switch off
+        /// A test is refused on a wheelbase it is not for. It can switch off
         /// something the base keeps, and its questions are about hardware
         /// another base does not have, so on anything else its answers are
         /// noise and its risk is for nothing.
@@ -97,16 +97,16 @@ namespace FanaBridge.HardwareTest
         private string? WhyNot(Scenario scenario, WheelbaseSnapshot? snap, bool reachable)
         {
             if (scenario.Wheelbases == null || _anyBase) return null;
-            string forWhich = "This test is for " + scenario.DescribeWheelbases() + ".";
+            string forWhich = "This test requires " + scenario.DescribeWheelbases() + ".";
 
             if (snap == null || !snap.Connected || !reachable)
-                return forWhich + " No wheel base is connected: switch yours on and check its USB cable.";
+                return forWhich + " No wheelbase detected — power it on and check the USB cable.";
             if (snap.BaseCode == null)
                 return forWhich + (snap.HasIdentity
-                    ? " FanaBridge does not recognise the wheel base that is connected."
-                    : " FanaBridge has not yet been told by the wheel base which model it is.");
+                    ? " FanaBridge doesn't recognize the connected wheelbase."
+                    : " Waiting for the connected wheelbase to report its model.");
             if (scenario.IsFor(snap.BaseCode)) return null;
-            return forWhich + " The wheel base connected is a " +
+            return forWhich + " Connected: " +
                    (FanaBridge.Core.Devices.Identity.FanatecIdentity.FriendlyBase(snap.BaseCode) ?? snap.BaseCode) + ".";
         }
 
@@ -220,16 +220,16 @@ namespace FanaBridge.HardwareTest
             (directory, header) => HidTrace.Prepare(directory, "lab", header);
 
         // What is said about the wheel is what the code does and no more:
-        // FanaBridge stops driving it for the test and takes it back once
-        // the test has finished with the wheel base, which can be some time
-        // after the test's last step. Not that its lights go out (buttons
-        // keep the colours the wheel powers on with) or come back (there may
-        // be no device switched on to drive them).
+        // FanaBridge pauses what it sends for the test and resumes once the
+        // test has finished with the wheelbase, which can be some time after
+        // the test's last step. Not that its lights go out (buttons keep the
+        // colours the wheel powers on with) or come back (there may be no
+        // device switched on to drive them).
         public string StartNotice =>
-            "While a test runs, FanaBridge stops driving your wheel, and takes it back once the test has finished with the wheel base. " +
-            "Don't run one during a race.";
+            "FanaBridge pauses its wheel LED and display output while the test runs, then resumes automatically. " +
+            "Don't run while driving.";
 
-        public string NoScenariosNotice => "This version of FanaBridge has no hardware tests to run.";
+        public string NoScenariosNotice => "No hardware tests are included in this build of FanaBridge.";
 
         /// <summary>The runner's words for someone who is not a developer and is inside SimHub.</summary>
         public LabWording Wording => _wording ?? (_wording = BuildWording());
@@ -237,31 +237,30 @@ namespace FanaBridge.HardwareTest
 
         private LabWording BuildWording() => new LabWording
         {
-            WindowTitle = "FanaBridge hardware test",
-            Heading = "Run a hardware test",
-            Intro = "A test sends a fixed set of commands to your wheel base and asks what you see. " +
-                    "What it records helps FanaBridge support hardware its developers don't have.",
+            WindowTitle = "FanaBridge Hardware Test",
+            Heading = "Hardware Test",
+            Intro = "Run a guided test on your wheelbase and capture a USB trace alongside your observations.",
             LabelPrompt = null,
             // A scenario's mode says who drives the base, in the developer
             // lab's terms ("standalone: SimHub is closed"). Here there is one
             // way to run, and the notice by the Start button describes it.
             ModeName = _ => null,
-            DialogCaption = "Hardware test",
+            DialogCaption = "Hardware Test",
             StartFailure = StartFailureFor,
-            GettingReady = "Getting the wheel base ready: FanaBridge is finishing what it was sending to your wheel. Press Cancel to give up.",
+            GettingReady = "Preparing your wheelbase — waiting for FanaBridge to pause output…",
             CancelStartButton = "Cancel",
-            StopButton = "Stop the test",
-            StopQuestion = "Stop this test? Your answers so far are kept, and FanaBridge takes your wheel back once the test has finished with the wheel base.",
-            StopCaption = "Stop the test",
-            PausedHint = "Press P to carry on.",
-            CompleteTitle = "Test finished",
+            StopButton = "Stop",
+            StopQuestion = "Stop this test? Your answers so far will be saved. " + ResumesOnceFinished,
+            StopCaption = "Stop test",
+            PausedHint = "Press P to resume.",
+            CompleteTitle = "Test complete",
             StoppedTitle = "Test stopped",
-            OpenFolderButton = "Open the results folder",
+            OpenFolderButton = "Open results folder",
             AnotherButton = "Run another test",
-            ZipButton = "Save as a zip",
-            ZipNotYet = "The test is still finishing. The zip can be saved when it has.",
+            ZipButton = "Save as zip",
+            ZipNotYet = "Still finishing up — you can save the zip once it's ready.",
             ZipFailed = ZipFailureFor,
-            ZipNotShown = "Explorer could not be opened on it.",
+            ZipNotShown = "Couldn't open the folder in Explorer.",
             SummaryIsProse = true,
             StepKind = StepKindFor,
             StepProgress = StepProgressFor,
@@ -272,7 +271,11 @@ namespace FanaBridge.HardwareTest
             ShowStepResults = false,
         };
 
-        internal const string CouldNotStart = "The test could not start. ";
+        /// <summary>What becomes of the wheel once a test is over or stopped: no time is promised, because none is known.</summary>
+        internal const string ResumesOnceFinished =
+            "FanaBridge resumes its wheel output once the test finishes with the wheelbase.";
+
+        internal const string CouldNotStart = "The test couldn't start. ";
 
         /// <summary>
         /// A start that did not happen, for the tester. A refusal carries
@@ -284,27 +287,27 @@ namespace FanaBridge.HardwareTest
         {
             if (ex is LabRefusal) return CouldNotStart + ex.Message;
             SimHub.Logging.Current.Warn("FanaBridge: the hardware test could not start: " + ex);
-            return CouldNotStart + "Something went wrong while the test was being set up. Nothing was sent to your wheel base. " +
-                   "The details are in SimHub's log.";
+            return CouldNotStart + "Something went wrong during setup. Nothing was sent to your wheelbase. " +
+                   "Details are in SimHub's log.";
         }
 
         internal static string ZipFailureFor(Exception ex)
         {
             SimHub.Logging.Current.Warn("FanaBridge: the hardware test's zip could not be saved: " + ex);
-            return "The zip could not be saved. If a file of that name, or a file in the results folder, is open in another program, close it and try again, or save it somewhere else. " +
-                   "The details are in SimHub's log.";
+            return "Couldn't save the zip. If that file, or one in the results folder, is open in another program, close it and try again, or save somewhere else. " +
+                   "Details are in SimHub's log.";
         }
 
         internal static string StepKindFor(StepType type)
         {
             switch (type)
             {
-                case StepType.Instruct: return "DO THIS";
-                case StepType.Observe: return "LOOK, THEN ANSWER";
-                case StepType.Set: return "SENDING A COMMAND";
-                case StepType.Blank: return "SWITCHING OFF";
+                case StepType.Instruct: return "INSTRUCTIONS";
+                case StepType.Observe: return "OBSERVE";
+                case StepType.Set: return "SENDING COMMAND";
+                case StepType.Blank: return "CLEANING UP";
                 case StepType.Wait: return "WAITING";
-                case StepType.ReadIdentity: return "CHECKING THE WHEEL BASE";
+                case StepType.ReadIdentity: return "CHECKING HARDWARE";
                 default: return "";
             }
         }
@@ -315,17 +318,17 @@ namespace FanaBridge.HardwareTest
         {
             switch (step.Type)
             {
-                case StepType.Set: return "Sending a command to the wheel base…";
-                case StepType.Blank: return "Switching off what the test lit…";
+                case StepType.Set: return "Sending command to your wheelbase…";
+                case StepType.Blank: return "Clearing test lights and displays…";
                 case StepType.Wait: return "Waiting…";
-                case StepType.ReadIdentity: return "Checking which steering wheel is fitted…";
+                case StepType.ReadIdentity: return "Checking connected hardware…";
                 default: return "";
             }
         }
 
         /// <summary>
         /// Whether a failed step may be skipped. Not one that sends to the
-        /// wheel base: the step after it asks what the command did, and a
+        /// wheelbase: the step after it asks what the command did, and a
         /// tester who skipped it would be answering about something that
         /// never happened. A step that only waits may be.
         /// </summary>
@@ -342,12 +345,11 @@ namespace FanaBridge.HardwareTest
             }
         }
 
-        /// <summary>What a tester does about a failed step that sends to the wheel base: the bundled test's own first instruction.</summary>
+        /// <summary>What a tester does about a failed step that sends to the wheelbase: the bundled test's own first instruction.</summary>
         internal const string RetryThenStop =
-            "Press R to try this step again. If it fails again, stop the test with Esc and send what you have: " +
-            "this step can't be skipped, because the next one asks what it did.";
+            "Press R to retry. If it fails again, press Esc to stop and send what you have — this step can't be skipped because the next screen asks what it did.";
 
-        internal const string RetryOrSkip = "Press R to try this step again, or S to skip it.";
+        internal const string RetryOrSkip = "Press R to retry, or S to skip it.";
 
         private static string WhatNext(Step step) => CanSkip(step) ? RetryOrSkip : RetryThenStop;
 
@@ -360,45 +362,43 @@ namespace FanaBridge.HardwareTest
         /// </summary>
         internal static string FailureFor(Step step, StepFailureKind kind, string error)
         {
-            const string waitForName = "wait for its name at the top right, then press R to try this step again. Or stop the test with Esc.";
+            const string retryOrStop = "press R to retry, or Esc to stop the test.";
+            const string waitForName = "wait for its name at the top right, then " + retryOrStop;
             switch (kind)
             {
                 case StepFailureKind.BaseNotConnected:
-                    return "The wheel base was not connected when this step came to send to it. Check that it is switched on and its USB cable is in, " +
-                           waitForName;
+                    return "The wheelbase wasn't connected when this step ran. Check power and the USB cable, " + waitForName;
 
                 // The step ran out of time with the base away. It may never
                 // have had the base, or have sent its command and lost the
                 // base before the answer: which is not known here, so
                 // nothing is said of when the base went.
                 case StepFailureKind.TimedOutWaitingForBase:
-                    return "The wheel base was not connected when this step ran out of time. Check that it is switched on and its USB cable is in, " +
-                           waitForName;
+                    return "The wheelbase wasn't connected when this step timed out. Check power and the USB cable, " + waitForName;
 
                 case StepFailureKind.AnotherBase:
-                    return "A different wheel base was connected from the one this test started on, and the test does not send to it. " +
-                           "Connect the first one again, " + waitForName;
+                    return "A different wheelbase was detected — this test only sends commands to the one it started on. Reconnect the original wheelbase, " + waitForName;
 
                 case StepFailureKind.BaseNotIdentified:
-                    return "The wheel base had only just connected and had not yet said which model it is, so the test did not send to it. " +
-                           "When it has, its name shows at the top right: then press R to try this step again. Or stop the test with Esc.";
+                    return "The wheelbase just reconnected and hasn't reported its model yet, so nothing was sent. " +
+                           "Wait for its name at the top right, then " + retryOrStop;
 
                 case StepFailureKind.NotDelivered:
-                    return "At least one part of this command did not reach the wheel base. " + WhatNext(step);
+                    return "Part of this command didn't reach the wheelbase. " + WhatNext(step);
 
                 case StepFailureKind.TimedOut:
-                    return "This step took too long and was given up. " + WhatNext(step);
+                    return "This step timed out. " + WhatNext(step);
 
                 case StepFailureKind.ItmInterrupted:
-                    return "The step was interrupted: the steering wheel was changed or the wheel base went away while it ran. " +
-                           "Put things as the last instruction left them, then press R to try this step again. Or stop the test with Esc.";
+                    return "This step was interrupted because the wheel changed or the wheelbase disconnected. " +
+                           "Restore the setup from the last instruction, then " + retryOrStop;
 
                 case StepFailureKind.ItmNotConfirmed:
-                    return "The test could not confirm that the display is showing what this step asked for. " + WhatNext(step);
+                    return "Couldn't confirm that the display updated as requested. " + WhatNext(step);
 
                 case StepFailureKind.WrongAttachment:
-                    return "The wheel base reports a different steering wheel from the one this step needs. " +
-                           "Fit what the last instruction asked for, then press R to try this step again. Or stop the test with Esc.";
+                    return "The wheelbase reports a different steering wheel than this step expects. " +
+                           "Attach the wheel from the last instruction, then " + retryOrStop;
 
                 default:
                     return "This step failed. " + WhatNext(step);
@@ -410,69 +410,72 @@ namespace FanaBridge.HardwareTest
             lock (_sync)
             {
                 if (_retired)
-                    return new LabNotice("FanaBridge is not running",
-                        "FanaBridge has been switched off or is shutting down, so the test cannot start.\n\nClose this window, and open it again once FanaBridge is running.");
+                    return new LabNotice("FanaBridge isn't running",
+                        "FanaBridge is turned off or shutting down, so the test can't start.\n\nClose this window and reopen it once FanaBridge is running.");
                 if (_session != null && !_session.Ended)
                     return new LabNotice("The last test is still finishing", StillFinishingBeforeStart);
             }
             if (_plugin.WizardActive)
                 return new LabNotice("Close the profile wizard first",
-                    "The wheel profile wizard is open, and it sends to the wheel too.\n\nClose it, then press Start again.");
+                    "The wheel profile wizard also sends to your wheel.\n\nClose it, then press Start again.");
             return null;
         }
 
-        internal const string GateLeftOffTitle = "ITM was left switched off";
+        internal const string GateLeftOffTitle = "ITM was left off";
+
+        // What stays true of the wheelbase until somebody acts, and who can.
+        private const string TurnItmBackOn =
+            "ITM stays off, even if you power-cycle the wheelbase, until something turns it back on. " +
+            "Use the ITM switch in the Fanatec App. FanaBridge also turns it on the next time it drives a telemetry display on a steering wheel attached to that wheelbase.\n\n";
 
         internal const string GateLeftOff =
-            "The test switched ITM (the telemetry mode of a Fanatec display) off on your wheel base, and could not switch it back on before it ended: " +
-            "the wheel base could not be reached, was not the one the test started on, or did not take the command.\n\n" +
-            "ITM stays off, even after the wheel base is switched off and on, until something switches it on again. " +
-            "The ITM switch in the Fanatec app does. So does FanaBridge, the next time it drives a telemetry display on a steering wheel fitted to that wheel base, if you use it for one.\n\n" +
-            "Please say in the issue that this happened.";
+            "The test turned off ITM (telemetry mode for Fanatec displays) and couldn't turn it back on before it ended: " +
+            "the wheelbase couldn't be reached, wasn't the one the test started on, or didn't take the command.\n\n" +
+            TurnItmBackOn +
+            "Please mention this in the GitHub issue.";
 
         /// <summary>
-        /// The same, for a test that finished with the wheel base some time
+        /// The same, for a test that finished with the wheelbase some time
         /// after the person was told it was still finishing. Another test
         /// can have been started by the time this is read, so it begins by
         /// saying which test it is about.
         /// </summary>
         internal static string GateLeftOffLateFor(DateTime started) =>
-            "This is about the hardware test that was started at " + started.ToString("t") + ".\n\n" + GateLeftOff;
+            "This is about the hardware test you started at " + started.ToString("t") + ".\n\n" + GateLeftOff;
 
         /// <summary>The same, for a test that FanaBridge had to end because it was being switched off or SimHub was closing.</summary>
         internal const string GateLeftOffAtShutdown =
-            "A hardware test was running when FanaBridge was switched off or SimHub was closed. The test had switched ITM (the telemetry mode of a Fanatec display) off on your wheel base, or was doing so, " +
-            "and FanaBridge could not switch it back on before it closed its connection: the wheel base could not be reached, was not the one the test started on, did not take the command, " +
-            "or a command of the test's was still being sent.\n\n" +
-            "ITM stays off, even after the wheel base is switched off and on, until something switches it on again. " +
-            "The ITM switch in the Fanatec app does. So does FanaBridge, the next time it drives a telemetry display on a steering wheel fitted to that wheel base, if you use it for one.\n\n" +
-            "If you ran the test for a GitHub issue, please say there that this happened.";
+            "FanaBridge was turned off, or SimHub closed, during a hardware test. The test had turned off ITM (telemetry mode for Fanatec displays), or was doing so, " +
+            "and FanaBridge couldn't turn it back on before disconnecting: the wheelbase couldn't be reached, wasn't the one the test started on, didn't take the command, " +
+            "or one of the test's commands was still being sent.\n\n" +
+            TurnItmBackOn +
+            "If you ran the test for a GitHub issue, please mention this there.";
 
         // What is still going on is not known here (the hand-over, a step,
         // the tidying up afterwards or the files), nor how long it takes, so
         // neither is named and no time is promised.
         internal const string StillFinishing =
-            "The test is still finishing. FanaBridge takes your wheel back once the test has finished with the wheel base.\n\n" +
-            "Until then you can't start another test, and the results can't be saved as a zip: the \"Save as a zip\" button becomes available when they can. " +
-            "If that does not happen, switch the wheel base off and on.";
+            "The test is still finishing. " + ResumesOnceFinished + "\n\n" +
+            "Until then you can't start another test or save the results. The \"Save as zip\" button turns on when they're ready. " +
+            "If it never does, turn the wheelbase off and on.";
 
         internal const string StillFinishingBeforeStart =
-            "The last test is still finishing, and FanaBridge does not have your wheel back yet.\n\n" +
-            "Try again when it has. If this message keeps coming, switch the wheel base off and on.";
+            "FanaBridge hasn't resumed its wheel output yet.\n\n" +
+            "Try again shortly. If this message keeps appearing, turn the wheelbase off and on.";
 
         public ILabHostSession Open(LabSessionInfo session, Action<string> log)
         {
             lock (_sync)
             {
                 if (_retired)
-                    throw new LabRefusal("FanaBridge has been switched off or is shutting down.");
+                    throw new LabRefusal("FanaBridge is turned off or shutting down.");
                 // Two tests never have the base at once, and FanaBridge's
                 // output is not paused twice over.
                 if (_session != null && !_session.Ended)
-                    throw new LabRefusal("The last test is still finishing. Try again when it has.");
+                    throw new LabRefusal("The last test is still finishing. Try again shortly.");
 
                 var wheelbase = _plugin.Wheelbase ?? throw new LabRefusal(
-                    "FanaBridge has not started its connection to the wheel base yet. Try again when Device Status shows your wheel base.");
+                    "FanaBridge hasn't connected to your wheelbase yet. Try again once Device Status shows it.");
 
                 // One look at the connection decides which base this session
                 // is for and whether the test may run on it. The session
@@ -498,22 +501,18 @@ namespace FanaBridge.HardwareTest
         // during the test is recorded without its content; and the note left
         // when a trace was already running names a file, not a path.
         internal const string WhatTheFolderHolds =
-            "The folder holds the test's steps, your answers and notes, every report sent to and received from the wheel base " +
-            "from the moment FanaBridge stopped driving your wheel until the test ended, which wheel base and steering wheel were connected, " +
-            "and which versions of FanaBridge and SimHub ran it. It holds nothing else from your PC: " +
-            "none of your file or folder names, no account or computer name, and nothing from a game.";
+            "What's included: the test steps, USB traffic for this test, your answers and notes, connected Fanatec hardware, and your FanaBridge and SimHub versions. " +
+            "No account names, file paths, or game data are included.";
 
         /// <summary>
         /// What the folder holds when the session was recorded into a trace
         /// that was already running: the reports are not in it, and the zip
-        /// alone does not show what the wheel base was sent.
+        /// alone does not show what the wheelbase was sent.
         /// </summary>
         internal const string WhatTheFolderHoldsWithoutItsTrace =
-            "The folder holds the test's steps, your answers and notes, which wheel base and steering wheel were connected, " +
-            "and which versions of FanaBridge and SimHub ran it. It does not hold the reports sent to and received from the wheel base: " +
-            "a HID trace was already being recorded when the test started (FANABRIDGE_TRACE is set), so they went into that trace, " +
-            "and the file " + TraceNoteFile + " in the folder names it. Send that trace file as well as the zip. " +
-            "Unlike the folder, that trace is not limited to the test: it holds everything FanaBridge sent and received while it was being recorded.";
+            "What's included: the test steps, your answers and notes, connected Fanatec hardware, and your FanaBridge and SimHub versions — but not the USB traffic. " +
+            "FANABRIDGE_TRACE was already recording a HID trace, so the traffic was written there; " + TraceNoteFile + " inside the zip names that file. " +
+            "Note that this trace covers everything FanaBridge sent and received while recording, not just this test.";
 
         /// <summary>What the finished screen says: what to do with the result, then the answers that were saved.</summary>
         public string Summarize(string sessionDirectory)
@@ -536,9 +535,9 @@ namespace FanaBridge.HardwareTest
                 session = null;
             string incomplete = session?.RecordProblem == null ? "" :
                 "The record of this test is incomplete: " + session.RecordProblem + ". " +
-                "Send the results all the same and say so in the issue; you may be asked to run the test again.\n\n";
+                "Please send it anyway and mention this in the issue. You may be asked to run the test again.\n\n";
 
-            // Known only once the test has finished with the wheel base,
+            // Known only once the test has finished with the wheelbase,
             // which can be after this screen was first filled: it is filled
             // again then (GateLeftOffLate).
             string gate = session != null && session.Ended && session.Rig.GateLeftOff
@@ -551,21 +550,20 @@ namespace FanaBridge.HardwareTest
             // not taking anything back.
             string wheel = retired ? ""
                 : _plugin.HardwareTestActive
-                    ? "FanaBridge takes your wheel back once the test has finished with the wheel base.\n\n"
-                    : "FanaBridge has taken your wheel back.\n\n";
+                    ? ResumesOnceFinished + "\n\n"
+                    : "FanaBridge has resumed its wheel output.\n\n";
 
             return
                 gate +
                 incomplete +
-                wheel +
-                "To send the results:\n" +
-                "1. Press \"" + Wording.ZipButton + "\" below and choose where to save it. The zip is then shown in Explorer.\n" +
-                "2. Attach that zip to the GitHub issue you were asked to run this test for. " +
-                "If nobody asked, open a new issue from FanaBridge's settings page and attach it there.\n" +
-                (traceIsElsewhere ? "3. Attach the trace file named in " + TraceNoteFile + " as well: the reports are in it, not in the zip.\n" : "") +
+                "Next steps:\n" +
+                "1. Click \"" + Wording.ZipButton + "\" below to save your results.\n" +
+                "2. Attach the zip file to the GitHub issue that requested this test (or open a new issue from FanaBridge's Settings page).\n" +
+                (traceIsElsewhere ? "3. Also attach the trace file named in " + TraceNoteFile + " — the USB traffic is in that file rather than the zip.\n" : "") +
                 "\n" +
                 (traceIsElsewhere ? WhatTheFolderHoldsWithoutItsTrace : WhatTheFolderHolds) + "\n\n" +
-                (answers.Length > 0 ? "What was saved:\n\n" + answers : "");
+                wheel +
+                (answers.Length > 0 ? "Saved in " + AnswersFile + ":\n\n" + answers : "");
         }
 
         /// <summary>
@@ -653,7 +651,7 @@ namespace FanaBridge.HardwareTest
         }
 
         /// <summary>
-        /// A session has finished with the wheel base after the person was
+        /// A session has finished with the wheelbase after the person was
         /// told only that it was still finishing, and it left ITM switched
         /// off. They are told now: on the finished screen if that is what
         /// the window shows, in a dialog over the window if it has moved on,
@@ -687,7 +685,7 @@ namespace FanaBridge.HardwareTest
                     posted.Aborted += (s, e) => Keep();
                     if (posted.Status != System.Windows.Threading.DispatcherOperationStatus.Aborted)
                     {
-                        SimHub.Logging.Current.Warn("FanaBridge: a hardware test ended with ITM left switched off on the wheel base.");
+                        SimHub.Logging.Current.Warn("FanaBridge: a hardware test ended with ITM left switched off on the wheelbase.");
                         return;
                     }
                 }
@@ -831,7 +829,7 @@ namespace FanaBridge.HardwareTest
         private volatile bool _neverBegan;
         private volatile bool _quiet;
         private volatile string? _startNote;
-        private volatile LabStatus _status = new LabStatus("Getting the wheel base ready…", ok: null);
+        private volatile LabStatus _status = new LabStatus("Preparing wheelbase…", ok: null);
         private int _disposed;
 
         // Guards _ended and _waitedOut together: whether the person was told
@@ -893,8 +891,8 @@ namespace FanaBridge.HardwareTest
                     _log("The file that records the test could not be created: " + (own.FaultReason ?? "it did not open in time"));
                     own.Close(TimeSpan.FromSeconds(1));
                     throw new LabRefusal(
-                        "The file that records the test could not be created in the results folder. Nothing was sent to your wheel base. " +
-                        "Check that there is room on the disk; the details are in SimHub's log.");
+                        "The test's trace file couldn't be created in the results folder. Nothing was sent to your wheelbase. " +
+                        "Check your free disk space. Details are in SimHub's log.");
                 }
                 _trace = _ownTrace = own;
             }
@@ -904,8 +902,8 @@ namespace FanaBridge.HardwareTest
                 {
                     _log("The HID trace that is switched on has no open file: " + (running.FaultReason ?? "it did not open in time"));
                     throw new LabRefusal(
-                        "A HID trace is already switched on (FANABRIDGE_TRACE) and its file is not open. Nothing was sent to your wheel base. " +
-                        "The details are in SimHub's log.");
+                        "A HID trace is already on (FANABRIDGE_TRACE), but its file isn't open. Nothing was sent to your wheelbase. " +
+                        "Details are in SimHub's log.");
                 }
                 _trace = running;
                 _droppedBefore = running.Dropped;
@@ -916,11 +914,11 @@ namespace FanaBridge.HardwareTest
                     // nobody else's business, and can hold an account name.
                     string? file = _trace.Path == null ? null : Path.GetFileName(_trace.Path);
                     File.WriteAllText(Path.Combine(info.Directory, PluginLabHost.TraceNoteFile),
-                        "A HID trace was already being recorded when this test started (FANABRIDGE_TRACE is set), " +
-                        "so the test was recorded into that trace and no trace file was written to this folder.\r\n\r\n" +
-                        "The trace is the file " + (file ?? "that FANABRIDGE_TRACE's folder holds") +
-                        ", in the folder FANABRIDGE_TRACE names.\r\n\r\n" +
-                        "This folder alone does not show what the wheel base was sent: send that trace file together with it.\r\n");
+                        "A HID trace was already recording when this test started (FANABRIDGE_TRACE is set), " +
+                        "so this test was written to that trace instead of a separate file in this folder.\r\n\r\n" +
+                        "Trace file: " + (file ?? "(in your FANABRIDGE_TRACE folder)") +
+                        " (inside the folder set by FANABRIDGE_TRACE).\r\n\r\n" +
+                        "This folder alone does not contain the USB traffic — please attach that trace file alongside this zip.\r\n");
                 }
                 catch (IOException ex) { _log("The note about the trace could not be written: " + ex.Message); }
                 catch (UnauthorizedAccessException ex) { _log("The note about the trace could not be written: " + ex.Message); }
@@ -946,10 +944,10 @@ namespace FanaBridge.HardwareTest
             _thread = new Thread(Loop) { IsBackground = true, Name = "FanaBridge hardware test" };
         }
 
-        /// <summary>How long <see cref="Dispose"/> waits for the session to finish with the wheel base.</summary>
+        /// <summary>How long <see cref="Dispose"/> waits for the session to finish with the wheelbase.</summary>
         internal int StopTimeoutMs { get; set; } = 3000;
 
-        /// <summary>How long plugin teardown waits for the session to finish with the wheel base.</summary>
+        /// <summary>How long plugin teardown waits for the session to finish with the wheelbase.</summary>
         internal int TeardownTimeoutMs { get; set; } = 3000;
 
         /// <summary>
@@ -1006,7 +1004,7 @@ namespace FanaBridge.HardwareTest
         internal DateTime StartedAt { get; } = DateTime.Now;
 
         /// <summary>
-        /// True once the session has finished with the wheel base: it is back
+        /// True once the session has finished with the wheelbase: it is back
         /// with the plugin, or the plugin has gone. The session's files can
         /// take a little longer (<see cref="FilesClosed"/>).
         /// </summary>
@@ -1050,8 +1048,8 @@ namespace FanaBridge.HardwareTest
                 catch (Exception ex)
                 {
                     _neverBegan = true;
-                    _status = new LabStatus("The test could not start", ok: false);
-                    _log("The test could not take the wheel base: " + ex);
+                    _status = new LabStatus("The test couldn't start", ok: false);
+                    _log("The test could not take the wheelbase: " + ex);
                     _trace.Mark("lab.start-failed", ("error", ex.Message), ("fanabridgeStopped", _quiet));
                     if (lent)
                     {
@@ -1061,7 +1059,7 @@ namespace FanaBridge.HardwareTest
                         lent = false;
                         StopRecording();
                         try { _plugin.TakeBackFromHardwareTest(); }
-                        catch (Exception undo) { _log("Handing the wheel base back failed: " + undo.Message); }
+                        catch (Exception undo) { _log("Handing the wheelbase back failed: " + undo.Message); }
                     }
                     _ready.TrySetException(new LabRefusal(StartFailure(ex, _quiet), ex));
                     return;
@@ -1075,7 +1073,7 @@ namespace FanaBridge.HardwareTest
                     _neverBegan = true;
                     _status = new LabStatus("The test was stopped before it began", ok: false);
                     _trace.Mark("lab.start-cancelled", ("teardown", _forTeardown));
-                    _ready.TrySetException(new LabRefusal("The test was stopped before it began. Nothing of the test's was sent to your wheel base."));
+                    _ready.TrySetException(new LabRefusal("The test was stopped before it began. None of its commands were sent to your wheelbase."));
                     return;
                 }
                 _ready.TrySetResult(true);
@@ -1107,7 +1105,7 @@ namespace FanaBridge.HardwareTest
                 }
                 catch (Exception ex)
                 {
-                    _log("Leaving the wheel base tidy failed: " + ex.Message);
+                    _log("Leaving the wheelbase tidy failed: " + ex.Message);
                 }
                 finally
                 {
@@ -1127,7 +1125,7 @@ namespace FanaBridge.HardwareTest
                     if (lent && !_forTeardown)
                     {
                         try { _plugin.TakeBackFromHardwareTest(); }
-                        catch (Exception ex) { _log("Handing the wheel base back failed: " + ex.Message); }
+                        catch (Exception ex) { _log("Handing the wheelbase back failed: " + ex.Message); }
                     }
                     _ready.TrySetCanceled();   // never reached the hand-over at all
 
@@ -1190,17 +1188,17 @@ namespace FanaBridge.HardwareTest
         {
             var snap = _wheelbase.Snapshot;
             if (!reachable || !snap.Connected || match == BaseMatch.NotConnected)
-                return new LabStatus("Wheel base not connected", ok: false);
+                return new LabStatus("Wheelbase not connected", ok: false);
             if (match == BaseMatch.Different)
-                return new LabStatus("A different wheel base is connected. Connect the one this test started on", ok: false);
+                return new LabStatus("Different wheelbase connected — reconnect the original", ok: false);
             if (match == BaseMatch.NotYetIdentified)
-                return new LabStatus("Wheel base connected, waiting for it to say which it is…", ok: false);
+                return new LabStatus("Identifying wheelbase…", ok: false);
 
-            string wheel = !snap.IdentityStable ? "checking the steering wheel…"
+            string wheel = !snap.IdentityStable ? "checking steering wheel…"
                 : !snap.WheelDetected ? "no steering wheel"
-                : (snap.AttachmentFriendlyName ?? snap.WheelCode ?? "a steering wheel FanaBridge does not recognise") +
+                : (snap.AttachmentFriendlyName ?? snap.WheelCode ?? "unrecognized steering wheel") +
                   (snap.ModuleCode != null ? " + " + (snap.ModuleFriendlyName ?? snap.ModuleCode) : "");
-            return new LabStatus((snap.BaseFriendlyName ?? snap.ProductName ?? "Wheel base") + " · " + wheel, ok: true);
+            return new LabStatus((snap.BaseFriendlyName ?? snap.ProductName ?? "Wheelbase") + " · " + wheel, ok: true);
         }
 
         /// <summary>Whether the plugin's connection is on the base this session started on.</summary>
@@ -1242,11 +1240,11 @@ namespace FanaBridge.HardwareTest
                     case BaseMatch.Same:
                         break;
                     case BaseMatch.NotConnected:
-                        throw new LabRefusal("The wheel base was disconnected while the test was starting.");
+                        throw new LabRefusal("The wheelbase disconnected while the test was starting.");
                     case BaseMatch.NotYetIdentified:
-                        throw new LabRefusal("The wheel base reconnected while the test was starting, and has not yet said which model it is.");
+                        throw new LabRefusal("The wheelbase reconnected while the test was starting and hasn't reported its model yet.");
                     default:
-                        throw new LabRefusal("The wheel base that is connected now is not the one that was connected when you pressed Start.");
+                        throw new LabRefusal("The connected wheelbase isn't the one that was connected when you pressed Start.");
                 }
             }
             if (_ownTrace != null)
@@ -1259,11 +1257,11 @@ namespace FanaBridge.HardwareTest
         private static string StartFailure(Exception ex, bool fanabridgeHadStopped)
         {
             string what = ex is LabRefusal ? ex.Message
-                : ex is TimeoutException ? "FanaBridge was still sending to your wheel and did not finish in time."
-                : "Something went wrong while FanaBridge was handing the wheel base over to the test. The details are in SimHub's log.";
+                : ex is TimeoutException ? "FanaBridge was still sending to your wheel and didn't finish in time."
+                : "Something went wrong while preparing your wheelbase for the test. Details are in SimHub's log.";
             return what + (fanabridgeHadStopped
-                ? " FanaBridge had already stopped driving your wheel to make way for the test, and has now taken it back."
-                : " Nothing was sent to your wheel base for the test, and FanaBridge carries on as before.");
+                ? " FanaBridge had already paused its wheel output for the test and has now resumed it."
+                : " Nothing was sent to your wheelbase for the test, and FanaBridge is running as before.");
         }
 
         // What the hand-over came to goes into the trace, and into the
@@ -1276,7 +1274,7 @@ namespace FanaBridge.HardwareTest
                 ("blanked", handOver.Blanked), ("blankReports", handOver.BlankReports),
                 ("blankNotDelivered", handOver.BlankReportsNotDelivered), ("blankErrors", handOver.BlankErrors));
             if (handOver.Clean) return;
-            _startNote = "not clean: FanaBridge's own blank before the test did not all reach the wheel base (" +
+            _startNote = "not clean: FanaBridge's own blank before the test did not all reach the wheelbase (" +
                          handOver.BlankReportsNotDelivered + " of " + handOver.BlankReports + " reports not delivered" +
                          (handOver.BlankErrors > 0 ? ", " + handOver.BlankErrors + " errors" : "") +
                          "), so something FanaBridge was showing may still have been showing";
@@ -1326,22 +1324,22 @@ namespace FanaBridge.HardwareTest
                 if (_ownTrace != null)
                 {
                     if (_traceCloseThrew)
-                        trace = "the file that records it could not be closed";
+                        trace = "the trace file couldn't be closed";
                     else if (!traceClosed)
-                        trace = "the file that records it was still being written when the results were made ready, so it may be cut short";
+                        trace = "the trace file was still being written when the results became ready, so it may be cut short";
                     else if (_ownTrace.Faulted)
-                        trace = "its file could not be written to the end";
+                        trace = "the trace file couldn't be completely written";
                     else if (_ownTrace.Dropped > 0)
-                        trace = _ownTrace.Dropped + " of its entries were lost because they came faster than they could be written";
+                        trace = _ownTrace.Dropped + " trace entries were dropped because events arrived faster than they could be written";
                 }
                 else if (_trace.Faulted)
-                    trace = "the trace that was already running stopped being written";
+                    trace = "the existing HID trace stopped writing";
                 else if (_trace.Dropped > _droppedBefore)
-                    trace = (_trace.Dropped - _droppedBefore) + " of its entries were lost because they came faster than they could be written";
+                    trace = (_trace.Dropped - _droppedBefore) + " trace entries were dropped because events arrived faster than they could be written";
             }
             catch (Exception ex)
             {
-                trace = "the file that records it could not be checked";
+                trace = "the trace file couldn't be verified";
                 _log("Checking the trace failed: " + ex.Message);
             }
 
@@ -1354,7 +1352,7 @@ namespace FanaBridge.HardwareTest
                     var about = new List<KeyValuePair<string, string>>
                     {
                         new KeyValuePair<string, string>("FanaBridge", BuildIdentity.Full),
-                        new KeyValuePair<string, string>("Wheel base", _startedOn),
+                        new KeyValuePair<string, string>("Wheelbase", _startedOn),
                     };
                     if (_startNote != null)
                         about.Add(new KeyValuePair<string, string>("Start", _startNote));
@@ -1366,7 +1364,7 @@ namespace FanaBridge.HardwareTest
             catch (Exception ex)
             {
                 // Without them the folder does not say what the person saw.
-                answers = "your answers could not be saved as text (" + PluginLabHost.AnswersFile + ")";
+                answers = "your answers couldn't be saved to " + PluginLabHost.AnswersFile;
                 _log("Saving the answers failed: " + ex.Message);
             }
 
@@ -1380,7 +1378,7 @@ namespace FanaBridge.HardwareTest
 
         private bool Unstarted => (_thread.ThreadState & ThreadState.Unstarted) != 0;
 
-        // Waits for the session to finish with the wheel base. Not for its
+        // Waits for the session to finish with the wheelbase. Not for its
         // thread: that can go on closing a slow file afterwards.
         private bool WaitUntilEnded(int timeoutMs) => Unstarted || _done.Wait(timeoutMs);
 
@@ -1410,7 +1408,7 @@ namespace FanaBridge.HardwareTest
             if (!ended)
             {
                 Problem = new LabNotice("The test is still finishing", PluginLabHost.StillFinishing);
-                _log("The test has not finished with the wheel base yet; it leaves it tidy when it has.");
+                _log("The test has not finished with the wheelbase yet; it leaves it tidy when it has.");
             }
             else if (Rig.GateLeftOff)
             {
@@ -1463,7 +1461,7 @@ namespace FanaBridge.HardwareTest
             bool stopped = WaitUntilEnded(TeardownTimeoutMs);
             if (!stopped)
                 SimHub.Logging.Current.Warn(
-                    "FanaBridge: a hardware test had not finished with the wheel base when FanaBridge shut down. What the test lit may be left on.");
+                    "FanaBridge: a hardware test had not finished with the wheelbase when FanaBridge shut down. What the test lit may be left on.");
 
             switch (Rig.SealAndSettleGate())
             {
@@ -1473,7 +1471,7 @@ namespace FanaBridge.HardwareTest
                     break;
                 case GateSettlement.LeftOff:
                     SimHub.Logging.Current.Warn(
-                        "FanaBridge: the hardware test had left ITM switched off, and the wheel base it was switched off on could not be reached to switch it back on. " +
+                        "FanaBridge: the hardware test had left ITM switched off, and the wheelbase it was switched off on could not be reached to switch it back on. " +
                         "It stays off until FanaBridge next drives an ITM display on that base, or the ITM switch in the Fanatec app is used.");
                     HardwareTestNotices.Add(new LabNotice(PluginLabHost.GateLeftOffTitle, PluginLabHost.GateLeftOffAtShutdown));
                     break;

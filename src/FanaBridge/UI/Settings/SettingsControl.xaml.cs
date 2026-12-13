@@ -1116,11 +1116,11 @@ namespace FanaBridge.UI.Settings
 
         // What went wrong is in the log, in a developer's words. A test that
         // was running has been told to stop; it can still be finishing with
-        // the wheel base, so nothing is said of the wheel being back.
+        // the wheelbase, so nothing is said of the wheel being back.
         internal const string HardwareTestWindowFailed =
-            "The hardware test window could not be opened, or closed because of an error. " +
-            "If a test was running, it has been stopped, and FanaBridge takes your wheel back once the test has finished with the wheel base.\n\n" +
-            "The details are in SimHub's log. If it keeps happening, please open a GitHub issue and say what you did.";
+            "The hardware test window couldn't open, or closed unexpectedly. " +
+            "If a test was running, it has been stopped. " + FanaBridge.HardwareTest.PluginLabHost.ResumesOnceFinished + "\n\n" +
+            "Details are in SimHub's log. If this keeps happening, please open a GitHub issue and describe what you did.";
 
         private const string CopyLinkLabel = "Copy Debug Info";
         private DispatcherTimer _copyFlashTimer;
@@ -1513,8 +1513,8 @@ namespace FanaBridge.UI.Settings
             if (Plugin?.HardwareTestActive != true)
                 return false;
             MessageBox.Show(
-                "A hardware test is running, and it needs the wheel base to itself. Try again when it has finished.",
-                "Hardware test running", MessageBoxButton.OK, MessageBoxImage.Information);
+                "A hardware test is currently using your wheelbase. Try again once it finishes.",
+                "Hardware Test Running", MessageBoxButton.OK, MessageBoxImage.Information);
             return true;
         }
 

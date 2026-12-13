@@ -19,7 +19,7 @@ namespace FanaBridge.Lab.Hosting
         public string Heading { get; set; } = "FanaBridge Hardware Lab";
 
         /// <summary>The line under the heading.</summary>
-        public string Intro { get; set; } = "Pick a scenario. Everything you do is timestamped in the HID trace.";
+        public string Intro { get; set; } = "Pick a scenario. Each step is timestamped in the HID trace.";
 
         /// <summary>
         /// The caption of the box that names the run, or null for no box. With
@@ -28,7 +28,7 @@ namespace FanaBridge.Lab.Hosting
         public string? LabelPrompt { get; set; } = "Build under test";
 
         /// <summary>The tooltip on that box.</summary>
-        public string LabelToolTip { get; set; } = "main, pr-147 … names this session in the diff";
+        public string LabelToolTip { get; set; } = "Names this session in the diff, e.g. main or pr-147";
 
         /// <summary>
         /// What a scenario's mode is called in its badge, or null to leave the
@@ -44,13 +44,13 @@ namespace FanaBridge.Lab.Hosting
         public string StopButton { get; set; } = "Abort";
 
         /// <summary>The question asked before a run is stopped early.</summary>
-        public string StopQuestion { get; set; } = "Stop this session? What was recorded so far is kept.";
+        public string StopQuestion { get; set; } = "Stop this session? Everything recorded so far will be saved.";
 
         /// <summary>The caption of that question.</summary>
         public string StopCaption { get; set; } = "Abort";
 
         /// <summary>The line under "Paused".</summary>
-        public string PausedHint { get; set; } = "Press P to resume. No steps run while paused.";
+        public string PausedHint { get; set; } = "Press P to resume.";
 
         /// <summary>The heading when every step was done.</summary>
         public string CompleteTitle { get; set; } = "Session complete";
@@ -101,7 +101,7 @@ namespace FanaBridge.Lab.Hosting
         /// own message. A <see cref="LabRefusal"/> carries words that were
         /// written for the person.
         /// </summary>
-        public Func<Exception, string> StartFailure { get; set; } = ex => "The session could not start: " + ex.Message;
+        public Func<Exception, string> StartFailure { get; set; } = ex => "The session couldn't start: " + ex.Message;
 
         /// <summary>Shown under the list while the host gets ready for the first step.</summary>
         public string GettingReady { get; set; } = "Getting ready…";
@@ -121,12 +121,12 @@ namespace FanaBridge.Lab.Hosting
         {
             switch (type)
             {
-                case StepType.Instruct: return "DO THIS";
-                case StepType.Observe: return "LOOK, THEN ANSWER";
-                case StepType.Set: return "SETTING A KNOWN STATE";
+                case StepType.Instruct: return "INSTRUCTIONS";
+                case StepType.Observe: return "OBSERVE";
+                case StepType.Set: return "SETTING KNOWN STATE";
                 case StepType.Blank: return "BLANKING";
                 case StepType.Wait: return "WAITING";
-                case StepType.ReadIdentity: return "READING WHAT THE BASE REPORTS";
+                case StepType.ReadIdentity: return "READING WHEELBASE";
                 default: return "SOFTWARE EVENT";
             }
         }
@@ -139,34 +139,34 @@ namespace FanaBridge.Lab.Hosting
                 case StepType.Set: return "Setting " + s.Output + "…";
                 case StepType.Blank: return "Blanking " + s.Output + "…";
                 case StepType.Wait: return "Waiting…";
-                case StepType.ReadIdentity: return "Reading the identity…";
+                case StepType.ReadIdentity: return "Reading what's connected…";
                 default:
                     switch (s.Action)
                     {
-                        case "usbRestart": return "Restarting the base's USB device…";
-                        case "usbDisable": return "Disabling the base's USB device…";
-                        case "usbEnable": return "Enabling the base's USB device…";
+                        case "usbRestart": return "Restarting the wheelbase's USB device…";
+                        case "usbDisable": return "Disabling the wheelbase's USB device…";
+                        case "usbEnable": return "Enabling the wheelbase's USB device…";
                         case "startSimHub": return "Starting SimHub with the trace on…";
                         case "stopSimHub": return "Closing SimHub…";
                         case "restartSimHub": return "Restarting SimHub…";
-                        case "labDisconnect": return "Closing the lab's connection to the base…";
-                        case "labReconnect": return "Reconnecting to the base…";
+                        case "labDisconnect": return "Disconnecting the lab from the wheelbase…";
+                        case "labReconnect": return "Reconnecting to the wheelbase…";
                         default: return s.Action ?? "";
                     }
             }
         }
 
         /// <summary>Shown beside the zip button while the session's files are not yet closed.</summary>
-        public string ZipNotYet { get; set; } = "Still finishing. The zip can be saved when it has.";
+        public string ZipNotYet { get; set; } = "Still finishing up — you can save the zip once it's ready.";
 
         /// <summary>What the person is told when a zip could not be written, given what was thrown.</summary>
-        public Func<Exception, string> ZipFailed { get; set; } = ex => "The zip could not be written: " + ex.Message;
+        public Func<Exception, string> ZipFailed { get; set; } = ex => "Couldn't save the zip: " + ex.Message;
 
         /// <summary>
         /// Added to the line that says where the zip was saved, when it was
         /// saved and could then not be shown in Explorer.
         /// </summary>
-        public string ZipNotShown { get; set; } = "Explorer could not show it.";
+        public string ZipNotShown { get; set; } = "Couldn't open the folder in Explorer.";
 
         /// <summary>
         /// True when <see cref="ILabHost.Summarize"/> returns sentences for a

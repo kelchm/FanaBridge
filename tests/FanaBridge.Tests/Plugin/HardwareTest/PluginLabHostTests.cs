@@ -165,7 +165,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.NotEmpty(host.Capabilities.Missing(Scenario.Load(Path.Combine(scenarios, "facts-2-usb-and-power.json"))));
         }
 
-        // ── Which wheel base a test is for ───────────────────────────────
+        // ── Which wheelbase a test is for ───────────────────────────────
 
         private const string ForPodium =
             "{\"id\":\"probe\",\"title\":\"A probe\",\"mode\":\"standalone\",\"wheelbases\":[\"PDD1\",\"PDD2\"],\"steps\":[" +
@@ -180,7 +180,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
             string? why = host.WhyNotNow(scenario);
 
-            Assert.Equal("This test is for a Podium DD1 or Podium DD2. The wheel base connected is a ClubSport DD+.", why);
+            Assert.Equal("This test requires a Podium DD1 or Podium DD2. Connected: ClubSport DD+.", why);
             // Refused again at Start, whatever the list showed, and before anything is lent.
             var refused = Assert.Throws<LabRefusal>(() => Start(host));
             Assert.Equal(why, refused.Message);
@@ -210,7 +210,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
             string? why = host.WhyNotNow(host.Scenarios()[0].Scenario!);
 
-            Assert.StartsWith("This test is for a Podium DD1 or Podium DD2. No wheel base is connected", why);
+            Assert.StartsWith("This test requires a Podium DD1 or Podium DD2. No wheelbase detected", why);
         }
 
         [Fact]
@@ -277,7 +277,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Equal(new[] { "PDD1", "PDD1_PS4", "PDD2" }, scenario.Wheelbases);
             var host = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root, anyBase: false);
             Assert.Equal(
-                "This test is for a Podium DD1, Podium DD1 (PS4) or Podium DD2. The wheel base connected is a ClubSport DD+.",
+                "This test requires a Podium DD1, Podium DD1 (PS4), or Podium DD2. Connected: ClubSport DD+.",
                 host.WhyNotNow(scenario));
             Assert.Null(new PluginLabHost(Bench.WithWheel(Gt3, "PDD1_PS4").Plugin, _root, anyBase: false).WhyNotNow(scenario));
         }
@@ -292,8 +292,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Null(words.ModeName(ScenarioMode.Standalone));
             Assert.NotNull(words.ZipButton);
             Assert.True(words.SummaryIsProse);
-            Assert.Contains("stops driving your wheel", host.StartNotice);
-            Assert.Contains("during a race", host.StartNotice);
+            Assert.Contains("FanaBridge pauses its wheel LED and display output", host.StartNotice);
+            Assert.Contains("Don't run while driving", host.StartNotice);
             // Where the raw results are kept is shown at the end; the zip goes where the tester chooses.
             Assert.DoesNotContain(_root, host.StartNotice);
             foreach (string text in new[] { words.WindowTitle, words.Heading, words.Intro, words.StopQuestion, words.CompleteTitle, words.StoppedTitle, host.StartNotice })
@@ -307,7 +307,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         // ── What a tester reads ──────────────────────────────────────────
 
         // What FanaBridge does to the wheel around a test is said as it is:
-        // it stops driving it and takes it back. Not that lights go out
+        // it pauses its output and resumes it. Not that lights go out
         // (buttons keep the colours the wheel powers on with) or come back
         // (there may be no device switched on to drive), and not how long
         // anything takes.
@@ -345,21 +345,25 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 Assert.DoesNotContain("A step was still running", text);
                 Assert.DoesNotContain("finishing a step", text);
             }
-            Assert.Contains("stops driving your wheel, and takes it back once the test has finished with the wheel base", host.StartNotice);
-            Assert.Contains("FanaBridge takes your wheel back once the test has finished with the wheel base", words.StopQuestion);
-            Assert.Contains("FanaBridge takes your wheel back once the test has finished with the wheel base", PluginLabHost.StillFinishing);
-            Assert.Contains("FanaBridge takes your wheel back once the test has finished with the wheel base",
+            Assert.Contains("pauses its wheel LED and display output while the test runs, then resumes", host.StartNotice);
+            Assert.Equal("FanaBridge resumes its wheel output once the test finishes with the wheelbase.", PluginLabHost.ResumesOnceFinished);
+            Assert.Contains(PluginLabHost.ResumesOnceFinished, words.StopQuestion);
+            Assert.Contains(PluginLabHost.ResumesOnceFinished, PluginLabHost.StillFinishing);
+            Assert.Contains(PluginLabHost.ResumesOnceFinished,
                 FanaBridge.UI.Settings.SettingsControl.HardwareTestWindowFailed);
-            Assert.StartsWith("FanaBridge has taken your wheel back.", idle);
-            Assert.StartsWith("FanaBridge takes your wheel back once the test has finished with the wheel base.", busy);
+            Assert.StartsWith("Next steps:\n1. Click \"" + words.ZipButton + "\"", idle);
+            Assert.Contains("FanaBridge has resumed its wheel output.", idle);
+            Assert.DoesNotContain(PluginLabHost.ResumesOnceFinished, idle);
+            Assert.Contains(PluginLabHost.ResumesOnceFinished, busy);
+            Assert.DoesNotContain("has resumed", busy);
             Assert.Contains(PluginLabHost.WhatTheFolderHolds, idle);
 
             // A plugin that is shutting down takes nothing back, and says nothing of the kind.
             bench.Plugin.LendToHardwareTest();
             host.EndForTeardown();
             string goingAway = host.Summarize(_root);
-            Assert.DoesNotContain("your wheel back", goingAway);
-            Assert.StartsWith("To send the results:", goingAway);
+            Assert.DoesNotContain("resume", goingAway);
+            Assert.StartsWith("Next steps:", goingAway);
         }
 
         // What went wrong when a start fails, or a zip cannot be saved, is
@@ -372,15 +376,15 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             var words = host.Wording;
             var error = new UnauthorizedAccessException(@"Access to the path 'C:\Users\someone\Documents\FanaBridge' is denied.");
 
-            Assert.Equal("The test could not start. This test is for a Podium DD2.", words.StartFailure(new LabRefusal("This test is for a Podium DD2.")));
+            Assert.Equal("The test couldn't start. This test is for a Podium DD2.", words.StartFailure(new LabRefusal("This test is for a Podium DD2.")));
             foreach (string told in new[] { words.StartFailure(error), words.ZipFailed(error) })
             {
                 Assert.DoesNotContain("someone", told);
                 Assert.DoesNotContain("Access to the path", told);
                 Assert.Contains("SimHub's log", told);
             }
-            Assert.StartsWith("The test could not start. ", words.StartFailure(error));
-            Assert.StartsWith("The zip could not be saved.", words.ZipFailed(error));
+            Assert.StartsWith("The test couldn't start. ", words.StartFailure(error));
+            Assert.StartsWith("Couldn't save the zip.", words.ZipFailed(error));
         }
 
         // An automated step in a bundled test has no words of its own, so the
@@ -403,7 +407,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                     Assert.DoesNotContain(developers, kind, StringComparison.OrdinalIgnoreCase);
                 }
             }
-            Assert.Equal("Sending a command to the wheel base…", words.StepProgress(new Step { Type = StepType.Set, Output = "raw" }));
+            Assert.Equal("Sending command to your wheelbase…", words.StepProgress(new Step { Type = StepType.Set, Output = "raw" }));
             Assert.False(words.ShowStepResults);
         }
 
@@ -439,7 +443,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         // The test's first instruction says what to do when a step fails:
         // Retry once, then stop and send what there is. The failure says the
         // same, and Skip is not on offer for a step that sends a command:
-        // the question after it begins "ITM was switched off", and a tester
+        // the question after it begins "Turned ITM off", and a tester
         // who skipped the command would be answering about nothing.
         [Fact]
         public void A_failed_step_that_sends_a_command_offers_retry_then_stopping_and_never_skip()
@@ -462,7 +466,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                     string told = words.FailureText(step, kind, "x");
                     Assert.DoesNotContain("S to skip", told);
                     Assert.DoesNotContain("skip it", told);
-                    Assert.Contains("Press R to try this step again. If it fails again, stop the test with Esc and send what you have", told);
+                    Assert.Contains("Press R to retry. If it fails again, press Esc to stop and send what you have", told);
                     Assert.Contains("can't be skipped", told);
                 }
             }
@@ -478,13 +482,35 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             var firstSend = scenario.Steps.FindIndex(st => st.Type == StepType.Set);
             var starts = scenario.Steps.Take(firstSend).Where(st => st.Type == StepType.Instruct && st.Id.StartsWith("start", StringComparison.Ordinal)).ToList();
             Assert.Equal(2, starts.Count);
-            Assert.All(starts, st => Assert.Contains("If a step fails, press Retry once. If it fails again, stop the test and send what you have.", st.Detail));
+            Assert.All(starts, st => Assert.Contains("If a step fails, press Retry once. If it still fails, press Stop (Esc) and send what you have.", st.Detail));
             Assert.All(scenario.Steps.Where(st => st.Type == StepType.Set || st.Type == StepType.Blank || st.Type == StepType.ReadIdentity),
                 st => Assert.False(words.CanSkip(st)));
         }
 
+        // The test leaves ITM on. A tester who had it off is told before the
+        // first command and again at the end, with where to turn it off.
+        [Fact]
+        public void A_tester_who_had_ITM_off_is_told_twice_that_the_test_leaves_it_on()
+        {
+            var steps = BundledScenarios.Load().Single().Scenario!.Steps;
+            var start = steps.Single(s => s.Id == "startWasOff");
+            var end = steps.Last();
+
+            Assert.Equal("wasOff", end.Id);
+            Assert.True(steps.IndexOf(start) < steps.FindIndex(s => s.Type == StepType.Set));
+            Assert.StartsWith("Heads up: this test leaves ITM turned on — even if you stop early or power-cycle the wheelbase.", start.Detail);
+            Assert.StartsWith("Remember to turn ITM back off", end.Text);
+            foreach (var step in new[] { start, end })
+            {
+                Assert.Equal("setup.itm", step.When!.Answer);
+                Assert.Equal("Off", step.When.Is);
+                Assert.Contains("the ITM switch in the Fanatec App or the Screen tab in FanaBridge", step.Detail);
+            }
+            Assert.Contains("It leaves ITM turned on even if you stop early.", steps.Single(s => s.Id == "start").Detail);
+        }
+
         // What is known is what is said: that part of a command did not
-        // arrive, not that the wheel base "did not take a command"; that the
+        // arrive, not that the wheelbase "did not take a command"; that the
         // page could not be confirmed, not that the display "did not answer".
         [Fact]
         public void A_failure_says_what_is_known_and_no_more()
@@ -494,10 +520,10 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             string notDelivered = words.FailureText(Sending, StepFailureKind.NotDelivered, "x");
             string notConfirmed = words.FailureText(Sending, StepFailureKind.ItmNotConfirmed, "x");
 
-            Assert.StartsWith("At least one part of this command did not reach the wheel base.", notDelivered);
-            Assert.DoesNotContain("did not take a command", notDelivered);
-            Assert.StartsWith("The test could not confirm that the display is showing what this step asked for.", notConfirmed);
-            Assert.DoesNotContain("did not answer", notConfirmed);
+            Assert.StartsWith("Part of this command didn't reach the wheelbase.", notDelivered);
+            Assert.DoesNotContain("take a command", notDelivered);
+            Assert.StartsWith("Couldn't confirm that the display updated as requested.", notConfirmed);
+            Assert.DoesNotContain("answer", notConfirmed);
         }
 
         // Why a step failed is what the step found when it came to send, not
@@ -523,7 +549,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 Until(() => session.Host.Status.Ok == true, "the session never saw its base come back");
                 string told = host.Wording.FailureText(session.Runner.Current!, session.Runner.LastFailure, session.Runner.LastError!);
 
-                Assert.StartsWith("A different wheel base was connected from the one this test started on", told);
+                Assert.StartsWith("A different wheelbase was detected — this test only sends commands to the one it started on.", told);
                 Assert.Contains("press R", told);
                 session.Runner.Abort();
             }
@@ -539,18 +565,18 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 await session.Runner.StartAsync();
                 Until(() => session.Host.Status.Ok == true, "the session never saw the base");
                 bench.Wire.Connected = false;
-                Until(() => session.Host.Status.Text == "Wheel base not connected", "the session never noticed the base had gone");
+                Until(() => session.Host.Status.Text == "Wheelbase not connected", "the session never noticed the base had gone");
                 await session.Runner.DoneAsync();
                 Assert.Equal(RunnerState.Failed, session.Runner.State);
                 Assert.Equal(StepFailureKind.BaseNotConnected, session.Runner.LastFailure);
 
                 bench.Wire.Path = "another port";
                 bench.Wire.Connected = true;
-                Until(() => session.Host.Status.Text.StartsWith("A different wheel base", StringComparison.Ordinal), "the session never saw the other base");
+                Until(() => session.Host.Status.Text.StartsWith("Different wheelbase", StringComparison.Ordinal), "the session never saw the other base");
                 string told = host.Wording.FailureText(session.Runner.Current!, session.Runner.LastFailure, session.Runner.LastError!);
 
-                Assert.StartsWith("The wheel base was not connected when this step came to send to it", told);
-                Assert.DoesNotContain("different wheel base", told);
+                Assert.StartsWith("The wheelbase wasn't connected when this step ran.", told);
+                Assert.DoesNotContain("different wheelbase", told);
                 session.Runner.Abort();
             }
         }
@@ -585,8 +611,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
                 string told = host.Wording.FailureText(session.Runner.Current!, session.Runner.LastFailure, session.Runner.LastError!);
 
-                Assert.StartsWith("The wheel base was not connected when this step ran out of time.", told);
-                Assert.DoesNotContain("came to send", told);
+                Assert.StartsWith("The wheelbase wasn't connected when this step timed out.", told);
+                Assert.DoesNotContain("when this step ran", told);
                 Assert.Contains("press R", told);
                 session.Runner.Abort();
             }
@@ -610,7 +636,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
                 bench.Wire.Connected = false;
                 Until(() => session.Host.Status.Ok == false, "the session never noticed the base had gone");
-                Assert.Equal("Wheel base not connected", session.Host.Status.Text);
+                Assert.Equal("Wheelbase not connected", session.Host.Status.Text);
                 session.Runner.Abort();
             }
 
@@ -786,7 +812,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             string answers = File.ReadAllText(Path.Combine(directory, "answers.txt"));
             Assert.Contains("A probe (probe)", answers);
             Assert.Contains("The display: ABC  (note: bright)", answers);
-            Assert.Contains("Wheel base: Test base · CSLSWGT3", answers);
+            Assert.Contains("Wheelbase:  Test base · CSLSWGT3", answers);
             // The window was closed on the last step without pressing Done.
             // The tester's steps counted as the window counts them, then all of them.
             Assert.Contains("stopped before the end, 2 of 2 tester steps and 4 of 4 steps in all started", answers);
@@ -1054,7 +1080,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             session.Runner.Abort();
             session.Dispose();
             Until(() => Hosted(session).Ended, "the rig thread never finished");
-            Assert.Equal("ITM was left switched off", session.Problem!.Title);
+            Assert.Equal("ITM was left off", session.Problem!.Title);
 
             bench.Wire.Connected = true;
             int mark = bench.Wire.Count;
@@ -1253,7 +1279,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             // The person is back at the list and can have started another
             // test by now: the dialog says which test it is about.
             string text = Assert.Single(said);
-            Assert.StartsWith("This is about the hardware test that was started at " + started.ToString("t") + ".", text);
+            Assert.StartsWith("This is about the hardware test you started at " + started.ToString("t") + ".", text);
             Assert.EndsWith(PluginLabHost.GateLeftOff, text);
         }
 
@@ -1326,7 +1352,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 Assert.Equal(PluginLabHost.GateLeftOffTitle, notice.Title);
                 // Read some time later, when another test may have been run: it says which test it is about.
                 Assert.Equal(PluginLabHost.GateLeftOffLateFor(host.LastSession!.StartedAt), notice.Message);
-                Assert.StartsWith("This is about the hardware test that was started at ", notice.Message);
+                Assert.StartsWith("This is about the hardware test you started at ", notice.Message);
                 Assert.Equal(new[] { "The test is still finishing" }, told.ToArray());
             }
             finally
@@ -1522,7 +1548,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             // The base is unplugged and another of the same model is plugged in elsewhere.
             bench.Wire.Path = @"\\?\hid#vid_0eb7&pid_0020&mi_00&col03#port-2";
             Until(() => session.Host.Status.Ok == false, "the session never noticed the base had changed");
-            Assert.Contains("different wheel base", session.Host.Status.Text);
+            Assert.Contains("Different wheelbase", session.Host.Status.Text);
             Assert.False(hosted.OnTheBaseItStartedOn());
             int mark = bench.Wire.Count;
 
@@ -1537,7 +1563,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             // Nothing of the session's went to the other base: no step, no blank, no gate-on.
             Assert.Empty(bench.Wire.Since(mark));
             Assert.NotNull(session.Problem);
-            Assert.Equal("ITM was left switched off", session.Problem!.Title);
+            Assert.Equal("ITM was left off", session.Problem!.Title);
         }
 
         [Fact]
@@ -1702,7 +1728,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             {
                 var page = new FanaBridge.UI.Settings.SettingsControl(bench.Plugin);
                 var link = (System.Windows.Documents.Hyperlink)page.FindName("lnkHardwareTest");
-                Assert.Contains("stops driving your wheel", (string)link.ToolTip);
+                Assert.Contains("pauses its wheel LED and display output", (string)link.ToolTip);
+                Assert.Contains("while driving", (string)link.ToolTip);
 
                 link.RaiseEvent(new System.Windows.RoutedEventArgs(System.Windows.Documents.Hyperlink.ClickEvent));
             });
@@ -1782,7 +1809,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         // ── A start that does not happen ─────────────────────────────────
 
         // Without its trace a test records nothing worth sending. It is
-        // refused before the wheel base is touched.
+        // refused before the wheelbase is touched.
         [Fact]
         public void A_test_whose_trace_file_cannot_be_opened_does_not_start_and_nothing_is_lent()
         {
@@ -1798,7 +1825,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
             // Why is the system's own text, for the log.
             Assert.DoesNotContain("the disk is full", refused.Message);
-            Assert.Contains("could not be created in the results folder", refused.Message);
+            Assert.Contains("couldn't be created in the results folder", refused.Message);
             Assert.Contains("Nothing was sent", refused.Message);
             Assert.False(bench.Plugin.HardwareTestActive);
             Assert.Empty(bench.Wire.Since(mark));   // not even the blank
@@ -1853,9 +1880,9 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             try
             {
                 var failure = await Assert.ThrowsAsync<LabRefusal>(() => Hosted(session).Ready);
-                Assert.StartsWith("Something went wrong while FanaBridge was handing the wheel base over to the test.", failure.Message);
+                Assert.StartsWith("Something went wrong while preparing your wheelbase for the test.", failure.Message);
                 // It failed before anything was blanked, and says so. The error's own text is not shown.
-                Assert.EndsWith("Nothing was sent to your wheel base for the test, and FanaBridge carries on as before.", failure.Message);
+                Assert.EndsWith("Nothing was sent to your wheelbase for the test, and FanaBridge is running as before.", failure.Message);
                 Assert.DoesNotContain("trace session", failure.Message);
                 Until(() => Hosted(session).Ended, "the rig thread never finished");
 
@@ -1896,15 +1923,15 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 var session = Start(host);
                 var failure = await Assert.ThrowsAsync<LabRefusal>(() => Hosted(session).Ready);
 
-                Assert.StartsWith("Something went wrong while FanaBridge was handing the wheel base over to the test.", failure.Message);
-                Assert.EndsWith("FanaBridge had already stopped driving your wheel to make way for the test, and has now taken it back.", failure.Message);
+                Assert.StartsWith("Something went wrong while preparing your wheelbase for the test.", failure.Message);
+                Assert.EndsWith("FanaBridge had already paused its wheel output for the test and has now resumed it.", failure.Message);
                 Assert.DoesNotContain("Nothing", failure.Message);
                 Assert.DoesNotContain("as before", failure.Message);
                 Until(() => Hosted(session).Ended, "the rig thread never finished");
                 Assert.False(bench.Plugin.HardwareTestActive);
                 session.Dispose();
             }
-            Assert.StartsWith("The test could not start. Something went wrong", host.Wording.StartFailure(new LabRefusal("Something went wrong")));
+            Assert.StartsWith("The test couldn't start. Something went wrong", host.Wording.StartFailure(new LabRefusal("Something went wrong")));
         }
 
         // ── Which base the session is for ────────────────────────────────
@@ -1945,8 +1972,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             var start = session.Runner.StartAsync();
             var failure = await Assert.ThrowsAsync<LabRefusal>(() => Hosted(session).Ready);
 
-            Assert.StartsWith("The wheel base that is connected now is not the one that was connected when you pressed Start.", failure.Message);
-            Assert.EndsWith("Nothing was sent to your wheel base for the test, and FanaBridge carries on as before.", failure.Message);
+            Assert.StartsWith("The connected wheelbase isn't the one that was connected when you pressed Start.", failure.Message);
+            Assert.EndsWith("Nothing was sent to your wheelbase for the test, and FanaBridge is running as before.", failure.Message);
             Until(() => Hosted(session).Ended, "the rig thread never finished");
             Assert.False(bench.Plugin.HardwareTestActive);
             // Nothing went to the other base: not the test's gate-off, and not FanaBridge's blank for the test.
@@ -1978,7 +2005,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
             var refused = Assert.Throws<LabRefusal>(() => host.Open(info, _ => { }));
 
-            Assert.Equal("This test is for a Podium DD1 or Podium DD2. The wheel base connected is a ClubSport DD+.", refused.Message);
+            Assert.Equal("This test requires a Podium DD1 or Podium DD2. Connected: ClubSport DD+.", refused.Message);
             Assert.Null(host.LastSession);
             Assert.False(bench.Plugin.HardwareTestActive);
             Assert.Empty(bench.Wire.Since(mark));
@@ -2022,8 +2049,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
                 Assert.True(watch.Elapsed < TimeSpan.FromSeconds(5), "the start waited " + watch.Elapsed);
                 Assert.Equal(
-                    "FanaBridge was still sending to your wheel and did not finish in time. " +
-                    "Nothing was sent to your wheel base for the test, and FanaBridge carries on as before.", failure.Message);
+                    "FanaBridge was still sending to your wheel and didn't finish in time. " +
+                    "Nothing was sent to your wheelbase for the test, and FanaBridge is running as before.", failure.Message);
                 Until(() => Hosted(session).Ended, "the rig thread never finished");
                 Assert.False(bench.Plugin.HardwareTestActive);
                 Assert.DoesNotContain(bench.Wire.Sent(), r => r.Thread == Hosted(session).RigThreadId);
@@ -2070,7 +2097,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 var hosted = Hosted(session);
                 hosted.StopTimeoutMs = 200;
                 Assert.False(hosted.Ready.IsCompleted);
-                Assert.Equal("Getting the wheel base ready…", hosted.Status.Text);
+                Assert.Equal("Preparing wheelbase…", hosted.Status.Text);
 
                 // Given up, as the window's Cancel does it.
                 session.Dispose();
@@ -2129,7 +2156,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.Equal((int?)lent["fields"]!["blankReports"], (int?)lent["fields"]!["blankNotDelivered"]);
             string answers = File.ReadAllText(Path.Combine(directory, "answers.txt"));
             Assert.Contains("Start:", answers);
-            Assert.Contains("not clean: FanaBridge's own blank before the test did not all reach the wheel base", answers);
+            Assert.Contains("not clean: FanaBridge's own blank before the test did not all reach the wheelbase", answers);
             Assert.Contains(answers, host.Summarize(directory));
         }
 
@@ -2284,7 +2311,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             session.Runner.Abort();
             session.Dispose();
 
-            // The test has finished with the wheel base, and FanaBridge has it back.
+            // The test has finished with the wheelbase, and FanaBridge has it back.
             Assert.True(hosted.Ended);
             Assert.Null(session.Problem);
             Assert.False(bench.Plugin.HardwareTestActive);
@@ -2329,7 +2356,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
                 Assert.False(writer.Disposed);
                 Assert.Contains("still being written", hosted.RecordProblem);
-                Assert.Contains("The record of this test is incomplete: the file that records it was still being written", host.Summarize(session.Directory));
+                Assert.Contains("The record of this test is incomplete: the trace file was still being written", host.Summarize(session.Directory));
                 Assert.Contains("Record:     incomplete", File.ReadAllText(Path.Combine(session.Directory, "answers.txt")));
             }
             finally
@@ -2355,9 +2382,9 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             }
             Until(() => host.LastSession!.FilesClosed, "the session's files were never closed");
 
-            Assert.Equal("your answers could not be saved as text (answers.txt)", host.LastSession!.RecordProblem);
+            Assert.Equal("your answers couldn't be saved to answers.txt", host.LastSession!.RecordProblem);
             string summary = host.Summarize(directory);
-            Assert.StartsWith("The record of this test is incomplete: your answers could not be saved as text (answers.txt). ", summary);
+            Assert.StartsWith("The record of this test is incomplete: your answers couldn't be saved to answers.txt. ", summary);
             Assert.DoesNotContain("the disk is full", summary);
             Assert.False(File.Exists(Path.Combine(directory, "answers.txt")));
         }
@@ -2418,12 +2445,12 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
                 // The zip of this folder holds a note and not the reports,
                 // and the person is told so, and what to send with it.
-                Assert.Contains("send that trace file together with it", note);
+                Assert.Contains("attach that trace file alongside this zip", note);
                 string summary = host.Summarize(directory);
                 Assert.Contains(PluginLabHost.WhatTheFolderHoldsWithoutItsTrace, summary);
                 Assert.DoesNotContain(PluginLabHost.WhatTheFolderHolds, summary);
-                Assert.Contains("3. Attach the trace file named in trace-location.txt as well", summary);
-                Assert.Contains("It does not hold the reports sent to and received from the wheel base", summary);
+                Assert.Contains("3. Also attach the trace file named in trace-location.txt", summary);
+                Assert.Contains("but not the USB traffic", summary);
             }
 
             Assert.True(HidTrace.Stop(Wait));

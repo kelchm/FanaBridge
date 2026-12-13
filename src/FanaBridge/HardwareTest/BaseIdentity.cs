@@ -25,7 +25,7 @@ namespace FanaBridge.HardwareTest
     }
 
     /// <summary>
-    /// Which wheel base a hardware test started on, as well as the plugin can
+    /// Which wheelbase a hardware test started on, as well as the plugin can
     /// tell: its USB product id, where on this PC it is plugged in, and the
     /// base type it reports. A test borrows the plugin's connection, and that
     /// connection reconnects by itself to whatever Fanatec base it finds. A
