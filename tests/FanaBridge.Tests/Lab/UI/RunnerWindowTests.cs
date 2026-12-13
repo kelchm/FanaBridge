@@ -122,7 +122,7 @@ namespace FanaBridge.Tests.Lab.UI
         {
             OnStaThread(() =>
             {
-                string? why = "No wheel base is connected.";
+                string? why = "No wheelbase is connected.";
                 int listed = 0;
                 var host = new FakeLabHost(Path.GetTempPath()) { NotNow = s => why };
                 host.Listed.Add(ScenarioEntry.FromText("podium.json", ForPodium));
@@ -133,7 +133,7 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.Equal(1, listed);
 
                 window.RefreshScenarios();
-                Assert.Equal("No wheel base is connected.", Property(list.Items[0], "Problem"));
+                Assert.Equal("No wheelbase is connected.", Property(list.Items[0], "Problem"));
 
                 why = null;   // the right base is switched on
                 window.RefreshScenarios();
@@ -264,10 +264,10 @@ namespace FanaBridge.Tests.Lab.UI
                 Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
                 Assert.Equal(new[] { "open" }, host.Events.ToArray());
 
-                ready.SetException(new InvalidOperationException("the wheel base could not be handed over"));
+                ready.SetException(new InvalidOperationException("the wheelbase could not be handed over"));
                 Sta.Pump(() => told.Count > 0);
 
-                Assert.Equal("The session could not start: the wheel base could not be handed over", Assert.Single(told));
+                Assert.Equal("The session couldn't start: the wheelbase could not be handed over", Assert.Single(told));
                 Assert.Equal(new[] { "open", "dispose" }, host.Events.ToArray());
                 Assert.Equal(Visibility.Visible, Shown(window, "StartPanel"));
                 Assert.Equal(Visibility.Collapsed, Shown(window, "RunPanel"));
@@ -325,7 +325,7 @@ namespace FanaBridge.Tests.Lab.UI
                 var host = new FakeLabHost(root)
                 {
                     Ready = ready.Task,
-                    Wording = new LabWording { GettingReady = "Getting the wheel base ready…", CancelStartButton = "Give up" },
+                    Wording = new LabWording { GettingReady = "Getting the wheelbase ready…", CancelStartButton = "Give up" },
                 };
                 var told = new List<string>();
                 var window = Started(host, told);
@@ -337,7 +337,7 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.False(list.IsEnabled);
                 Assert.Equal(Visibility.Visible, cancel.Visibility);
                 Assert.Equal("Give up", cancel.Content);
-                Assert.Equal("Getting the wheel base ready…", Text(window, "EnvironmentText"));
+                Assert.Equal("Getting the wheelbase ready…", Text(window, "EnvironmentText"));
                 Assert.Equal(new[] { "open" }, host.Events.ToArray());
 
                 Sta.Do(() => cancel.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
@@ -350,7 +350,7 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.Equal(Visibility.Visible, Shown(window, "StartPanel"));
 
                 // The host's getting ready ends later, one way or the other: nothing more is said or started.
-                ready.SetException(new InvalidOperationException("the wheel base could not be handed over"));
+                ready.SetException(new InvalidOperationException("the wheelbase could not be handed over"));
                 Sta.Pump(() => false, TimeSpan.FromMilliseconds(200));
                 Assert.Empty(told);
                 Assert.Equal(new[] { "open", "dispose" }, host.Events.ToArray());
@@ -421,7 +421,7 @@ namespace FanaBridge.Tests.Lab.UI
                     if (hostHasWords)
                         host.Wording = new LabWording
                         {
-                            FailureText = (step, kind, error) => kind == StepFailureKind.NotDelivered ? "The wheel base did not take a command. Press R." : error,
+                            FailureText = (step, kind, error) => kind == StepFailureKind.NotDelivered ? "The wheelbase did not take a command. Press R." : error,
                             StepKind = type => "A STEP",
                             StepProgress = step => "Working…",
                             ShowStepResults = false,
@@ -432,10 +432,10 @@ namespace FanaBridge.Tests.Lab.UI
                     Sta.Pump(() => Text(window, "ErrorText").Length > 0);
 
                     Assert.Equal(
-                        hostHasWords ? "The wheel base did not take a command. Press R." : "The transport did not deliver every report (see the trace).",
+                        hostHasWords ? "The wheelbase did not take a command. Press R." : "The transport did not deliver every report (see the trace).",
                         Text(window, "ErrorText"));
                     Assert.Equal(hostHasWords ? "A STEP" : "SOFTWARE EVENT", Text(window, "StepKind"));
-                    Assert.Equal(hostHasWords ? "Working…" : "Closing the lab's connection to the base…", Text(window, "StepText"));
+                    Assert.Equal(hostHasWords ? "Working…" : "Disconnecting the lab from the wheelbase…", Text(window, "StepText"));
                     Assert.Equal(hostHasWords ? "" : "found PHUB", Text(window, "StepDetail"));
                     window.EndWithoutAsking();
                 }
@@ -733,7 +733,7 @@ namespace FanaBridge.Tests.Lab.UI
                 Sta.Do(() => zip.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
 
                 Assert.True(File.Exists(chosen));
-                Assert.Equal("Saved " + chosen + ". It is next to the results folder.", Text(window, "ZipText"));
+                Assert.Equal("Saved to " + chosen + ". It is next to the results folder.", Text(window, "ZipText"));
 
                 // One that really cannot be saved: the folder has gone.
                 Directory.Delete(directory, recursive: true);
@@ -783,7 +783,7 @@ namespace FanaBridge.Tests.Lab.UI
 
                 Assert.Equal(new[] { chosen }, Directory.GetFiles(root, "*.zip", SearchOption.AllDirectories));
                 Assert.Equal(new[] { chosen }, revealed);
-                Assert.Equal("Saved " + chosen, Text(window, "ZipText"));
+                Assert.Equal("Saved to " + chosen, Text(window, "ZipText"));
                 using (var archive = System.IO.Compression.ZipFile.OpenRead(chosen))
                     Assert.All(archive.Entries, e => Assert.StartsWith(Path.GetFileName(directory) + "/", e.FullName));
                 window.EndWithoutAsking();
@@ -823,6 +823,192 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.False(window.RefreshFinished(directory));
                 Assert.False(window.TellNotice(new LabNotice("t", "m")));
             }));
+        }
+
+        // ── Layout ───────────────────────────────────────────────────────
+
+        // Questions stack vertically in one column with only the active question
+        // expanded; answers inside the active card align at the same X and width,
+        // with "Something else" last.
+        [Theory]
+        [InlineData(1)]
+        [InlineData(2)]
+        [InlineData(3)]
+        [InlineData(4)]
+        public void Questions_stack_in_one_column_with_only_the_active_one_expanded(int count)
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var labels = new[] { "\"Yes\",\"No\"", "\"A much longer answer than the others\",\"B\",\"C\",\"D\"", "\"X\",\"Y\",\"Z\"", "\"On\",\"Off\"" };
+                var host = new FakeLabHost(root);
+                host.Listed.Add(ScenarioEntry.FromText("ok.json",
+                    "{\"id\":\"t\",\"title\":\"T\",\"mode\":\"standalone\",\"steps\":[{\"type\":\"observe\",\"id\":\"o\",\"text\":\"Look\",\"questions\":[" +
+                    string.Join(",", Enumerable.Range(0, count).Select(i => "{\"id\":\"q" + i + "\",\"prompt\":\"Q\",\"answers\":[" + labels[i] + "]}")) + "]}]}"));
+                var window = new RunnerWindow(host) { TellForTest = (text, caption, error) => { } };
+                Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                var panel = (Grid)window.FindName("QuestionsPanel");
+                Sta.Pump(() => panel.Children.Count == count);
+
+                var content = (FrameworkElement)window.Content;
+                content.Measure(new Size(1064, 741));
+                content.Arrange(new Rect(0, 0, 1064, 741));
+                content.UpdateLayout();
+
+                var cards = panel.Children.Cast<Border>().ToList();
+                Assert.Equal(Enumerable.Range(0, count).Select(i => (i, 0)), cards.Select(c => (Grid.GetRow(c), Grid.GetColumn(c))));
+                Assert.Single(panel.ColumnDefinitions);
+                for (int i = 0; i < count; i++)
+                {
+                    var rows = ((StackPanel)cards[i].Child).Children.OfType<StackPanel>().Single();
+                    Assert.Equal(i == 0 ? Visibility.Visible : Visibility.Collapsed, rows.Visibility);
+                    var answers = Answers(cards[i]);
+                    Assert.Equal("other", answers.Last().Tag);
+                    Assert.All(answers.Take(answers.Count - 1), a => Assert.Null(a.Tag));
+                }
+                var activeAnswers = Answers(cards[0]);
+                Assert.Single(activeAnswers.Select(a => a.TranslatePoint(new Point(), cards[0]).X).Distinct());
+                Assert.Single(activeAnswers.Select(a => a.ActualWidth).Distinct());
+                var tops = activeAnswers.Select(a => a.TranslatePoint(new Point(), cards[0]).Y).ToList();
+                Assert.Equal(tops.OrderBy(y => y), tops);
+                window.EndWithoutAsking();
+            }));
+        }
+
+        // Every question screen in the bundled test — plus a dense 4-question
+        // developer screen — fits the window at its default size without scrolling.
+        [Fact]
+        public void The_bundled_tests_question_screens_fit_without_scrolling()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var scenario = FanaBridge.HardwareTest.BundledScenarios.Load().Single().Scenario!;
+                var screens = scenario.Steps.Where(s => s.Type == FanaBridge.Lab.Scenarios.StepType.Observe).ToList();
+                Assert.NotEmpty(screens);
+                var dense = new FanaBridge.Lab.Scenarios.Step
+                {
+                    Type = FanaBridge.Lab.Scenarios.StepType.Observe,
+                    Id = "dense-4q",
+                    Text = "Dense four-question screen",
+                    Detail = "Verifies four questions of five answers fit in the focused accordion without scrolling.",
+                    Questions = Enumerable.Range(1, 4).Select(i => new FanaBridge.Lab.Scenarios.Question
+                    {
+                        Id = "q" + i,
+                        Prompt = "Question " + i,
+                        Answers = new List<string> { "Option A", "Option B", "Option C", "Option D" },
+                    }).ToList(),
+                };
+                screens.Add(dense);
+                foreach (var screen in screens)
+                {
+                    var host = new FakeLabHost(root);
+                    host.Listed.Add(ScenarioEntry.FromText("ok.json", new Newtonsoft.Json.Linq.JObject
+                    {
+                        ["id"] = "t", ["title"] = "T", ["mode"] = "standalone",
+                        ["steps"] = new Newtonsoft.Json.Linq.JArray(new Newtonsoft.Json.Linq.JObject
+                        {
+                            ["type"] = "observe", ["id"] = "o", ["text"] = screen.Text, ["detail"] = screen.Detail,
+                            ["questions"] = new Newtonsoft.Json.Linq.JArray(screen.Questions.Select(q => new Newtonsoft.Json.Linq.JObject
+                            {
+                                ["id"] = q.Id, ["prompt"] = q.Prompt, ["answers"] = new Newtonsoft.Json.Linq.JArray(q.Answers), ["allowOther"] = q.AllowOther,
+                            })),
+                        }),
+                    }.ToString()));
+                    var window = new RunnerWindow(host) { TellForTest = (text, caption, error) => { } };
+                    Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                    var panel = (Grid)window.FindName("QuestionsPanel");
+                    Sta.Pump(() => panel.Children.Count == screen.Questions.Count);
+
+                    var content = (FrameworkElement)window.Content;
+                    content.Measure(new Size(1064, 741));
+                    content.Arrange(new Rect(0, 0, 1064, 741));
+                    content.UpdateLayout();
+
+                    double over = ((ScrollViewer)window.FindName("StepScroll")).ScrollableHeight;
+                    Assert.True(over == 0, screen.Id + " is " + over + " too tall");
+                    window.EndWithoutAsking();
+                }
+            }));
+        }
+
+        private const string TwoQuestions =
+            "{\"id\":\"t\",\"title\":\"Two questions\",\"mode\":\"standalone\",\"steps\":[{\"type\":\"observe\",\"id\":\"o\",\"text\":\"Look\",\"questions\":[" +
+            "{\"id\":\"a\",\"prompt\":\"First\",\"answers\":[\"Yes\",\"No\"]},{\"id\":\"b\",\"prompt\":\"Second\",\"answers\":[\"Yes\",\"No\",\"Blank\"]}]}]}";
+
+        // Answered, active and still to do are told apart; answered cards collapse
+        // to show their chosen answer and can be reopened, and the button at the
+        // end says what is missing.
+        [Fact]
+        public void An_answered_question_is_marked_and_the_next_one_becomes_the_active_one()
+        {
+            InTempRoot(root => OnStaThread(() =>
+            {
+                var host = new FakeLabHost(root);
+                host.Listed.Add(ScenarioEntry.FromText("ok.json", TwoQuestions));
+                var window = new RunnerWindow(host) { TellForTest = (text, caption, error) => { } };
+                Sta.Do(() => ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                var cards = ((Grid)window.FindName("QuestionsPanel")).Children;
+                Sta.Pump(() => cards.Count == 2);
+                var done = (Button)window.FindName("DoneButton");
+                object Edge(int card) => ((Border)cards[card]).BorderBrush;
+                object Brush(string name) => window.FindResource(name);
+                Visibility RowsVis(int card) => ((StackPanel)((Border)cards[card]).Child).Children.OfType<StackPanel>().Single().Visibility;
+
+                Assert.Equal(new[] { Brush("Accent"), Brush("Line") }, new[] { Edge(0), Edge(1) });
+                Assert.Equal(new[] { Visibility.Visible, Visibility.Collapsed }, new[] { RowsVis(0), RowsVis(1) });
+                Assert.False(done.IsEnabled);
+                Assert.Equal("2 left to answer", Text(window, "DoneLabel"));
+
+                Sta.Do(() => Answers(cards[0])[1].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Assert.Equal(new[] { Brush("GoodLine"), Brush("Accent") }, new[] { Edge(0), Edge(1) });
+                Assert.Equal(new[] { Visibility.Collapsed, Visibility.Visible }, new[] { RowsVis(0), RowsVis(1) });
+                Assert.Equal("1 left to answer", Text(window, "DoneLabel"));
+
+                // Answering the final question collapses all rows into a green review checklist.
+                Sta.Do(() => Answers(cards[1])[2].RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent)));
+                Assert.Equal(new[] { Brush("GoodLine"), Brush("GoodLine") }, new[] { Edge(0), Edge(1) });
+                Assert.Equal(new[] { Visibility.Collapsed, Visibility.Collapsed }, new[] { RowsVis(0), RowsVis(1) });
+                Assert.True(done.IsEnabled);
+                Assert.Equal("Next", Text(window, "DoneLabel"));
+                window.EndWithoutAsking();
+            }));
+        }
+
+        private static List<ToggleButton> Answers(object card) =>
+            ((StackPanel)((Border)card).Child).Children.OfType<StackPanel>().Single().Children.OfType<ToggleButton>().ToList();
+
+        // A row that cannot be started can be selected, to read why; Start is off then.
+        [Fact]
+        public void Start_is_on_only_for_a_scenario_that_can_be_started()
+        {
+            OnStaThread(() =>
+            {
+                var host = new FakeLabHost(Path.GetTempPath());
+                host.Listed.Add(ScenarioEntry.FromText("broken.json", "{"));
+                var window = new RunnerWindow(host);
+                Assert.False(((Button)window.FindName("StartButton")).IsEnabled);
+
+                host.Listed.Add(ScenarioEntry.FromText("ok.json", OneInstruction));
+                window = new RunnerWindow(host);
+                var start = (Button)window.FindName("StartButton");
+                Assert.True(start.IsEnabled);
+                ((ListBox)window.FindName("ScenarioList")).SelectedIndex = 0;
+                Assert.False(start.IsEnabled);
+            });
+        }
+
+        // Sentences get a card as tall as they are; a table gets the whole height.
+        [Fact]
+        public void Only_a_summary_in_prose_is_sized_to_what_it_says()
+        {
+            OnStaThread(() =>
+            {
+                foreach (bool prose in new[] { true, false })
+                {
+                    var window = new RunnerWindow(new FakeLabHost(Path.GetTempPath()) { Wording = new LabWording { SummaryIsProse = prose } });
+                    Assert.Equal(prose ? VerticalAlignment.Top : VerticalAlignment.Stretch, ((Border)window.FindName("SummaryCard")).VerticalAlignment);
+                    Assert.Equal(prose ? TextWrapping.Wrap : TextWrapping.NoWrap, ((TextBox)window.FindName("SummaryText")).TextWrapping);
+                }
+            });
         }
 
         // A host whose summary a test can change. Everything else is the fake's.

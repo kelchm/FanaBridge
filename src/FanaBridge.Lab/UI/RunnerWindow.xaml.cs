@@ -81,6 +81,7 @@ namespace FanaBridge.Lab.UI
         private int _activeQuestion;
         private readonly Stopwatch _stepWatch = new Stopwatch();
         private string _renderKey = "";
+        private Step? _shownStep;
 
         /// <param name="host">The program showing the runner.</param>
         /// <param name="label">What to put in the build-under-test box to begin with.</param>
@@ -145,6 +146,8 @@ namespace FanaBridge.Lab.UI
                 LabelPrompt.Visibility = Visibility.Collapsed;
                 LabelBox.Visibility = Visibility.Collapsed;
                 LabelColumn.Width = new GridLength(0);
+                Grid.SetRow(EnvironmentText, 0);
+                Grid.SetRowSpan(EnvironmentText, 2);
             }
             else
             {
@@ -164,9 +167,15 @@ namespace FanaBridge.Lab.UI
             if (_words.SummaryIsProse)
             {
                 SummaryText.FontFamily = FontFamily;
-                SummaryText.FontSize = 17;
+                SummaryText.FontSize = 15;
                 SummaryText.TextWrapping = TextWrapping.Wrap;
                 SummaryText.HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled;
+                TextBlock.SetLineHeight(SummaryText, 23);
+                // A card as tall as what it says. It still scrolls when
+                // there is more than fits.
+                SummaryCard.VerticalAlignment = VerticalAlignment.Top;
+                SummaryCard.Padding = new Thickness(20, 18, 20, 18);
+                DoneContent.MaxWidth = 940;   // as the other screens
             }
         }
 
@@ -182,7 +191,7 @@ namespace FanaBridge.Lab.UI
             public string Problem { get; set; } = "";
             public Visibility ProblemVisibility => Problem.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
 
-            /// <summary>Which wheel bases the scenario is for, when it names any and can be started.</summary>
+            /// <summary>Which wheelbases the scenario is for, when it names any and can be started.</summary>
             public string Requirement { get; set; } = "";
             public Visibility RequirementVisibility => Requirement.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
         }
@@ -249,6 +258,7 @@ namespace FanaBridge.Lab.UI
             }
             ScenarioList.ItemsSource = items;
             ScenarioList.SelectedIndex = items.FindIndex(i => i.Scenario != null);
+            UpdateStartButton();
             EnvironmentText.Text = items.Count == 0 ? _host.NoScenariosNotice : _host.StartNotice;
             _listedAs = Availability();
         }
@@ -284,6 +294,12 @@ namespace FanaBridge.Lab.UI
             int same = items.FindIndex(i => i.Scenario != null && i.Title == selected);
             if (same >= 0) ScenarioList.SelectedIndex = same;
         }
+
+        private void ScenarioList_SelectionChanged(object sender, SelectionChangedEventArgs e) => UpdateStartButton();
+
+        // A row that cannot be started can be selected, to read it.
+        private void UpdateStartButton() =>
+            StartButton.IsEnabled = _starting == null && ScenarioList.SelectedItem is ScenarioItem item && item.Scenario != null;
 
         private void ScenarioList_MouseDoubleClick(object sender, MouseButtonEventArgs e) => StartSelected();
         private void StartButton_Click(object sender, RoutedEventArgs e) => StartSelected();
@@ -348,6 +364,7 @@ namespace FanaBridge.Lab.UI
             StartPanel.Visibility = Visibility.Collapsed;
             RunPanel.Visibility = Visibility.Visible;
             session.Runner.Changed += () => Dispatcher.BeginInvoke(new Action(Render));
+            UpdateStatus();
             _statusTimer.Start();
             Focus();
             await session.Runner.StartAsync();
@@ -359,7 +376,7 @@ namespace FanaBridge.Lab.UI
         private void ShowGettingReady(bool gettingReady)
         {
             if (_closed) return;
-            StartButton.IsEnabled = !gettingReady;
+            UpdateStartButton();
             ScenarioList.IsEnabled = !gettingReady;
             CancelStartButton.Visibility = gettingReady ? Visibility.Visible : Visibility.Collapsed;
             EnvironmentText.Text = gettingReady ? _words.GettingReady
@@ -429,15 +446,25 @@ namespace FanaBridge.Lab.UI
                 _renderKey = key;
                 _stepWatch.Restart();
             }
+            if (!ReferenceEquals(step, _shownStep))
+            {
+                _shownStep = step;
+                StepScroll.ScrollToTop();
+            }
 
             StepCounter.Text = CounterText(runner);
             Progress.Value = ProgressOf(runner);
             StepKind.Text = _words.StepKind(step.Type);
+            StepKindPill.Visibility = StepKind.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+            // Blue for what the person does, grey for what runs by itself.
+            StepKindPill.Background = (Brush)FindResource(step.IsHuman ? "AccentTint" : "PanelHi");
+            StepKind.Foreground = (Brush)FindResource(step.IsHuman ? "AccentText" : "Muted");
             StepText.Text = step.Type == StepType.Observe || step.IsHuman ? step.Text ?? "" : step.Text ?? _words.StepProgress(step);
             // A screen of questions needs the room for its answers.
             bool asking = step.Type == StepType.Observe;
-            StepText.FontSize = asking ? 26 : 36;
-            StepText.LineHeight = asking ? 34 : 46;
+            StepText.FontSize = asking ? 22 : 26;
+            StepText.LineHeight = asking ? 30 : 34;
+            StepDetail.Margin = new Thickness(0, asking ? 6 : 12, 0, 0);
             StepDetail.Text = runner.State == RunnerState.Working || !_words.ShowStepResults
                 ? step.Detail ?? ""
                 : runner.LastDetail ?? step.Detail ?? "";
@@ -462,7 +489,7 @@ namespace FanaBridge.Lab.UI
 
             PausedOverlay.Visibility = runner.State == RunnerState.Paused ? Visibility.Visible : Visibility.Collapsed;
             PauseLabel.Text = runner.State == RunnerState.Paused ? "Resume"
-                : runner.PauseRequested ? "Pausing after this step…" : "Pause";
+                : runner.PauseRequested ? "Pausing…" : "Pause";
             if (step.Type != StepType.Observe) DoneLabel.Text = "Done";
             BackButton.IsEnabled = runner.State != RunnerState.Working && runner.PreviousHumanStep(runner.Index) >= 0;
         }
@@ -506,92 +533,151 @@ namespace FanaBridge.Lab.UI
             public Step Step = null!;
             public Question Question = null!;
             public Border Root = null!;
+            public Border Mark = null!;
+            public System.Windows.Shapes.Path MarkPath = null!;
+            public TextBlock PromptText = null!;
+            public Border SummaryPill = null!;
+            public TextBlock SummaryText = null!;
+            public StackPanel Rows = null!;
+            public Border NoteKey = null!;
+            public List<Border> Keys = new List<Border>();
             public List<ToggleButton> Buttons = new List<ToggleButton>();
             public TextBox Note = null!;
             public FrameworkElement NoteRow = null!;
             public Button NoteLink = null!;
+            public bool NoteOpen;
             public int Selected = -1;
         }
 
-        // The widest an answer button gets: a screen with few short answers
-        // does not stretch them across the window.
-        private const double MaxAnswerWidth = 270;
+        private static readonly Geometry CheckMark = Frozen("M0,4 L3.5,7.5 L10,0.5");
+        private static readonly Geometry StopMark = Frozen("M0,0 L10,0");
 
-        /// <summary>
-        /// How many answers go in a row: every question on a screen uses the
-        /// same columns, so its buttons line up. At most six to a row, with
-        /// the rows of a longer list kept even.
-        /// </summary>
-        internal static int AnswerColumns(int mostAnswers)
+        private static Geometry Frozen(string path)
         {
-            if (mostAnswers <= 0) return 1;
-            int rows = (mostAnswers + 5) / 6;
-            return (mostAnswers + rows - 1) / rows;
+            var geometry = Geometry.Parse(path);
+            geometry.Freeze();
+            return geometry;
         }
+
+        private Border KeyCap(string key, Thickness margin) => new Border
+        {
+            Style = (Style)FindResource("Key"), Margin = margin,
+            Child = new TextBlock { Text = key, FontSize = 12 },
+        };
 
         private void BuildQuestions(Step step)
         {
             ClearQuestions();
-            var questions = Runner!.VisibleQuestions(step);
-            int columns = AnswerColumns(questions.Count == 0 ? 0 : questions.Max(q => q.AllAnswers.Count));
+            var questions = Runner!.VisibleQuestions(step).ToList();
+            LayOutQuestions(questions.Count);
             foreach (var q in questions)
             {
                 var view = new QuestionView { Step = step, Question = q };
                 var panel = new StackPanel();
 
-                // The prompt, with a quiet way to add a note on the right.
-                var header = new DockPanel { Margin = new Thickness(0, 0, 8, 6) };
-                view.NoteLink = new Button { Content = "Add a note (N)", Style = (Style)FindResource("NoteLink") };
-                view.NoteLink.Click += (s, e) => { _activeQuestion = _questions.IndexOf(view); OpenNote(view); };
+                // Whether it is answered, the prompt, and either the note button (when expanded)
+                // or the chosen answer chip (when collapsed).
+                var header = new DockPanel();
+                view.MarkPath = new System.Windows.Shapes.Path
+                {
+                    Data = CheckMark, Stroke = (Brush)FindResource("Good"), StrokeThickness = 2,
+                    StrokeStartLineCap = PenLineCap.Round, StrokeEndLineCap = PenLineCap.Round, StrokeLineJoin = PenLineJoin.Round,
+                    HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center,
+                };
+                view.Mark = new Border
+                {
+                    Width = 20, Height = 20, CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(2),
+                    Margin = new Thickness(0, 1, 10, 0), VerticalAlignment = VerticalAlignment.Center, Child = view.MarkPath,
+                };
+                DockPanel.SetDock(view.Mark, Dock.Left);
+                header.Children.Add(view.Mark);
+
+                view.SummaryText = new TextBlock
+                {
+                    FontSize = 13, Foreground = (Brush)FindResource("Text"),
+                    TextTrimming = TextTrimming.CharacterEllipsis, MaxWidth = 340,
+                    VerticalAlignment = VerticalAlignment.Center,
+                };
+                view.SummaryPill = new Border
+                {
+                    Background = (Brush)FindResource("PanelHi"),
+                    BorderBrush = (Brush)FindResource("GoodLine"),
+                    BorderThickness = new Thickness(1),
+                    CornerRadius = new CornerRadius(5),
+                    Padding = new Thickness(10, 3, 10, 4),
+                    Margin = new Thickness(12, 0, 0, 0),
+                    VerticalAlignment = VerticalAlignment.Center,
+                    Visibility = Visibility.Collapsed,
+                    Child = view.SummaryText,
+                };
+                DockPanel.SetDock(view.SummaryPill, Dock.Right);
+                header.Children.Add(view.SummaryPill);
+
+                view.NoteKey = KeyCap("N", new Thickness(8, 0, 0, 0));
+                var noteLink = new StackPanel { Orientation = Orientation.Horizontal };
+                noteLink.Children.Add(new TextBlock { Text = "Add a note", VerticalAlignment = VerticalAlignment.Center });
+                noteLink.Children.Add(view.NoteKey);
+                view.NoteLink = new Button { Content = noteLink, Style = (Style)FindResource("NoteLink") };
+                view.NoteLink.Click += (s, e) => { Activate(_questions.IndexOf(view)); OpenNote(view); };
                 DockPanel.SetDock(view.NoteLink, Dock.Right);
                 header.Children.Add(view.NoteLink);
-                header.Children.Add(new TextBlock { Text = q.Prompt, FontSize = 20, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
+
+                view.PromptText = new TextBlock { Text = q.Prompt, FontSize = 16, FontWeight = FontWeights.SemiBold, TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center };
+                header.Children.Add(view.PromptText);
                 panel.Children.Add(header);
 
-                var grid = new UniformGrid { Columns = columns };
+                // One under the other, so an answer is in the same place whatever the labels are.
+                var rows = new StackPanel { Margin = new Thickness(0, 4, 0, 0) };
+                view.Rows = rows;
                 var answers = q.AllAnswers;
                 for (int i = 0; i < answers.Count; i++)
                 {
                     int index = i;
                     var content = new DockPanel();
-                    var key = new Border
-                    {
-                        Background = (Brush)FindResource("Line"), CornerRadius = new CornerRadius(4), Padding = new Thickness(6, 0, 6, 0), Margin = new Thickness(0, 0, 10, 0),
-                        VerticalAlignment = VerticalAlignment.Center,
-                        Child = new TextBlock { Text = (i + 1).ToString(), FontSize = 14 },
-                    };
+                    var key = KeyCap((i + 1).ToString(), new Thickness(0, 0, 10, 0));
                     DockPanel.SetDock(key, Dock.Left);
+                    view.Keys.Add(key);
                     content.Children.Add(key);
                     content.Children.Add(new TextBlock { Text = answers[i], TextWrapping = TextWrapping.Wrap, VerticalAlignment = VerticalAlignment.Center });
                     var button = new ToggleButton { Content = content, Style = (Style)FindResource("Answer") };
+                    if (answers[i] == Question.Other)
+                    {
+                        button.Tag = "other";
+                        rows.Children.Add(new Border { Height = 1, Background = (Brush)FindResource("Line"), Margin = new Thickness(0, 6, 0, 0) });
+                    }
                     button.Click += (s, e) =>
                     {
                         _activeQuestion = _questions.IndexOf(view);
                         Choose(view, index);
                     };
                     view.Buttons.Add(button);
-                    grid.Children.Add(button);
+                    rows.Children.Add(button);
                 }
-                // Left-aligned, and as wide on every question of the screen.
-                var row = new Grid();
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star), MaxWidth = columns * MaxAnswerWidth });
-                row.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(0) });
-                row.Children.Add(grid);
-                panel.Children.Add(row);
+                panel.Children.Add(rows);
 
                 // Out of sight until it is wanted: N, the button above, or "Something else".
-                view.Note = new TextBox { ToolTip = "Enter or Esc leaves the note" };
+                view.Note = new TextBox { ToolTip = "Press Enter or Esc when you're done", FontSize = 14, Padding = new Thickness(6, 4, 6, 4), TextWrapping = TextWrapping.Wrap };
                 view.Note.GotKeyboardFocus += (s, e) => { _activeQuestion = _questions.IndexOf(view); HighlightActive(); };
                 view.Note.LostKeyboardFocus += (s, e) => CloseNoteIfEmpty(view);
-                var noteRow = new DockPanel { Margin = new Thickness(0, 0, 8, 8), Visibility = Visibility.Collapsed };
-                var noteLabel = new TextBlock { Text = "Note", FontSize = 15, Foreground = (Brush)FindResource("Muted"), VerticalAlignment = VerticalAlignment.Center, Margin = new Thickness(0, 0, 10, 0) };
+                var noteRow = new DockPanel { Margin = new Thickness(0, 8, 0, 0), Visibility = Visibility.Collapsed };
+                var noteLabel = new TextBlock { Text = "Note", FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Top, Margin = new Thickness(0, 4, 12, 0) };
                 DockPanel.SetDock(noteLabel, Dock.Left);
                 noteRow.Children.Add(noteLabel);
                 noteRow.Children.Add(view.Note);
                 view.NoteRow = noteRow;
                 panel.Children.Add(noteRow);
 
-                view.Root = new Border { Child = panel, Padding = new Thickness(16, 8, 8, 0), Margin = new Thickness(0, 0, 0, 8), CornerRadius = new CornerRadius(10), BorderThickness = new Thickness(2) };
+                view.Root = new Border { Child = panel, Padding = new Thickness(16, 10, 16, 12), CornerRadius = new CornerRadius(8), BorderThickness = new Thickness(2) };
+                view.Root.MouseLeftButtonUp += (s, e) =>
+                {
+                    int idx = _questions.IndexOf(view);
+                    if (idx >= 0 && idx != _activeQuestion && _questions.Count > 1)
+                    {
+                        Activate(idx);
+                        e.Handled = true;
+                    }
+                };
+                PlaceQuestion(view.Root, _questions.Count, questions.Count);
                 _questions.Add(view);
                 QuestionsPanel.Children.Add(view.Root);
             }
@@ -599,12 +685,38 @@ namespace FanaBridge.Lab.UI
             HighlightActive();
         }
 
+        private const double QuestionGap = 10;
+
+        // Single focused vertical stack: one question expanded at a time so
+        // only its options and keycaps are on screen, and reading order is
+        // strictly top to bottom.
+        private void LayOutQuestions(int count)
+        {
+            QuestionsPanel.ColumnDefinitions.Clear();
+            QuestionsPanel.RowDefinitions.Clear();
+            QuestionsPanel.MaxWidth = double.PositiveInfinity;
+            QuestionsPanel.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(1, GridUnitType.Star) });
+            for (int i = 0; i < count; i++)
+                QuestionsPanel.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+        }
+
+        private static void PlaceQuestion(FrameworkElement card, int index, int count)
+        {
+            Grid.SetRow(card, index);
+            Grid.SetColumn(card, 0);
+            card.Margin = new Thickness(0, index == 0 ? 0 : QuestionGap, 0, 0);
+        }
+
         private void OpenNote(QuestionView view)
         {
-            view.NoteRow.Visibility = Visibility.Visible;
-            view.NoteLink.Visibility = Visibility.Collapsed;
+            view.NoteOpen = true;
+            HighlightActive();
             // Once it is laid out: a box that has only just appeared cannot take focus yet.
-            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() => view.Note.Focus()));
+            Dispatcher.BeginInvoke(DispatcherPriority.Input, new Action(() =>
+            {
+                view.Note.Focus();
+                view.Root.BringIntoView();
+            }));
         }
 
         // An empty note goes out of sight again, unless "Something else" asks for it.
@@ -612,8 +724,8 @@ namespace FanaBridge.Lab.UI
         {
             if (view.Note.Text.Trim().Length > 0) return;
             if (view.Selected >= 0 && view.Question.AllAnswers[view.Selected] == Question.Other) return;
-            view.NoteRow.Visibility = Visibility.Collapsed;
-            view.NoteLink.Visibility = Visibility.Visible;
+            view.NoteOpen = false;
+            HighlightActive();
         }
 
         private void ClearQuestions()
@@ -622,13 +734,52 @@ namespace FanaBridge.Lab.UI
             QuestionsPanel.Children.Clear();
         }
 
+        // Makes a question the one expanded and answered by the keys, and brings it on screen.
+        private void Activate(int index)
+        {
+            _activeQuestion = index;
+            HighlightActive();
+            if (index >= 0 && index < _questions.Count)
+                _questions[index].Root.BringIntoView();
+        }
+
         private void HighlightActive()
         {
+            bool single = _questions.Count <= 1;
             for (int i = 0; i < _questions.Count; i++)
             {
-                bool active = i == _activeQuestion && _questions.Count > 1;
-                _questions[i].Root.BorderBrush = (Brush)FindResource(active ? "Accent" : "Line");
-                _questions[i].Root.Background = (Brush)FindResource("Panel");
+                var view = _questions[i];
+                bool active = i == _activeQuestion;
+                bool expanded = single || active;
+                bool answered = view.Selected >= 0;
+                // A question alone on the screen has nothing to be told from.
+                bool marked = active && !single;
+
+                view.Rows.Visibility = expanded ? Visibility.Visible : Visibility.Collapsed;
+                view.NoteRow.Visibility = expanded && view.NoteOpen ? Visibility.Visible : Visibility.Collapsed;
+                view.NoteLink.Visibility = expanded && !view.NoteOpen ? Visibility.Visible : Visibility.Collapsed;
+                view.SummaryPill.Visibility = !expanded && answered ? Visibility.Visible : Visibility.Collapsed;
+                if (!expanded && answered)
+                {
+                    string chosen = view.Question.AllAnswers[view.Selected];
+                    bool hasNote = view.Note.Text.Trim().Length > 0;
+                    view.SummaryText.Text = hasNote ? chosen + " · note" : chosen;
+                }
+
+                view.Root.Cursor = expanded ? Cursors.Arrow : Cursors.Hand;
+                view.Root.Padding = expanded ? new Thickness(16, 10, 16, 12) : new Thickness(16, 10, 16, 10);
+                view.Root.BorderBrush = (Brush)FindResource(marked ? "Accent" : answered ? "GoodLine" : "Line");
+                view.Root.Background = (Brush)FindResource("Panel");
+                view.PromptText.Foreground = (Brush)FindResource(expanded || answered ? "Text" : "Muted");
+                view.Mark.Background = answered ? (Brush)FindResource("GoodTint") : Brushes.Transparent;
+                view.Mark.BorderBrush = (Brush)FindResource(answered ? "GoodTint" : marked ? "Accent" : "LineHi");
+                view.MarkPath.Visibility = answered ? Visibility.Visible : Visibility.Hidden;
+                foreach (var key in view.Keys)
+                {
+                    key.Background = (Brush)FindResource("OptionKey");
+                    key.Opacity = 1;
+                }
+                view.NoteKey.Opacity = 1;
             }
         }
 
@@ -642,18 +793,26 @@ namespace FanaBridge.Lab.UI
             }
             else
             {
-                int next = _questions.FindIndex(q => q.Selected < 0);
-                if (next >= 0) _activeQuestion = next;
+                AdvanceAfterAnswer();
             }
-            HighlightActive();
+            Activate(_activeQuestion);
             UpdateDoneButton();
+        }
+
+        private void AdvanceAfterAnswer()
+        {
+            int next = _questions.FindIndex(q => q.Selected < 0);
+            if (next >= 0) _activeQuestion = next;
+            else if (_questions.Count > 1) _activeQuestion = -1;
+            else _activeQuestion = 0;
         }
 
         private void UpdateDoneButton()
         {
-            bool answered = _questions.Count == 0 || _questions.All(q => q.Selected >= 0);
+            int left = _questions.Count(q => q.Selected < 0);
+            bool answered = left == 0;
             DoneButton.IsEnabled = answered && Runner?.State != RunnerState.Paused;   // nothing completes while paused
-            if (_questions.Count > 0) DoneLabel.Text = answered ? "Save answers" : "Answer each question";
+            if (_questions.Count > 0) DoneLabel.Text = answered ? "Next" : left + " left to answer";
         }
 
         // ── Actions ──────────────────────────────────────────────────────
@@ -738,8 +897,14 @@ namespace FanaBridge.Lab.UI
             {
                 if (e.Key == Key.Enter || e.Key == Key.Escape)
                 {
+                    bool enter = e.Key == Key.Enter;
                     Keyboard.ClearFocus();
                     Focus();
+                    if (enter && _activeQuestion >= 0 && _activeQuestion < _questions.Count && _questions[_activeQuestion].Selected >= 0)
+                    {
+                        AdvanceAfterAnswer();
+                        Activate(_activeQuestion);
+                    }
                     e.Handled = true;
                 }
                 return;
@@ -772,18 +937,18 @@ namespace FanaBridge.Lab.UI
                     Skip_Click(this, new RoutedEventArgs());
                     break;
                 case Key.N:
-                    if (_questions.Count > 0) OpenNote(_questions[_activeQuestion]);
+                    if (_activeQuestion >= 0 && _activeQuestion < _questions.Count) OpenNote(_questions[_activeQuestion]);
                     break;
                 case Key.Up:
-                    if (_questions.Count > 0) { _activeQuestion = Math.Max(0, _activeQuestion - 1); HighlightActive(); }
+                    if (_questions.Count > 0) Activate(_activeQuestion < 0 ? _questions.Count - 1 : Math.Max(0, _activeQuestion - 1));
                     break;
                 case Key.Down:
                 case Key.Tab:
-                    if (_questions.Count > 0) { _activeQuestion = (_activeQuestion + 1) % _questions.Count; HighlightActive(); }
+                    if (_questions.Count > 0) Activate(_activeQuestion < 0 ? 0 : (_activeQuestion + 1) % _questions.Count);
                     break;
                 default:
                     int digit = e.Key >= Key.D1 && e.Key <= Key.D9 ? e.Key - Key.D1 : e.Key >= Key.NumPad1 && e.Key <= Key.NumPad9 ? e.Key - Key.NumPad1 : -1;
-                    if (digit >= 0 && _questions.Count > 0 && runner.State == RunnerState.AwaitingHuman)
+                    if (digit >= 0 && _activeQuestion >= 0 && _activeQuestion < _questions.Count && runner.State == RunnerState.AwaitingHuman)
                     {
                         var view = _questions[_activeQuestion];
                         if (digit < view.Buttons.Count) Choose(view, digit);
@@ -808,6 +973,9 @@ namespace FanaBridge.Lab.UI
 
             RunPanel.Visibility = Visibility.Collapsed;
             DonePanel.Visibility = Visibility.Visible;
+            DoneMark.Background = (Brush)FindResource(completed ? "GoodTint" : "WarnTint");
+            DoneMarkPath.Stroke = (Brush)FindResource(completed ? "Good" : "Warn");
+            DoneMarkPath.Data = completed ? CheckMark : StopMark;
             DoneTitle.Text = completed ? _words.CompleteTitle : _words.StoppedTitle;
             DonePath.Text = session.Directory;
             DonePath.Tag = session.Directory;
@@ -842,11 +1010,11 @@ namespace FanaBridge.Lab.UI
         {
             try
             {
-                SummaryText.Text = _host.Summarize(directory);
+                SummaryText.Text = _host.Summarize(directory).TrimEnd();
             }
             catch (Exception ex)
             {
-                SummaryText.Text = "The summary could not be built: " + ex.Message;
+                SummaryText.Text = "Couldn't build the summary: " + ex.Message;
             }
         }
 
@@ -923,7 +1091,7 @@ namespace FanaBridge.Lab.UI
                 ZipText.Text = _words.ZipFailed(ex);
                 return;
             }
-            ZipText.Text = "Saved " + zip;
+            ZipText.Text = "Saved to " + zip;
             try
             {
                 if (RevealForTest != null) RevealForTest(zip);
@@ -931,7 +1099,7 @@ namespace FanaBridge.Lab.UI
             }
             catch (Exception)
             {
-                ZipText.Text = "Saved " + zip + ". " + _words.ZipNotShown;
+                ZipText.Text = "Saved to " + zip + ". " + _words.ZipNotShown;
             }
         }
 
@@ -945,7 +1113,7 @@ namespace FanaBridge.Lab.UI
             if (ChooseZipForTest != null) return ChooseZipForTest(suggested);
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
-                Title = _words.ZipButton ?? "Save as a zip",
+                Title = _words.ZipButton ?? "Save as zip",
                 FileName = suggested,
                 DefaultExt = ".zip",
                 AddExtension = true,
