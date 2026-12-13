@@ -5,11 +5,11 @@ using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Windows;
-using FanaBridge.HardwareLab.Engine;
+using FanaBridge.HardwareLab.Host;
 using FanaBridge.HardwareLab.Rig;
-using FanaBridge.HardwareLab.Scenarios;
 using FanaBridge.HardwareLab.Traces;
-using FanaBridge.HardwareLab.UI;
+using FanaBridge.Lab.Scenarios;
+using FanaBridge.Lab.UI;
 using Newtonsoft.Json;
 
 namespace FanaBridge.HardwareLab
@@ -95,7 +95,7 @@ A session is a folder from the runner, or a single .jsonl trace file.";
                     "FanaBridge lab", MessageBoxButton.OK, MessageBoxImage.Error);
             };
             OfferRecovery();
-            return app.Run(new MainWindow(options));
+            return app.Run(new RunnerWindow(new ExeHost(options), options.Label));
         }
 
         private static string? RestoreQuietly()

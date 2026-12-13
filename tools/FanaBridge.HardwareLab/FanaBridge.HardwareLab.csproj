@@ -1,9 +1,10 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-  <!-- Developer tool for real-rig testing (docs/hardware-testing.md): a guided
-       step runner, a standalone hardware driver built on FanaBridge.Core, and a
-       trace diff. Never shipped: nothing in src/ references it, and the plugin
-       artifact is merged from src/ only (ArtifactSmoke checks that). -->
+  <!-- Developer tool for real-rig testing (docs/hardware-testing.md): the
+       developer host of the lab's runner (src/FanaBridge.Lab). It adds what
+       needs SimHub closed or administrator rights: its own connection to the
+       base, the USB and SimHub steps, and the trace diff. Never shipped:
+       nothing in src/ references it. -->
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
     <!-- A console exe that opens its WPF window: the diff and summary commands
@@ -26,11 +27,12 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\FanaBridge.Core\FanaBridge.Core.csproj" />
+    <ProjectReference Include="..\..\src\FanaBridge.Lab\FanaBridge.Lab.csproj" />
   </ItemGroup>
 
   <ItemGroup>
-    <!-- Core leaves these to its host (SimHub ships them). The lab is its own
-         host, so it copies them next to its exe. -->
+    <!-- Core and the lab's runner leave these to their host (SimHub ships
+         them). The exe is its own host, so it copies them next to itself. -->
     <Reference Include="HidSharp">
       <HintPath>$(SimHubDir)HidSharp.dll</HintPath>
     </Reference>

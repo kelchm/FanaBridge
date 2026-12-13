@@ -2,13 +2,13 @@ using System;
 using System.Collections.Generic;
 using System.Linq;
 using FanaBridge.Core.Display.Protocol;
-using FanaBridge.HardwareLab.Rig;
-using FanaBridge.HardwareLab.Scenarios;
+using FanaBridge.Lab.Rig;
+using FanaBridge.Lab.Scenarios;
 using FanaBridge.Tests.TestDoubles;
 using Newtonsoft.Json.Linq;
 using Xunit;
 
-namespace FanaBridge.Tests.Tools.HardwareLab.Rig
+namespace FanaBridge.Tests.Lab.Rig
 {
     /// <summary>What the lab puts on the wire for each set and blank step.</summary>
     public class OutputCommandsTests

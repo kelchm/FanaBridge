@@ -1,0 +1,426 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
+using FanaBridge.Core.Devices;
+using FanaBridge.Core.Transport;
+using FanaBridge.Lab.Engine;
+using FanaBridge.Lab.Rig;
+using FanaBridge.Lab.Scenarios;
+using FanaBridge.Tests.TestDoubles;
+using Xunit;
+
+namespace FanaBridge.Tests.Lab.Rig
+{
+    /// <summary>
+    /// What keeps the lab's runner from leaving the hardware worse than it
+    /// found it, in any host: the persistent ITM gate is never left off by the
+    /// lab, raw reports cannot write persistent settings by accident, display
+    /// ownership goes back, and the base is left tidy when a session ends.
+    /// </summary>
+    public class HardwareSafetyTests
+    {
+        [Fact]
+        public void The_gate_guard_remembers_a_gate_off_until_a_gate_on_is_delivered()
+        {
+            var io = new FlakyTransport();
+            var guard = new ItmGateGuard(io);
+            Assert.False(guard.GatedOff);
+
+            Assert.True(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x00)));
+            Assert.True(guard.GatedOff);
+
+            io.Deliver = false;   // a gate-on that does not arrive leaves the gate off
+            Assert.False(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x01)));
+            Assert.True(guard.GatedOff);
+
+            io.Deliver = true;
+            guard.SendCol03(Report(0xFF, 0x05, 0x04, 0x01));   // a page set is not the gate
+            Assert.True(guard.GatedOff);
+            Assert.True(guard.SendCol03(Report(0xFF, 0x05, 0x02, 0x01)));
+            Assert.False(guard.GatedOff);
+        }
+
+        [Theory]
+        [InlineData("col03", "FF0300")]
+        [InlineData("col03", "FF0303")]
+        [InlineData("col03", "FF0304")]
+        [InlineData("col03", "FF050200")]
+        [InlineData("col01", "01F8090601000000")]
+        [InlineData("col03", "FF010200000000000000000000000000000000000000000000000001")]
+        [InlineData("col03", "FF010300000000000000000000000000000001")]
+        [InlineData("col01", "01F8090D01000001")]
+        public void A_raw_report_that_writes_a_persistent_setting_needs_allowPersistent(string ch, string hex)
+        {
+            var step = new Step { Type = StepType.Set, Id = "raw", Output = "raw", Ch = ch, Hex = hex };
+            var ex = Assert.Throws<ArgumentException>(() => OutputCommands.Validate(step));
+            Assert.Contains("allowPersistent", ex.Message);
+
+            step.AllowPersistent = true;
+            OutputCommands.Validate(step);
+
+            var io = new GatedTransport();
+            step.AllowPersistent = null;
+            Assert.Throws<ArgumentException>(() => new OutputCommands(io).Set(step));
+            Assert.Empty(io.Writes);
+        }
+
+        [Fact]
+        public void Ordinary_raw_reports_need_no_flag()
+        {
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF0802" });
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF050401" });
+            // Button LED reports with the save byte at 0, and the reload of saved colors.
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF010200000000000000000000000000000000000000000000000000" });
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col03", Hex = "FF010300000000000000000000000000000000" });
+            OutputCommands.Validate(new Step { Type = StepType.Set, Id = "r", Output = "raw", Ch = "col01", Hex = "01F8090D02000000" });
+        }
+
+        [Fact]
+        public void A_scenario_cannot_send_a_persistent_raw_report_by_accident()
+        {
+            var ex = Assert.Throws<ScenarioException>(() => Scenario.Parse(
+                "{\"id\":\"x\",\"title\":\"x\",\"mode\":\"standalone\",\"steps\":[{\"type\":\"set\",\"id\":\"r\",\"output\":\"raw\",\"ch\":\"col03\",\"hex\":\"FF0304\"}]}"));
+            Assert.Contains(ex.Errors, e => e.Contains("factory reset"));
+        }
+
+        [Fact]
+        public void Display_ownership_the_lab_took_is_handed_back()
+        {
+            var io = new GatedTransport();
+            var outputs = new OutputCommands(io);
+            Assert.True(outputs.ReleaseDisplay());
+            Assert.Empty(io.Writes);   // never taken, nothing to give back
+
+            outputs.Set(new Step { Type = StepType.Set, Id = "own", Output = "displayOwnership", Host = true });
+            Assert.True(outputs.HostOwnsDisplay);
+            Assert.True(outputs.ReleaseDisplay());
+            Assert.False(outputs.HostOwnsDisplay);
+            Assert.Equal(new byte[] { 0x01, 0xF8, 0x09, 0x01, 0x18, 0x01, 0x00, 0x00 }, io.Writes.Last());
+        }
+
+        [Fact]
+        public void A_wheel_change_turns_a_gate_the_lab_left_off_back_on()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);
+            Assert.Equal("FF050201", io.Log.Last());
+        }
+
+        [Fact]
+        public void Nothing_is_sent_when_the_gate_was_never_turned_off_or_the_base_is_gone()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);
+            Assert.Empty(io.Log);
+
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            io.Connected = false;
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);   // the owner has not noticed yet; the connection itself says it is gone
+            Assert.DoesNotContain("FF050201", io.Log);
+
+            // Raised from another thread it waits for the tick, and there the
+            // owner's word counts: it says the base cannot be reached.
+            io.Connected = true;
+            var elsewhere = new Thread(() => rig.OnWheelChanged());   // a thread of its own: waiting on a task can run it right here
+            elsewhere.Start();
+            elsewhere.Join();
+            rig.Tick(connected: false);
+            Assert.DoesNotContain("FF050201", io.Log);
+        }
+
+        [Fact]
+        public void A_wheel_change_on_the_hardware_thread_is_acted_on_at_once_ahead_of_whatever_is_sent_next()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+
+            // As an owner servicing its own connection raises it: on the thread
+            // that ticks the rig, in the middle of that servicing.
+            rig.OnWheelChanged();
+            Assert.Equal("FF050201", io.Log.Last());   // before the tick, so before the owner's next send
+
+            int after = io.Log.Count;
+            rig.Tick(connected: true);
+            Assert.Equal(after, io.Log.Count);   // and not again at the tick
+        }
+
+        [Fact]
+        public void A_step_whose_token_is_already_cancelled_is_never_run()
+        {
+            var rig = Attached(new RigTransport());
+            bool ran = false;
+            using (var cts = new CancellationTokenSource())
+            {
+                cts.Cancel();
+                var step = rig.RunAsync(_ => { ran = true; return StepResult.Success(); }, cts.Token, timeoutMs: 60000);
+                Assert.True(step.IsCanceled);
+                rig.Tick(connected: true);
+                rig.Tick(connected: true);
+                Assert.False(ran);
+            }
+        }
+
+        [Fact]
+        public async Task A_wheel_change_raised_from_another_thread_during_an_ITM_step_is_acted_on_only_at_the_tick()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var page = rig.SetAsync(new Step { Type = StepType.Set, Id = "itm", Output = "itm", Page = 1 }, CancellationToken.None);
+            rig.Tick(connected: true);   // the step begins: the ITM lifecycle starts
+            rig.Tick(connected: true);
+            Assert.False(page.IsCompleted, "the ITM step should still be waiting for the page");
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));   // mid gate cycle
+            var before = io.Sent();
+
+            // As a settings window saving a profile raises it: on its own
+            // thread, while the hardware thread is between ticks of the step.
+            // A thread of its own: a pool task could land on the very thread
+            // that last ticked the rig.
+            var elsewhere = new Thread(() => rig.OnWheelChanged());
+            elsewhere.Start();
+            elsewhere.Join();
+
+            Assert.Equal(before, io.Sent());   // nothing sent from that thread
+            Assert.True(rig.Gate.GatedOff);
+            Assert.False(page.IsCompleted, "the ITM step was stopped from the thread that raised the change");
+
+            rig.Tick(connected: true);
+
+            // The tick acts on it before anything else: the gate-on, and
+            // nothing more from a lifecycle that has been stopped.
+            Assert.Equal(new[] { "FF050201" }, io.Sent().Skip(before.Length));
+            Assert.False(rig.Gate.GatedOff);
+            Assert.True((await page).Ok);   // the step ends, as it does for a wheel change on the hardware thread
+
+            // Acted on once: a gate-off after it is not undone by a change
+            // that was already dealt with.
+            rig.Gate.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            int after = io.Sent().Length;
+            rig.Tick(connected: true);
+            Assert.Equal(after, io.Sent().Length);
+            Assert.True(rig.Gate.GatedOff);
+        }
+
+        [Fact]
+        public async Task Ending_a_session_blanks_what_was_lit_hands_the_display_back_and_turns_the_gate_on()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var lit = rig.SetAsync(new Step { Type = StepType.Set, Id = "rev", Output = "revLeds", Color = "#FF0000", Count = 9 }, CancellationToken.None);
+            var own = rig.SetAsync(new Step { Type = StepType.Set, Id = "own", Output = "displayOwnership", Host = true }, CancellationToken.None);
+            rig.Tick(connected: true);
+            rig.Tick(connected: true);
+            Assert.True((await lit).Ok);
+            Assert.True((await own).Ok);
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));   // an interrupted gate cycle
+            io.Log.Clear();
+
+            rig.RunExitRules();
+
+            // Rev LEDs blanked, the 7-segment handed back, then the gate-on.
+            Assert.Equal(new[] { "FF010000", "01F80901", "FF050201" }, io.Log);
+            Assert.False(rig.Gate.GatedOff);
+        }
+
+        [Fact]
+        public void The_exit_rules_let_go_of_a_lent_connection_and_send_nothing_more()
+        {
+            var io = new RigTransport();
+            var wheelbase = new FanatecWheelbase(io, new NoBus(), () => 0);
+            var rig = new LabRig(_ => { });
+            rig.Attach(wheelbase);
+            rig.RunExitRules();
+
+            // The owner keeps using the connection: a later gate-off of its
+            // own, a wheel change, more ticks. None of it is the lab's
+            // business any more.
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            io.Log.Clear();
+            rig.OnWheelChanged();
+            rig.Tick(connected: true);
+            rig.RunExitRules();   // running them twice is harmless
+            Assert.Empty(io.Log);
+            Assert.True(io.Connected);   // the rig never closes what it was lent
+        }
+
+        [Fact]
+        public void The_exit_rules_do_nothing_for_a_rig_that_was_never_attached()
+        {
+            var rig = new LabRig(_ => { });
+            var queued = rig.BlankAsync("all", CancellationToken.None);
+            rig.RunExitRules();
+            rig.RunExitRules();
+            Assert.True(queued.IsCanceled);
+            Assert.Throws<InvalidOperationException>(() => rig.Attach(new FanatecWheelbase(new RigTransport(), new NoBus(), () => 0)));
+        }
+
+        [Fact]
+        public void The_exit_rules_run_only_when_the_owner_calls_them_and_not_on_a_tick_after_the_rig_is_closed_to_work()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.SetAsync(new Step { Type = StepType.Set, Id = "rev", Output = "revLeds", Color = "#FF0000", Count = 9 }, CancellationToken.None);
+            rig.Tick(connected: true);
+            rig.Gate!.SendCol03(Report(0xFF, 0x05, 0x02, 0x00));
+            io.Log.Clear();
+
+            rig.CloseToWork();
+            rig.Tick(connected: true);   // the owner has not stopped yet
+            Assert.Empty(io.Log);
+
+            rig.RunExitRules();
+            Assert.Equal(new[] { "FF010000", "FF050201" }, io.Log);
+        }
+
+        [Fact]
+        public async Task Closing_to_work_settles_the_step_in_progress_and_the_steps_queued_from_any_thread_without_a_tick()
+        {
+            var rig = Attached(new RigTransport());
+            int runs = 0;
+            var inProgress = rig.RunAsync(_ => { runs++; return null; }, CancellationToken.None, timeoutMs: 60000);
+            var queued = rig.BlankAsync("all", CancellationToken.None);
+            rig.Tick(connected: true);
+            Assert.Equal(1, runs);
+            Assert.False(inProgress.IsCompleted);
+
+            // From the thread closing the session, with the hardware thread
+            // not ticking at all: nothing may be left waiting on it.
+            await Task.Run(() => rig.CloseToWork());
+
+            Assert.True(inProgress.IsCanceled, "the step in progress was left waiting");
+            Assert.True(queued.IsCanceled, "a queued step was left waiting");
+
+            rig.Tick(connected: true);
+            rig.Tick(connected: true);
+            Assert.Equal(1, runs);   // a settled step is not run again
+        }
+
+        [Fact]
+        public void New_work_is_refused_once_the_rig_is_closed_to_work()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            rig.CloseToWork();
+            rig.CloseToWork();   // closing twice is harmless
+
+            int runs = 0;
+            var late = new[]
+            {
+                rig.SetAsync(new Step { Type = StepType.Set, Id = "rev", Output = "revLeds", Color = "#FF0000", Count = 9 }, CancellationToken.None),
+                rig.BlankAsync("all", CancellationToken.None),
+                rig.ReadIdentityAsync(new Step { Type = StepType.ReadIdentity, Id = "id" }, CancellationToken.None),
+                rig.RunAsync(_ => { runs++; return StepResult.Success(); }, CancellationToken.None, timeoutMs: 60000),
+            };
+            Assert.All(late, t => Assert.True(t.IsCanceled, "work queued after closing must complete at once as cancelled"));
+
+            rig.Tick(connected: true);
+            Assert.Equal(0, runs);
+            Assert.Empty(io.Log);
+        }
+
+        [Fact]
+        public async Task A_step_the_hardware_thread_is_in_the_middle_of_when_the_rig_closes_runs_to_its_end_and_its_result_is_dropped()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            using (var started = new ManualResetEventSlim())
+            using (var release = new ManualResetEventSlim())
+            {
+                var step = rig.RunAsync(_ =>
+                {
+                    started.Set();
+                    release.Wait();
+                    io.SendCol03(Report(0xAA, 0xBB, 0xCC, 0xDD));
+                    return StepResult.Success("finished");
+                }, CancellationToken.None, timeoutMs: 60000);
+                var hardwareThread = Task.Run(() => rig.Tick(connected: true));
+                try
+                {
+                    Assert.True(started.Wait(10000));
+
+                    rig.CloseToWork();   // does not wait for the step
+                    Assert.True(step.IsCanceled);
+                    Assert.Empty(io.Sent());
+                }
+                finally
+                {
+                    release.Set();   // the step ends, whatever was found above
+                }
+                await hardwareThread;
+                Assert.Equal(new[] { "AABBCCDD" }, io.Sent());   // the step still finished what it was sending
+                Assert.True(step.IsCanceled);
+            }
+        }
+
+        [Fact]
+        public async Task A_host_job_runs_on_the_hardware_thread_in_turn_until_it_gives_a_result()
+        {
+            var rig = Attached(new RigTransport());
+            var seen = new List<bool>();
+            var job = rig.RunAsync(connected =>
+            {
+                seen.Add(connected);
+                return seen.Count < 3 ? null : StepResult.Success("done");
+            }, CancellationToken.None, timeoutMs: 60000);
+
+            rig.Tick(connected: false);
+            rig.Tick(connected: true);
+            Assert.False(job.IsCompleted);
+            rig.Tick(connected: true);
+            Assert.Equal("done", (await job).Detail);
+            Assert.Equal(new[] { false, true, true }, seen);
+        }
+
+        [Fact]
+        public async Task A_step_in_progress_fails_when_the_owner_reports_an_error()
+        {
+            var rig = Attached(new RigTransport());
+            var job = rig.RunAsync(_ => null, CancellationToken.None, timeoutMs: 60000);
+            rig.Tick(connected: true);
+            rig.FailCurrent("the connection threw");
+            var result = await job;
+            Assert.False(result.Ok);
+            Assert.Equal("the connection threw", result.Error);
+        }
+
+        private static LabRig Attached(RigTransport io)
+        {
+            var rig = new LabRig(_ => { });
+            rig.Attach(new FanatecWheelbase(io, new NoBus(), () => 0));
+            return rig;
+        }
+
+        private static byte[] Report(params byte[] head)
+        {
+            var b = new byte[64];
+            Array.Copy(head, b, head.Length);
+            return b;
+        }
+
+        private sealed class FlakyTransport : IDeviceTransport
+        {
+            public bool Deliver = true;
+            public bool IsConnected => true;
+            public bool SendCol03(byte[] data) => Deliver;
+            public bool SendCol01(byte[] data) => Deliver;
+            public IReportStream IdentityReports => FakeReportStream.Empty;
+            public IReportStream ItmReports => FakeReportStream.Empty;
+            public IReportStream SrmReports => FakeReportStream.Empty;
+            public IReportStream TuningReports => FakeReportStream.Empty;
+            public int Col03MaxInputReportLength => 64;
+            public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
+            public int Col01MaxInputReportLength => 34;
+            public IDisposable BeginBatch() => new NoOp();
+            private sealed class NoOp : IDisposable { public void Dispose() { } }
+        }
+    }
+}
