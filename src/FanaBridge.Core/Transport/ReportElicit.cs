@@ -31,7 +31,8 @@ namespace FanaBridge.Core.Transport
         /// flush would miss and which would then be matched as THIS request's
         /// reply. Use for request/response protocols where replies carry no
         /// correlation id (tuning); 0 for push streams where a stale frame is
-        /// just old state (identity).
+        /// just old state (identity). The wait gives up after
+        /// <paramref name="timeoutMs"/> if the stream never goes quiet.
         /// </param>
         public static int Elicit(IDeviceTransport io, IReportStream stream, byte[][] requests,
             Func<byte[], int, bool> match, int timeoutMs, byte[] response, int staleGraceMs = 0)
@@ -44,7 +45,13 @@ namespace FanaBridge.Core.Transport
             using (io.BeginBatch())
             {
                 if (staleGraceMs > 0)
-                    while (stream.TryRead(response, staleGraceMs) >= 0) { }
+                {
+                    // Bounded: a family the device also pushes on unasked may
+                    // never go quiet, and this holds the write batch.
+                    int drainStart = Environment.TickCount;
+                    while (stream.TryRead(response, staleGraceMs) >= 0
+                           && Environment.TickCount - drainStart < timeoutMs) { }
+                }
                 stream.Flush();
 
                 for (int i = 0; i < requests.Length; i++)
