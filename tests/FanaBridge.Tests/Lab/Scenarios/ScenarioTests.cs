@@ -83,6 +83,22 @@ namespace FanaBridge.Tests.Lab.Scenarios
         }
 
         [Fact]
+        public void Only_an_instruct_step_can_be_one_the_scenario_stops_at()
+        {
+            var s = Parse(@"[{""type"":""instruct"",""id"":""end"",""text"":""Not for this wheel"",""stop"":true},
+                             {""type"":""instruct"",""id"":""on"",""text"":""Go on""}]");
+            Assert.True(s.Steps[0].Stop);
+            Assert.False(s.Steps[1].Stop);
+
+            var ex = Fails(@"[
+                {""type"":""observe"",""id"":""o"",""stop"":true,""questions"":[{""id"":""q"",""prompt"":""?"",""answers"":[""Dark"",""Lit""]}]},
+                {""type"":""wait"",""id"":""w"",""ms"":1,""stop"":true}
+            ]");
+            Assert.Equal(2, ex.Errors.Count);
+            Assert.All(ex.Errors, e => Assert.Contains("stop applies to instruct steps only", e));
+        }
+
+        [Fact]
         public void Reports_every_problem_at_once()
         {
             var ex = Fails(@"[

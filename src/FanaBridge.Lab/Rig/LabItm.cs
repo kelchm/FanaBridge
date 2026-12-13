@@ -72,7 +72,9 @@ namespace FanaBridge.Lab.Rig
         public void Stop()
         {
             _lifecycle.Stop();
-            Interrupted = _pending;
+            // A wheel change and a disconnect can both stop it before the step
+            // looks: the second stop must not take back what the first one said.
+            Interrupted |= _pending;
             _pending = false;
             _running = false;
         }

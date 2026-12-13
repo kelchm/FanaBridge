@@ -181,6 +181,29 @@ namespace FanaBridge.Tests.Lab.Rig
         }
 
         [Fact]
+        public async Task An_ITM_step_stopped_twice_while_the_base_is_away_still_fails_when_it_returns()
+        {
+            var io = new RigTransport();
+            var rig = Attached(io);
+            var page = rig.SetAsync(new Step { Type = StepType.Set, Id = "itm", Output = "itm", Page = 1 }, CancellationToken.None);
+            rig.Tick(connected: true);   // the step begins and waits for its page
+
+            // The wheel changes, then the base goes, before the step looks again.
+            rig.OnWheelChanged();
+            io.Connected = false;
+            rig.ConnectionLost();
+            rig.Tick(connected: false);
+            Assert.False(page.IsCompleted);
+
+            io.Connected = true;
+            rig.Tick(connected: true);
+            Assert.True(page.IsCompleted);
+            var result = await page;
+            Assert.False(result.Ok);
+            Assert.Contains("stopped before the page was confirmed", result.Error);
+        }
+
+        [Fact]
         public async Task A_gate_on_from_a_raw_step_settles_a_gate_off_the_lifecycle_left()
         {
             var io = new RigTransport();

@@ -175,7 +175,8 @@ namespace FanaBridge.Lab.UI
             ErrorText.Text = runner.LastError ?? "";
 
             bool human = runner.State == RunnerState.AwaitingHuman || (runner.State == RunnerState.Paused && step.IsHuman);
-            DoneButton.Visibility = human ? Visibility.Visible : Visibility.Collapsed;
+            // A step the scenario stops at has no way on: only Back and stopping the session.
+            DoneButton.Visibility = human && !step.Stop ? Visibility.Visible : Visibility.Collapsed;
             if (step.Type == StepType.Observe && human)
             {
                 if (_questions.Count == 0 || _questions[0].Step != step) BuildQuestions(step);
@@ -348,7 +349,7 @@ namespace FanaBridge.Lab.UI
         private async void Done()
         {
             var runner = Runner;
-            if (runner == null || runner.State != RunnerState.AwaitingHuman || !DoneButton.IsEnabled) return;
+            if (runner == null || runner.State != RunnerState.AwaitingHuman || runner.Current?.Stop == true || !DoneButton.IsEnabled) return;
             if (runner.Current?.Type == StepType.Observe)
             {
                 var answers = _questions.ToDictionary(q => q.Question.Id, q => new Answer(q.Question.AllAnswers[q.Selected], q.Note.Text));

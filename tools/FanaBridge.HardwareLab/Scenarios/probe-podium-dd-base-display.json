@@ -47,6 +47,7 @@
       "type": "instruct",
       "id": "otherWheel",
       "when": { "answer": "setup.fitted", "is": "Something else" },
+      "stop": true,
       "text": "This test doesn't support your steering wheel",
       "detail": "Press Stop (Esc) to exit and let us know which wheel you have on the GitHub issue — we may be able to add a test for your hardware."
     },
