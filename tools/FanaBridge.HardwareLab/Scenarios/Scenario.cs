@@ -126,6 +126,7 @@ namespace FanaBridge.HardwareLab.Scenarios
         public int? Intensity { get; set; }
         public string? ColorFormat { get; set; }
         public List<bool>? Leds { get; set; }
+        public List<int>? Levels { get; set; }
         public string? Ch { get; set; }
         public string? Hex { get; set; }
         public int? Page { get; set; }
@@ -165,10 +166,10 @@ namespace FanaBridge.HardwareLab.Scenarios
         public string? SourcePath { get; set; }
 
         public static readonly string[] SetOutputs =
-            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "displayOwnership", "itm", "raw", "buttonAnimation" };
+            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "displayOwnership", "itm", "raw", "buttonAnimation", "rumble" };
 
         public static readonly string[] BlankOutputs =
-            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "itm", "all" };
+            { "revLeds", "flagLeds", "buttonLeds", "legacyRev", "baseRev", "display", "itm", "rumble", "all" };
 
         public static readonly string[] StandaloneActions =
             { "usbRestart", "usbDisable", "usbEnable", "labDisconnect", "labReconnect" };

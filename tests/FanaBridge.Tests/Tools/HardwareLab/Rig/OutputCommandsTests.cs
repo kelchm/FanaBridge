@@ -136,6 +136,92 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Rig
         }
 
         [Fact]
+        public void Rumble_sets_both_motor_levels_on_col01_and_blanking_stops_them()
+        {
+            Assert.True(_out.Set(Set("rumble", s => s.Levels = new List<int> { 255, 64 })));
+            Assert.Equal("01F8090103FF4000", Hex(_io.Writes[0], 8));
+            Assert.Contains("rumble", _out.Touched);
+
+            Assert.True(_out.Blank("rumble"));
+            Assert.Equal("01F8090103000000", Hex(_io.Writes[1], 8));
+            Assert.DoesNotContain("rumble", _out.Touched);
+        }
+
+        [Theory]
+        [InlineData(null)]
+        [InlineData(new[] { 255 })]
+        [InlineData(new[] { 255, 255, 255 })]
+        [InlineData(new[] { 256, 0 })]
+        [InlineData(new[] { 0, -1 })]
+        public void Rumble_needs_two_levels_from_0_to_255(int[]? levels)
+        {
+            var step = Set("rumble", s => s.Levels = levels?.ToList());
+            Assert.Throws<ArgumentException>(() => OutputCommands.Validate(step));
+        }
+
+        [Theory]
+        [InlineData(99, false)]
+        [InlineData(100, true)]
+        [InlineData(60000, true)]
+        [InlineData(60001, false)]
+        public void A_timed_rumble_step_runs_for_a_tenth_of_a_second_to_a_minute(int ms, bool valid)
+        {
+            var step = Set("rumble", s => { s.Levels = new List<int> { 255, 255 }; s.Ms = ms; });
+            if (valid) OutputCommands.Validate(step);
+            else Assert.Throws<ArgumentException>(() => OutputCommands.Validate(step));
+        }
+
+        [Fact]
+        public void A_raw_report_that_starts_a_motor_is_stopped_by_blank_all()
+        {
+            _out.Set(Set("raw", s => { s.Ch = "col01"; s.Hex = "01 F8 09 01 03 00 00 FF"; }));
+            Assert.Equal(new[] { "rumble" }, _out.Touched.ToArray());
+
+            foreach (var o in _out.Touched.ToList()) _out.Blank(o);
+            Assert.Equal("01F8090103000000", Hex(_io.Writes.Last(), 8));
+        }
+
+        [Fact]
+        public void A_rumble_stop_that_was_not_delivered_stays_on_the_list_to_blank()
+        {
+            var io = new RefusingTransport();
+            var outputs = new OutputCommands(io);
+            outputs.Set(Set("rumble", s => s.Levels = new List<int> { 255, 255 }));
+
+            io.Refuse = true;
+            Assert.False(outputs.Blank("rumble"));
+            Assert.Contains("rumble", outputs.Touched);
+
+            io.Refuse = false;
+            Assert.True(outputs.Blank("rumble"));
+            Assert.DoesNotContain("rumble", outputs.Touched);
+        }
+
+        private sealed class RefusingTransport : FanaBridge.Core.Transport.IDeviceTransport
+        {
+            public bool Refuse;
+            public bool IsConnected => true;
+            public bool SendCol01(byte[] data) => !Refuse;
+            public bool SendCol03(byte[] data) => !Refuse;
+            public FanaBridge.Core.Transport.IReportStream IdentityReports => FakeReportStream.Empty;
+            public FanaBridge.Core.Transport.IReportStream ItmReports => FakeReportStream.Empty;
+            public FanaBridge.Core.Transport.IReportStream SrmReports => FakeReportStream.Empty;
+            public FanaBridge.Core.Transport.IReportStream TuningReports => FakeReportStream.Empty;
+            public int Col03MaxInputReportLength => 64;
+            public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
+            public int Col01MaxInputReportLength => 8;
+            public IDisposable BeginBatch() => new NoBatch();
+            private sealed class NoBatch : IDisposable { public void Dispose() { } }
+        }
+
+        [Fact]
+        public void A_raw_stop_report_leaves_nothing_to_blank()
+        {
+            _out.Set(Set("raw", s => { s.Ch = "col01"; s.Hex = "01 F8 09 01 03 00 00 00"; }));
+            Assert.Empty(_out.Touched);
+        }
+
+        [Fact]
         public void The_button_animation_is_blanked_with_the_button_leds()
         {
             _out.ButtonAnimationFrame(0);

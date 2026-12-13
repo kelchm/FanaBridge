@@ -35,6 +35,8 @@ These profiles have been verified on hardware.
 | Podium Hub + Button Module Endurance | Full color | Full color | — | ITM OLED |
 | Podium Hub + Button Module Rally | — | — | Full color | Basic OLED |
 
+> **ClubSport Porsche 918 RSR:** its profile also offers the rim's two vibration motors to SimHub's effects. This is experimental and has not been run on a wheel yet; see [Rim Vibration](rim-vibration.md).
+
 ## Unverified
 
 These built-in profiles are based on SDK data and should work. We still need confirmation from owners of the listed devices. A [wheel compatibility report](https://github.com/kelchm/FanaBridge/issues/new?template=2-wheel-compatibility.yml) helps even when everything works. With the wheel or hub attached, click **Copy Debug Info** in FanaBridge settings and paste the result into the report.

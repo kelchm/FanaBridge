@@ -96,9 +96,17 @@ namespace FanaBridge.HardwareLab.Engine
         /// <summary>Set by <see cref="Dispose"/> when a disabled base could not be re-enabled: what to show the person.</summary>
         public string? RestoreProblem { get; private set; }
 
+        /// <summary>Set by <see cref="Dispose"/> when a vibration motor's stop was never delivered: what to show the person.</summary>
+        public string? MotorProblem { get; private set; }
+
         public void Dispose()
         {
-            try { Rig?.Dispose(); }
+            try
+            {
+                Rig?.Dispose();
+                if (Rig?.MotorMayBeRunning == true)
+                    MotorProblem = "A vibration motor was started and the stop for it was not delivered. If it is still running, switch the base off.";
+            }
             finally
             {
                 RestoreProblem = Software.RestoreDevices();

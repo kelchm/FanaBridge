@@ -9,6 +9,7 @@ using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Core.Leds;
+using FanaBridge.Core.Rumble;
 using FanaBridge.Core.Transport;
 using FanaBridge.Core.Tuning;
 using FanaBridge.Devices;
@@ -81,6 +82,7 @@ namespace FanaBridge
         private LedEncoder _leds;
         private LegacyLedEncoder _legacyLeds;
         private DisplayEncoder _display;
+        private RumbleEncoder _rumble;
         private ItmEncoder _itm;
 
         /// <summary>
@@ -287,6 +289,7 @@ namespace FanaBridge
             _leds = new LedEncoder(wb.Transport);
             _legacyLeds = new LegacyLedEncoder(wb.Transport);
             _itm = new ItmEncoder(wb.Transport);
+            _rumble = new RumbleEncoder(wb.Transport);
         }
 
         /// <summary>Called by each <see cref="FanatecWheelDeviceInstance"/> so the
@@ -544,6 +547,16 @@ namespace FanaBridge
         /// <summary>Shared display encoder — used by DeviceInstance display managers and wizard.</summary>
         public DisplayEncoder Display => _display;
 
+        /// <summary>Shared rim vibration encoder (col01) — used by DeviceInstance rumble drivers.</summary>
+        public RumbleEncoder Rumble => _rumble;
+
+        /// <summary>
+        /// How long a vibration level may go without being renewed before this
+        /// plugin's update thread stops it. A driving device renews it every
+        /// frame, so this is many frames even at SimHub's slowest update rate.
+        /// </summary>
+        internal const int RumbleStaleMs = 500;
+
         /// <summary>Shared ITM encoder (col03) — used by DeviceInstance ITM display drivers.</summary>
         public ItmEncoder Itm => _itm;
 
@@ -671,6 +684,7 @@ namespace FanaBridge
             _leds = new LedEncoder(transport);
             _legacyLeds = new LegacyLedEncoder(transport);
             _display = new DisplayEncoder(transport);
+            _rumble = new RumbleEncoder(transport);
             _itm = new ItmEncoder(transport);
             _tuning = new FanatecTuningController(
                 transport,
@@ -814,12 +828,47 @@ namespace FanaBridge
             // a running game), so it sits ahead of the early returns below.
             UpdateControlMapperIntegration();
 
+            // A vibration level stays in force on the wheel until the next
+            // report. This thread keeps running when a device's own does not, so
+            // it ends a level nothing has renewed and resends a stop that failed.
+            ServiceRumble();
+
             if (!_connectionMonitor.Update())
                 return;
 
             if (!data.GameRunning || data.NewData == null)
                 return;
         }
+
+        /// <summary>
+        /// Stops a vibration level no device has renewed, and resends a stop
+        /// that was not delivered. Says so once when a stop keeps failing: a
+        /// motor may then be running with nothing FanaBridge can do about it.
+        /// </summary>
+        internal void ServiceRumble()
+        {
+            var rumble = _rumble;
+            if (rumble == null)
+                return;
+
+            bool delivered = rumble.StopIfStale(RumbleStaleMs);
+            if (delivered == !_rumbleStopFailing)
+                return;
+
+            _rumbleStopFailing = !delivered;
+            if (delivered)
+            {
+                SimHub.Logging.Current.Info("FanaBridge: the stop for the rim's vibration motors was delivered.");
+            }
+            else
+            {
+                SimHub.Logging.Current.Warn(
+                    "FanaBridge: the stop for the rim's vibration motors was not delivered and is being sent again. " +
+                    "If a motor keeps running, switch the base off.");
+            }
+        }
+
+        private bool _rumbleStopFailing;
 
         /// <summary>
         /// Reconciles the experimental Control Mapper integration bridge to the
@@ -911,6 +960,23 @@ namespace FanaBridge
             // teardown, even if the bridge was never created.
             try { _controlMapper.Retire(); }
             catch (Exception ex) { SimHub.Logging.Current.Debug("FanaBridge: CM retire on finalize: " + ex.Message); }
+
+            // Stop the vibration motors and refuse any later level, while the
+            // transport is still alive. A device frame still in flight could
+            // otherwise start a motor after this, with nothing left to stop it.
+            try
+            {
+                if (_rumble != null && !_rumble.Retire())
+                {
+                    SimHub.Logging.Current.Warn(
+                        "FanaBridge: the stop for the rim's vibration motors was not delivered on teardown. " +
+                        "If a motor is still running, switch the base off.");
+                }
+            }
+            catch (Exception ex)
+            {
+                SimHub.Logging.Current.Warn("FanaBridge: stopping the vibration motors on finalize: " + ex.Message);
+            }
 
             if (_connectionMonitor?.IsConnected == true)
             {
