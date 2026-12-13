@@ -1,5 +1,6 @@
 using System;
 using System.IO;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows.Controls;
@@ -69,6 +70,29 @@ namespace FanaBridge.Tests.Lab.UI
                 Assert.Single(list.Items);
                 Assert.Equal(-1, list.SelectedIndex);
             });
+        }
+
+        [Fact]
+        public void An_empty_list_says_so_and_the_start_notice_returns_with_the_scenarios()
+        {
+            OnStaThread(() =>
+            {
+                var host = new FakeLabHost(Path.GetTempPath(), "labDisconnect");
+                var window = new RunnerWindow(host);
+                var notice = (TextBlock)window.FindName("EnvironmentText");
+                Assert.Equal("no scenarios", notice.Text);
+
+                host.Listed.Add(ScenarioEntry.FromText("ok.json", Json("Runs here", "labDisconnect")));
+                Refresh(window);
+                Assert.Equal("start notice", notice.Text);
+
+                host.Listed.Clear();
+                Refresh(window);
+                Assert.Equal("no scenarios", notice.Text);
+            });
+
+            void Refresh(RunnerWindow window) =>
+                typeof(RunnerWindow).GetMethod("LoadScenarios", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
         }
 
         private static string Badge(object item) => (string)item.GetType().GetProperty("Badge")!.GetValue(item)!;

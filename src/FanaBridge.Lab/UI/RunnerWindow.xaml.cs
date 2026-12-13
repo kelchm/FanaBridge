@@ -43,7 +43,6 @@ namespace FanaBridge.Lab.UI
             InitializeComponent();
             LabelBox.Text = label;
             LoadScenarios();
-            EnvironmentText.Text = _host.StartNotice;
             _statusTimer = new DispatcherTimer(TimeSpan.FromMilliseconds(250), DispatcherPriority.Background, (s, e) => UpdateStatus(), Dispatcher);
             Loaded += (s, e) => ScenarioList.Focus();
         }
@@ -100,8 +99,7 @@ namespace FanaBridge.Lab.UI
             }
             ScenarioList.ItemsSource = items;
             ScenarioList.SelectedIndex = items.FindIndex(i => i.Scenario != null);
-            if (items.Count == 0)
-                EnvironmentText.Text = _host.NoScenariosNotice;
+            EnvironmentText.Text = items.Count == 0 ? _host.NoScenariosNotice : _host.StartNotice;
         }
 
         private void ScenarioList_MouseDoubleClick(object sender, MouseButtonEventArgs e) => StartSelected();
