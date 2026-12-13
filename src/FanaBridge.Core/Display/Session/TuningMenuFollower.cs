@@ -15,6 +15,7 @@ namespace FanaBridge.Core.Display.Session
         public const int RetryMs = DisplayButtonFollower.RetryMs;
 
         private readonly Func<object, ButtonPlace?> _locate;
+        private readonly Func<object, AxisPlace?> _locateClutchAxis;
         private readonly Func<object, Action<byte[], int>, IInputWatch> _startInputWatch;
         private readonly Func<object, Action<byte[]>, IDisposable> _tapTuningReports;
         private readonly Func<long> _now;
@@ -26,6 +27,7 @@ namespace FanaBridge.Core.Display.Session
         private string _attached;
         private bool _located;
         private ButtonPlace? _place;
+        private AxisPlace? _clutchAxis;
         private bool _watchFailLogged;
         private volatile TuningMenuTracker _tracker;
         private volatile IInputWatch _watch;
@@ -39,15 +41,18 @@ namespace FanaBridge.Core.Display.Session
         /// <param name="nowMs">Monotonic millisecond clock.</param>
         /// <param name="isHostTuningActive">True while FanaBridge itself is reading/writing tuning state (update the baseline only).</param>
         /// <param name="log">Told once per attachment whether the tuning-menu button can be followed.</param>
+        /// <param name="locateClutchAxis">Optional lookup for the col01 analog clutch axis (Y) used to pause during CBP holds.</param>
         public TuningMenuFollower(
             Func<object, ButtonPlace?> locate,
             Func<object, Action<byte[], int>, IInputWatch> startInputWatch,
             Func<object, Action<byte[]>, IDisposable> tapTuningReports,
             Func<long> nowMs,
             Func<bool> isHostTuningActive = null,
-            Action<string> log = null)
+            Action<string> log = null,
+            Func<object, AxisPlace?> locateClutchAxis = null)
         {
             _locate = locate ?? throw new ArgumentNullException(nameof(locate));
+            _locateClutchAxis = locateClutchAxis;
             _startInputWatch = startInputWatch ?? throw new ArgumentNullException(nameof(startInputWatch));
             _tapTuningReports = tapTuningReports;
             _now = nowMs ?? throw new ArgumentNullException(nameof(nowMs));
@@ -78,6 +83,11 @@ namespace FanaBridge.Core.Display.Session
                     _located = true;
                     try { _place = _locate(transport); }
                     catch { }
+                    if (_locateClutchAxis != null)
+                    {
+                        try { _clutchAxis = _locateClutchAxis(transport); }
+                        catch { }
+                    }
                     if (_place.HasValue)
                         _log("Built-in display: following the tuning-menu button (HID Button "
                              + DisplayButtonTracker.TuningMenuButton + ": report " + _place.Value.ReportId
@@ -104,7 +114,8 @@ namespace FanaBridge.Core.Display.Session
                     // Only the button stream restarts. Keep the attachment's tracker
                     // and tap so even an FF 03 already queued for delivery reaches it.
                     var tracker = _tracker ?? new TuningMenuTracker(
-                        _place.Value, _now, initialTransitionCount: Volatile.Read(ref _baseTransitions));
+                        _place.Value, _now, initialTransitionCount: Volatile.Read(ref _baseTransitions),
+                        clutchAxis: _clutchAxis);
                     IInputWatch started = null;
                     try { started = _startInputWatch(transport, tracker.BeginInputWatch()); }
                     catch { }
@@ -194,6 +205,7 @@ namespace FanaBridge.Core.Display.Session
             try { _watch?.Dispose(); } catch { }
             _watch = null;
             _place = null;
+            _clutchAxis = null;
             _located = false;
             _watchFailLogged = false;
             _transport = null;

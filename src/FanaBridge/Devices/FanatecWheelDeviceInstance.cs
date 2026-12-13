@@ -120,6 +120,7 @@ namespace FanaBridge.Devices
 
         // Test seams for deterministic basic-OLED tuning-menu tracking without hardware.
         internal Func<object, Core.Transport.ButtonPlace?> LocateTuningButtonForTest;
+        internal Func<object, Core.Transport.AxisPlace?> LocateClutchAxisForTest;
         internal Func<object, Action<byte[], int>, Core.Transport.IInputWatch> WatchCol01ForTest;
         internal Func<long> TuningClockForTest;
         internal Func<DateTime> DisplayClockForTest;
@@ -243,7 +244,12 @@ namespace FanaBridge.Devices
                     : (transport as Core.Transport.IDeviceTransport)?.TuningReports.Tap(onReport),
                 () => TuningClockForTest != null ? TuningClockForTest() : Core.Transport.ReportClock.NowMs,
                 () => PluginResolver()?.Tuning?.IsHostOperationActive == true,
-                message => SimHub.Logging.Current.Info("FanaBridge: " + message));
+                message => SimHub.Logging.Current.Info("FanaBridge: " + message),
+                locateClutchAxis: transport => LocateClutchAxisForTest != null
+                    ? LocateClutchAxisForTest(transport)
+                    : (transport as Core.Transport.FanatecTransport)?.LocateCol01Axis16(
+                        Core.Display.Session.TuningMenuTracker.GenericDesktopUsagePage,
+                        Core.Display.Session.TuningMenuTracker.ClutchAxisUsageY));
 
             // Everything SimHub raises has to reach subscribers of the hiding
             // event, or a device that hides one property would go quiet on all
