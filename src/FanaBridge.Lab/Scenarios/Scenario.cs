@@ -114,6 +114,10 @@ namespace FanaBridge.Lab.Scenarios
         /// <summary>A raw report may write a persistent setting only when this is true.</summary>
         public bool? AllowPersistent { get; set; }
 
+        // instruct
+        /// <summary>The scenario ends here: the step has no Done, only Back and stopping the session.</summary>
+        public bool Stop { get; set; }
+
         // observe
         public List<Question> Questions { get; set; } = new List<Question>();
 
@@ -378,6 +382,8 @@ namespace FanaBridge.Lab.Scenarios
                     errors.Add(where + "compare must be exact, presence or ignore.");
                 if (s.Group != null && i > 0 && Steps[i - 1].Group != s.Group && Steps.Take(i - 1).Any(x => x.Group == s.Group))
                     errors.Add(where + "the steps of group '" + s.Group + "' must be consecutive.");
+                if (s.Stop && s.Type != StepType.Instruct)
+                    errors.Add(where + "stop applies to instruct steps only.");
                 if (s.AllowPersistent != null && s.Output != "raw")
                     errors.Add(where + "allowPersistent applies to raw reports only.");
 

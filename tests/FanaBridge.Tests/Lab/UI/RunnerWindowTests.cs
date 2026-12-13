@@ -3,7 +3,13 @@ using System.IO;
 using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Threading;
+using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Threading;
+using FanaBridge.Lab.Engine;
 using FanaBridge.Lab.Hosting;
 using FanaBridge.Lab.UI;
 using FanaBridge.Tests.Lab.Hosting;
@@ -94,6 +100,75 @@ namespace FanaBridge.Tests.Lab.UI
             void Refresh(RunnerWindow window) =>
                 typeof(RunnerWindow).GetMethod("LoadScenarios", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(window, null);
         }
+
+        // "Not for your wheel": there is no going on from it, only back or out.
+        [Fact]
+        public void A_step_the_scenario_stops_at_offers_no_Done_and_no_key_goes_past_it()
+        {
+            string root = Path.Combine(Path.GetTempPath(), "fanabridge-lab-test-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                OnStaThread(() =>
+                {
+                    var host = new FakeLabHost(root);
+                    host.Listed.Add(ScenarioEntry.FromText("stop.json",
+                        "{\"id\":\"t\",\"title\":\"T\",\"mode\":\"standalone\",\"steps\":[" +
+                        "{\"type\":\"instruct\",\"id\":\"first\",\"text\":\"First\"}," +
+                        "{\"type\":\"instruct\",\"id\":\"end\",\"text\":\"Not for this wheel\",\"stop\":true}," +
+                        "{\"type\":\"instruct\",\"id\":\"after\",\"text\":\"After\"}]}"));
+                    var window = new RunnerWindow(host);
+                    var done = (Button)window.FindName("DoneButton");
+                    string Shown() { Settle(); return ((TextBlock)window.FindName("StepText")).Text; }
+
+                    ((Button)window.FindName("StartButton")).RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+                    Assert.Equal("First", Shown());
+                    Assert.Equal(Visibility.Visible, done.Visibility);
+
+                    Press(window, Key.Space);
+                    Assert.Equal("Not for this wheel", Shown());
+                    Assert.Equal(Visibility.Collapsed, done.Visibility);
+
+                    Press(window, Key.Space);
+                    Press(window, Key.Enter);
+                    Assert.Equal("Not for this wheel", Shown());
+
+                    Assert.True(((Button)window.FindName("BackButton")).IsEnabled);
+                    Press(window, Key.Back);
+                    Assert.Equal("First", Shown());
+                    Assert.Equal(Visibility.Visible, done.Visibility);
+
+                    Press(window, Key.Space);
+                    Assert.Equal("Not for this wheel", Shown());
+                    Stop(window);
+                    Settle();
+                    Assert.Equal(Visibility.Visible, ((FrameworkElement)window.FindName("DonePanel")).Visibility);
+                    Assert.Contains("session.abort", host.Events);
+                });
+            }
+            finally
+            {
+                try { Directory.Delete(root, recursive: true); } catch (IOException) { }
+            }
+        }
+
+        // What a yes to the stop question does; the question itself is a dialog.
+        private static void Stop(RunnerWindow window)
+        {
+            Assert.True(((Button)window.FindName("AbortButton")).IsEnabled);
+            var runner = (ScenarioRunner)typeof(RunnerWindow)
+                .GetProperty("Runner", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(window)!;
+            runner.Abort();
+        }
+
+        /// <summary>Presses a key in a window that is not shown.</summary>
+        private static void Press(RunnerWindow window, Key key)
+        {
+            using (var source = new HwndSource(0, 0, 0, 0, 0, "keys", IntPtr.Zero))
+                window.RaiseEvent(new KeyEventArgs(Keyboard.PrimaryDevice, source, 0, key) { RoutedEvent = Keyboard.PreviewKeyDownEvent });
+        }
+
+        /// <summary>Runs what the window has queued on its dispatcher.</summary>
+        private static void Settle() => Dispatcher.CurrentDispatcher.Invoke(() => { }, DispatcherPriority.Background);
 
         private static string Badge(object item) => (string)item.GetType().GetProperty("Badge")!.GetValue(item)!;
     }

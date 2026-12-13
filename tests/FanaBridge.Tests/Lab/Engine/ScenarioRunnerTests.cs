@@ -157,6 +157,31 @@ namespace FanaBridge.Tests.Lab.Engine
         }
 
         [Fact]
+        public async Task Done_does_not_leave_a_step_the_scenario_stops_at()
+        {
+            var r = Runner(@"[
+                {""type"":""instruct"",""id"":""a"",""text"":""Do A""},
+                {""type"":""instruct"",""id"":""end"",""text"":""Not for this wheel"",""stop"":true},
+                {""type"":""wait"",""id"":""w"",""ms"":1}
+            ]");
+            await r.StartAsync();
+            await r.DoneAsync();
+            Assert.Equal("end", r.Current!.Id);
+
+            await r.DoneAsync();
+            Assert.Equal("end", r.Current!.Id);
+            Assert.Equal(RunnerState.AwaitingHuman, r.State);
+            Assert.Empty(_exec.Ran);
+            Assert.Single(_log.Names, n => n == "step.end");   // step a's
+
+            await r.RedoPreviousAsync();
+            Assert.Equal("a", r.Current!.Id);
+            await r.DoneAsync();
+            r.Abort();
+            Assert.Equal(RunnerState.Aborted, r.State);
+        }
+
+        [Fact]
         public async Task Redo_does_nothing_before_any_human_step()
         {
             var r = Runner(@"[{""type"":""wait"",""id"":""w"",""ms"":1},{""type"":""instruct"",""id"":""a"",""text"":""A""}]");

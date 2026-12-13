@@ -72,8 +72,10 @@ namespace FanaBridge.Lab.Rig
             _wheelbase = wheelbase ?? throw new ArgumentNullException(nameof(wheelbase));
             Volatile.Write(ref _hardwareThread, Environment.CurrentManagedThreadId);
             _wheelbase.WheelChanged += OnWheelChanged;
-            _outputs = new OutputCommands(_wheelbase.Transport);
+            // Everything the lab sends goes through the gate guard, raw steps
+            // included, so a gate-off from any of it is undone when the session ends.
             _gate = new ItmGateGuard(_wheelbase.Transport);
+            _outputs = new OutputCommands(_gate.ForOutputs());
             _itm = new LabItm(new ItmEncoder(_gate), () => _clock.ElapsedMilliseconds, _log);
         }
 
@@ -240,8 +242,15 @@ namespace FanaBridge.Lab.Rig
         /// </summary>
         public void FailCurrent(string error)
         {
-            _current?.Tcs.TrySetResult(StepResult.Failure(error));
+            var job = _current;
+            if (job == null) return;
             _current = null;
+            job.Tcs.TrySetResult(StepResult.Failure(error));
+            // What the step had started must not carry on behind a failed
+            // step: an ITM lifecycle would keep climbing its recovery ladder.
+            if (!job.Begun) return;
+            try { job.Abandon(this, _wheelbase?.IsConnected ?? false); }
+            catch (Exception ex) { _log("Stopping the failed step's work failed: " + ex.Message); }
         }
 
         /// <summary>
@@ -277,7 +286,7 @@ namespace FanaBridge.Lab.Rig
                 {
                     _log("Blanking on exit failed: " + ex.Message);
                 }
-                ReleaseItm(connected);
+                ReleaseItm(connected, lastChance: true);
             }
             finally
             {
@@ -286,16 +295,45 @@ namespace FanaBridge.Lab.Rig
         }
 
         /// <summary>
+        /// True when the lab turned the ITM gate off and its gate-on was never
+        /// delivered: the base could not be reached when the session ended, or
+        /// declined the report. The gate is persistent, so the host tells the
+        /// person.
+        /// </summary>
+        public bool GateLeftOff => _gate != null && _gate.GatedOff;
+
+        /// <summary>
+        /// For an owner about to close the connection itself while the session
+        /// goes on, as the EXE's <c>labDisconnect</c> does. It is the last
+        /// moment a gate-on can be sent, so unlike <see cref="ReleaseItm(bool)"/>
+        /// this also undoes a gate-off a raw step sent.
+        /// </summary>
+        public void ReleaseItmBeforeClosing(bool connected) => ReleaseItm(connected, lastChance: true);
+
+        /// <summary>
         /// Stops the ITM lifecycle so no recovery rung keeps running, and when
         /// the lab left the gate off (an interrupted gate cycle), turns it back
         /// on. An owner about to close the connection calls this first, while
-        /// the gate-on can still be sent.
+        /// the gate-on can still be sent. A gate-off that a raw step sent is
+        /// left as the scenario put it; only the end of the session, or the
+        /// connection being closed, undoes it.
         /// </summary>
-        public void ReleaseItm(bool connected)
+        public void ReleaseItm(bool connected) => ReleaseItm(connected, lastChance: false);
+
+        private void ReleaseItm(bool connected, bool lastChance)
         {
             _itm?.Stop();
-            if (!connected || _gate == null || !_gate.GatedOff) return;
-            _log("ITM was left gated off by an interrupted gate cycle; sending gate-on (FF 05 02 01).");
+            if (_gate == null || !_gate.GatedOff) return;
+            if (_gate.HeldOff && !lastChance) return;
+            if (!connected)
+            {
+                if (lastChance)
+                    _log("ITM is gated off and the base cannot be reached to turn it back on. It stays off until FanaBridge or the Fanatec app turns it on.");
+                return;
+            }
+            _log(_gate.HeldOff
+                ? "A raw step left ITM gated off; sending gate-on (FF 05 02 01)."
+                : "ITM was left gated off by an interrupted gate cycle; sending gate-on (FF 05 02 01).");
             try
             {
                 if (!new ItmEncoder(_gate).SetItmMode(true))
@@ -418,6 +456,8 @@ namespace FanaBridge.Lab.Rig
                     itm.Begin(_step);
                     return null;
                 }
+                if (itm.Interrupted)
+                    return StepResult.Failure("ITM was stopped before the page was confirmed: the wheel changed or the base went away.");
                 if (itm.Pending) return null;
                 return itm.NotOnPage.Count == 0
                     ? StepResult.Success(itm.Describe())

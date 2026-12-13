@@ -135,10 +135,10 @@ namespace FanaBridge.Lab.Engine
             return EnterAsync(0);
         }
 
-        /// <summary>Completes the current instruct step.</summary>
+        /// <summary>Completes the current instruct step. Does nothing on one the scenario stops at.</summary>
         public Task DoneAsync()
         {
-            if (State != RunnerState.AwaitingHuman || Current?.Type != StepType.Instruct) return Task.CompletedTask;
+            if (State != RunnerState.AwaitingHuman || Current?.Type != StepType.Instruct || Current.Stop) return Task.CompletedTask;
             EndStep("done");
             return EnterAsync(Index + 1);
         }
