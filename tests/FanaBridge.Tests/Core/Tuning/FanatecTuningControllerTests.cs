@@ -446,8 +446,7 @@ namespace FanaBridge.Tests.Core.Tuning
         [Fact]
         public void IsHostOperationActive_TrueDuringReadAndGraceWindow_FalseAfterwards()
         {
-            var transport = new StubTransport();
-            transport.ReadQueue.Enqueue(FakeReadResponse(0x01));
+            var transport = BaseOn(Setup1, EncoderMode.Constant);
 
             long now = 10_000;
             var controller = new FanatecTuningController(transport) { ClockForTest = () => now };
