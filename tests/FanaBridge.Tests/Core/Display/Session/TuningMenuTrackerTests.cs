@@ -170,10 +170,24 @@ namespace FanaBridge.Tests.Core.Display.Session
             Tap(input, clock);
             Assert.True(t.IsOpen);
 
-            // Hold past MinModeSwitchHoldMs until Standard ↔ Advanced emits the session's first FF 03 report.
+            // Hold past MinModeSwitchHoldMs until Standard ↔ Advanced emits a report-ID-prefixed FF 03.
             input(InputReport(true), 34);
             clock.T += 2_500;
-            t.OnTuningReport(TuningReport(setup: 0x82));
+            var prefixed = new byte[64];
+            prefixed[0] = 0x01; // 1-byte report-ID prefix before FF 03
+            prefixed[1] = 0xFF;
+            prefixed[2] = 0x03;
+            prefixed[3] = 0x82;
+            t.OnTuningReport(prefixed);
+            clock.T += 200;
+            input(InputReport(false), 34);
+            Assert.True(t.IsOpen);
+
+            // Second mode switch back to Advanced (0x02) on another prefixed frame also confirms.
+            input(InputReport(true), 34);
+            clock.T += 2_500;
+            prefixed[3] = 0x02;
+            t.OnTuningReport(prefixed);
             clock.T += 200;
             input(InputReport(false), 34);
             Assert.True(t.IsOpen);
@@ -194,7 +208,7 @@ namespace FanaBridge.Tests.Core.Display.Session
             Tap(input, clock);
             Assert.True(t.IsOpen);
 
-            // Shorter than fallback LongHoldMs (3 s) closes.
+            // Shorter than fallback LongHoldMs (2.5 s) closes.
             Tap(input, clock, holdMs: TuningMenuTracker.DefaultLongHoldMs - 500);
             Assert.False(t.IsOpen);
 

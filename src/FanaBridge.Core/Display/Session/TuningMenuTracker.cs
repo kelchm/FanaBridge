@@ -205,16 +205,20 @@ namespace FanaBridge.Core.Display.Session
         }
 
         /// <summary>
-        /// Learns the setup byte (byte 2) from col03 <c>FF 03</c> reports so an
-        /// in-menu Button 28 hold can confirm a Standard ↔ Advanced mode switch
-        /// (bit 7 flip). Never opens a closed menu.
+        /// Learns the setup byte (2 bytes after the <c>FF 03</c> signature) from col03
+        /// tuning reports so an in-menu Button 28 hold can confirm a Standard ↔ Advanced
+        /// mode switch (bit 7 flip). Never opens a closed menu.
         /// </summary>
         public void OnTuningReport(byte[] report, bool hostOperationActive = false)
         {
-            if (report == null || report.Length < 3)
+            if (report == null)
                 return;
 
-            byte setupByte = report[2];
+            int sig = Col03FrameClassifier.FindTuningSignature(report, report.Length);
+            if (sig < 0 || report.Length <= sig + 2)
+                return;
+
+            byte setupByte = report[sig + 2];
             long now = _now();
             lock (_lock)
             {
