@@ -484,18 +484,20 @@ On every other device (7-segment LED displays and basic OLED displays such as th
 
 Selects one of the four built-in screens used by Fanatec's OLED Display Test. These screens are expected on all known basic OLED displays. The normal and inverted logos have been verified on the Podium Steering Wheel BMW M4 GT3 (`PSWBMW`) and Podium Button Module Rally (`PBMR`).
 
-```
+```text
 [ReportID, 0xF8, 0x09, 0x01, 0x50, <screen>, 0x00, 0x00]
 ```
 
-| Byte | Field | Values |
-|------|-------|--------|
-| 5 | screen | `0x00` = blank, `0x01` = Fanatec logo, `0x02` = Fanatec logo (inverted), `0x03` = full white |
+| Byte 5 | Screen |
+|---|---|
+| `0x00` | All pixels off |
+| `0x01` | Fanatec logo |
+| `0x02` | Inverted Fanatec logo |
+| `0x03` | All pixels on |
 
-**Observed behaviour:**
+The firmware returns to its normal display about 60 seconds after the last `0x50` command. To keep a screen visible, resend the command before it expires. A [7-segment write](#0x02--7-segment-display-data), including a blank, replaces the screen immediately.
 
-- The firmware reverts to its normal display content roughly 60 seconds after the last `0x50` command. To hold a built-in screen continuously, the host must resend the command periodically.
-- Any normal [7-segment display](#0x02--7-segment-display-data) write (`0x02`), including an all-blank write (`00 00 00`), immediately replaces the built-in screen.
+**Tuning menu on the PBMR.** A `0x50` refresh can cover the menu without closing it. The next button tap then closes the hidden menu and leaves the OLED blank. Suspend refreshes while the menu is open and resend the selected screen after it closes. See [The tuning-menu button](#the-tuning-menu-button) for the available signals.
 
 ### 0x13 / 0x14 — Base Rev LEDs
 
@@ -950,7 +952,7 @@ Step 3 is what actually brings a page up: in testing, a bare [`FF 02 02`](#0x02-
 
 This is the mechanism behind the [Control Model](#control-model) above. When the page changes — from a host [PageSet](#0x04--pageset) or the wheel button — the firmware *pushes* one or more `FF 05 01` reports on the col03 **input** endpoint, telling the host exactly which parameters to display at which handles. A host `PageSet` makes the firmware push the new page's subscription within tens of milliseconds (20–70 ms observed in testing; hosts should budget a comfortably larger deadline before treating a push as missed); the host then echoes [ValueUpdate](#0x01--valueupdate)s for those subscriptions.
 
-> **Fragmentation varies by setup.** One tested setup (Podium DD+ with a PBME) consolidates a push into 1–2 multi-entry reports; another (ClubSport DD with a GTSWX) sends **one entry per report** — 6–7 reports arriving ~2 ms apart for a single page change. Both wheelbase and wheel differ between those observations, so whether the framing is determined by the base or by the wheel/module is unknown. Accumulate across reports in all cases.
+> **Fragmentation varies by setup.** One tested setup (ClubSport DD+ with a PBME) consolidates a push into 1–2 multi-entry reports; another (ClubSport DD with a GTSWX) sends **one entry per report** — 6–7 reports arriving ~2 ms apart for a single page change. Both wheelbase and wheel differ between those observations, so whether the framing is determined by the base or by the wheel/module is unknown. Accumulate across reports in all cases.
 
 Each pushed report uses the same `FF 05 01` framing, with 5-byte entries:
 
@@ -976,7 +978,7 @@ FF 05 01  03 00 0001 34  03 01 0004 12  03 82 002A 32  03 83 0030 32 ...
 - **A handle number can be re-bound to a different parameter on any page change** — observed within a single session: `h9` = ERS_LEVEL while Fuel/ERS/DRS was up, then BEST_LAP_TIME after switching to Lap Times. This is the deeper reason to stop sending values the moment a page change begins: entries at the *old* page's handles may land on re-bound parameters, not just be ignored.
 - Handle numbers live in a small bounded space (≈`h0–h13`; no growth observed over 60 consecutive switches), every change unsubscribes what it replaces, and a [gate](#0x02--itm-mode-enable-gate) cycle resets the table.
 
-On top of those invariants, two different **allocation strategies** have been observed: one setup (Podium DD+ with a PBME) double-buffers between two regions (≈`h0–h5` / `h6–h13`), subscribing each new page into the currently-free region — the same page lands at different handles on successive visits (`6, 0, 6, 0 …` across a full cycle), and a 7th parameter spills into the far region. Another setup (ClubSport DD with a GTSWX) **reuses one region in place** for every page, rebinding the same handle numbers each change. Neither strategy should be assumed: follow the pushed handles after every change and never cache a page→handle map across visits.
+On top of those invariants, two different **allocation strategies** have been observed: one setup (ClubSport DD+ with a PBME) double-buffers between two regions (≈`h0–h5` / `h6–h13`), subscribing each new page into the currently-free region — the same page lands at different handles on successive visits (`6, 0, 6, 0 …` across a full cycle), and a 7th parameter spills into the far region. Another setup (ClubSport DD with a GTSWX) **reuses one region in place** for every page, rebinding the same handle numbers each change. Neither strategy should be assumed: follow the pushed handles after every change and never cache a page→handle map across visits.
 
 **Getting the first page.** The firmware pushes a subscription only when a page is *established or changed*. So after enabling, send a [PageSet](#0x04--pageset) (or wait for a wheel-button press) and populate the handles it pushes back; values sent before that push, at guessed handles, are ignored. See [Control Model](#control-model) for the full bring-up.
 
@@ -1019,25 +1021,34 @@ Each device has a configurable favorite page with a display duration (default 10
 
 #### Other Writers
 
-Nothing on the wire arbitrates between hosts: whoever writes last wins, and no query tells a host that another one is writing. Fanatec's background service (`FanatecService`) is the usual other writer. Observed on a Podium DD+ with a Podium Hub and PBME:
+Nothing on the wire arbitrates between hosts: whoever writes last wins, and no query tells a host that another one is writing. Fanatec's background service (`FanatecService`) is the usual other writer. Observed on a ClubSport DD+ with a Podium Hub and PBME:
 
 | When | What the service does to the display |
 |------|--------------------------------------|
 | It starts | About 5 s in, a PageSet to the Legacy page; about 8 s in, the gate on. |
 | A wheel is attached | For about 4 s: two DisplayResets, gate off and on, and about eight PageSets to the Legacy page (page 6 on a PBME). |
 | A wheel is removed | The gate off. |
-| A game starts from its launcher, and that game has a favourite profile | Applying the profile moves the display to the Legacy page. Without a favourite profile, nothing. |
+| A game starts from its launcher, and that game has a favorite profile | Applying the profile moves the display to the Legacy page. Without a favorite profile, nothing. |
 | The Fanatec App's ITM option is on | About 30 writes a second for as long as a session runs. |
 
 A page sent while one of these bursts is still going is overwritten by the rest of it. One sent after it has finished holds, so a host restoring its page has to wait the burst out.
 
-With the service stopped, nothing else was seen writing to the display, apart from a game with its own Fanatec support (iRacing), which sends a short burst at session start. iRacing also sets the rev LEDs to their default colours when it exits.
+With the service stopped, nothing else was seen writing to the display, apart from a game with its own Fanatec support (iRacing), which sends a short burst at session start. iRacing also sets the rev LEDs to their default colors when it exits.
 
 #### The Tuning-Menu Button
 
-On a PBME, a tap on the tuning-menu button by the display enters or leaves the wheel's tuning menu, and holding it while turning the funky switch changes the ITM page. In the tuning menu the base ignores PageSet and gate commands and sends no push. On leaving, it brings back the page that was showing by itself.
+On a Podium Hub with either the Endurance or Rally module, the tuning-menu button reports as HID Button 28 (usage page 9) on col01. The bit stays set while held. Other wheels with a tuning button are expected to use the same HID usage. Read its location from the descriptor. On the ClubSport DD+ it was mask `0x80` at byte 4 of report ID 1 (34 bytes).
 
-The base reports it in its col01 input report as HID Button 28 (usage page 9), set while held. On a Podium DD+ the report descriptor places it in report ID 1 (34 bytes) at byte 4, bit `0x80`; other bases may place it elsewhere, so read its place from the descriptor rather than assuming it. Read through Windows, the report came when something in it changed: none for seconds with the wheel still, tens to hundreds a second while it turned. Reading it on a second handle alongside the game controller and Fanatec's service worked. A page change made with it pushes while the button is held or within about 0.1 s of letting go, which tells a drop to the Legacy page made at the wheel from one made by other software. Checked on a PBME on a Podium Hub; other wheels with a tuning-menu button are expected to report it the same way.
+Windows delivered tens to hundreds of reports per second while the wheel turned. A stationary wheel could go seconds without a report, so silence does not imply a release. A second input handle worked alongside the game controller and Fanatec's service.
+
+| Module on Podium Hub | Observed behavior |
+|---|---|
+| Endurance (PBME) | A tap opens or closes the menu. While it is open, the base ignores PageSet and gate commands and sends no ITM subscription. Closing the menu restores the previous ITM page. |
+| Rally (PBMR) | A tap opens or closes the menu. While the menu is open, holding the button for about 2–3 seconds switches between Standard and Advanced without closing it (holding from closed opens the menu without switching modes). Closing the menu leaves the screen blank after a [built-in logo](#0x50--built-in-oled-screen). |
+
+On the PBME, holding the button and turning the FunkySwitch changes the ITM page. The new subscription arrived while the button was held or within about 100 ms of release. That timing can help distinguish a page change at the wheel from a request by other software.
+
+On the PBMR with a ClubSport DD+, the menu stayed open for more than 50 seconds without input. The five trailing vendor bytes showed no menu-state flag. D-pad navigation produced no corresponding col01 button events, but changing a value or setup produced a col03 [tuning report](#0x03--tuning-menu).
 
 ### 0x08 — System Report (Identity)
 

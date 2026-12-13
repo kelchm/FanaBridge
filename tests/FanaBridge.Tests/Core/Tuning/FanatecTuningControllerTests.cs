@@ -313,6 +313,34 @@ namespace FanaBridge.Tests.Core.Tuning
             Assert.Equal(0x01, raw[FanatecTuningController.READ_ENCODER_MODE_OFFSET]);
         }
 
+        // ── IsHostOperationActive ────────────────────────────────────────
+
+        [Fact]
+        public void IsHostOperationActive_TrueDuringReadAndGraceWindow_FalseAfterwards()
+        {
+            var transport = new StubTransport();
+            transport.ReadQueue.Enqueue(FakeReadResponse(0x01));
+
+            long now = 10_000;
+            var controller = new FanatecTuningController(transport) { ClockForTest = () => now };
+            Assert.False(controller.IsHostOperationActive);
+
+            bool activeWhenTapSawReply = false;
+            using (transport.Tuning.Tap(_ => activeWhenTapSawReply = controller.IsHostOperationActive))
+            {
+                Assert.NotNull(controller.ReadTuningStateRaw());
+            }
+
+            Assert.True(activeWhenTapSawReply);
+            Assert.True(controller.IsHostOperationActive);
+
+            now += FanatecTuningController.HOST_OP_GRACE_MS - 1;
+            Assert.True(controller.IsHostOperationActive);
+
+            now += 1;
+            Assert.False(controller.IsHostOperationActive);
+        }
+
         // ── Constructor ──────────────────────────────────────────────────
 
         [Fact]

@@ -32,10 +32,18 @@ namespace FanaBridge.Core.Tuning
         internal const byte COL01_TUNING_ACK = 0x06;
         internal const int ACK_BURST_COUNT = 4;
         internal const int ACK_BURST_DELAY_MS = 1;
+        internal const int HOST_OP_GRACE_MS = 500;
 
         private readonly IDeviceTransport _transport;
         private readonly Action<string> _logWarn;
         private readonly Action<string> _logInfo;
+        private int _activeHostOps;
+        private long _lastHostOpEndedAtMs = long.MinValue / 2;
+
+        // Test seam for deterministic IsHostOperationActive grace timing.
+        internal Func<long> ClockForTest;
+
+        private long NowMs => ClockForTest != null ? ClockForTest() : ReportClock.NowMs;
 
         /// <param name="transport">HID transport for col03/col01 I/O.</param>
         /// <param name="logWarn">Optional warning logger (defaults to no-op).</param>
@@ -60,6 +68,48 @@ namespace FanaBridge.Core.Tuning
         public bool IsConnected => _transport.IsConnected;
 
         /// <summary>
+        /// True while this controller is running a tuning read/write, or within
+        /// <see cref="HOST_OP_GRACE_MS"/> after one finished. Lock-free so col03
+        /// tuning-tap observers can ignore FanaBridge's own elicited <c>FF 03</c>
+        /// replies without taking any lock.
+        /// </summary>
+        public bool IsHostOperationActive
+        {
+            get
+            {
+                if (Volatile.Read(ref _activeHostOps) > 0)
+                    return true;
+                long endedAt = Volatile.Read(ref _lastHostOpEndedAtMs);
+                long delta = NowMs - endedAt;
+                return delta >= 0 && delta < HOST_OP_GRACE_MS;
+            }
+        }
+
+        private IDisposable BeginHostOperation()
+        {
+            Interlocked.Increment(ref _activeHostOps);
+            return new HostOperationToken(this);
+        }
+
+        private sealed class HostOperationToken : IDisposable
+        {
+            private readonly FanatecTuningController _owner;
+            private bool _disposed;
+
+            public HostOperationToken(FanatecTuningController owner) { _owner = owner; }
+
+            public void Dispose()
+            {
+                if (_disposed) return;
+                _disposed = true;
+                // Stamp end time BEFORE decrementing _activeHostOps so observers never
+                // see a gap between active==0 and the grace window taking effect.
+                Volatile.Write(ref _owner._lastHostOpEndedAtMs, _owner.NowMs);
+                Interlocked.Decrement(ref _owner._activeHostOps);
+            }
+        }
+
+        /// <summary>
         /// Sets the encoder operating mode on the connected button module.
         /// Uses a read-modify-write cycle: reads the device's current tuning
         /// state, modifies the encoder mode byte, and writes it back.
@@ -70,6 +120,7 @@ namespace FanaBridge.Core.Tuning
         /// <returns>True if the HID writes succeeded.</returns>
         public bool SetEncoderMode(EncoderMode mode)
         {
+            using (BeginHostOperation())
             using (_transport.BeginBatch())
             {
                 _logInfo("FanatecTuning: Setting encoder mode to " + mode
@@ -117,6 +168,7 @@ namespace FanaBridge.Core.Tuning
         /// <returns>The current encoder mode, or null if the read fails.</returns>
         public EncoderMode? ReadEncoderMode()
         {
+            using (BeginHostOperation())
             using (_transport.BeginBatch())
             {
                 var readBuf = ReadTuningState(DEVICE_ID_BMR);
@@ -141,6 +193,7 @@ namespace FanaBridge.Core.Tuning
         /// </summary>
         public byte[] ReadTuningStateRaw()
         {
+            using (BeginHostOperation())
             using (_transport.BeginBatch())
             {
                 return ReadTuningState(DEVICE_ID_BMR);
