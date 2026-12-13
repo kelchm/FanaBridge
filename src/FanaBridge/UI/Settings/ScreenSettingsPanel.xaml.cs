@@ -22,7 +22,11 @@ namespace FanaBridge.UI.Settings
         private FanatecDeviceSettings _settings;
 
         // The stored settings the page was last filled from, or last left them as.
+        // _needsRefresh is set whenever an edit commits something other than what
+        // the page's controls expected, so a later refresh redraws even if the
+        // owner returns to _shown before the dispatcher runs.
         private DisplaySettings _shown;
+        private bool _needsRefresh;
         private bool _attached;
         private bool _suppressEvents;
         private bool _logoOptions;
@@ -100,24 +104,29 @@ namespace FanaBridge.UI.Settings
                 return;
 
             var stored = _settings.Current.Display;
-            if (!stored.Equals(_shown))
+            if (_needsRefresh || !stored.Equals(_shown))
                 Show(stored);
         }
 
         // Asks the owner to make one change to the stored settings, whatever they
         // now are. If they were replaced since the page was filled, the result is
-        // not what the page shows, and the refresh that replacement queued redraws it.
-        private void Store(Func<DisplaySettings, DisplaySettings> edit)
+        // not what the page shows, so the page is marked stale for the refresh to
+        // redraw — even if the owner returns to _shown before the refresh runs.
+        private DisplaySettings Store(Func<DisplaySettings, DisplaySettings> edit)
         {
             var expected = edit(_shown);
             var stored = _settings.UpdateDisplay(edit);
-            if (stored.Equals(expected))
+            if (stored.Equals(expected) && !_needsRefresh)
                 _shown = stored;
+            else
+                _needsRefresh = true;
+            return stored;
         }
 
         private void Show(DisplaySettings stored)
         {
             _shown = stored;
+            _needsRefresh = false;
             _suppressEvents = true;
 
             // A stored value this wheel cannot show is left as stored: the lists
@@ -409,12 +418,43 @@ namespace FanaBridge.UI.Settings
 
         // ITM devices: ITM is on only in the ITM mode, and the stored display mode is
         // what the Basic display shows wherever it is in use, "None" where it is not.
+        // Any telemetry mode already stored is preserved under the owner's lock so a
+        // mode switch made before a refresh does not overwrite a newer mode with what
+        // the page last showed.
         private void StoreItmMode()
         {
             bool itm = _itmMode == ModeItm;
             bool basic = _itmMode == ModeBasic;
-            string displayMode = basic || (itm && _legacyPage) ? _lastMode : DisplaySettings.ModeNone;
-            Store(d => d with { ItmEnabled = itm, DisplayMode = displayMode });
+            string fallback = _lastMode;
+            bool legacyPage = _legacyPage;
+            bool? leftItmWithLegacy = null;
+            string observedTelemetry = null;
+            Store(d =>
+            {
+                string current = d.DisplayMode ?? DisplaySettings.DefaultMode;
+                observedTelemetry = IsTelemetryMode(current) ? current : null;
+
+                if (itm && d.ItmEnabled)
+                {
+                    leftItmWithLegacy = null;
+                    return d;
+                }
+
+                // Leaving ITM: remember whether the Legacy page was drawn on in what
+                // was actually stored, not what the page last showed before a refresh.
+                leftItmWithLegacy = !itm && d.ItmEnabled
+                    ? current != DisplaySettings.ModeNone
+                    : (bool?)null;
+
+                string telemetry = observedTelemetry
+                    ?? (current == DisplaySettings.ModeNone ? fallback : DisplaySettings.DefaultMode);
+                string displayMode = basic || (itm && legacyPage) ? telemetry : DisplaySettings.ModeNone;
+                return d with { ItmEnabled = itm, DisplayMode = displayMode };
+            });
+            if (observedTelemetry != null)
+                _lastMode = observedTelemetry;
+            if (leftItmWithLegacy.HasValue)
+                _legacyPage = leftItmWithLegacy.Value;
             UpdateItmModeState();
         }
 
@@ -451,14 +491,6 @@ namespace FanaBridge.UI.Settings
             string mode = SelectedTag(cmbBasicMode);
             if (mode == null) return;
 
-            if (mode == DisplaySettings.ModeNone)
-                _legacyPage = false;
-            else
-            {
-                _lastMode = mode;
-                if (_itmMode == ModeItm)
-                    _legacyPage = true;
-            }
             StoreBasicMode(mode);
             UpdateHelp();
         }
@@ -468,15 +500,31 @@ namespace FanaBridge.UI.Settings
         // the settings as they are when the change is made, not from what the page shows:
         // "Nothing" is the Legacy page's choice, which only the ITM mode has, and a telemetry
         // mode applies wherever the Basic display is in use. If the device was put in another
-        // mode since the page was filled and the pick no longer applies, nothing is stored.
+        // mode since the page was filled and the pick no longer applies, nothing is stored
+        // and the page's remembered choices are left alone.
         private void StoreBasicMode(string mode)
         {
-            Store(d =>
+            var stored = Store(d =>
             {
                 bool basicInUse = d.ItmEnabled || d.DisplayMode != DisplaySettings.ModeNone;
                 bool applies = mode == DisplaySettings.ModeNone ? d.ItmEnabled : basicInUse;
                 return applies ? d with { DisplayMode = mode } : d;
             });
+
+            bool applied = mode == DisplaySettings.ModeNone
+                ? stored.ItmEnabled
+                : stored.ItmEnabled || stored.DisplayMode != DisplaySettings.ModeNone;
+            if (applied)
+            {
+                if (mode == DisplaySettings.ModeNone)
+                    _legacyPage = false;
+                else
+                {
+                    _lastMode = mode;
+                    if (stored.ItmEnabled)
+                        _legacyPage = true;
+                }
+            }
             UpdateItmModeState();
         }
 

@@ -1573,12 +1573,11 @@ namespace FanaBridge.Tests.Plugin.Devices
         }
 
         [Fact]
-        public void LoadedSettings_ReachTheLiveDisplayView()
+        public void LoadedSettings_UpdateSettingsOwnerDisplaySnapshot()
         {
-            // The display and ITM drivers are handed the owner's current
-            // display settings every frame; settings that only landed in the
-            // document would never reach the hardware — so this asserts on
-            // those, not on what GetSettings re-serializes.
+            // Verify SetSettings parses and commits all display keys into the
+            // settings owner's immutable snapshot (driver delivery from that
+            // snapshot is verified separately in the per-frame tests).
             var inst = InstanceWith(new FakeLedModuleHost());
             inst.PluginResolver = () => null;
 

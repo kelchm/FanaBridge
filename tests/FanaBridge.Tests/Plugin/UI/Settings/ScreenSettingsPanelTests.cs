@@ -932,7 +932,8 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 page.Load();
 
                 // Elsewhere the display is set to show nothing at all, where the Basic list is
-                // not in use. A mode picked on the page that still shows ITM must not bring it back.
+                // not in use. A mode picked on the page that still shows ITM must not bring it back
+                // or replace the mode the page remembers.
                 var nothing = new DisplaySettings { ItmEnabled = false, DisplayMode = DisplaySettings.ModeNone };
                 page.Owner.UpdateDisplay(_ => nothing);
                 Page.Pick(page.Basic, "Gear");
@@ -940,9 +941,14 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 PumpDispatcher();
                 Assert.Equal(DisplaySettings.ModeNone, Page.Selected(page.Mode));
 
+                Page.Pick(page.Mode, "Basic");
+                Assert.Equal("Speed", page.Stored.DisplayMode);
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+
                 // "Nothing" in the list is the Legacy page's choice, which only the ITM mode
                 // has. Picked on a page that still shows ITM after the device was put in the
-                // Basic mode, it must not blank the Basic display.
+                // Basic mode, it must not blank the Basic display or forget that the Legacy page
+                // was on.
                 page.Owner.UpdateDisplay(_ => itm);
                 PumpDispatcher();
                 var basic = new DisplaySettings { ItmEnabled = false, DisplayMode = "Speed" };
@@ -952,6 +958,155 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 PumpDispatcher();
                 Assert.Equal("Basic", Page.Selected(page.Mode));
                 Assert.Equal("Speed", Page.Selected(page.Basic));
+
+                Page.Pick(page.Mode, "Itm");
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void AStaleTopLevelModeSwitch_PreservesNewlyAppliedTelemetryMode()
+        {
+            OnStaThread(() =>
+            {
+                // 1. Page shows ITM + Speed; SimHub applies ITM + Gear; user switches to Basic
+                //    before refresh -> must preserve Gear rather than overwriting with Speed.
+                var page = new Page();
+                page.Bind(new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" }, DisplayType.Itm);
+                page.Load();
+
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = "Gear" });
+                Page.Pick(page.Mode, "Basic");
+                Assert.False(page.Stored.ItmEnabled);
+                Assert.Equal("Gear", page.Stored.DisplayMode);
+
+                PumpDispatcher();
+                Assert.Equal("Basic", Page.Selected(page.Mode));
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+
+                // 2. Page shows Basic + Speed (remembering Legacy page off); SimHub applies
+                //    ITM + Gear; user picks ITM before refresh -> must not wipe Legacy to None.
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = DisplaySettings.ModeNone });
+                PumpDispatcher();
+                Page.Pick(page.Mode, "Basic");
+                PumpDispatcher();
+
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = "Gear" });
+                Page.Pick(page.Mode, "Itm");
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal("Gear", page.Stored.DisplayMode);
+
+                PumpDispatcher();
+                Assert.Equal("Itm", Page.Selected(page.Mode));
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+
+                // 3. Page shows Basic + Speed (remembering Legacy page on); SimHub applies
+                //    Basic + Gear; user switches to ITM before refresh -> must preserve Gear.
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" });
+                PumpDispatcher();
+                Page.Pick(page.Mode, "Basic");
+                PumpDispatcher();
+
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = false, DisplayMode = "Gear" });
+                Page.Pick(page.Mode, "Itm");
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal("Gear", page.Stored.DisplayMode);
+
+                PumpDispatcher();
+                Assert.Equal("Itm", Page.Selected(page.Mode));
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+
+                // 4. Round trip leaving ITM before refresh: page shows ITM + Legacy Nothing,
+                //    SimHub applies ITM + Gear, user switches to Basic, refreshes, then switches
+                //    back to ITM -> must remember that Legacy was on with Gear.
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = DisplaySettings.ModeNone });
+                PumpDispatcher();
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = "Gear" });
+                Page.Pick(page.Mode, "Basic");
+                Assert.False(page.Stored.ItmEnabled);
+                Assert.Equal("Gear", page.Stored.DisplayMode);
+                PumpDispatcher();
+
+                Page.Pick(page.Mode, "Itm");
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal("Gear", page.Stored.DisplayMode);
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+
+                // 5. Symmetric round trip: page shows ITM + Speed, SimHub applies ITM + Legacy Nothing,
+                //    user switches to Basic, refreshes, then switches back to ITM -> must remember
+                //    that Legacy was off.
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = "Speed" });
+                PumpDispatcher();
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = DisplaySettings.ModeNone });
+                Page.Pick(page.Mode, "Basic");
+                Assert.False(page.Stored.ItmEnabled);
+                Assert.Equal("Speed", page.Stored.DisplayMode);
+                PumpDispatcher();
+
+                Page.Pick(page.Mode, "Itm");
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
+                Assert.Equal(DisplaySettings.ModeNone, Page.Selected(page.Basic));
+
+                // 6. Leaving ITM for Nothing before refresh also captures the newer Legacy + telemetry mode.
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = DisplaySettings.ModeNone });
+                PumpDispatcher();
+                page.Owner.UpdateDisplay(_ => new DisplaySettings { ItmEnabled = true, DisplayMode = "Gear" });
+                Page.Pick(page.Mode, DisplaySettings.ModeNone);
+                Assert.False(page.Stored.ItmEnabled);
+                Assert.Equal(DisplaySettings.ModeNone, page.Stored.DisplayMode);
+                PumpDispatcher();
+
+                Page.Pick(page.Mode, "Itm");
+                Assert.True(page.Stored.ItmEnabled);
+                Assert.Equal("Gear", page.Stored.DisplayMode);
+                Assert.Equal("Gear", Page.Selected(page.Basic));
+                page.Unload();
+            });
+        }
+
+        [Fact]
+        public void AStaleEdit_FollowedByReapplyingOriginalDocument_StillRedrawsOnRefreshAndReload()
+        {
+            OnStaThread(() =>
+            {
+                var docA = new DisplaySettings
+                {
+                    ItmEnabled = true,
+                    DisplayMode = "Speed",
+                    IdleDisplayMode = DisplaySettings.IdleModeItmPage,
+                    IdleDisplayMinutes = 5,
+                    ItmShowLapTotal = true,
+                };
+                var docB = docA with { ItmShowLapTotal = false };
+
+                // Refresh path: A -> B -> stale pick 60 min -> reapply A -> pump dispatcher.
+                var page = new Page();
+                page.Bind(docA, DisplayType.Itm);
+                page.Load();
+                Assert.Equal(5, Page.Selected(page.Limit));
+
+                page.Owner.UpdateDisplay(_ => docB);
+                Page.Pick(page.Limit, 60);
+                Assert.Equal(docB with { IdleDisplayMinutes = 60 }, page.Stored);
+
+                page.Owner.UpdateDisplay(_ => docA);
+                PumpDispatcher();
+                Assert.Equal(5, Page.Selected(page.Limit));
+                Assert.Equal(docA, page.Stored);
+
+                // Unload + reload path before any queued refresh runs.
+                page.Owner.UpdateDisplay(_ => docB);
+                Page.Pick(page.Limit, 60);
+                page.Owner.UpdateDisplay(_ => docA);
+                page.Unload();
+                PumpDispatcher();
+                page.Load();
+                Assert.Equal(5, Page.Selected(page.Limit));
+                Assert.Equal(docA, page.Stored);
                 page.Unload();
             });
         }
