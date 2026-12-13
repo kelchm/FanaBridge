@@ -65,11 +65,35 @@ jobs:
           ARTIFACT_NAME: ${{ needs.build.outputs.artifact-name }}
         run: ./scripts/write-release-manifest.ps1 -ZipPath "dist/$env:ARTIFACT_NAME.zip"
 
+      - name: Extract release notes
+        shell: pwsh
+        env:
+          ARTIFACT_NAME: ${{ needs.build.outputs.artifact-name }}
+          EVENT_NAME: ${{ github.event_name }}
+          REF_NAME: ${{ github.ref_name }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          $tag = if ($env:EVENT_NAME -eq 'workflow_dispatch') {
+            "v$($env:ARTIFACT_NAME -replace '^FanaBridge-', '')"
+          } else {
+            $env:REF_NAME
+          }
+          ./scripts/extract-release-notes.ps1 `
+            -Tag $tag `
+            -OutputPath "dist/release-notes.md" `
+            -Repository $env:REPOSITORY
+
       - name: Create GitHub Release
         if: ${{ !inputs.dry_run }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh release create "${{ github.ref_name }}" dist/*.zip dist/*.json \
-            --title "FanaBridge ${{ github.ref_name }}" \
-            --generate-notes
+          if [[ -s dist/release-notes.md ]]; then
+            gh release create "${{ github.ref_name }}" dist/*.zip dist/*.json \
+              --title "FanaBridge ${{ github.ref_name }}" \
+              --notes-file dist/release-notes.md
+          else
+            gh release create "${{ github.ref_name }}" dist/*.zip dist/*.json \
+              --title "FanaBridge ${{ github.ref_name }}" \
+              --generate-notes
+          fi
