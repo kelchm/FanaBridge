@@ -640,6 +640,217 @@ namespace FanaBridge.Tests.Core.Display.Session
         }
 
         [Fact]
+        public void ClutchAxis_PausesWhilePulled_HoldsThroughReleaseSettle_AndRepaintsAfter()
+        {
+            var clutchAxis = new AxisPlace { ReportId = 1, ByteIndex = 23, LogicalMin = 0, LogicalMax = 65535 };
+            var clock = new Clock();
+            var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now, clutchAxis: clutchAxis);
+            var input = t.BeginInputWatch();
+
+            byte[] ReportWithClutch(ushort y, bool btn28 = false, byte reportId = 1)
+            {
+                var buf = DisplayButtonTrackerTests.Report(btn28);
+                buf[0] = reportId;
+                buf[23] = (byte)(y & 0xFF);
+                buf[24] = (byte)(y >> 8);
+                return buf;
+            }
+
+            // Before rest is observed, a 0 reading must never wedge IsOpen true.
+            input(ReportWithClutch(0), 34);
+            Assert.False(t.IsOpen);
+
+            // Observe rest (65535), then pull fully (0): pauses logo refreshes.
+            input(ReportWithClutch(65535), 34);
+            Assert.False(t.IsOpen);
+            input(ReportWithClutch(0), 34);
+            Assert.True(t.IsOpen);
+
+            // Holding mid-range bite point (~40% pulled) stays paused until released near rest.
+            input(ReportWithClutch(39321), 34);
+            Assert.True(t.IsOpen);
+
+            // Releasing back near rest bumps TransitionCount and holds IsOpen true
+            // through the post-release settle window so firmware finishes exiting CBP.
+            int beforeRelease = t.TransitionCount;
+            input(ReportWithClutch(65535), 34);
+            Assert.Equal(beforeRelease + 1, t.TransitionCount);
+            Assert.True(t.IsOpen);
+
+            clock.T += TuningMenuTracker.DefaultClutchReleaseSettleMs - 1;
+            Assert.True(t.IsOpen);
+
+            clock.T += 1;
+            Assert.False(t.IsOpen);
+
+            // Re-pulling during the settle window restarts a fresh settle on the next release.
+            input(ReportWithClutch(0), 34);
+            input(ReportWithClutch(65535), 34);
+            clock.T += TuningMenuTracker.DefaultClutchReleaseSettleMs / 2;
+            Assert.True(t.IsOpen);
+            input(ReportWithClutch(0), 34);
+            clock.T += TuningMenuTracker.DefaultClutchReleaseSettleMs + 100;
+            Assert.True(t.IsOpen);
+            input(ReportWithClutch(65535), 34);
+            clock.T += TuningMenuTracker.DefaultClutchReleaseSettleMs - 1;
+            Assert.True(t.IsOpen);
+            clock.T += 1;
+            Assert.False(t.IsOpen);
+
+            // Pulling and releasing clutch while the tuning menu is open does not close the menu.
+            input(ReportWithClutch(65535, btn28: true), 34);
+            clock.T += 120;
+            input(ReportWithClutch(65535, btn28: false), 34);
+            Assert.True(t.IsOpen);
+
+            input(ReportWithClutch(0), 34);
+            input(ReportWithClutch(65535), 34);
+            clock.T += TuningMenuTracker.DefaultClutchReleaseSettleMs;
+            Assert.True(t.IsOpen);
+        }
+
+        [Fact]
+        public void ClutchAxis_WorksInSeparateReportId_AndWatchRestartBumpsTransitionCount()
+        {
+            var clutchAxis = new AxisPlace { ReportId = 2, ByteIndex = 1, LogicalMin = 0, LogicalMax = 65535 };
+            var clock = new Clock();
+            var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now, clutchAxis: clutchAxis);
+            var input = t.BeginInputWatch();
+
+            byte[] ClutchReport(ushort y) => new byte[] { 2, (byte)(y & 0xFF), (byte)(y >> 8) };
+
+            input(ClutchReport(65535), 3);
+            Assert.False(t.IsOpen);
+            input(ClutchReport(0), 3);
+            Assert.True(t.IsOpen);
+
+            // Watch restart during an active clutch hold clears it and bumps TransitionCount.
+            int beforeRestart = t.TransitionCount;
+            t.BeginInputWatch();
+            Assert.False(t.IsOpen);
+            Assert.Equal(beforeRestart + 1, t.TransitionCount);
+        }
+
+        [Fact]
+        public void Follower_WiresClutchAxis_AndClearsItOnReseat()
+        {
+            var clock = new Clock();
+            Action<byte[], int>? input = null;
+            var clutchAxis = (AxisPlace?)new AxisPlace { ReportId = 1, ByteIndex = 23, LogicalMin = 0, LogicalMax = 65535 };
+            int locateClutchCalls = 0;
+
+            var follower = new TuningMenuFollower(
+                _ => DisplayButtonTrackerTests.Place,
+                (_, cb) => { input = cb; return new FakeWatch(); },
+                (_, __) => new FakeTap(),
+                clock.Now,
+                locateClutchAxis: _ => { locateClutchCalls++; return clutchAxis; });
+
+            Assert.True(follower.Follow(true, TransportA, "PHUB/PBMR#1"));
+            Assert.Equal(1, locateClutchCalls);
+
+            byte[] ClutchReport(ushort y)
+            {
+                var buf = DisplayButtonTrackerTests.Report(false);
+                buf[23] = (byte)(y & 0xFF);
+                buf[24] = (byte)(y >> 8);
+                return buf;
+            }
+
+            input!(ClutchReport(65535), 34);
+            input!(ClutchReport(0), 34);
+            Assert.True(follower.IsOpen);
+            input!(ClutchReport(65535), 34);
+            clock.T += TuningMenuTracker.DefaultClutchReleaseSettleMs;
+            Assert.False(follower.IsOpen);
+
+            // Reseating to a wheel without a clutch axis re-locates and drops clutch tracking.
+            clutchAxis = null;
+            Assert.True(follower.Follow(true, TransportA, "PHUB/PBMR#2"));
+            Assert.Equal(2, locateClutchCalls);
+            input!(ClutchReport(65535), 34);
+            input!(ClutchReport(0), 34);
+            Assert.False(follower.IsOpen);
+        }
+
+        [Fact]
+        public void ClutchAxis_HoldCapsAtMaxClutchHoldMs_ToProtectReversedAxes()
+        {
+            var clutchAxis = new AxisPlace { ReportId = 1, ByteIndex = 23, LogicalMin = 0, LogicalMax = 65535 };
+            var clock = new Clock();
+            var t = new TuningMenuTracker(DisplayButtonTrackerTests.Place, clock.Now, clutchAxis: clutchAxis);
+            var input = t.BeginInputWatch();
+
+            byte[] ClutchReport(ushort y)
+            {
+                var buf = DisplayButtonTrackerTests.Report(false);
+                buf[23] = (byte)(y & 0xFF);
+                buf[24] = (byte)(y >> 8);
+                return buf;
+            }
+
+            // Simulate a reversed-polarity base: pulled (65535) then released back to rest (0).
+            input(ClutchReport(65535), 34);
+            input(ClutchReport(0), 34);
+            Assert.True(t.IsOpen);
+
+            clock.T += TuningMenuTracker.DefaultMaxClutchHoldMs - 1;
+            Assert.True(t.IsOpen);
+
+            // Reaching MaxClutchHoldMs un-pauses refreshes automatically.
+            clock.T += 1;
+            Assert.False(t.IsOpen);
+
+            // A later return to 65535 after timeout does not trigger a spurious settle hold or transition.
+            int transitionsAfterTimeout = t.TransitionCount;
+            input(ClutchReport(65535), 34);
+            Assert.False(t.IsOpen);
+            Assert.Equal(transitionsAfterTimeout, t.TransitionCount);
+        }
+
+        [Fact]
+        public void LocateAxis16_FindsUnsignedClutchAxisY_AndRejectsSignedAxes()
+        {
+            // Captured raw col01 HID report descriptor from ClubSport DD+ (PID 0x0020).
+            const string hex =
+                "05010904A10185010939150025073500463B016514550075049501810205091901296C2501450165007501956C810295108103" +
+                "0501093026FFFF46FFFF75109501810209328102093581020931810209331780FFFFFF257F3780FFFFFF457F7508810209348102" +
+                "0936150025FF350045FF810209371780FFFFFF257F3780FFFFFF457F81020600FF090195058102090295079102C100";
+            var raw = new byte[hex.Length / 2];
+            for (int i = 0; i < raw.Length; i++)
+                raw[i] = Convert.ToByte(hex.Substring(i * 2, 2), 16);
+
+            var axis = HidButtonLocator.LocateAxis16(
+                raw, TuningMenuTracker.GenericDesktopUsagePage, TuningMenuTracker.ClutchAxisUsageY);
+
+            Assert.True(axis.HasValue);
+            Assert.Equal((byte)1, axis.Value.ReportId);
+            Assert.Equal(23, axis.Value.ByteIndex);
+            Assert.Equal(0, axis.Value.LogicalMin);
+            Assert.Equal(65535, axis.Value.LogicalMax);
+
+            // Missing axis returns null.
+            Assert.Null(HidButtonLocator.LocateAxis16(raw, 0x0001, 0x0039));
+
+            // Signed 16-bit Y axis (-32768..32767) is rejected.
+            byte[] signedY =
+            {
+                0x05, 0x01,       // Usage Page (Generic Desktop)
+                0x09, 0x04,       // Usage (Joystick)
+                0xA1, 0x01,       // Collection (Application)
+                0x09, 0x31,       //   Usage (Y)
+                0x16, 0x00, 0x80, //   Logical Minimum (-32768)
+                0x26, 0xFF, 0x7F, //   Logical Maximum (32767)
+                0x75, 0x10,       //   Report Size (16)
+                0x95, 0x01,       //   Report Count (1)
+                0x81, 0x02,       //   Input (Data,Var,Abs)
+                0xC0,             // End Collection
+            };
+            Assert.Null(HidButtonLocator.LocateAxis16(
+                signedY, TuningMenuTracker.GenericDesktopUsagePage, TuningMenuTracker.ClutchAxisUsageY));
+        }
+
+        [Fact]
         public void TapLiveTuningReports_ReturnsNullWhenDisconnected_AndLiveTokenWhenQueueExists()
         {
             using (var transport = new FanatecTransport())

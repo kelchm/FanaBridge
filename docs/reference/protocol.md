@@ -1050,6 +1050,8 @@ On the PBME, holding the button and turning the FunkySwitch changes the ITM page
 
 On the PBMR with a ClubSport DD+, the menu stayed open for more than 50 seconds without input. The five trailing vendor bytes showed no menu-state flag. D-pad navigation produced no corresponding col01 button events, but changing a value or setup produced a col03 [tuning report](#0x03--tuning-menu).
 
+On the same setup, pulling either analog clutch paddle or pulling both paddles to enter Clutch Bite Point (CBP) adjustment drives the col01 unsigned 16-bit `Generic Desktop / Y` axis (usage `0x0001 / 0x0031`, report ID 1, byte 23, resting at `65535` and pulling down to `0`) with no separate CBP flag on col01 or col03. Releasing CBP leaves the OLED blank briefly before the overlay exits.
+
 ### 0x08 — System Report (Identity)
 
 The **system report** is how a modern col03-capable wheelbase reports its identity and configuration: the connected base, the attached wheel or hub, and any button module on a module-capable hub. It is the primary way to identify connected hardware over pure HID.

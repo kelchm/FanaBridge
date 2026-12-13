@@ -3001,5 +3001,80 @@ namespace FanaBridge.Tests.Plugin.Devices
             inst.DataUpdate(null, ref idleData);
             Assert.True(watches[0].Disposed);
         }
+
+        [Fact]
+        public void BasicOledLogo_PausesDuringClutchBitePoint_HoldsThroughSettle_AndRepaintsOnce()
+        {
+            using var noSettings = NoPersistedSettings();
+            var plugin = PluginWithWheel("PSWBMW", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+
+            var inst = InstanceWith(new FakeLedModuleHost(), "PSWBMW");
+            inst.PluginResolver = () => plugin;
+
+            long tuningNowMs = 10_000;
+            DateTime displayNow = new DateTime(2026, 12, 8, 12, 0, 0, DateTimeKind.Utc);
+            Action<byte[], int>? feedInput = null;
+            var btn28 = new ButtonPlace { ReportId = 1, ByteIndex = 4, Mask = 0x80 };
+            var clutchAxis = new AxisPlace { ReportId = 1, ByteIndex = 23, LogicalMin = 0, LogicalMax = 65535 };
+
+            inst.LocateTuningButtonForTest = _ => btn28;
+            inst.LocateClutchAxisForTest = _ => clutchAxis;
+            inst.WatchCol01ForTest = (_, cb) =>
+            {
+                feedInput = cb;
+                return new FakeInputWatch();
+            };
+            inst.TuningClockForTest = () => tuningNowMs;
+            inst.DisplayClockForTest = () => displayNow;
+
+            var doc = FullDocument();
+            doc["displayMode"] = "Gear";
+            doc["idleDisplayMode"] = DisplaySettings.IdleModeLogo;
+            doc["idleDisplayMinutes"] = 0;
+            inst.SetSettings(doc, isDefault: false);
+
+            var idleData = new GameData();
+            inst.DataUpdate(null, ref idleData);
+            Assert.Single(transport.Col01Sent);
+            Assert.Equal(0x50, transport.Col01Sent[0][4]);
+
+            byte[] ClutchReport(ushort y)
+            {
+                var buf = new byte[34];
+                buf[0] = 1;
+                buf[23] = (byte)(y & 0xFF);
+                buf[24] = (byte)(y >> 8);
+                return buf;
+            }
+
+            // Seed rest, then pull both clutch paddles for 20 s: zero 0x50 resends while held.
+            feedInput!(ClutchReport(65535), 34);
+            feedInput!(ClutchReport(0), 34);
+            displayNow = displayNow.AddSeconds(20);
+            tuningNowMs += 20_000;
+            inst.DataUpdate(null, ref idleData);
+            Assert.Single(transport.Col01Sent);
+
+            // Release paddles: stay paused through the 300 ms settle window.
+            feedInput!(ClutchReport(65535), 34);
+            int settleMs = FanaBridge.Core.Display.Session.TuningMenuTracker.DefaultClutchReleaseSettleMs;
+            displayNow = displayNow.AddMilliseconds(settleMs - 1);
+            tuningNowMs += settleMs - 1;
+            inst.DataUpdate(null, ref idleData);
+            Assert.Single(transport.Col01Sent);
+
+            // Once settle elapses, next frame repaints 0x50 exactly once, and the following frame stays quiet.
+            displayNow = displayNow.AddMilliseconds(1);
+            tuningNowMs += 1;
+            inst.DataUpdate(null, ref idleData);
+            Assert.Equal(2, transport.Col01Sent.Count);
+            Assert.Equal(0x50, transport.Col01Sent[1][4]);
+
+            displayNow = displayNow.AddSeconds(1);
+            tuningNowMs += 1_000;
+            inst.DataUpdate(null, ref idleData);
+            Assert.Equal(2, transport.Col01Sent.Count);
+        }
     }
 }
