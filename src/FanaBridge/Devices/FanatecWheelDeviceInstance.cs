@@ -138,10 +138,11 @@ namespace FanaBridge.Devices
         internal Action EndLookedForALoanForTest { get; set; }
 
         // ITM status snapshot for the Device Status panel / diagnostics. Composed on the
-        // DataUpdate thread (the only thread that mutates the lifecycle) and read from the
-        // UI's DispatcherTimer — a volatile string hand-off instead of cross-thread reads
-        // of live state-machine fields. Refreshed on state/sync changes plus a coarse
-        // 1 s tick (the Unavailable line carries a retry countdown).
+        // DataUpdate thread (under _outputGate; the lifecycle itself is serialized by
+        // ItmSession.Sync) and read from the UI's DispatcherTimer — a volatile string
+        // hand-off instead of cross-thread reads of live state-machine fields. Refreshed
+        // on state/sync changes plus a coarse 1 s tick (the Unavailable line carries a
+        // retry countdown).
         private volatile string _itmStatusSnapshot;
         private ItmLifecycleState _itmSnapState;
         private int _itmSnapGen;
@@ -966,26 +967,38 @@ namespace FanaBridge.Devices
         {
             _ledHost.StopDriving();
 
-            // Skip the display blank when nothing is ours on the display (mode
-            // "None" while in-game, already blanked/released, or idle-off) — on an
-            // identity transition the transport may still be live.
-            if (DisplayNeedsExitBlank)
-                _displayManager.Clear();
-            _itmStatusSnapshot = null;   // stop routing actions / don't show a stale ITM row while disconnected
-            // ITM switched off by us (until the next game, or part-way through a bring-up)
-            // would otherwise stay off: the wheel keeps that switch, and nothing is left
-            // running to turn it back on.
-            if (restoreItm)
-                _itmDisplay?.RestoreItmIfOwed();
-            _itmDisplay?.Stop();
-            _displayButton.Stop();
-            _tuningMenu.Stop();
-            _itmWasRunning = false;
-            // Reset the one-shot error latch so a reconnect can log again. Leave
-            // _legacyBlanked intact: a display already blanked and released must
-            // stay released across disable/re-enable and End() (UpdateSegmentDisplay
-            // resets it once active display driving resumes).
-            _itmErrorLogged = false;
+            try
+            {
+                // Skip the display blank when nothing is ours on the display (mode
+                // "None" while in-game, already blanked/released, or idle-off) — on an
+                // identity transition the transport may still be live.
+                if (DisplayNeedsExitBlank)
+                    _displayManager.Clear();
+                // ITM switched off by us (until the next game, or part-way through a bring-up)
+                // would otherwise stay off: the wheel keeps that switch, and nothing is left
+                // running to turn it back on.
+                if (restoreItm)
+                    _itmDisplay?.RestoreItmIfOwed();
+            }
+            finally
+            {
+                _itmStatusSnapshot = null;   // stop routing actions / don't show a stale ITM row while disconnected
+                try { _itmDisplay?.Stop(); }
+                catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
+
+                try { _displayButton.Stop(); }
+                catch (Exception ex) { LogCleanupFailure("stopping the display button follower", ex); }
+
+                try { _tuningMenu.Stop(); }
+                catch (Exception ex) { LogCleanupFailure("stopping the tuning menu follower", ex); }
+
+                _itmWasRunning = false;
+                // Reset the one-shot error latch so a reconnect can log again. Leave
+                // _legacyBlanked intact: a display already blanked and released must
+                // stay released across disable/re-enable and End() (UpdateSegmentDisplay
+                // resets it once active display driving resumes).
+                _itmErrorLogged = false;
+            }
         }
 
         /// <summary>
@@ -1152,11 +1165,19 @@ namespace FanaBridge.Devices
                                 _itmDisplay?.RestoreItmIfOwed();
                         }
                     }
-                    _itmDisplay?.Stop();
-                    _displayButton.Stop();
-                    _tuningMenu.Stop();
                 }
-                catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
+                catch (Exception ex) { LogCleanupFailure("restoring ITM", ex); }
+                finally
+                {
+                    try { _itmDisplay?.Stop(); }
+                    catch (Exception ex) { LogCleanupFailure("stopping the ITM display", ex); }
+
+                    try { _displayButton.Stop(); }
+                    catch (Exception ex) { LogCleanupFailure("stopping the display button follower", ex); }
+
+                    try { _tuningMenu.Stop(); }
+                    catch (Exception ex) { LogCleanupFailure("stopping the tuning menu follower", ex); }
+                }
             }
 
             _settings.Changed -= OnSettingsChanged;

@@ -3324,6 +3324,59 @@ namespace FanaBridge.Tests.Plugin.Devices
             Assert.Equal(new[] { joinedAt + 12_050 }, pageSetAt);
         }
 
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Teardown_StillLeavesItmSession_WhenRestoringItmThrows(bool viaBlankOutput)
+        {
+            using var noSettings = NoPersistedSettings();
+            var clock = new Clock();
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
+
+            // Two devices sharing display id 3 on the same connection: the first joins
+            // first, then the second joins after it (superseding it) with an owed gate-on.
+            var first = InstanceWithHost("GTSWX", new FakeLedModuleHost());
+            var second = InstanceWithHost("GTSWX", new FakeLedModuleHost());
+            first.PluginResolver = () => plugin;
+            second.PluginResolver = () => plugin;
+            var settings = new JObject { ["wheelType"] = "GTSWX", ["itmEnabled"] = true, ["itmDefaultPage"] = 1 };
+            first.SetSettings((JObject)settings.DeepClone(), isDefault: false);
+            second.SetSettings((JObject)settings.DeepClone(), isDefault: false);
+
+            var data = RunningData("2");
+            first.DataUpdate(null, ref data);
+
+            transport.DecideCol03 = r => !(r[0] == 0xFF && r[1] == 0x02 && r[2] == 0x02);
+            second.DataUpdate(null, ref data);
+            Assert.True(second.ItmDisplayForTest!.ItmRestoreOwed);
+
+            // Throw when second's teardown tries to send its owed gate-on. Its Stop()
+            // must still run and remove its seat from ItmSession so first is not starved.
+            transport.DecideCol03 = r =>
+            {
+                if (r[0] == 0xFF && r[1] == 0x05 && r[2] == 0x02 && r[3] == 0x01)
+                    throw new InvalidOperationException("simulated HID write failure");
+                return true;
+            };
+            if (viaBlankOutput)
+                second.BlankOutput();
+            else
+                second.End();
+
+            transport.DecideCol03 = null;
+            transport.Itm.Enqueue(ItmLapInfoPushDev3);
+            wheelbase.UpdateIdentity();
+            first.DataUpdate(null, ref data);
+            clock.T += 50;
+            first.DataUpdate(null, ref data);
+
+            Assert.Equal(FanaBridge.Core.Display.Session.ItmLifecycleState.Synced,
+                first.ItmDisplayForTest!.Lifecycle.State);
+            Assert.Equal(6, first.ItmDisplayForTest.Lifecycle.SubscriptionCount);
+        }
+
         [Fact]
         public void PluginItmActions_IgnoredWhileDisconnectedOrWizardActive_AndNotReplayed()
         {

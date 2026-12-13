@@ -530,10 +530,11 @@ namespace FanaBridge.Core.Display.Session
         /// Reads what the firmware has sent since the last pass and hands the entries that
         /// carry a display id to the one display that receives for that id (see
         /// <see cref="Superseded"/>). <paramref name="asking"/> joins the session if it is not
-        /// on it yet. A superseded display's pass reads nothing: the replies wait in the
-        /// transport's queue for the pass of the display they are for, so that display acts
-        /// on them on its own device's update and at no other time. The caller holds
-        /// <see cref="Sync"/>.
+        /// on it yet. A superseded display's pass reads nothing, so replies for a shared
+        /// display id wait in the transport's queue for the live display's pass; if displays
+        /// with different ids are active on the same connection, any active display's pass
+        /// routes each report's entries to their target display while holding <see cref="Sync"/>.
+        /// The caller holds <see cref="Sync"/>.
         /// </summary>
         internal void ReadReplies(Seat asking)
         {
