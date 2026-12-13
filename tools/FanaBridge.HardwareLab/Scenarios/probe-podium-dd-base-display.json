@@ -83,7 +83,7 @@
       "detail": "Resets ITM, toggles it off and on, sends FF 02 02 (value 0), and sets the wheel display (ID 3) to page 1.",
       "questions": [
         { "id": "wheelNow", "prompt": "Wheel display", "answers": ["Telemetry page with 123 and 42", "Telemetry page without those values", "Simple page or logo", "Blank"] },
-        { "id": "baseNow", "prompt": "Base display", "answers": ["Its own screen (unchanged)", "Flickered, then its own screen", "Telemetry page", "Blank"] }
+        { "id": "baseNow", "prompt": "Base display", "answers": ["Its own screen", "Flickered, then its own screen", "Telemetry page", "Blank"] }
       ]
     },
 
@@ -108,7 +108,7 @@
       "detail": "Checks whether changing the wheel display (ID 3) disturbs the base display.",
       "questions": [
         { "id": "wheelNow", "prompt": "Wheel display", "answers": ["Switched to telemetry page 2", "Stayed on telemetry page 1", "Dropped to simple page or blank"] },
-        { "id": "baseEffect", "prompt": "Base display", "answers": ["Stayed as before (untouched)", "Flickered, then stayed as before", "Reverted to its own screen or blank"] }
+        { "id": "baseEffect", "prompt": "Base display", "answers": ["Stayed as before", "Flickered, then stayed as before", "Also switched telemetry page", "Reverted to its own screen or blank"] }
       ]
     },
 
@@ -131,7 +131,7 @@
       "detail": "Toggled ITM off, sent page 1 to the base display (ID 1), and turned ITM back on. Reattach your steering wheel after answering.",
       "questions": [
         { "id": "removed", "prompt": "Base display — when wheel came off", "answers": ["No change", "Reverted to its own screen", "Went blank", "Didn't see"] },
-        { "id": "baseNow", "prompt": "Base display — after sending page 1", "answers": ["Telemetry page", "Its own screen", "Blank"] }
+        { "id": "baseNow", "prompt": "Base display — after sending page 1", "answers": ["Switched to telemetry page", "Stayed on telemetry page", "Its own screen", "Blank"] }
       ]
     },
 

@@ -205,7 +205,7 @@ Three fields tell the diff how to compare a step: `timed` (automated steps only)
 
 | Type | Fields | Does |
 |------|--------|------|
-| `instruct` | `text` | A physical action for the person. Waits for Done. |
+| `instruct` | `text`; `stop` (optional, default false) | A physical action for the person. Waits for Done — or, with `"stop": true`, ends the path there (hides Done so the person can only go Back or Stop). |
 | `observe` | `questions`: each `id`, `prompt`, `answers`; `allowOther` (default true) | Questions with one-key answers. "Something else" is added unless `allowOther` is false. |
 | `set` | `output` and its fields, below | Puts an output into a known state. Standalone only. Always sends, even when it repeats the last state. |
 | `blank` | `output`: one of the outputs below, or `all` (everything set since it was last blanked) | Turns an output off. `itm` sends DisplayReset, which clears the fields to placeholders. Standalone only. |
