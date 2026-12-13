@@ -203,5 +203,49 @@ namespace FanaBridge.Tests.Core.Tuning
             Assert.Equal(new[] { 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22 }, offsets);
             Assert.Equal(FanatecTuningController.READ_ENCODER_MODE_OFFSET, TuningField.EncoderMode.Offset + 2);
         }
+
+        [Fact]
+        public void SelectSetup_MarksHostOperationActiveDuringRepliesAndGraceWindow()
+        {
+            var transport = BaseOn(0x02);
+            long now = 10_000;
+            var controller = new FanatecTuningController(transport) { ClockForTest = () => now };
+
+            var observedActive = new List<bool>();
+            using (transport.Tuning.Tap(_ => observedActive.Add(controller.IsHostOperationActive)))
+            {
+                var result = controller.SelectSetup(0x03);
+                Assert.Equal(TuningWriteStatus.Applied, result.Status);
+            }
+
+            Assert.NotEmpty(observedActive);
+            Assert.All(observedActive, Assert.True);
+            Assert.True(controller.IsHostOperationActive);
+
+            now += FanatecTuningController.HOST_OP_GRACE_MS;
+            Assert.False(controller.IsHostOperationActive);
+        }
+
+        [Fact]
+        public void SetForceFeedback_MarksHostOperationActiveDuringRepliesAndGraceWindow()
+        {
+            var transport = BaseOn(0x02);
+            long now = 20_000;
+            var controller = new FanatecTuningController(transport) { ClockForTest = () => now };
+
+            var observedActive = new List<bool>();
+            using (transport.Tuning.Tap(_ => observedActive.Add(controller.IsHostOperationActive)))
+            {
+                var result = controller.SetForceFeedback(65);
+                Assert.Equal(TuningWriteStatus.Applied, result.Status);
+            }
+
+            Assert.NotEmpty(observedActive);
+            Assert.All(observedActive, Assert.True);
+            Assert.True(controller.IsHostOperationActive);
+
+            now += FanatecTuningController.HOST_OP_GRACE_MS;
+            Assert.False(controller.IsHostOperationActive);
+        }
     }
 }
