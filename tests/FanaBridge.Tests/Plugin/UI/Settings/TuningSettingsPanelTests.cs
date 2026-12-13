@@ -319,5 +319,27 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.False(page.AutoSetupNote);
             });
         }
+
+        [Fact]
+        public void HardwareTestActive_RefusesReadsAndWritesWithoutSaving()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder));
+                page.Panel.Refresh();
+                page.Base.SentCol03Reports.Clear();
+                page.Panel.HardwareTestActiveSource = () => true;
+
+                page.Panel.Refresh();
+                Assert.Empty(page.Base.SentCol03Reports);
+                Assert.Contains("hardware test is running", page.Problem);
+
+                page.Pick(EncoderMode.Pulse);
+                Assert.Empty(page.Base.SentCol03Reports);
+                Assert.Equal("Encoder", page.Saved);
+                Assert.Equal("Encoder", page.Selected);
+                Assert.Contains("hardware test is running", page.Problem);
+            });
+        }
     }
 }
