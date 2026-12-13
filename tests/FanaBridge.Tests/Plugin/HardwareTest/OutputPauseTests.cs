@@ -758,7 +758,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.False(plugin.LegacyLeds.SetLegacyRevOnOff(new bool[9]));
             Assert.False(plugin.Itm.SetItmMode(true));
             Assert.Null(tuning.ReadTuningStateRaw());
-            Assert.Equal(EncoderModeWriteStatus.ReadFailed, tuning.SetEncoderMode(EncoderMode.Encoder).Status);
+            Assert.Equal(TuningWriteStatus.ReadFailed, tuning.SetEncoderMode(EncoderMode.Encoder).Status);
 
             Assert.Empty(bench.Wire.Since(mark));
 

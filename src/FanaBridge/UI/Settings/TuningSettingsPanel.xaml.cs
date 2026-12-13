@@ -23,6 +23,7 @@ namespace FanaBridge.UI.Settings
         // Live updates: a tap lasts one connection, and a reconnect can fall
         // between two checks, so every check renews it.
         private IDisposable _observation;
+        private object _observationToken;
         private readonly DispatcherTimer _connectionTimer;
         private bool _wasConnected;
         private bool _wasHardwareTestActive;
@@ -64,6 +65,12 @@ namespace FanaBridge.UI.Settings
             sldForceFeedback.AddHandler(Thumb.DragCompletedEvent,
                 new DragCompletedEventHandler((s, e) =>
                 {
+                    if (e.Canceled)
+                    {
+                        CancelPendingForceFeedback();
+                        SyncForceFeedbackFromState();
+                        return;
+                    }
                     _draggingForceFeedback = false;
                     CommitForceFeedback();
                 }));
@@ -155,6 +162,11 @@ namespace FanaBridge.UI.Settings
                 return;
             }
 
+            // Re-tap so any BeginInvoke callback queued during the read cannot
+            // overwrite the state we are about to show.
+            if (_observation != null && tuning.IsConnected)
+                StartObserving(tuning);
+
             ShowProblem(state != null
                 ? null
                 : "The base is connected but didn't return a complete tuning report. " +
@@ -166,6 +178,7 @@ namespace FanaBridge.UI.Settings
         private void ShowNotConnected()
         {
             _wasConnected = false;
+            CancelPendingForceFeedback();
             StopObserving();
             ShowProblem(NotConnectedText);
             Show(null);
@@ -174,12 +187,13 @@ namespace FanaBridge.UI.Settings
         private void ShowHardwareTestActive()
         {
             _wasHardwareTestActive = true;
+            CancelPendingForceFeedback();
             StopObserving();
             ShowProblem(HardwareTestActiveText);
             Show(null);
         }
 
-        private void CheckConnection()
+        internal void CheckConnection()
         {
             bool heldForTest = HardwareTestActiveSource();
             if (heldForTest)
@@ -205,18 +219,23 @@ namespace FanaBridge.UI.Settings
         private void StartObserving(FanatecTuningController tuning)
         {
             // Tap before letting go of the old one, so no report falls between.
+            // Each tap carries a fresh token so queued BeginInvoke callbacks from an
+            // earlier tap (or from before a completed Run/Refresh) are ignored.
+            var token = new object();
             var previous = _observation;
-            _observation = tuning.Observe(OnReport);
+            _observationToken = token;
+            _observation = tuning.Observe(report => OnReport(report, token));
             previous?.Dispose();
         }
 
         private void StopObserving()
         {
+            _observationToken = null;
             _observation?.Dispose();
             _observation = null;
         }
 
-        /// <summary>Stops following the base. Called when the panel is hidden.</summary>
+        /// <summary>Stops following the base and drops any pending edit.</summary>
         internal void StopLive()
         {
             _connectionTimer.Stop();
@@ -232,17 +251,17 @@ namespace FanaBridge.UI.Settings
         }
 
         // Reader thread in production; the UI thread in tests.
-        private void OnReport(byte[] report)
+        private void OnReport(byte[] report, object token)
         {
             if (Dispatcher.CheckAccess())
-                ShowLive(report);
+                ShowLive(report, token);
             else
-                Dispatcher.BeginInvoke(new Action(() => ShowLive(report)));
+                Dispatcher.BeginInvoke(new Action(() => ShowLive(report, token)));
         }
 
-        private void ShowLive(byte[] report)
+        private void ShowLive(byte[] report, object token)
         {
-            if (_observation == null) return;
+            if (!ReferenceEquals(token, _observationToken)) return;
             // The tap also sees replies to our own writes. Only the write
             // result can tell whether a reply confirmed the original setup.
             Show(report, saveMode: false);
@@ -275,11 +294,20 @@ namespace FanaBridge.UI.Settings
                     return;
                 }
 
+                // Re-tap so BeginInvoke callbacks queued during the write (such as the
+                // initial READ) cannot overwrite the authoritative result below.
+                if (_observation != null && tuning.IsConnected)
+                    StartObserving(tuning);
+
                 ShowProblem(ProblemFor(result));
-                Show(result.State, saveMode: result.Status != TuningWriteStatus.NotConfirmed);
+                bool saveMode = result.Status != TuningWriteStatus.NotConfirmed
+                    && result.Status != TuningWriteStatus.SetupChanged;
+                Show(result.State, saveMode: saveMode);
             }
             catch (Exception ex)
             {
+                if (_observation != null && tuning.IsConnected)
+                    StartObserving(tuning);
                 SimHub.Logging.Current.Warn("TuningSettingsPanel: Tuning change failed: " + ex.Message);
                 ShowProblem("The change failed: " + ex.Message);
                 Show(null);
@@ -298,6 +326,8 @@ namespace FanaBridge.UI.Settings
                     return "Nothing was changed. The base is connected but didn't return a complete tuning report.";
                 case TuningWriteStatus.Refused:
                     return "Nothing was changed. In the Standard tuning menu only Auto Setup and Custom can be selected.";
+                case TuningWriteStatus.SetupChanged:
+                    return "Nothing was changed. The base switched to a different setup before the change could be sent.";
                 case TuningWriteStatus.SendFailed:
                     return "The change couldn't be sent to the base in full. " +
                            "Press Refresh from device to check what it holds.";
@@ -331,7 +361,7 @@ namespace FanaBridge.UI.Settings
             int percent = (int)Math.Round(sldForceFeedback.Value);
             if (percent == TuningField.ForceFeedback.Raw(_state)) return;
 
-            Run(t => t.SetForceFeedback(percent));
+            Run(t => t.SetForceFeedback(percent, expectedSetup));
         }
 
         private void SyncForceFeedbackFromState()
@@ -507,7 +537,8 @@ namespace FanaBridge.UI.Settings
 
             if (!Enum.TryParse((string)selected.Tag, true, out EncoderMode mode)) return;
 
-            Run(t => t.SetEncoderMode(mode));
+            byte? expectedSetup = _state != null ? (byte?)TuningReport.SetupByte(_state) : null;
+            Run(t => t.SetEncoderMode(mode, expectedSetup));
         }
     }
 }

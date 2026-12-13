@@ -11,6 +11,8 @@ namespace FanaBridge.Core.Tuning
         ReadFailed,
         /// <summary>The change was refused before sending; see the result's message.</summary>
         Refused,
+        /// <summary>The base switched to a different setup before the change could be sent. Nothing was written.</summary>
+        SetupChanged,
         /// <summary>The change or its acknowledgement could not be sent.</summary>
         SendFailed,
         /// <summary>Sent, but the base reports a different state when read back.</summary>

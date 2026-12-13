@@ -119,17 +119,24 @@ namespace FanaBridge.Core.Tuning
 
         /// <summary>
         /// Sets the encoder operating mode on the connected button module, on
-        /// the tuning setup the base is using.
+        /// the tuning setup the base is using. When <paramref name="expectedSetup"/>
+        /// is set and the base is now on another setup, returns
+        /// <see cref="TuningWriteStatus.SetupChanged"/> without writing.
         /// </summary>
-        public TuningWriteResult SetEncoderMode(EncoderMode mode) =>
-            WriteField(TuningField.EncoderMode, (byte)mode);
+        public TuningWriteResult SetEncoderMode(EncoderMode mode, byte? expectedSetup = null) =>
+            WriteField(TuningField.EncoderMode, (byte)mode, expectedSetup);
 
-        /// <summary>Sets force feedback strength, 0 to 100%, on the setup the base is using.</summary>
-        public TuningWriteResult SetForceFeedback(int percent)
+        /// <summary>
+        /// Sets force feedback strength, 0 to 100%, on the setup the base is using.
+        /// When <paramref name="expectedSetup"/> is set and the base is now on
+        /// another setup, returns <see cref="TuningWriteStatus.SetupChanged"/>
+        /// without writing.
+        /// </summary>
+        public TuningWriteResult SetForceFeedback(int percent, byte? expectedSetup = null)
         {
             if (percent < 0 || percent > 100)
                 throw new ArgumentOutOfRangeException(nameof(percent));
-            return WriteField(TuningField.ForceFeedback, (byte)percent);
+            return WriteField(TuningField.ForceFeedback, (byte)percent, expectedSetup);
         }
 
         /// <summary>
@@ -137,7 +144,7 @@ namespace FanaBridge.Core.Tuning
         /// tuning state, changes only that byte, writes it back, then reads
         /// again to learn whether the base took it.
         /// </summary>
-        private TuningWriteResult WriteField(TuningField field, byte value)
+        private TuningWriteResult WriteField(TuningField field, byte value, byte? expectedSetup)
         {
             if (!_transport.IsConnected)
                 return new TuningWriteResult(TuningWriteStatus.NotConnected, null);
@@ -153,6 +160,14 @@ namespace FanaBridge.Core.Tuning
                 {
                     _logWarn("FanatecTuning: Cannot set " + field.Name + " — failed to read current tuning state");
                     return new TuningWriteResult(TuningWriteStatus.ReadFailed, null);
+                }
+
+                if (expectedSetup != null && TuningReport.SetupByte(before) != expectedSetup.Value)
+                {
+                    _logWarn("FanatecTuning: Not setting " + field.Name
+                        + " — base switched setup from 0x" + expectedSetup.Value.ToString("X2")
+                        + " to 0x" + TuningReport.SetupByte(before).ToString("X2"));
+                    return new TuningWriteResult(TuningWriteStatus.SetupChanged, before);
                 }
 
                 _logInfo("FanatecTuning: Current tuning state read OK (setup=0x"
@@ -176,7 +191,7 @@ namespace FanaBridge.Core.Tuning
                 // read back is what says the base holds the new value.
                 var after = ReadTuningState();
                 // Even when the acknowledgement failed, a reply for another
-                // setup must not replace the saved mode for this one.
+                // setup must not be treated as confirmation for this one.
                 if (after != null && TuningReport.SetupByte(after) != TuningReport.SetupByte(before))
                 {
                     _logWarn("FanatecTuning: Cannot confirm " + field.Name + " because the tuning setup changed");

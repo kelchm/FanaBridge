@@ -614,24 +614,157 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         }
 
         [Fact]
-        public void HardwareTestActive_RefusesReadsAndWritesWithoutSaving()
+        public void HardwareTestActive_RefusesReadsAndWrites_AndRefreshesWhenTestEnds()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 90));
+                page.Panel.Refresh();
+                page.Base.SentCol03Reports.Clear();
+
+                bool testActive = true;
+                page.Panel.HardwareTestActiveSource = () => testActive;
+
+                page.Panel.Refresh();
+                Assert.Empty(page.Base.SentCol03Reports);
+                Assert.Contains("hardware test is running", page.Problem);
+                Assert.Null(page.Selected);
+                Assert.False(page.ForceFeedback.IsEnabled);
+
+                // Pushed reports while the test owns the base are ignored.
+                page.Base.Tuning.Enqueue(FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto));
+                Assert.Equal("Setup not known", page.Setup);
+
+                page.Pick(EncoderMode.Pulse);
+                Assert.Empty(page.Base.SentCol03Reports);
+                Assert.Equal("Encoder", page.Saved);
+                Assert.Contains("hardware test is running", page.Problem);
+
+                // Once the test finishes, the connection check reads the base again.
+                testActive = false;
+                page.Panel.CheckConnection();
+                Assert.Equal("Advanced menu, Setup 1", page.Setup);
+                Assert.Equal("Encoder", page.Selected);
+                Assert.Equal(90, page.ForceFeedback.Value);
+                Assert.Null(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedback_DoesNotWrite_WhenTheBaseSwitchedSetupsBeforeItsPushReachedThePanel()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                // Base switches to Setup 2 without pushing a live report first.
+                var setup2 = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                setup2[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.State = setup2;
+
+                page.SetForceFeedback(40);
+
+                Assert.Empty(page.Base.Writes);
+                Assert.Contains("switched to a different setup", page.Problem);
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Equal("Encoder", page.Saved);
+            });
+        }
+
+        [Fact]
+        public void Picking_DoesNotWrite_WhenTheBaseSwitchedSetupsBeforeItsPushReachedThePanel()
         {
             OnStaThread(() =>
             {
                 var page = new Page(BaseOn(0x02, EncoderMode.Encoder));
                 page.Panel.Refresh();
-                page.Base.SentCol03Reports.Clear();
-                page.Panel.HardwareTestActiveSource = () => true;
 
-                page.Panel.Refresh();
-                Assert.Empty(page.Base.SentCol03Reports);
-                Assert.Contains("hardware test is running", page.Problem);
+                page.Base.State = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
 
                 page.Pick(EncoderMode.Pulse);
-                Assert.Empty(page.Base.SentCol03Reports);
+
+                Assert.Empty(page.Base.Writes);
+                Assert.Contains("switched to a different setup", page.Problem);
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal("Auto", page.Selected);
                 Assert.Equal("Encoder", page.Saved);
-                Assert.Equal("Encoder", page.Selected);
-                Assert.Contains("hardware test is running", page.Problem);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedbackDrag_DoesNotWrite_WhenCanceled()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 80));
+                page.Panel.Refresh();
+
+                page.ForceFeedback.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                page.ForceFeedback.Value = 35;
+                page.ForceFeedback.RaiseEvent(new DragCompletedEventArgs(0, 0, canceled: true) { RoutedEvent = Thumb.DragCompletedEvent });
+
+                Assert.Empty(page.Base.Writes);
+                Assert.Equal(80, page.ForceFeedback.Value);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedback_StillCommitsAfterMidDragDisconnectAndReconnect()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 80));
+                page.Panel.Refresh();
+
+                // Start dragging, then disconnect without WPF firing DragCompleted.
+                page.ForceFeedback.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                page.Base.IsConnected = false;
+                page.Panel.CheckConnection();
+
+                // Reconnect and nudge the slider via keyboard/value change.
+                page.Base.IsConnected = true;
+                page.Panel.CheckConnection();
+                page.SetForceFeedback(65);
+
+                var write = Assert.Single(page.Base.Writes);
+                Assert.Equal(65, write[TuningField.ForceFeedback.Offset + 3]);
+            });
+        }
+
+        [Fact]
+        public void QueuedTapCallback_DoesNotRestoreStaleState_AfterUnconfirmedWrite()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 90));
+                page.Panel.Refresh();
+
+                // Enqueue a live report from a worker thread so it queues via Dispatcher.BeginInvoke,
+                // then complete an unconfirmed write on the UI thread before pumping the dispatcher.
+                var stale = FakeTuningBase.Report(0x02, (byte)EncoderMode.Encoder);
+                stale[TuningField.ForceFeedback.Offset + 2] = 90;
+                var worker = new Thread(() => page.Base.Tuning.Enqueue(stale));
+                worker.Start();
+                worker.Join();
+
+                page.Base.ReadsAnswered = 1;
+                page.Pick(EncoderMode.Pulse);
+
+                Assert.Equal("Setup not known", page.Setup);
+                Assert.False(page.ForceFeedback.IsEnabled);
+
+                // Pump the queued BeginInvoke callback; it belongs to the superseded tap and must be ignored.
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                page.Panel.Dispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Background,
+                    new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+
+                Assert.Equal("Setup not known", page.Setup);
+                Assert.False(page.ForceFeedback.IsEnabled);
+                Assert.Contains("no complete tuning report", page.Problem);
             });
         }
     }

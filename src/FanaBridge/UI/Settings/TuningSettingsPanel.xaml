@@ -51,7 +51,7 @@
                                     VerticalAlignment="Center" ValueChanged="SldForceFeedback_ValueChanged" />
                             <TextBlock x:Name="txtForceFeedback" Width="50" Margin="10,0,0,0" VerticalAlignment="Center" />
                         </StackPanel>
-                        <TextBlock Text="Sent to the base when you let go of the slider."
+                        <TextBlock Text="Sent to the base when you release the slider or pause after adjusting it."
                                    TextWrapping="Wrap" Margin="0,6,0,0" Opacity="0.7" />
                     </StackPanel>
                 </styles:SHSubSection>
