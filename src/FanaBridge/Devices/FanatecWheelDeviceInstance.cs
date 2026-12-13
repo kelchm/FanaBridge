@@ -238,7 +238,9 @@ namespace FanaBridge.Devices
                 (transport, onReport) => WatchCol01ForTest != null
                     ? WatchCol01ForTest(transport, onReport)
                     : (transport as Core.Transport.FanatecTransport)?.WatchCol01Input(onReport),
-                (transport, onReport) => (transport as Core.Transport.IDeviceTransport)?.TuningReports.Tap(onReport),
+                (transport, onReport) => transport is Core.Transport.FanatecTransport ft
+                    ? ft.TapLiveTuningReports(onReport)
+                    : (transport as Core.Transport.IDeviceTransport)?.TuningReports.Tap(onReport),
                 () => TuningClockForTest != null ? TuningClockForTest() : Core.Transport.ReportClock.NowMs,
                 () => PluginResolver()?.Tuning?.IsHostOperationActive == true,
                 message => SimHub.Logging.Current.Info("FanaBridge: " + message));

@@ -554,6 +554,17 @@ namespace FanaBridge.Core.Transport
             }
         }
 
+        /// <summary>
+        /// Registers a non-consuming observer on col03 <c>FF 03</c> tuning reports when the
+        /// col03 reader queue is live, or returns null when col03 isn't open.
+        /// </summary>
+        public IDisposable TapLiveTuningReports(Action<byte[]> observer)
+        {
+            if (observer == null) throw new ArgumentNullException(nameof(observer));
+            var queues = _col03Queues;
+            return queues == null || _col03ReaderFaulted ? null : queues.Get(Col03Family.Tuning).Tap(observer);
+        }
+
         // ── col01 input watches ────────────────────────────────────────────
         // Each watch reads the base's col01 input reports (buttons and axes, about 100 a
         // second) on a stream and thread of its own, so it takes nothing from ReadCol01.

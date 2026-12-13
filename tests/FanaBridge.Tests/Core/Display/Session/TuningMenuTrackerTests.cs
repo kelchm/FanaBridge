@@ -660,5 +660,26 @@ namespace FanaBridge.Tests.Core.Display.Session
             Assert.True(r.F.IsOpen);
             Assert.Equal(2, r.F.TransitionCount);
         }
+
+        [Fact]
+        public void TapLiveTuningReports_ReturnsNullWhenDisconnected_AndLiveTokenWhenQueueExists()
+        {
+            using (var transport = new FanatecTransport())
+            {
+                Assert.Null(transport.TapLiveTuningReports(_ => { }));
+
+                var queues = new Col03QueueSet();
+                transport.BeginReaderSessionForTest(queues);
+
+                byte[]? observed = null;
+                using (var token = transport.TapLiveTuningReports(r => observed = r))
+                {
+                    Assert.NotNull(token);
+                    var frame = SampleReport(0x42);
+                    queues.Route(frame, frame.Length);
+                    Assert.NotNull(observed);
+                }
+            }
+        }
     }
 }
