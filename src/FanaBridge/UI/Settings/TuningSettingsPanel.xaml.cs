@@ -87,6 +87,13 @@ namespace FanaBridge.UI.Settings
             }
 
             var state = tuning.ReadTuningStateRaw();
+            // The read takes up to a second, and the base can go in that time.
+            if (state == null && !tuning.IsConnected)
+            {
+                Show(null, NotConnectedText);
+                return;
+            }
+
             Show(state, state != null
                 ? null
                 : "The base is connected but didn't return a complete tuning report. " +
@@ -110,7 +117,8 @@ namespace FanaBridge.UI.Settings
             }
 
             var result = tuning.SetEncoderMode(mode);
-            Show(result.State, ProblemFor(result), saveMode: result.Status != EncoderModeWriteStatus.NotConfirmed);
+            bool lostDuringRead = result.Status == EncoderModeWriteStatus.ReadFailed && !tuning.IsConnected;
+            Show(result.State, lostDuringRead ? NotConnectedText : ProblemFor(result), saveMode: result.Status != EncoderModeWriteStatus.NotConfirmed);
         }
 
         private string ProblemFor(EncoderModeWriteResult result)

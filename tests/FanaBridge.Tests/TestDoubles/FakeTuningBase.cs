@@ -19,6 +19,9 @@ namespace FanaBridge.Tests.TestDoubles
         /// <summary>How many READs the base answers before going silent.</summary>
         public int ReadsAnswered = int.MaxValue;
 
+        /// <summary>The base disconnects when asked for its report, without answering.</summary>
+        public bool DisconnectsOnRead;
+
         /// <summary>The base keeps its state when written to.</summary>
         public bool IgnoresWrites;
 
@@ -72,6 +75,12 @@ namespace FanaBridge.Tests.TestDoubles
                 return false;
 
             SentCol03Reports.Add((byte[])data.Clone());
+
+            if (DisconnectsOnRead && IsTuning(data, FanatecTuningController.SUBCMD_READ))
+            {
+                IsConnected = false;
+                return true;
+            }
 
             if (State == null) return true;
 

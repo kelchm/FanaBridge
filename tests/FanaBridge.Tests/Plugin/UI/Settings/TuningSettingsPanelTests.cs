@@ -141,6 +141,40 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         }
 
         [Fact]
+        public void Refresh_SaysNotConnected_WhenTheBaseGoesDuringTheRead()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Pulse));
+                page.Base.DisconnectsOnRead = true;
+
+                page.Panel.Refresh();
+
+                Assert.Single(page.Base.SentCol03Reports);
+                Assert.Contains("isn't connected", page.Problem);
+                Assert.DoesNotContain("is connected", page.Problem);
+            });
+        }
+
+        [Fact]
+        public void Picking_SaysNotConnected_WhenTheBaseGoesDuringTheFirstRead()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder));
+                page.Panel.Refresh();
+                page.Base.DisconnectsOnRead = true;
+
+                page.Pick(EncoderMode.Pulse);
+
+                Assert.Contains("isn't connected", page.Problem);
+                Assert.DoesNotContain("is connected", page.Problem);
+                Assert.Empty(page.Base.Writes);
+                Assert.Equal("Encoder", page.Saved);
+            });
+        }
+
+        [Fact]
         public void Refresh_FlagsAModeItDoesNotKnow_WithoutSavingIt()
         {
             OnStaThread(() =>
