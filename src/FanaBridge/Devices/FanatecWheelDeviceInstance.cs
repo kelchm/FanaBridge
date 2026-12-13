@@ -644,10 +644,30 @@ namespace FanaBridge.Devices
 
                 // Edge recorded before acting, so a throwing teardown can't re-arm it.
                 bool lostConnection = _wasConnected && !isConnected;
-                // Which base this device drives, and so switches ITM off on,
-                // from the frame it starts driving it.
-                if (isConnected && !_wasConnected)
-                    _drivenBase = BaseIdentity.Of(wheelbase);
+                // Which base this device drives, and so switches ITM off on.
+                // When a different base appears, discard any unfulfilled ITM
+                // driver from the earlier base before adopting the new one so
+                // an earlier gate-on obligation can never inherit the new base.
+                if (isConnected)
+                {
+                    if (_drivenBase == null)
+                    {
+                        _drivenBase = BaseIdentity.Of(wheelbase);
+                    }
+                    else if (_drivenBase.Compare(wheelbase) == BaseMatch.Different)
+                    {
+                        if (_itmDisplay != null)
+                        {
+                            _itmDisplay.Stop();
+                            _itmDisplay = null;
+                            _displayButton.Stop();
+                            _itmWasRunning = false;
+                            _itmStatusSnapshot = null;
+                            _itmErrorLogged = false;
+                        }
+                        _drivenBase = BaseIdentity.Of(wheelbase);
+                    }
+                }
                 _wasConnected = isConnected;
 
                 if (lostConnection)
@@ -658,9 +678,11 @@ namespace FanaBridge.Devices
 
                     try
                     {
-                        // A live transport that no longer has this wheel on it is the one
-                        // loss where ITM must not be switched back on.
-                        StopDrivingHardware(restoreItm: !transportConnected || IsAttached(snap, _config));
+                        // A live transport that no longer has this wheel on it — or is
+                        // now a different wheelbase with the same wheel — is where ITM
+                        // must not be switched back on.
+                        bool sameBase = wheelbase == null || _drivenBase?.Compare(wheelbase) != BaseMatch.Different;
+                        StopDrivingHardware(restoreItm: (!transportConnected || IsAttached(snap, _config)) && sameBase);
                     }
                     catch (Exception ex)
                     {
@@ -750,8 +772,9 @@ namespace FanaBridge.Devices
             if (displayType != DisplayType.Itm && _itmDisplay != null)
             {
                 // ITM off on the wheel because of us: nothing else would switch it back on,
-                // so the stopped driver is kept until the wheel has taken the gate-on.
-                bool settled = _itmDisplay.RestoreItmIfOwed() || !_itmDisplay.ItmRestoreOwed;
+                // so the stopped driver is kept until the wheel has taken the gate-on
+                // (unless the wheel or wheelbase is no longer the one we switched ITM off on).
+                bool settled = !ItmSwitchIsStillOurs() || _itmDisplay.RestoreItmIfOwed() || !_itmDisplay.ItmRestoreOwed;
                 _itmDisplay.Stop();
                 _displayButton.Stop();
                 _itmWasRunning = false;

@@ -451,6 +451,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         [InlineData("the other base, then removed")]
         [InlineData("removed while no base is connected")]
         [InlineData("removed after the base is back")]
+        [InlineData("removed after an intervening wizard frame on the other base")]
+        [InlineData("intervening wizard frame then blanked on the other base")]
         public void A_removed_devices_itm_gate_on_is_not_sent_to_another_base_with_the_same_wheel(string order)
         {
             using var noSettings = NoPersistedSettings();
@@ -468,6 +470,15 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
             bench.Plugin.TakeBackFromHardwareTest();
             if (order == "removed after the base is back") device.End();
+            if (order == "removed after an intervening wizard frame on the other base"
+                || order == "intervening wizard frame then blanked on the other base")
+            {
+                bench.Plugin.WizardActive = true;
+                Bench.Frame(device);
+                bench.Plugin.WizardActive = false;
+                if (order == "removed after an intervening wizard frame on the other base")
+                    device.End();
+            }
             Assert.DoesNotContain(GateOn, bench.Wire.Since(0));
 
             // Not at a later chance on that base either.
@@ -475,6 +486,27 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             bench.Plugin.TakeBackFromHardwareTest();
             bench.Plugin.FinalizePlugin();
             Assert.DoesNotContain(GateOn, bench.Wire.Since(0));
+        }
+
+        [Fact]
+        public void A_device_switched_off_after_another_base_replaces_ours_does_not_send_gate_on_to_the_new_base()
+        {
+            using var noSettings = NoPersistedSettings();
+            var bench = Bench.WithHub("PHUB", "PBME");
+            var device = ItmSwitchedOffUntilAGame(bench);
+
+            // Base B with the same wheel replaces Base A between frames, and the
+            // device is switched off before the next frame runs.
+            bench.Wire.Disconnect();
+            bench.Wire.Path = @"\\?\hid#vid_0eb7&pid_0020&mi_00&col03#port-2";
+            bench.Reconnect();
+            bench.Attach(Bench.HubFrame("PHUB", "PBME"));
+            device.Enabled = false;
+            int mark = bench.Wire.Count;
+
+            Bench.Frame(device);
+
+            Assert.DoesNotContain(GateOn, bench.Wire.Since(mark));
         }
 
         // The base the gate-on is owed to can be away when the test stops,
