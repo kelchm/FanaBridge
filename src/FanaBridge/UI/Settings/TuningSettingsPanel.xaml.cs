@@ -28,6 +28,7 @@ namespace FanaBridge.UI.Settings
         private bool _wasHardwareTestActive;
 
         private bool _draggingForceFeedback;
+        private byte? _pendingForceFeedbackSetup;
         private readonly DispatcherTimer _forceFeedbackDelay;
 
         /// <summary>Where the panel gets the tuning controller. Replaced in tests.</summary>
@@ -40,6 +41,7 @@ namespace FanaBridge.UI.Settings
         {
             InitializeComponent();
             IsVisibleChanged += OnVisibleChanged;
+            Loaded += (s, e) => UpdateEnabledState();
             Unloaded += (s, e) => StopLive();
 
             _connectionTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(2) };
@@ -51,7 +53,14 @@ namespace FanaBridge.UI.Settings
             _forceFeedbackDelay.Tick += (s, e) => CommitForceFeedback();
 
             sldForceFeedback.AddHandler(Thumb.DragStartedEvent,
-                new DragStartedEventHandler((s, e) => _draggingForceFeedback = true));
+                new DragStartedEventHandler((s, e) =>
+                {
+                    _forceFeedbackDelay.Stop();
+                    _draggingForceFeedback = true;
+                    _pendingForceFeedbackSetup = _state != null
+                        ? (byte?)TuningReport.SetupByte(_state)
+                        : null;
+                }));
             sldForceFeedback.AddHandler(Thumb.DragCompletedEvent,
                 new DragCompletedEventHandler((s, e) =>
                 {
@@ -103,8 +112,15 @@ namespace FanaBridge.UI.Settings
 
             if (enabled && IsVisible)
             {
-                _connectionTimer.Start();
-                Refresh();
+                if (!_connectionTimer.IsEnabled)
+                {
+                    _connectionTimer.Start();
+                    Refresh();
+                }
+            }
+            else
+            {
+                StopLive();
             }
         }
 
@@ -113,6 +129,7 @@ namespace FanaBridge.UI.Settings
         /// <summary>Reads the tuning state from the base, shows it, and follows its changes.</summary>
         internal void Refresh()
         {
+            CancelPendingForceFeedback();
             if (HardwareTestActiveSource())
             {
                 ShowHardwareTestActive();
@@ -204,6 +221,14 @@ namespace FanaBridge.UI.Settings
         {
             _connectionTimer.Stop();
             StopObserving();
+            CancelPendingForceFeedback();
+        }
+
+        private void CancelPendingForceFeedback()
+        {
+            _forceFeedbackDelay.Stop();
+            _draggingForceFeedback = false;
+            _pendingForceFeedbackSetup = null;
         }
 
         // Reader thread in production; the UI thread in tests.
@@ -291,12 +316,37 @@ namespace FanaBridge.UI.Settings
         internal void CommitForceFeedback()
         {
             _forceFeedbackDelay.Stop();
+            var expectedSetup = _pendingForceFeedbackSetup;
+            _pendingForceFeedbackSetup = null;
             if (_state == null) return;
+
+            // A setup switch arrived while the edit was pending: drop the
+            // stale slider value instead of writing it onto the new setup.
+            if (expectedSetup == null || TuningReport.SetupByte(_state) != expectedSetup.Value)
+            {
+                SyncForceFeedbackFromState();
+                return;
+            }
 
             int percent = (int)Math.Round(sldForceFeedback.Value);
             if (percent == TuningField.ForceFeedback.Raw(_state)) return;
 
             Run(t => t.SetForceFeedback(percent));
+        }
+
+        private void SyncForceFeedbackFromState()
+        {
+            _suppressEvents = true;
+            try
+            {
+                bool known = _state != null;
+                sldForceFeedback.Value = known ? TuningField.ForceFeedback.Raw(_state) : 0;
+                txtForceFeedback.Text = known ? (int)Math.Round(sldForceFeedback.Value) + "%" : "";
+            }
+            finally
+            {
+                _suppressEvents = false;
+            }
         }
 
         // ── Showing ──────────────────────────────────────────────────────
@@ -335,10 +385,17 @@ namespace FanaBridge.UI.Settings
                 txtAutoSetup.Visibility = known && TuningReport.IsAutoSetup(state)
                     ? Visibility.Visible : Visibility.Collapsed;
 
+                if (_pendingForceFeedbackSetup != null &&
+                    (!known || TuningReport.SetupByte(state) != _pendingForceFeedbackSetup.Value))
+                {
+                    _forceFeedbackDelay.Stop();
+                    _pendingForceFeedbackSetup = null;
+                }
+
                 sldForceFeedback.IsEnabled = known;
-                if (!_draggingForceFeedback && !_forceFeedbackDelay.IsEnabled)
+                if (_pendingForceFeedbackSetup == null)
                     sldForceFeedback.Value = known ? TuningField.ForceFeedback.Raw(state) : 0;
-                txtForceFeedback.Text = known ? (int)sldForceFeedback.Value + "%" : "";
+                txtForceFeedback.Text = known ? (int)Math.Round(sldForceFeedback.Value) + "%" : "";
 
                 cmbEncoderMode.IsEnabled = known;
                 cmbEncoderMode.SelectedItem = ItemFor(modeTag);
@@ -375,7 +432,11 @@ namespace FanaBridge.UI.Settings
                     IsEnabled = setup != current,
                     FontWeight = setup == current ? FontWeights.Bold : FontWeights.Normal,
                 };
-                button.Click += (s, e) => Run(t => t.SelectSetup(setup));
+                button.Click += (s, e) =>
+                {
+                    CancelPendingForceFeedback();
+                    Run(t => t.SelectSetup(setup));
+                };
                 panelSetupButtons.Children.Add(button);
             }
         }
@@ -430,8 +491,9 @@ namespace FanaBridge.UI.Settings
         {
             if (txtForceFeedback == null) return; // during InitializeComponent
             txtForceFeedback.Text = (int)Math.Round(e.NewValue) + "%";
-            if (_suppressEvents || _draggingForceFeedback) return;
+            if (_suppressEvents || _draggingForceFeedback || _state == null) return;
 
+            _pendingForceFeedbackSetup = TuningReport.SetupByte(_state);
             _forceFeedbackDelay.Stop();
             _forceFeedbackDelay.Start();
         }

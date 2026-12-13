@@ -426,6 +426,108 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             });
         }
 
+        [Fact]
+        public void PendingForceFeedback_IsDropped_WhenASetupButtonSwitchesSetups()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 100));
+                var setup2 = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                setup2[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.OtherSetups[0x03] = setup2;
+                page.Panel.Refresh();
+
+                // Nudge the slider on Setup 1 (starts the 400 ms delay), then
+                // switch to Setup 2 before the delay fires.
+                page.ForceFeedback.Value = 40;
+                page.Click("Setup 2");
+                page.Panel.CommitForceFeedback();
+
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Empty(page.Base.Writes);
+            });
+        }
+
+        [Fact]
+        public void PendingForceFeedback_IsDropped_WhenTheWheelSwitchesSetups()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                page.ForceFeedback.Value = 40;
+
+                var setup2 = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                setup2[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.State = setup2;
+                page.Base.Tuning.Enqueue(setup2);
+                page.Panel.CommitForceFeedback();
+
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Empty(page.Base.Writes);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedbackDrag_IsDropped_WhenTheWheelSwitchesSetupsMidDrag()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                page.ForceFeedback.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                page.ForceFeedback.Value = 40;
+
+                // Wheel switches to Setup 2 while the thumb is still held.
+                var setup2 = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                setup2[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.State = setup2;
+                page.Base.Tuning.Enqueue(setup2);
+
+                Assert.Equal(60, page.ForceFeedback.Value);
+
+                // Even if the thumb moves slightly before release, releasing
+                // must not write onto Setup 2 and must snap back to Setup 2's value.
+                page.ForceFeedback.Value = 35;
+                page.ForceFeedback.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Empty(page.Base.Writes);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedbackDrag_SurvivesASameSetupPush_AndWritesOnRelease()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                page.ForceFeedback.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                page.ForceFeedback.Value = 55;
+
+                // Another field changes on the same setup while dragging.
+                var sameSetup = FakeTuningBase.Report(0x02, (byte)EncoderMode.Pulse);
+                sameSetup[TuningField.ForceFeedback.Offset + 2] = 100;
+                page.Base.State = sameSetup;
+                page.Base.Tuning.Enqueue(sameSetup);
+
+                Assert.Equal(55, page.ForceFeedback.Value);
+
+                page.ForceFeedback.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+
+                var write = Assert.Single(page.Base.Writes);
+                Assert.Equal(0x02, write[FanatecTuningController.WRITE_SETUP_OFFSET]);
+                Assert.Equal(55, write[TuningField.ForceFeedback.Offset + 3]);
+            });
+        }
+
         // ── Setups ───────────────────────────────────────────────────────
 
         [Fact]
