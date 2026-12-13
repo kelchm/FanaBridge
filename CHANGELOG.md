@@ -1,5 +1,18 @@
 # Changelog
 
+## v0.8.1 - 2026-12-12
+
+### Fixed
+- **Built-in OLED logo no longer interrupts the wheel's tuning menu or Clutch Bite Point adjustment.** On basic OLED wheels such as the Button Module Rally, the periodic 15-second logo refresh now pauses while the tuning menu is open (including Standard ↔ Advanced mode holds) and while pulling the analog clutch paddles for Clutch Bite Point adjustment, then repaints the logo cleanly once the menu closes or CBP settles. External tuning writes from the Fanatec App or FanaLab do not trigger false pauses. ([#217](https://github.com/kelchm/FanaBridge/pull/217), [#224](https://github.com/kelchm/FanaBridge/pull/224); closes [#214](https://github.com/kelchm/FanaBridge/issues/214))
+- **Control Mapper entries keep following SimHub device renames.** FanaBridge now remembers the last name it assigned to each wheel variant, so renaming a device more than once (or updating a profile's short name) keeps updating the Control Mapper entry while still leaving manual Control Mapper renames alone. ([#202](https://github.com/kelchm/FanaBridge/pull/202), closes [#150](https://github.com/kelchm/FanaBridge/issues/150))
+- **Malformed custom wheel profiles are rejected at load instead of breaking device registration.** A hand-edited user profile with invalid LED entries or `"leds": null` no longer throws during SimHub startup or forces a reconnect loop; `"leds": null` now means no LEDs, and invalid profiles log a clear warning identifying the file and entry while leaving other devices unaffected. ([#195](https://github.com/kelchm/FanaBridge/pull/195), fixes [#189](https://github.com/kelchm/FanaBridge/issues/189))
+
+### Changed
+- **SimHub version checks and safer self-updates.** FanaBridge now warns on startup if the installed SimHub is older than the minimum supported version (9.13.4), and the built-in updater refuses to one-click-install a release whose manifest requires a newer SimHub. ([#196](https://github.com/kelchm/FanaBridge/pull/196), closes [#190](https://github.com/kelchm/FanaBridge/issues/190))
+- **Seven more device profiles marked as tested:** the ClubSport F1 Esports V2, ClubSport Porsche 918 RSR, ClubSport Universal Hub V2 + Button Module Endurance, ClubSport Universal Hub V2 + Button Module Rally, CSL Elite P1 (Xbox), CSL Universal Hub and GT DD PRO are now listed as tested and no longer show the unverified-profile notice (16 tested, 12 unverified). ([#222](https://github.com/kelchm/FanaBridge/pull/222))
+- **Documentation updates:** clarified display types and hub selection in [Supported Devices](docs/supported-devices.md), corrected the tuning report byte layout in the protocol reference, and clarified USB product IDs and the SRM Conversion Kit ITM limitation in the device reference. ([#194](https://github.com/kelchm/FanaBridge/pull/194), [#197](https://github.com/kelchm/FanaBridge/pull/197), [#199](https://github.com/kelchm/FanaBridge/pull/199))
+- Internal: merged-plugin smoke test now verifies the SimHub members Control Mapper uses, settings snapshot updates preserve unrelated fields automatically, and CI now builds against SimHub 9.13.11 with Dependabot and scheduled NuGet vulnerability audits. No functional or install impact. ([#188](https://github.com/kelchm/FanaBridge/pull/188), [#191](https://github.com/kelchm/FanaBridge/pull/191), [#203](https://github.com/kelchm/FanaBridge/pull/203), [#218](https://github.com/kelchm/FanaBridge/pull/218), [#219](https://github.com/kelchm/FanaBridge/pull/219), [#220](https://github.com/kelchm/FanaBridge/pull/220), [#221](https://github.com/kelchm/FanaBridge/pull/221))
+
 ## v0.8.0 - 2026-12-06
 
 **Requires SimHub 9.13.4 or later.** Update SimHub before updating FanaBridge: on older versions, ITM displays stop working.
