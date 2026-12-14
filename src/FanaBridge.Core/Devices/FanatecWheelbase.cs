@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using FanaBridge.Core.Devices.Identity;
 using FanaBridge.Core.Devices.Profiles;
+using FanaBridge.Core.Display.Session;
 using FanaBridge.Core.Transport;
 
 namespace FanaBridge.Core.Devices
@@ -60,6 +61,7 @@ namespace FanaBridge.Core.Devices
             _nowMs = nowMs ?? DefaultClock();
             _ingest = OnDrainReading;
             _ingestSrm = OnDrainSrm;
+            _itmSession = new ItmSession(_transport, ItmRepliesWithheld);
         }
 
         private static Func<long> DefaultClock()
@@ -93,19 +95,28 @@ namespace FanaBridge.Core.Devices
         private long _lastEnableMs;
         private long _drainNow;
 
-        // ── ITM subscription reports (col03-IN FF 05 pushes) ──────────────
-        // The firmware pushes these on ITM page changes; they tell the host which
-        // params to display at which handles. Buffered here during the identity
-        // drain and consumed by the ITM display driver each frame.
-        private readonly object _itmLock = new object();
-        // Held while reports move from the transport's ITM queue into the buffer
-        // below, and while both are emptied, so a report is never between the two
-        // when DiscardItmReports empties them. Taken before _itmLock, never after.
-        private readonly object _itmIntakeLock = new object();
-        // Each report with when it was read off the device, on ReportClock.
-        private readonly List<KeyValuePair<byte[], long>> _itmReports = new List<KeyValuePair<byte[], long>>();
-        private const int ItmReportBufferCap = 32;
-        private bool _itmDropWarned;
+        // ── ITM ───────────────────────────────────────────────────────────
+        // The connection's ITM channel. It sends every ITM command and reads the
+        // firmware's replies (col03-IN FF 05 pushes) itself, on the update thread
+        // of the device that is driving a display. This class only tells it when
+        // what is waiting has gone stale: on a committed wheel change and on
+        // disconnect.
+        private readonly ItmSession _itmSession;
+
+        /// <summary>
+        /// The connection's ITM channel: one for the life of this wheelbase, shared
+        /// by every display driven through it.
+        /// </summary>
+        public ItmSession ItmSession => _itmSession;
+
+        // Behind an SRM converter the firmware's ITM replies are left unread. They
+        // always have been: the identity pass that used to collect them stops once
+        // a converter is identified (#74), so a display there never sees its page
+        // confirmed. That is kept as it is, since reading them would change what is
+        // sent to hardware nobody has tested. This is the one condition to replace
+        // when the host model (#159) says whether a connection carries ITM at all:
+        // a converter then has no session, not a session that reads nothing.
+        private bool ItmRepliesWithheld() => _snapshot.IsSrmConverter;
 
         // Most recent drained reading; decoded into a new snapshot on commit.
         private SystemReportReader.Reading _lastReading;
@@ -516,13 +527,12 @@ namespace FanaBridge.Core.Devices
                 catch { /* transient; the next tick retries */ }
             }
 
-            // Drain this device's three input streams (the transport's reader thread
+            // Drain this device's two input streams (the transport's reader thread
             // routes frames by signature). Lock-free: the wheelbase is the single
-            // owner of all three, and reads never touch the write lock.
+            // owner of both, and reads never touch the write lock. ITM replies are
+            // not read here: the ITM session reads them.
             _drainNow = now;
             _reportReader.DrainIdentity(_transport, _ingest);
-            lock (_itmIntakeLock)
-                DrainItmFamily(Transport.ItmReports);
             DrainFamily(Transport.SrmReports, _ingestSrm);
 
             // Commit a converter identity the drain routed to us — outside the drain,
@@ -570,7 +580,7 @@ namespace FanaBridge.Core.Devices
             return changed;
         }
 
-        // Bounded, non-blocking drain of one raw-frame stream (ITM / SRM). Each
+        // Bounded, non-blocking drain of one raw-frame stream (SRM). Each
         // frame is copied before the handler runs — handlers retain the bytes.
         private const int FamilyDrainMaxReports = 16;
         private byte[] _familyDrainBuf;
@@ -613,117 +623,16 @@ namespace FanaBridge.Core.Devices
                 _pendingSrm = srm;
         }
 
-        // Like DrainFamily, keeping when each report was read. A stream that can't tell is
-        // taken to have read it now.
-        private void DrainItmFamily(IReportStream stream)
-        {
-            int bufLen = Transport.Col03MaxInputReportLength;
-            if (bufLen < 64) bufLen = 64;
-            if (_familyDrainBuf == null || _familyDrainBuf.Length < bufLen)
-                _familyDrainBuf = new byte[bufLen];
-            var stamped = stream as IStampedReportStream;
-
-            for (int i = 0; i < FamilyDrainMaxReports; i++)
-            {
-                long readAt = 0;
-                int n = stamped != null
-                    ? stamped.TryRead(_familyDrainBuf, 0, out readAt)
-                    : stream.TryRead(_familyDrainBuf, 0);
-                if (n <= 0) break;
-                if (stamped == null) readAt = ReportClock.NowMs;
-
-                var copy = new byte[n];
-                Array.Copy(_familyDrainBuf, copy, n);
-                BufferItmReport(copy, readAt);
-            }
-        }
-
-        // Buffers an ITM subscription report for the ITM driver.
-        private void BufferItmReport(byte[] report, long readAtMs)
-        {
-            bool warnDrop = false;
-            lock (_itmLock)
-            {
-                // Bound the buffer so a consumer that stalls (e.g. during the setup wizard)
-                // can't grow it without limit. Evict the OLDEST when full — only the latest
-                // subscription state matters, so keeping the newest reports is what the
-                // driver needs. Warn once (outside the lock) so a stall is diagnosable.
-                if (_itmReports.Count >= ItmReportBufferCap)
-                {
-                    _itmReports.RemoveAt(0);
-                    if (!_itmDropWarned)
-                    {
-                        _itmDropWarned = true;
-                        warnDrop = true;
-                    }
-                }
-                _itmReports.Add(new KeyValuePair<byte[], long>(report, readAtMs));
-            }
-
-            if (warnDrop)
-            {
-                Log.Warn(
-                    "FanatecWheelbase: ITM subscription buffer full (" + ItmReportBufferCap +
-                    ") — dropping oldest reports; is the ITM driver draining?");
-            }
-        }
-
         /// <summary>
-        /// Passes each ITM subscription report the firmware has pushed since the last
-        /// call to <paramref name="handler"/>, then clears the buffer. Called each frame
-        /// by the ITM display driver so it can follow the wheel's current page.
+        /// Passes each ITM reply the firmware has sent since the last call to
+        /// <paramref name="handler"/>, whole. For a host that feeds an ITM display
+        /// itself; a display on <see cref="ItmSession"/> gets its replies from the
+        /// session, and the two must not be mixed on one connection.
         /// </summary>
         public void DrainItmReports(Action<byte[]> handler)
         {
             if (handler == null) return;
-            var batch = TakeItmReports();
-            if (batch != null)
-                foreach (var r in batch)
-                    handler(r.Key);
-        }
-
-        /// <summary>
-        /// As <see cref="DrainItmReports(Action{byte[]})"/>, also giving when each report was
-        /// read off the device, on <see cref="ReportClock"/>.
-        /// </summary>
-        public void DrainItmReports(Action<byte[], long> handler)
-        {
-            if (handler == null) return;
-            var batch = TakeItmReports();
-            if (batch != null)
-                foreach (var r in batch)
-                    handler(r.Key, r.Value);
-        }
-
-        /// <summary>
-        /// Drops every ITM report the base has sent that nobody has taken yet:
-        /// the ones buffered here, and the ones still in the transport's own
-        /// queue, which the next <see cref="UpdateIdentity"/> would otherwise
-        /// buffer. For when the display changes hands: a reply to the previous
-        /// owner's traffic must not be read as an answer to the next owner's.
-        /// Safe from any thread.
-        /// </summary>
-        public void DiscardItmReports()
-        {
-            lock (_itmIntakeLock)
-            {
-                try { Transport.ItmReports.Flush(); }
-                catch { /* a stream that is closing has nothing left to drop */ }
-                lock (_itmLock)
-                    _itmReports.Clear();
-            }
-        }
-
-        // The buffered ITM reports, emptying the buffer; null when there are none.
-        private KeyValuePair<byte[], long>[] TakeItmReports()
-        {
-            lock (_itmLock)
-            {
-                if (_itmReports.Count == 0) return null;
-                var batch = _itmReports.ToArray();
-                _itmReports.Clear();
-                return batch;
-            }
+            _itmSession.ReadReplies((report, readAtMs) => handler(report));
         }
 
         private void IngestReading(SystemReportReader.Reading r, long now)
@@ -776,7 +685,7 @@ namespace FanaBridge.Core.Devices
 
         // End a settle window that reverted to the previously committed identity:
         // restore stability under _stateLock while carrying previous.Capabilities
-        // forward, without bumping WheelChangeCount, clearing ITM reports, or
+        // forward, without bumping WheelChangeCount, discarding ITM replies, or
         // raising WheelChanged.
         private void PublishSettleEndedUnchanged()
         {
@@ -804,12 +713,12 @@ namespace FanaBridge.Core.Devices
             // resolution under _stateLock is pure in-memory.
             WheelProfileStore.EnsureLoaded();
 
-            // An identity change invalidates any buffered ITM subscription reports: they
-            // were pushed by the PREVIOUS attachment, and feeding them to the restarted
-            // ITM lifecycle could falsely confirm the new wheel's bring-up against the
-            // old wheel's page. Clear before publishing (never nesting _itmLock and _stateLock).
-            lock (_itmLock)
-                _itmReports.Clear();
+            // An identity change makes the ITM replies still waiting to be read stale:
+            // they were pushed by the PREVIOUS attachment, and feeding them to the
+            // restarted ITM lifecycle could falsely confirm the new wheel's bring-up
+            // against the old wheel's page. Discarded before publishing, so a device
+            // that sees the change reads only what came after it.
+            _itmSession.DiscardReplies();
 
             ResolutionOutcome resolution = default;
             if (!PublishSnapshot((previous, overrides) =>
@@ -861,8 +770,8 @@ namespace FanaBridge.Core.Devices
 
             WheelProfileStore.EnsureLoaded();
 
-            lock (_itmLock)
-                _itmReports.Clear();
+            // As for any identity change: what was pushed before it is stale.
+            _itmSession.DiscardReplies();
 
             ResolutionOutcome resolution = default;
             if (!PublishSnapshot((previous, overrides) =>
@@ -1026,7 +935,7 @@ namespace FanaBridge.Core.Devices
             _settler.Reset();
             _lastReading = default;
             _pendingSrm = null;
-            lock (_itmLock) _itmReports.Clear();
+            _itmSession.DiscardReplies();
             LastRawReport = null;
 
             PublishSnapshot(

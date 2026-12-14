@@ -77,16 +77,29 @@ namespace FanaBridge.Core.Display.Session
     ///   restored, even inside a window; with it untouched it is restored the same way as a
     ///   drop inside a window, during a game or not.
     ///
-    /// This class is a pure state machine: injected clock, no HID reads, no threads. It consumes
-    /// parsed pushes (<see cref="OnPush"/>), telemetry-liveness edges (<see cref="Tick"/>), user
-    /// page requests and enable state, and wheel-change events; it emits commands through
-    /// <see cref="ItmEncoder"/>, each latched on transport accept and retried until accepted.
-    /// The value/ParamDefs pipeline lives in the driver above, gated by <see cref="ValuesAllowed"/>
-    /// and repainted on <see cref="SyncGeneration"/> changes.
+    /// This class is the per-display part: which page is wanted, the subscriptions the firmware
+    /// has pushed, the push it is waiting for, and the retries when a page change isn't
+    /// confirmed. What belongs to the connection is in <see cref="ItmSession"/>: the gate and
+    /// the gate-on owed at exit, the display reset, <c>FF 02 02</c>, the one place a command is
+    /// sent from, the timing of the service's windows, and reading the firmware's replies.
+    /// A display sends nothing itself. It says whether it is wanted, and asks its session for a
+    /// cold start, a page set, a gate cycle, a field reset, or to be off; the session queues
+    /// the commands for this display, apart from any other display's, and sends each when this
+    /// display is ticked, until the transport accepts it. The window this display waits out
+    /// is timed for it alone, and the replies for its display id reach it only while no
+    /// display with the same id has joined the session after it.
+    ///
+    /// It is a pure state machine: the session's clock, no HID reads, no threads of its own. It
+    /// consumes parsed pushes (<see cref="OnPush"/>), telemetry-liveness edges
+    /// (<see cref="Tick"/>), user page requests and enable state, and wheel-change events. Every
+    /// call that changes it takes the session's lock. The value/ParamDefs pipeline lives in the
+    /// driver above, gated by <see cref="ValuesAllowed"/> and repainted on
+    /// <see cref="SyncGeneration"/> changes.
     /// </summary>
     public class ItmLifecycleController
     {
-        private readonly ItmEncoder _encoder;
+        private readonly ItmSession _session;
+        private readonly ItmSession.Seat _seat;
         private readonly byte _deviceId;
         private readonly Func<long> _now;
         private readonly Action<string> _log;
@@ -113,8 +126,14 @@ namespace FanaBridge.Core.Display.Session
         /// of the time, and mid-switch values can land on re-bound handles.</summary>
         public int SwitchQuietMs { get; set; } = 50;
 
-        /// <summary>Minimum spacing between PageSet commands (firmware reconfiguration time).</summary>
-        public int PageSetSpacingMs { get; set; } = 100;
+        /// <summary>Minimum spacing between this display's PageSet commands (firmware
+        /// reconfiguration time). The length is a setting of the session, shared by every
+        /// display on it; each display keeps its distance from its own last page set.</summary>
+        public int PageSetSpacingMs
+        {
+            get => _session.PageSetSpacingMs;
+            set => _session.PageSetSpacingMs = value;
+        }
 
         /// <summary>Backoff steps for <see cref="ItmLifecycleState.Unavailable"/> retries.</summary>
         public IReadOnlyList<int> UnavailableBackoffMs { get; set; } =
@@ -130,8 +149,14 @@ namespace FanaBridge.Core.Display.Session
 
         /// <summary>How long after the wheelbase connects, a wheel is attached, or Fanatec's
         /// background service starts, the service may still be resetting the display. Its
-        /// bursts have been seen to end within 4 s of a wheel attach and 9 s of its start.</summary>
-        public int SettleWindowMs { get; set; } = 12_000;
+        /// bursts have been seen to end within 4 s of a wheel attach and 9 s of its start.
+        /// The length is a setting of the session, shared by every display on it; each
+        /// display's window is timed for it alone.</summary>
+        public int SettleWindowMs
+        {
+            get => _session.SettleWindowMs;
+            set => _session.SettleWindowMs = value;
+        }
 
         /// <summary>How long without a push a restore waits for, once the settle window has
         /// passed. Moving to a page the display is already on pushes nothing, so quiet alone
@@ -141,13 +166,23 @@ namespace FanaBridge.Core.Display.Session
         /// <summary>How long ago Fanatec's background service started, in ms; long.MaxValue
         /// when it is running but that cannot be told; null when it is not running. Unset means
         /// unknown. Asked only when the display drops to legacy, since asking means listing
-        /// processes.</summary>
-        public Func<long?> VendorServiceAgeMs { get; set; }
+        /// processes. A setting of the session: every display on it shares it.</summary>
+        public Func<long?> VendorServiceAgeMs
+        {
+            get => _session.VendorServiceAgeMs;
+            set => _session.VendorServiceAgeMs = value;
+        }
 
         /// <summary>Whether the wheel's tuning-menu button was held or just let go when the push
         /// being handled arrived: true, false, or null when that can't be told. Unset where it
         /// isn't followed. Asked as each push arrives.</summary>
         public Func<bool?> DisplayButtonTouched { get; set; }
+
+        /// <summary>Told when each push the session routes here was read off the device (on
+        /// <see cref="FanaBridge.Core.Transport.ReportClock"/>), just before it is handled, so
+        /// <see cref="DisplayButtonTouched"/> can answer for that moment. Unset where the
+        /// button isn't followed.</summary>
+        public Action<long> PushReadAt { get; set; }
 
         /// <summary>The page the display starts on: targeted by cold entries (connect / wheel
         /// change / power cycle) and re-established at each game start. The wheel button
@@ -205,25 +240,12 @@ namespace FanaBridge.Core.Display.Session
         public int SubscriptionCount => _subs.Count;
 
         // ── Internal state ───────────────────────────────────────────────
-        private enum Cmd { GateOn, GateOff, Enable, PageSet, Reset }
-
-        private struct Step
-        {
-            public Cmd Cmd;
-            public byte Page;   // PageSet only
-        }
-
-        // The in-flight command procedure: each step is sent in order and latched only when
-        // the transport accepts it (a declined write is retried next tick). PageSet steps
-        // additionally respect PageSetSpacingMs.
-        private readonly List<Step> _steps = new List<Step>();
-        private int _stepIdx;
-        private bool _armOnDrain;    // arm the push expectation when the queue drains
+        // The in-flight procedure. Its commands are queued on the session, which sends them;
+        // what stays here is what to do once the last of them has been accepted.
+        private bool _armOnDrain;    // arm the push expectation when the commands have all gone
         private byte _armPage;       // the page whose push the armed expectation matches
-        private bool _judgeAtDrain;  // an accumulation closed mid-procedure — judge it once the queue drains
+        private bool _judgeAtDrain;  // an accumulation closed mid-procedure — judge it once they have all gone
         private bool _startPending;  // Start() was called; the cold entry runs on the next Tick
-
-        private long _lastPageSetMs = -1_000_000_000;   // last accepted PageSet (spacing floor)
 
         // Push expectation (armed once the triggering command sequence is fully accepted).
         private byte _armedPage;     // page whose param set is expected (0 = not armed)
@@ -270,11 +292,6 @@ namespace FanaBridge.Core.Display.Session
         // a legacy page picked at the wheel.
         private bool _restoringOutsideDrop;
 
-        // Until when the vendor service may still be resetting the display, and why.
-        private long _settleUntil;
-        private string _settleWhy;
-        // When to gate off again, once that window has passed (0 = not to).
-        private long _offAgainAt;
         // A restore waiting for the vendor service to finish: the page, and the earliest
         // time it may be sent (0 = none waiting).
         private byte _settlePage;
@@ -296,27 +313,42 @@ namespace FanaBridge.Core.Display.Session
         private bool _enabledApplied;
         // ITM is off only until a game starts, not because the user turned it off.
         private bool _waitingForGame;
-        // The last gate command the transport accepted from here was a gate-off. Kept across
-        // Stop, so the way out can still put right an off that was never meant to last.
-        private bool _gatedOff;
 
+        /// <summary>
+        /// One display on a session of its own: the session sends through
+        /// <paramref name="encoder"/> and reads nothing, so the caller hands over the
+        /// firmware's pushes (<see cref="OnPush"/>). For a host with a single ITM display that
+        /// drives the lifecycle itself.
+        /// </summary>
         public ItmLifecycleController(ItmEncoder encoder, byte deviceId = ItmEncoder.DefaultDeviceId,
             Func<long> nowMs = null, Action<string> log = null)
+            : this(new ItmSession(encoder ?? throw new ArgumentNullException(nameof(encoder)), nowMs),
+                  deviceId, log)
         {
-            _encoder = encoder ?? throw new ArgumentNullException(nameof(encoder));
-            _deviceId = deviceId;
-            _now = nowMs ?? DefaultClock();
-            _log = log ?? (_ => { });
         }
 
-        private static Func<long> DefaultClock()
+        /// <summary>A display on <paramref name="session"/>, the connection's ITM channel.</summary>
+        public ItmLifecycleController(ItmSession session, byte deviceId = ItmEncoder.DefaultDeviceId,
+            Action<string> log = null)
         {
-            var sw = System.Diagnostics.Stopwatch.StartNew();
-            return () => sw.ElapsedMilliseconds;
+            _session = session ?? throw new ArgumentNullException(nameof(session));
+            _deviceId = deviceId;
+            _now = session.NowMs;
+            _log = log ?? (_ => { });
+            _seat = session.SeatFor(this, deviceId);
         }
+
+        /// <summary>The session this display is on.</summary>
+        public ItmSession Session => _session;
 
         /// <summary>A short human-readable state line for logs and the Device Status panel.</summary>
         public string Describe()
+        {
+            lock (_session.Sync)
+                return DescribeCore();
+        }
+
+        private string DescribeCore()
         {
             switch (State)
             {
@@ -343,6 +375,12 @@ namespace FanaBridge.Core.Display.Session
 
         /// <summary>The adopted handle map as a log-friendly line, e.g. <c>h0=p1:t34 h1=p4:t12</c>.</summary>
         public string DescribeMap()
+        {
+            lock (_session.Sync)
+                return DescribeMapCore();
+        }
+
+        private string DescribeMapCore()
         {
             var sb = new System.Text.StringBuilder();
             foreach (var kv in _subs)
@@ -378,35 +416,44 @@ namespace FanaBridge.Core.Display.Session
         /// </summary>
         public void Start()
         {
-            if (State != ItmLifecycleState.Idle || _startPending || !_userEnabled)
-                return;
-            _startPending = true;
-            // The vendor service greets a newly connected wheelbase the way it greets a wheel.
-            OpenSettleWindow(_now(), "the wheelbase connected");
+            lock (_session.Sync)
+            {
+                if (State != ItmLifecycleState.Idle || _startPending || !_userEnabled)
+                    return;
+                _startPending = true;
+                _session.Join(_seat);
+                // The vendor service greets a newly connected wheelbase the way it greets a wheel.
+                _session.OpenSettleWindow(_seat, _now(), "the wheelbase connected");
+            }
         }
 
         /// <summary>
-        /// Stops the lifecycle (connection lost): back to Idle, all session state dropped,
-        /// nothing sent. A later <see cref="Start"/> re-runs the cold bring-up, and the
-        /// user's on/off setting is re-enforced on the next <see cref="SetUserEnabled"/>.
+        /// Stops the lifecycle (connection lost): back to Idle, everything this display knew
+        /// about the display dropped, nothing sent, and the display off its session. A later
+        /// <see cref="Start"/> re-runs the cold bring-up, and the user's on/off setting is
+        /// re-enforced on the next <see cref="SetUserEnabled"/>.
         /// </summary>
         public void Stop()
         {
-            State = ItmLifecycleState.Idle;
-            AbandonInFlight();
-            _subs.Clear();
-            _subsSnapshot = null;
-            CurrentPage = 0;
-            _pendingRequest = 0;
-            _backoffIdx = 0;
-            _wasLive = false;
-            _keepOnRestoreTimes.Clear();
-            _keepOnLimitLogged = false;
-            _startPending = false;
-            _enabledApplied = false;
-            _settleUntil = 0;
-            _settlePage = 0;
-            _offAgainAt = 0;
+            lock (_session.Sync)
+            {
+                State = ItmLifecycleState.Idle;
+                AbandonInFlight();
+                _subs.Clear();
+                _subsSnapshot = null;
+                CurrentPage = 0;
+                _pendingRequest = 0;
+                _backoffIdx = 0;
+                _wasLive = false;
+                _keepOnRestoreTimes.Clear();
+                _keepOnLimitLogged = false;
+                _startPending = false;
+                _enabledApplied = false;
+                _settlePage = 0;
+                // Off the session: its window closes with it, and nothing more is routed
+                // here.
+                _session.Leave(_seat);
+            }
         }
 
         /// <summary>
@@ -418,7 +465,15 @@ namespace FanaBridge.Core.Display.Session
         /// </summary>
         public void SetUserEnabled(bool enabled, bool waitingForGame = false)
         {
+            lock (_session.Sync)
+                SetUserEnabledCore(enabled, waitingForGame);
+        }
+
+        private void SetUserEnabledCore(bool enabled, bool waitingForGame)
+        {
             _waitingForGame = !enabled && waitingForGame;
+            // Wanted on now, or as soon as a game starts: an off made meanwhile is owed back.
+            _session.SetWanted(_seat, enabled || _waitingForGame);
             if (_enabledApplied && enabled == _userEnabled)
                 return;
             _userEnabled = enabled;
@@ -430,14 +485,15 @@ namespace FanaBridge.Core.Display.Session
                 // from the start, or the device may have just reconnected with the gate
                 // setting persisted on — the display must be gated off either way).
                 long now = _now();
+                _session.Join(_seat);
                 if (State == ItmLifecycleState.Idle)
-                    OpenSettleWindow(now, "the wheelbase connected");
+                    _session.OpenSettleWindow(_seat, now, "the wheelbase connected");
                 AbandonInFlight();
                 _startPending = false;
                 _settlePage = 0;
                 State = ItmLifecycleState.Disabled;
-                QueueGateOff();
-                GateOffAgainAfterTheWindow(now);
+                TurnOff();
+                _session.TurnOffAgainAfterTheWindow(_seat, now);
                 _log(_waitingForGame
                     ? "ITM: no game running — gating off until one starts"
                     : "ITM: disabled by user — gating off (setting persists until re-enabled here or in vendor software)");
@@ -461,10 +517,8 @@ namespace FanaBridge.Core.Display.Session
         /// </summary>
         public bool RestoreItmIfOwed()
         {
-            if (!ItmRestoreOwed || !_encoder.SetItmMode(true))
-                return false;
-            _gatedOff = false;
-            return true;
+            lock (_session.Sync)
+                return _session.RestoreGateIfOwed(_seat);
         }
 
         /// <summary>
@@ -472,7 +526,14 @@ namespace FanaBridge.Core.Display.Session
         /// waiting for a game, or part-way through a bring-up or a gate cycle. Until a
         /// gate-on is accepted, leaving would leave it off on the wheel.
         /// </summary>
-        public bool ItmRestoreOwed => _gatedOff && (_userEnabled || _waitingForGame);
+        public bool ItmRestoreOwed
+        {
+            get
+            {
+                lock (_session.Sync)
+                    return _session.GateOnOwed(_seat);
+            }
+        }
 
         /// <summary>True while ITM is gated off only until a game starts.</summary>
         public bool WaitingForGame => State == ItmLifecycleState.Disabled && _waitingForGame;
@@ -484,6 +545,12 @@ namespace FanaBridge.Core.Display.Session
         /// after the next sync, unless a wheel-button change supersedes it (adopt, never fight).
         /// </summary>
         public void RequestPage(byte page)
+        {
+            lock (_session.Sync)
+                RequestPageCore(page);
+        }
+
+        private void RequestPageCore(byte page)
         {
             if (page == 0)
                 return;
@@ -529,6 +596,12 @@ namespace FanaBridge.Core.Display.Session
         /// </summary>
         public void ApplyPageAction(ItmPage? jump, int stepDelta)
         {
+            lock (_session.Sync)
+                ApplyPageActionCore(jump, stepDelta);
+        }
+
+        private void ApplyPageActionCore(ItmPage? jump, int stepDelta)
+        {
             if (State != ItmLifecycleState.Synced && State != ItmLifecycleState.Switching)
                 return;
 
@@ -566,21 +639,44 @@ namespace FanaBridge.Core.Display.Session
         /// </summary>
         public void OnWheelChanged()
         {
-            switch (State)
+            lock (_session.Sync)
             {
-                case ItmLifecycleState.Idle:
-                    return;
-                case ItmLifecycleState.Disabled:
-                    // The new wheel comes up with whatever gate setting persisted — re-assert off.
-                    QueueGateOff();
-                    OpenSettleWindow(_now(), "a wheel was attached");
-                    GateOffAgainAfterTheWindow(_now());
-                    return;
-                default:
-                    ColdEntry("wheel changed");
-                    OpenSettleWindow(_now(), "a wheel was attached");
-                    return;
+                switch (State)
+                {
+                    case ItmLifecycleState.Idle:
+                        return;
+                    case ItmLifecycleState.Disabled:
+                        // The new wheel comes up with whatever gate setting persisted — re-assert off.
+                        TurnOff();
+                        _session.OpenSettleWindow(_seat, _now(), "a wheel was attached");
+                        _session.TurnOffAgainAfterTheWindow(_seat, _now());
+                        return;
+                    default:
+                        ColdEntry("wheel changed");
+                        _session.OpenSettleWindow(_seat, _now(), "a wheel was attached");
+                        return;
+                }
             }
+        }
+
+        /// <summary>
+        /// Has the session read what the firmware has sent since the last call, and hand this
+        /// display its entries (<see cref="OnPush"/>). Call once per frame while the display is
+        /// driven, before <see cref="Tick"/>. Nothing is read on a session that only sends, nor
+        /// while a display with the same id has joined the session after this one: the replies
+        /// are then that display's, and are left for its own call.
+        /// </summary>
+        public void ReadReplies()
+        {
+            lock (_session.Sync)
+                _session.ReadReplies(_seat);
+        }
+
+        // A push the session read and routed here by display id.
+        internal void OnReply(IReadOnlyList<ItmSubscription> entries, long readAtMs)
+        {
+            PushReadAt?.Invoke(readAtMs);
+            OnPushCore(entries);
         }
 
         /// <summary>
@@ -590,6 +686,12 @@ namespace FanaBridge.Core.Display.Session
         /// single page change can arrive fragmented across several reports.
         /// </summary>
         public void OnPush(IReadOnlyList<ItmSubscription> entries)
+        {
+            lock (_session.Sync)
+                OnPushCore(entries);
+        }
+
+        private void OnPushCore(IReadOnlyList<ItmSubscription> entries)
         {
             if (entries == null || entries.Count == 0)
                 return;
@@ -629,6 +731,12 @@ namespace FanaBridge.Core.Display.Session
         /// </summary>
         public void Tick(bool telemetryLive)
         {
+            lock (_session.Sync)
+                TickCore(telemetryLive);
+        }
+
+        private void TickCore(bool telemetryLive)
+        {
             long now = _now();
 
             // A requested start runs here rather than in Start() itself, so the caller's
@@ -640,13 +748,12 @@ namespace FanaBridge.Core.Display.Session
                 ColdEntry("start");
             }
 
-            if (_offAgainAt != 0 && now >= _offAgainAt)
+            if (_session.OffAgainDue(_seat, now))
             {
-                _offAgainAt = 0;
                 if (State == ItmLifecycleState.Disabled)
                 {
-                    QueueGateOff();
-                    _log("ITM: gating off again — Fanatec's software may have switched ITM on after " + _settleWhy);
+                    TurnOff();
+                    _log("ITM: gating off again — Fanatec's software may have switched ITM on after " + _session.SettleWhy(_seat));
                 }
             }
 
@@ -658,7 +765,7 @@ namespace FanaBridge.Core.Display.Session
             if (becameLive)
                 _liveSince = now;
             if (_wasLive && !telemetryLive && State == ItmLifecycleState.Synced)
-                QueueStep(Cmd.Reset);
+                _session.RequestFieldReset(_seat);
             // Game start (telemetry returns) from a settled Synced display: re-establish the
             // default page. The DefaultPage setting is a real default — each game launch starts
             // on it — while the wheel button owns navigation within a session. If the display is
@@ -683,7 +790,7 @@ namespace FanaBridge.Core.Display.Session
             if (_accumCloseAt != 0 && now >= _accumCloseAt)
             {
                 _accumCloseAt = 0;
-                if (_stepIdx < _steps.Count || _armOnDrain)
+                if (_session.Busy(_seat) || _armOnDrain)
                     _judgeAtDrain = true;
                 else
                     JudgeAccumulation(now);
@@ -706,7 +813,7 @@ namespace FanaBridge.Core.Display.Session
                         bool restorable = KeepOnDuringGame && previousPage != 0 && !IsLegacyPage(previousPage);
                         bool? touched = restorable || _settlePage != 0 ? _pushTouched : null;
                         string outside = restorable && touched != true
-                            ? OutsideCause(_lastPushAt) ?? (touched == false ? ButtonUntouched : null)
+                            ? _session.OutsideCause(_seat, _lastPushAt) ?? (touched == false ? ButtonUntouched : null)
                             : null;
                         if (touched == true)
                         {
@@ -728,7 +835,7 @@ namespace FanaBridge.Core.Display.Session
                             _log("ITM: display dropped to the Legacy page "
                                  + (ReferenceEquals(outside, ButtonUntouched)
                                      ? "with " + outside
-                                     : ((_lastPushAt - (_settleUntil - SettleWindowMs)) / 1000) + " s after " + outside)
+                                     : ((_lastPushAt - (_session.SettleUntil(_seat) - SettleWindowMs)) / 1000) + " s after " + outside)
                                  + " — bringing page " + previousPage + " back once the display is quiet");
                         }
                         else if (_settlePage != 0)
@@ -790,13 +897,13 @@ namespace FanaBridge.Core.Display.Session
             // A restore that waited for the vendor service: once its window has passed and
             // the display has been quiet, bring the page back — if the display is still on
             // legacy and nothing else is in flight.
-            if (_settlePage != 0 && now >= _settleRestoreAt && now >= _settleUntil
+            if (_settlePage != 0 && now >= _settleRestoreAt && now >= _session.SettleUntil(_seat)
                 && State == ItmLifecycleState.Synced && _accumCloseAt == 0 && _graceUntil == 0
                 && KeepOnDuringGame && IsLegacyPage(CurrentPage))
                 // A service restarted while the restore waited may not move a display already
                 // on legacy, so nothing else would show it is at it again.
-                OutsideCause(now);
-            if (_settlePage != 0 && now >= _settleRestoreAt && now >= _settleUntil
+                _session.OutsideCause(_seat, now);
+            if (_settlePage != 0 && now >= _settleRestoreAt && now >= _session.SettleUntil(_seat)
                 && State == ItmLifecycleState.Synced && _accumCloseAt == 0 && _graceUntil == 0)
             {
                 byte page = _settlePage;
@@ -839,7 +946,7 @@ namespace FanaBridge.Core.Display.Session
                 // sending anything has done nothing.
                 if (_keepOnRestore)
                     _keepOnRestoreTimes.Enqueue(now);
-                QueueStep(Cmd.PageSet, _targetPage);
+                _session.RequestPageSet(_seat, _targetPage);
                 ArmOnDrain(_targetPage);
             }
 
@@ -851,11 +958,16 @@ namespace FanaBridge.Core.Display.Session
                 EnterRecovery(_targetPage, Rung.GateCycle);
             }
 
-            PumpSteps(now);
+            // The session sends what this display has queued, and nothing of any other
+            // display's. Once the last of its commands has been accepted, its expectation is
+            // armed and a deferred judgment runs.
+            _session.Pump(_seat, now);
+            if (!_session.Busy(_seat))
+                AfterDrain(now);
 
             // Expected-push deadline. Deferred while an accumulation is open — a push is
             // mid-flight and the judgment will resolve it.
-            if (_deadlineAt != 0 && now >= _deadlineAt && _accumCloseAt == 0 && _stepIdx >= _steps.Count)
+            if (_deadlineAt != 0 && now >= _deadlineAt && _accumCloseAt == 0 && !_session.Busy(_seat))
             {
                 ClearExpectation();
                 OnPushMissed();
@@ -864,13 +976,13 @@ namespace FanaBridge.Core.Display.Session
 
         // ── Procedures ───────────────────────────────────────────────────
 
-        // Cold entry (start, restart, wheel change, power cycle): gate-off, PageSet, gate-on, each
-        // latched on transport accept; confirmation only ever comes from the push. A PageSet
-        // sent while gated off is applied by the gate-on, and that is the one sequence a freshly
-        // seated or powered display answers every time: a PageSet alone it often ignores. The
-        // enable is kept for official-software parity — it has never been observed to do
-        // anything, and no state transition depends on it. The handle map is dropped: host
-        // state must never be used to infer firmware state.
+        // Cold entry (start, restart, wheel change, power cycle): the session's cold start —
+        // gate-off, PageSet, gate-on, each latched on transport accept; confirmation only ever
+        // comes from the push. A PageSet sent while gated off is applied by the gate-on, and
+        // that is the one sequence a freshly seated or powered display answers every time: a
+        // PageSet alone it often ignores. The enable is kept for official-software parity — it
+        // has never been observed to do anything, and no state transition depends on it. The
+        // handle map is dropped: host state must never be used to infer firmware state.
         private void ColdEntry(string why)
         {
             AbandonInFlight();
@@ -885,13 +997,7 @@ namespace FanaBridge.Core.Display.Session
             byte page = EffectiveDefaultPage();
             _targetPage = page;
             State = ItmLifecycleState.BringUp;
-            QueueStep(Cmd.Reset);       // clear the firmware's stale field cache first, so the
-                                        // page comes up showing placeholders, not a previous
-                                        // session's values (gate-independent — safe before gate-on)
-            QueueStep(Cmd.GateOff);
-            QueueStep(Cmd.Enable);
-            QueueStep(Cmd.PageSet, page);
-            QueueStep(Cmd.GateOn);
+            _session.RequestColdStart(_seat, page);
             ArmOnDrain(page);
             _log("ITM: bring-up (" + why + ") — reset + gate-off + enable + PageSet(" + page + ") + gate-on");
         }
@@ -927,24 +1033,22 @@ namespace FanaBridge.Core.Display.Session
                 case Rung.PageSet1:
                 case Rung.PageSet2:
                     _log("ITM retry: " + RungName(_rung) + " — PageSet(" + _targetPage + ")");
-                    QueueStep(Cmd.PageSet, _targetPage);
+                    _session.RequestPageSet(_seat, _targetPage);
                     ArmOnDrain(_targetPage);
                     break;
                 case Rung.FlipAway:
                     _flipPage = PickFlipPage(_targetPage);
                     _log("ITM retry: flip-away-and-back — PageSet(" + _flipPage + ") then back to " + _targetPage);
-                    QueueStep(Cmd.PageSet, _flipPage);
+                    _session.RequestPageSet(_seat, _flipPage);
                     ArmOnDrain(_flipPage);
                     break;
                 case Rung.FlipBack:
-                    QueueStep(Cmd.PageSet, _targetPage);
+                    _session.RequestPageSet(_seat, _targetPage);
                     ArmOnDrain(_targetPage);
                     break;
                 case Rung.GateCycle:
                     _log("ITM retry: gate cycle — gate-off, PageSet(" + _targetPage + ") while off, gate-on (display blanks briefly)");
-                    QueueStep(Cmd.GateOff);
-                    QueueStep(Cmd.PageSet, _targetPage);
-                    QueueStep(Cmd.GateOn);
+                    _session.RequestGateCycle(_seat, _targetPage);
                     ArmOnDrain(_targetPage);
                     break;
             }
@@ -1236,7 +1340,7 @@ namespace FanaBridge.Core.Display.Session
             // not a previous session's cached values; a game arriving repaints over them. (Not
             // for the legacy page, which has no fields.)
             if (!_wasLive && !IsLegacyPage(page))
-                QueueStep(Cmd.Reset);
+                _session.RequestFieldReset(_seat);
 
             byte next = _pendingRequest;
             _pendingRequest = 0;
@@ -1262,17 +1366,13 @@ namespace FanaBridge.Core.Display.Session
                 _keepOnRestoreTimes.Dequeue();
         }
 
-        // ── Command pump ─────────────────────────────────────────────────
+        // ── What follows the session's sends ─────────────────────────────
 
-        private void QueueStep(Cmd cmd, byte page = 0)
-        {
-            _steps.Add(new Step { Cmd = cmd, Page = page });
-        }
-
-        private void QueueGateOff()
+        // The display is to be off: drop what it was doing and have the session gate off.
+        private void TurnOff()
         {
             ClearProcedure();
-            QueueStep(Cmd.GateOff);
+            _session.TurnOff(_seat);
         }
 
         private void ArmOnDrain(byte page)
@@ -1281,47 +1381,9 @@ namespace FanaBridge.Core.Display.Session
             _armPage = page;
         }
 
-        private void PumpSteps(long now)
+        // Runs each tick once the session has nothing of this display's left to send.
+        private void AfterDrain(long now)
         {
-            while (_stepIdx < _steps.Count)
-            {
-                var step = _steps[_stepIdx];
-                bool ok;
-                switch (step.Cmd)
-                {
-                    case Cmd.GateOn:
-                        ok = _encoder.SetItmMode(true);
-                        if (ok) _gatedOff = false;
-                        break;
-                    case Cmd.GateOff:
-                        ok = _encoder.SetItmMode(false);
-                        if (ok) _gatedOff = true;
-                        break;
-                    case Cmd.Enable:
-                        ok = _encoder.EnableItm();
-                        break;
-                    case Cmd.Reset:
-                        ok = _encoder.ResetDisplay();   // FF 05 05 01 — clear cached field values
-                        break;
-                    default:   // PageSet
-                        if (now - _lastPageSetMs < PageSetSpacingMs)
-                            return;   // spacing floor — resume next tick
-                        ok = _encoder.SetPage(_deviceId, step.Page);
-                        if (ok)
-                            _lastPageSetMs = now;
-                        break;
-                }
-                if (!ok)
-                    return;   // declined — retry this step next tick
-                _stepIdx++;
-            }
-
-            if (_steps.Count > 0)
-            {
-                _steps.Clear();
-                _stepIdx = 0;
-            }
-
             if (_armOnDrain)
             {
                 _armOnDrain = false;
@@ -1358,8 +1420,7 @@ namespace FanaBridge.Core.Display.Session
 
         private void ClearProcedure()
         {
-            _steps.Clear();
-            _stepIdx = 0;
+            _session.Abandon(_seat);
             _armOnDrain = false;
             _judgeAtDrain = false;
             _quietUntil = 0;
@@ -1385,44 +1446,6 @@ namespace FanaBridge.Core.Display.Session
             _rung = Rung.None;
             _keepOnRestore = false;
             _restoringOutsideDrop = false;
-        }
-
-        // Records that the vendor service may be resetting the display until
-        // SettleWindowMs after `start`. A later window extends an earlier one.
-        private void OpenSettleWindow(long start, string why)
-        {
-            long until = start + SettleWindowMs;
-            if (until > _settleUntil)
-            {
-                _settleUntil = until;
-                _settleWhy = why;
-            }
-        }
-
-        // The vendor service may switch ITM back on while it greets a wheel, without a push
-        // to show it: say off again once it is done.
-        private void GateOffAgainAfterTheWindow(long now)
-        {
-            OutsideCause(now);
-            _offAgainAt = _settleUntil > now ? _settleUntil : 0;
-        }
-
-        // What the vendor service may have been doing to the display at `at`, or null when it
-        // is not known to be doing anything. With the service known not to be running, nothing
-        // is waited out.
-        private string OutsideCause(long at)
-        {
-            if (VendorServiceAgeMs != null)
-            {
-                long? age;
-                try { age = VendorServiceAgeMs(); }
-                catch { age = long.MaxValue; }   // can't tell: the other windows still apply
-                if (age == null)
-                    return null;
-                if (age.Value >= 0 && age.Value < SettleWindowMs)
-                    OpenSettleWindow(_now() - age.Value, "Fanatec's background service started");
-            }
-            return at < _settleUntil ? _settleWhy : null;
         }
 
         // ── Page catalog helpers ─────────────────────────────────────────

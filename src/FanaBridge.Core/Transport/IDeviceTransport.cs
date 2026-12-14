@@ -11,10 +11,12 @@ namespace FanaBridge.Core.Transport
     /// use <see cref="BeginBatch"/> to acquire exclusive access.
     ///
     /// Inbound col03 traffic is demultiplexed by the transport's reader thread
-    /// into per-family <see cref="IReportStream"/>s. Reads are lock-free: each
-    /// stream has exactly one owning consumer (Identity/Itm/Srm → the wheelbase's
-    /// frame-thread drains; Tuning → the tuning controller), so no reader can
-    /// steal another family's frames and no read ever holds the write lock.
+    /// into per-family <see cref="IReportStream"/>s. Reads never acquire the
+    /// transport's write lock: each stream has one owning consumer
+    /// (Identity/Srm → the wheelbase's frame-thread drains; Itm → the
+    /// connection's ITM session, which coordinates reads under its own lock;
+    /// Tuning → the tuning controller), so no reader can steal another
+    /// family's frames.
     /// </summary>
     public interface IDeviceTransport
     {
@@ -30,7 +32,9 @@ namespace FanaBridge.Core.Transport
         /// <summary>col03 FF 08 system reports (identity pushes). Owner: the wheelbase.</summary>
         IReportStream IdentityReports { get; }
 
-        /// <summary>col03 FF 05 ITM subscription/page pushes. Owner: the wheelbase (buffered for the ITM driver).</summary>
+        /// <summary>col03 FF 05 ITM subscription/page pushes. Owner: the connection's ITM session, which
+        /// reads them under its lock and flushes them via <c>DiscardReplies</c> (called by the wheelbase
+        /// and the plugin when queued replies go stale).</summary>
         IReportStream ItmReports { get; }
 
         /// <summary>col03 0xDD SRM DE FA identity replies. Owner: the wheelbase.</summary>

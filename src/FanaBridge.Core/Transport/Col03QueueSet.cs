@@ -14,8 +14,8 @@ namespace FanaBridge.Core.Transport
         // core stays up). Identity/Srm push rarely (attachment changes, one-shot
         // replies); Tuning answers reads and is also pushed unasked on every
         // change made at the wheel, in bursts while a value is being turned;
-        // Itm can burst on page flips and must out-size the wheelbase's
-        // 32-report hand-off buffer.
+        // Itm can burst on page flips, must out-size the wheelbase's 32-report
+        // hand-off buffer, and is read only while a device is driving an ITM display.
         private const int IdentityCapacity = 16;
         private const int ItmCapacity = 64;
         private const int SrmCapacity = 16;
