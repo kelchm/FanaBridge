@@ -3354,16 +3354,22 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             // Throw when second's teardown tries to send its owed gate-on. Its Stop()
             // must still run and remove its seat from ItmSession so first is not starved.
+            int gateOnAttempts = 0;
             transport.DecideCol03 = r =>
             {
                 if (r[0] == 0xFF && r[1] == 0x05 && r[2] == 0x02 && r[3] == 0x01)
+                {
+                    gateOnAttempts++;
                     throw new InvalidOperationException("simulated HID write failure");
+                }
                 return true;
             };
             if (viaBlankOutput)
                 second.BlankOutput();
             else
                 second.End();
+
+            Assert.Equal(1, gateOnAttempts);
 
             transport.DecideCol03 = null;
             transport.Itm.Enqueue(ItmLapInfoPushDev3);

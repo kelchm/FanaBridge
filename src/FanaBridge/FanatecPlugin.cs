@@ -535,6 +535,7 @@ namespace FanaBridge
             }
             catch (Exception ex)
             {
+                stoodDown = false;
                 SimHub.Logging.Current.Warn("FanaBridge: standing the ITM displays down at hand-back: " + ex.Message);
             }
             UndoLoan(discardItmReplies: true, payItmDebts: stoodDown);
