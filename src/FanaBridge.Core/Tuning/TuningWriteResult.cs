@@ -9,7 +9,7 @@ namespace FanaBridge.Core.Tuning
         NotConnected,
         /// <summary>The base gave no tuning report to start from. Nothing was sent.</summary>
         ReadFailed,
-        /// <summary>The change was refused before sending; see the result's message.</summary>
+        /// <summary>The change was refused before sending; inspect <see cref="TuningWriteResult.State"/> for the latest report.</summary>
         Refused,
         /// <summary>The base switched to a different setup before the change could be sent. Nothing was written.</summary>
         SetupChanged,

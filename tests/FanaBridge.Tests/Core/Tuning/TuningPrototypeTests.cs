@@ -247,5 +247,18 @@ namespace FanaBridge.Tests.Core.Tuning
             now += FanatecTuningController.HOST_OP_GRACE_MS;
             Assert.False(controller.IsHostOperationActive);
         }
+
+        [Fact]
+        public void SelectSetup_ReturnsNotApplied_WhenReplyComesFromOppositeMenu()
+        {
+            var transport = BaseOn(0x02); // Advanced menu, Setup 1
+            var controller = new FanatecTuningController(transport);
+            transport.OtherSetups[0x01] = FakeTuningBase.Report(0x81, (byte)EncoderMode.Auto); // Standard menu, Auto Setup
+
+            var result = controller.SelectSetup(0x01);
+
+            Assert.Equal(TuningWriteStatus.NotApplied, result.Status);
+            Assert.Equal(0x81, TuningReport.SetupByte(result.State));
+        }
     }
 }

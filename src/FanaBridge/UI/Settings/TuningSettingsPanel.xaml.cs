@@ -264,6 +264,7 @@ namespace FanaBridge.UI.Settings
             if (!ReferenceEquals(token, _observationToken)) return;
             // The tap also sees replies to our own writes. Only the write
             // result can tell whether a reply confirmed the original setup.
+            ShowProblem(null);
             Show(report, saveMode: false);
         }
 

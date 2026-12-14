@@ -767,5 +767,26 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Contains("no complete tuning report", page.Problem);
             });
         }
+
+        [Fact]
+        public void LiveReport_ClearsPreviousProblemBanner()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 90));
+                page.Panel.Refresh();
+                page.Base.IgnoresWrites = true;
+                page.Pick(EncoderMode.Pulse);
+                Assert.NotNull(page.Problem);
+
+                var live = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                live[TuningField.ForceFeedback.Offset + 2] = 70;
+                page.Base.Tuning.Enqueue(live);
+
+                Assert.Null(page.Problem);
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(70, page.ForceFeedback.Value);
+            });
+        }
     }
 }

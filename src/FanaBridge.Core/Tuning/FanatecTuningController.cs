@@ -256,8 +256,9 @@ namespace FanaBridge.Core.Tuning
                 if (after == null)
                     return new TuningWriteResult(TuningWriteStatus.NotConfirmed, null);
 
+                byte expectedSetup = (byte)((TuningReport.SetupByte(before) & 0x80) | setupNumber);
                 return new TuningWriteResult(
-                    TuningReport.SetupNumber(after) == setupNumber
+                    TuningReport.SetupByte(after) == expectedSetup
                         ? TuningWriteStatus.Applied
                         : TuningWriteStatus.NotApplied,
                     after);

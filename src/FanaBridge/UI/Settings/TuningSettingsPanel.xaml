@@ -20,10 +20,14 @@
             <!-- Shown when tuning is enabled -->
             <StackPanel x:Name="panelEnabled" Visibility="Collapsed">
 
-                <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
-                    <styles:SHButtonPrimary x:Name="btnRefresh" Click="BtnRefresh_Click" Content="Refresh from device" />
-                    <TextBlock x:Name="txtSource" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" Opacity="0.7" />
-                </StackPanel>
+                <Grid Margin="0,0,0,8">
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <styles:SHButtonPrimary Grid.Column="0" x:Name="btnRefresh" Click="BtnRefresh_Click" Content="Refresh from device" />
+                    <TextBlock Grid.Column="1" x:Name="txtSource" VerticalAlignment="Center" Margin="12,0,0,0" TextWrapping="Wrap" Opacity="0.7" />
+                </Grid>
 
                 <Border x:Name="panelProblem" Visibility="Collapsed"
                         Background="#332200" BorderBrush="#886600" BorderThickness="1" CornerRadius="4" Padding="10" Margin="0,0,0,8">
