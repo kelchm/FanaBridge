@@ -2,6 +2,8 @@
 
   <PropertyGroup>
     <TargetFramework>net48</TargetFramework>
+    <!-- Match SimHubWPF.exe. -->
+    <PlatformTarget>x86</PlatformTarget>
     <IsPackable>false</IsPackable>
     <!-- Nullable annotations start here (our own code, no unannotated SimHub
          API pressure); production files opt in per-file as they are touched. -->
