@@ -1,0 +1,110 @@
+{
+  "id": "probe-rim-white-led",
+  "title": "Rim white LED: can the host control it?",
+  "description": "Tests what 01 F8 09 02 does on whichever wheel is fitted: whether it switches a single white light, whether one command holds without being repeated, whether the light and the rev LEDs leave each other alone, and what the light does by itself at power-on and after the wheel is removed. Run it once per wheel. SimHub and the Fanatec app must be closed.",
+  "mode": "standalone",
+  "estimatedMinutes": 5,
+
+  "templates": {
+    "on": [
+      { "type": "set", "id": "on", "output": "raw", "ch": "col01", "title": "White light on", "hex": "01 F8 09 02 01 00 00 00" }
+    ],
+    "off": [
+      { "type": "set", "id": "off", "output": "raw", "ch": "col01", "title": "White light off", "hex": "01 F8 09 02 00 00 00 00" }
+    ],
+    "blink": [
+      { "type": "wait", "id": "ready", "ms": 1500 },
+      { "type": "set", "id": "blink", "output": "raw", "ch": "col01", "title": "White light: three slow blinks, ending off",
+        "hex": "01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00" }
+    ],
+    "opposite-of-rest": [
+      { "type": "set", "id": "on", "when": { "answer": "rest.white", "not": "Lit" }, "output": "raw", "ch": "col01", "title": "White light on (it powers on dark)", "hex": "01 F8 09 02 01 00 00 00" },
+      { "type": "set", "id": "off", "when": { "answer": "rest.white", "is": "Lit" }, "output": "raw", "ch": "col01", "title": "White light off (it powers on lit)", "hex": "01 F8 09 02 00 00 00 00" }
+    ],
+    "back-to-rest": [
+      { "type": "set", "id": "on", "when": { "answer": "rest.white", "is": "Lit" }, "output": "raw", "ch": "col01", "title": "White light on, as it powers on", "hex": "01 F8 09 02 01 00 00 00" },
+      { "type": "set", "id": "off", "when": { "answer": "rest.white", "not": "Lit" }, "output": "raw", "ch": "col01", "title": "White light off, as it powers on", "hex": "01 F8 09 02 00 00 00 00" }
+    ],
+    "look": [
+      {
+        "type": "observe", "id": "look", "text": "{{what}}", "detail": "{{detail}}",
+        "questions": [ { "id": "white", "prompt": "The white light", "answers": ["Lit", "Dark"] } ]
+      }
+    ],
+    "power-cycle": [
+      { "type": "instruct", "id": "power", "title": "Power-cycle the base", "text": "Switch the base off, count to five, and switch it back on.", "detail": "Press Done once it has finished starting. The lab reconnects by itself." },
+      { "type": "readIdentity", "id": "id", "timeoutMs": 60000 },
+      { "type": "wait", "id": "settle", "ms": 3000 }
+    ]
+  },
+
+  "steps": [
+    {
+      "type": "observe", "id": "setup", "text": "Fit the wheel to test and switch the base on.",
+      "detail": "SimHub and the Fanatec app must be closed.",
+      "questions": [ { "id": "revs", "prompt": "Does this wheel (or its button module) have rev LEDs?", "answers": ["Yes", "No"], "allowOther": false } ]
+    },
+    { "type": "readIdentity", "id": "id-start" },
+
+    { "type": "instruct", "id": "find.watch", "text": "Watch the whole wheel. Something may blink three times after you press Done.", "detail": "On some wheels it may be a small light near the Xbox button, but that is a guess: look everywhere. Backspace on the next screen plays it again." },
+    { "type": "use", "template": "blink", "prefix": "find" },
+    {
+      "type": "observe", "id": "found", "text": "What blinked?", "detail": "Note where it is on the wheel (press N).",
+      "questions": [ { "id": "what", "prompt": "Blinked three times", "answers": ["One small white light", "Nothing"] } ]
+    },
+    { "type": "instruct", "id": "nothing", "when": { "answer": "found.what", "is": "Nothing" }, "stop": true, "text": "This wheel shows no response to the command.", "detail": "That is a result too. Press Esc to stop; the answers so far are kept." },
+
+    { "type": "use", "template": "power-cycle", "prefix": "rest" },
+    {
+      "type": "observe", "id": "rest", "text": "Look at the light that blinked. The lab has not switched it since the base came back on.",
+      "questions": [ { "id": "white", "prompt": "The white light", "answers": ["Lit", "Dark"] } ]
+    },
+
+    { "type": "use", "template": "on", "prefix": "hold-on" },
+    { "type": "wait", "id": "hold-on.wait", "ms": 10000 },
+    { "type": "use", "template": "look", "prefix": "hold-on", "with": { "what": "Switched on once, ten seconds ago.", "detail": "If it lit and then went out, choose Dark and add a note." } },
+    { "type": "use", "template": "off", "prefix": "hold-off" },
+    { "type": "wait", "id": "hold-off.wait", "ms": 10000 },
+    { "type": "use", "template": "look", "prefix": "hold-off", "with": { "what": "Switched off once, ten seconds ago.", "detail": "If it went out and then came back, choose Lit and add a note." } },
+
+    { "type": "set", "id": "revs.col03", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "revLeds", "color": "#00FF00", "count": 9 },
+    { "type": "set", "id": "revs.legacy", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "legacyRev", "leds": [true, true, true, true, true, true, true, true, true] },
+    {
+      "type": "observe", "id": "revs-lit", "when": { "answer": "setup.revs", "is": "Yes" }, "text": "Lit the rev LEDs with the white light switched off.", "detail": "A strip on the base may light as well. Answer for the wheel.",
+      "questions": [
+        { "id": "revs", "prompt": "The wheel's rev LEDs", "answers": ["Lit", "Dark"] },
+        { "id": "white", "prompt": "The white light", "answers": ["Dark", "Lit"] }
+      ]
+    },
+    { "type": "instruct", "id": "revs-watch", "when": { "answer": "setup.revs", "is": "Yes" }, "text": "Watch the rev LEDs. The white light blinks three times after you press Done." },
+    { "type": "wait", "id": "revs-blink.ready", "when": { "answer": "setup.revs", "is": "Yes" }, "ms": 1500 },
+    { "type": "set", "id": "revs-blink.blink", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "raw", "ch": "col01", "title": "White light: three slow blinks, ending on",
+      "hex": "01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00" },
+    {
+      "type": "observe", "id": "revs-during", "when": { "answer": "setup.revs", "is": "Yes" }, "text": "What did the rev LEDs do while the white light blinked?",
+      "questions": [ { "id": "revs", "prompt": "The wheel's rev LEDs", "answers": ["No change", "Blinked too", "Went dark and stayed dark"] } ]
+    },
+    { "type": "blank", "id": "revs-off.col03", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "revLeds" },
+    { "type": "blank", "id": "revs-off.legacy", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "legacyRev" },
+    {
+      "type": "observe", "id": "revs-cleared", "when": { "answer": "setup.revs", "is": "Yes" }, "text": "Turned the rev LEDs off with the white light switched on.",
+      "questions": [
+        { "id": "white", "prompt": "The white light", "answers": ["Lit", "Dark"] },
+        { "id": "revs", "prompt": "The wheel's rev LEDs", "answers": ["Dark", "Lit"] }
+      ]
+    },
+
+    { "type": "use", "template": "opposite-of-rest", "prefix": "reseat-set" },
+    { "type": "instruct", "id": "reseat", "title": "Remove and refit the wheel", "text": "Pull the wheel off the base, then put it straight back.", "detail": "Leave the base on. Press Done once the wheel is back." },
+    { "type": "readIdentity", "id": "id-reseat" },
+    { "type": "wait", "id": "reseat.settle", "ms": 3000 },
+    { "type": "use", "template": "look", "prefix": "reseat", "with": { "what": "Look at the white light after the refit.", "detail": "Before the wheel came off, the lab set the light to the opposite of how it powers on." } },
+
+    { "type": "use", "template": "opposite-of-rest", "prefix": "cycle-set" },
+    { "type": "use", "template": "power-cycle", "prefix": "cycle" },
+    { "type": "use", "template": "look", "prefix": "cycle", "with": { "what": "Look at the white light after the power cycle.", "detail": "Before the base went off, the lab set the light to the opposite of how it powers on." } },
+
+    { "type": "use", "template": "back-to-rest", "prefix": "end" },
+    { "type": "instruct", "id": "end", "text": "That's the session. Press Done to save it.", "detail": "To test another wheel, fit it and run this again." }
+  ]
+}
