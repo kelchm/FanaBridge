@@ -70,6 +70,7 @@ namespace FanaBridge.ArtifactSmoke
             Check("Merged assembly", () => LoadMerged(merged));
             if (_plugin != null)
             {
+                Check("Library versions", CheckLibraryVersions);
                 Check("Plugin entry type", CheckPluginEntry);
                 Check("Control Mapper members", CheckControlMapperMembers);
                 Check("Built-in wheel profiles", CheckProfiles);
@@ -108,6 +109,56 @@ namespace FanaBridge.ArtifactSmoke
 
         // ── Checks ───────────────────────────────────────────────────────
 
+        private static string CheckLibraryVersions()
+        {
+            var refused = RefusedLibraries(_plugin!);
+            if (refused.Length > 0)
+                throw new SmokeFailure(string.Join("; ", refused));
+            return "SimHub would load every library the artifact asks for";
+        }
+
+        /// <summary>
+        /// What SimHub could not load for the plugin. Windows decides, in a domain
+        /// with SimHub's own folder and configuration. This process is more lenient:
+        /// it takes whatever version the install has (see <see cref="Resolve"/>).
+        /// </summary>
+        private static string[] RefusedLibraries(Assembly plugin)
+        {
+            string simHubDir = Path.GetFullPath(_simHubDir);
+            var simHub = AppDomain.CreateDomain("SimHub", null, new AppDomainSetup
+            {
+                ApplicationBase = simHubDir,
+                ConfigurationFile = Path.Combine(simHubDir, "SimHubWPF.exe.config"),
+            });
+            try
+            {
+                var loader = (LibraryLoader)simHub.CreateInstanceFromAndUnwrap(
+                    typeof(LibraryLoader).Assembly.Location, typeof(LibraryLoader).FullName);
+                return loader.Refused(plugin.GetReferencedAssemblies().Select(a => a.FullName).ToArray());
+            }
+            finally
+            {
+                AppDomain.Unload(simHub);
+            }
+        }
+
+        internal sealed class LibraryLoader : MarshalByRefObject
+        {
+            public string[] Refused(string[] assemblies)
+            {
+                var refused = new List<string>();
+                foreach (string assembly in assemblies)
+                {
+                    try { Assembly.Load(assembly); }
+                    catch (Exception ex) when (ex is IOException || ex is BadImageFormatException)
+                    {
+                        refused.Add("SimHub would refuse this build: " + ex.Message);
+                    }
+                }
+                return refused.ToArray();
+            }
+        }
+
         // Finds what SimHub removed, renamed or changed the signature of. A
         // member that only became non-public still resolves, so it is missed.
         private static int CheckReferences(string merged)
@@ -118,7 +169,7 @@ namespace FanaBridge.ArtifactSmoke
                 if (_plugin.GetName().Name != "FanaBridge")
                     throw new SmokeFailure("expected FanaBridge.dll");
 
-                var missing = new HashSet<string>();
+                var missing = new HashSet<string>(RefusedLibraries(_plugin));
                 // Loading concrete types checks their interface and abstract slots.
                 try { _plugin.GetTypes(); }
                 catch (ReflectionTypeLoadException ex)
@@ -479,8 +530,8 @@ namespace FanaBridge.ArtifactSmoke
                 return null;
             }
 
-            // SimHub's own assemblies, at whatever version the install ships
-            // (SimHub's host config would redirect them the same way).
+            // SimHub's own assemblies, at whatever version the install ships.
+            // SimHub itself is stricter: RefusedLibraries checks that.
             foreach (string ext in new[] { ".dll", ".exe" })
             {
                 string path = Path.Combine(_simHubDir, name + ext);

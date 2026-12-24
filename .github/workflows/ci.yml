@@ -10,21 +10,22 @@ permissions:
   contents: read
 
 jobs:
+  # Against the newest SimHub, to catch what changed in it.
   build:
     uses: ./.github/workflows/build.yml
     with:
       configuration: Release
       version-suffix: preview
-      artifact-label: ${{ github.event_name == 'pull_request' && format('pr{0}', github.event.pull_request.number) || 'ci' }}
+      artifact-label: newest-simhub
 
-  # Builds against the oldest supported SimHub, so main fails when the code
-  # outgrows .simhub-min-version. The enum snapshot belongs to the pinned version.
+  # Against the oldest supported SimHub, as releases are: this is the build to
+  # hand to testers, and it fails when the code outgrows .simhub-min-version.
+  # The enum snapshot belongs to the newest version.
   build-min-simhub:
-    if: github.event_name != 'pull_request'
     uses: ./.github/workflows/build.yml
     with:
       configuration: Release
       version-suffix: preview
-      artifact-label: min-simhub
+      artifact-label: ${{ github.event_name == 'pull_request' && format('pr{0}', github.event.pull_request.number) || 'ci' }}
       simhub-version-file: .simhub-min-version
       test-filter: FullyQualifiedName!~SimHubEnumSnapshotTests

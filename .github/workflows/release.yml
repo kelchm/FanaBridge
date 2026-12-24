@@ -21,6 +21,9 @@ jobs:
       configuration: Release
       version-suffix: ''
       artifact-label: ''
+      # Anything newer isn't packaged; see "Resolve SimHub version" in build.yml.
+      simhub-version-file: .simhub-min-version
+      test-filter: FullyQualifiedName!~SimHubEnumSnapshotTests
 
   release:
     needs: build
