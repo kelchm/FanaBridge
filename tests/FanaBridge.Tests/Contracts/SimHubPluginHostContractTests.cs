@@ -52,16 +52,6 @@ namespace FanaBridge.Tests.Contracts
         [Fact]
         public void SimHub_AcceptsTheDevicesFanaBridgeRegisters()
         {
-            // The parameterless static that collects every registry's devices.
-            var collect = typeof(DevicesPlugin)
-                .GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                .Where(m => m.GetParameters().Length == 0 && !m.IsGenericMethod
-                    && typeof(IEnumerable<DeviceDescriptor>).IsAssignableFrom(m.ReturnType))
-                .ToList();
-            Assert.True(collect.Count == 1,
-                "Test setup, not necessarily a SimHub problem: SimHub no longer collects devices in one static method of DevicesPlugin. Find where it does now, " +
-                "compare its checks with ModuleCatalog.FindProblem, and update this test.");
-
             // SimHub looks for registries in the DLLs of its own folder.
             foreach (var assembly in new[] { typeof(DevicesPlugin).Assembly, typeof(FanatecDevicesRegistry).Assembly })
                 File.Copy(assembly.Location, Path.GetFileName(assembly.Location));
@@ -71,8 +61,7 @@ namespace FanaBridge.Tests.Contracts
             List<string> accepted;
             try
             {
-                accepted = ((IEnumerable<DeviceDescriptor>)collect[0].Invoke(null, null))
-                    .Select(d => d.DeviceTypeID).ToList();
+                accepted = CollectDevices().Select(d => d.DeviceTypeID).ToList();
             }
             catch (TargetInvocationException ex)
             {
@@ -87,6 +76,21 @@ namespace FanaBridge.Tests.Contracts
             Assert.True(missing.Count == 0,
                 "SimHub's device list lacks devices FanaBridge registers: " + string.Join(", ", missing) +
                 ". Check how SimHub finds an IDeviceDescriptorsRegistry and whether it now filters the list.");
+        }
+
+        /// <summary>Has SimHub collect every registry's devices from the current directory.</summary>
+        internal static IEnumerable<DeviceDescriptor> CollectDevices()
+        {
+            // The parameterless static that does it.
+            var collect = typeof(DevicesPlugin)
+                .GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                .Where(m => m.GetParameters().Length == 0 && !m.IsGenericMethod
+                    && typeof(IEnumerable<DeviceDescriptor>).IsAssignableFrom(m.ReturnType))
+                .ToList();
+            Assert.True(collect.Count == 1,
+                "Test setup, not necessarily a SimHub problem: SimHub no longer collects devices in one static method of DevicesPlugin. Find where it does now, " +
+                "compare its checks with ModuleCatalog.FindProblem, and update this test.");
+            return (IEnumerable<DeviceDescriptor>)collect[0].Invoke(null, null);
         }
 
         /// <summary>

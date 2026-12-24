@@ -52,6 +52,7 @@ If you use a hub, [check which device to add](docs/supported-devices.md#choosing
 3. Extract the archive directly into your SimHub installation directory (e.g., `C:\Program Files (x86)\SimHub\`)
    - `FanaBridge.dll` goes in the SimHub root
    - `DevicesLogos\` files go into the `DevicesLogos\` subdirectory
+   - Don't keep a second copy of `FanaBridge.dll` (such as `FanaBridge (1).dll` or a backup `.dll`) in SimHub's folder — overwrite it when updating, since SimHub loads every `.dll` there
 4. Start SimHub and enable the FanaBridge plugin
 
 ## Usage

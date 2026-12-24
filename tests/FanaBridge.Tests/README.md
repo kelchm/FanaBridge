@@ -26,6 +26,7 @@ These run SimHub's own classes, so a SimHub version bump that changes how they b
 
 - `SimHubLedModuleContractTests.cs` — a user's LED profiles and brightness survive loading and saving through SimHub's LED module.
 - `SimHubPluginHostContractTests.cs` — SimHub accepts the device list FanaBridge registers, and keeps settings where FanaBridge reads them.
+- `FailureContainmentTests.cs` — a FanaBridge that can't work here (a library SimHub won't load for it, a second copy of the DLL) costs the user FanaBridge, not every brand's devices.
 - `SimHubVariantHelperContractTests.cs` — Control Mapper asks its variant providers the way `ControlMapperBridge` expects.
 - `RunningSimHub.cs` — the stand-in for a running SimHub these share.
 

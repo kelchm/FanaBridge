@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.CompilerServices;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Media;
@@ -15,6 +16,7 @@ using FanaBridge.Core.Tuning;
 using FanaBridge.Devices;
 using FanaBridge.Diagnostics;
 using FanaBridge.HardwareTest;
+using FanaBridge.Logging;
 using FanaBridge.Settings;
 using FanaBridge.UI.Settings;
 using FanaBridge.Updater;
@@ -1402,8 +1404,19 @@ namespace FanaBridge
         /// application exit, or when the plugin is dropped from the active set
         /// (e.g. disabled by the user). Only here is it safe to dispose the
         /// hardware core: no further plugin manager will adopt this instance.
+        /// When the plugin is disabled SimHub has no try of its own around this,
+        /// and a throw would stop it before it starts any other plugin.
         /// </summary>
         public void FinalizePlugin()
+        {
+            try { TearDown(); }
+            catch (Exception ex) { LastResortLog.Error("FanaBridge: final teardown failed.", ex); }
+        }
+
+        // Out of line so that a library SimHub refuses to load for FanaBridge
+        // fails inside the try above.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private void TearDown()
         {
             SimHub.Logging.Current.Info("FanaBridge: FinalizePlugin (final teardown)");
 
