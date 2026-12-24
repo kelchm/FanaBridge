@@ -117,10 +117,10 @@ namespace FanaBridge.ControlMapper
         /// it, so nothing has to be running.
         /// </summary>
         /// <remarks>
-        /// This checks names, kinds and declared types. What SimHub does with the
-        /// members needs a running SimHub: which monitor guards the provider list, the
-        /// order providers are asked in, and that re-listing controllers leaves
-        /// <c>CustomName</c> alone.
+        /// This checks names, kinds and declared types. How SimHub's lookup uses the
+        /// provider list, and that <c>Stop()</c> drops it, are checked by
+        /// SimHubVariantHelperContractTests. What still needs a running SimHub:
+        /// <c>Start()</c>, and that re-listing controllers leaves <c>CustomName</c> alone.
         /// </remarks>
         internal static Report Check(Type pluginManager)
         {
