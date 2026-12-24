@@ -28,6 +28,9 @@ on:
         type: string
         default: ''
     outputs:
+      released-references:
+        description: 'Latest release reference check for a SimHub update, empty if unavailable'
+        value: ${{ jobs.build.outputs.released-references }}
       artifact-name:
         description: 'Name of the uploaded build artifact'
         value: ${{ jobs.build.outputs.artifact-name }}
@@ -40,6 +43,7 @@ jobs:
     runs-on: windows-latest
     outputs:
       artifact-name: ${{ steps.package.outputs.artifact-name }}
+      released-references: ${{ steps.released.outputs.result }}
 
     steps:
       - uses: actions/checkout@v7
@@ -209,6 +213,42 @@ jobs:
           $Exe = $Cmd[0]
           $Args = @($Cmd[1..($Cmd.Count - 1)])
           & $Exe @Args
+
+      # Only the update workflow supplies an explicit candidate. Advice for its
+      # PR, never a failure. Runs even if the build above failed: that is when
+      # the DLL users already have is most likely to be broken too.
+      - name: Check latest FanaBridge release against candidate SimHub
+        id: released
+        if: ${{ !cancelled() && inputs.simhub-version != '' }}
+        continue-on-error: true
+        timeout-minutes: 3
+        shell: pwsh
+        env:
+          CONFIGURATION: ${{ inputs.configuration }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          try {
+            $Zip = "$env:RUNNER_TEMP\released.zip"
+            $Dll = "$env:RUNNER_TEMP\FanaBridge.dll"
+            gh release download --repo "$env:GITHUB_REPOSITORY" --pattern 'FanaBridge-*.zip' --output $Zip
+            if ($LASTEXITCODE) { throw 'No release or download failed.' }
+            $Archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+            try {
+              [IO.Compression.ZipFileExtensions]::ExtractToFile($Archive.GetEntry('FanaBridge.dll'), $Dll)
+            } finally { $Archive.Dispose() }
+
+            & "tests\FanaBridge.ArtifactSmoke\bin\$env:CONFIGURATION\FanaBridge.ArtifactSmoke.exe" `
+              $Dll "$env:RUNNER_TEMP\simhub-install" --references-only
+            if ($LASTEXITCODE -eq 0) {
+              'result=resolved' >> $env:GITHUB_OUTPUT
+            } elseif ($LASTEXITCODE -eq 1) {
+              'result=missing' >> $env:GITHUB_OUTPUT
+              Write-Host '::warning::Review missing references above and release a compatible FanaBridge before users update SimHub.'
+            } else { throw 'Reference check could not complete.' }
+          } catch {
+            Write-Host "::warning::Released DLL not checked. $_"
+          }
+          exit 0
 
       - name: Test
         shell: pwsh

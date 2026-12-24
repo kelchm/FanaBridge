@@ -39,8 +39,7 @@ jobs:
           if [ -z "$candidate" ]; then
             candidate=$(gh api repos/SHWotever/SimHub/releases/latest --jq .tag_name)
           fi
-          # Downstream jobs expand the candidate into shell scripts; only a plain
-          # version string may pass.
+          # The candidate becomes part of the release URL and branch name.
           if ! printf '%s' "$candidate" | grep -Eqx '[0-9]+(\.[0-9]+)+'; then
             echo "::error::Candidate version '$candidate' is not a plain version string."
             exit 1
@@ -87,6 +86,7 @@ jobs:
     runs-on: ubuntu-latest
     env:
       GH_TOKEN: ${{ github.token }}
+      candidate: ${{ needs.check.outputs.candidate }}
     steps:
       - uses: actions/checkout@v7
 
@@ -94,7 +94,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          candidate='${{ needs.check.outputs.candidate }}'
           branch="ci/simhub-$candidate"
           git config user.name  "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
@@ -105,12 +104,13 @@ jobs:
 
       - name: Open pull request
         shell: bash
+        env:
+          current: ${{ needs.check.outputs.current }}
+          result: ${{ needs.validate.result }}
+          released: ${{ needs.validate.outputs.released-references }}
         run: |
           set -euo pipefail
-          candidate='${{ needs.check.outputs.candidate }}'
-          current='${{ needs.check.outputs.current }}'
-          result='${{ needs.validate.result }}'
-          run_url="${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
+          run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           body="$RUNNER_TEMP/body.md"
           {
             echo "Bumps the pinned SimHub build dependency **$current -> $candidate**."
@@ -125,6 +125,11 @@ jobs:
               echo "    \`FanaBridgeVariantProvider.StockWheelSuffixOverrides\` and \`FanatecDeviceTables\`"
               echo "    for new wheel ids, and push the result to this branch."
             fi
+            case "$released" in
+              resolved) echo "- Latest FanaBridge release: compiled references resolved against SimHub $candidate." ;;
+              missing) echo "- **Latest FanaBridge release has missing references.** Review the log above and release a compatible build before users update SimHub." ;;
+              *) echo "- Latest FanaBridge release: **not checked**, see the run above. To check it locally: \`FanaBridge.ArtifactSmoke.exe <released FanaBridge.dll> <SimHub dir> --references-only\`." ;;
+            esac
             echo
             echo "> Note: PRs opened by GITHUB_TOKEN don't trigger CI; validation above ran pre-merge"
             echo "> against main. Close and reopen this PR (or push to it) to run normal CI checks."
@@ -138,7 +143,6 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          candidate='${{ needs.check.outputs.candidate }}'
           gh pr list --state open --json number,headRefName \
             --jq '.[] | select(.headRefName | startswith("ci/simhub-")) | select(.headRefName != "ci/simhub-'"$candidate"'") | .number' \
           | while read -r n; do
