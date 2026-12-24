@@ -6,6 +6,8 @@ using System.Linq;
 using System.Linq.Expressions;
 using System.Reflection;
 using System.Resources;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace FanaBridge.ArtifactSmoke
 {
@@ -19,9 +21,10 @@ namespace FanaBridge.ArtifactSmoke
     /// from a merged-in assembly. It also checks the SimHub assemblies it is
     /// run with for the Control Mapper members the plugin looks up by name,
     /// which neither the build nor the unit suite touches. Exit code is the
-    /// number of failed checks.
+    /// number of failed checks. In references-only mode, 1 means missing
+    /// references and 2 means the check could not run.
     ///
-    /// Usage: FanaBridge.ArtifactSmoke.exe &lt;merged FanaBridge.dll&gt; [SimHub dir]
+    /// Usage: FanaBridge.ArtifactSmoke.exe &lt;merged FanaBridge.dll&gt; [SimHub dir] [--references-only]
     /// </summary>
     internal static class Program
     {
@@ -33,9 +36,11 @@ namespace FanaBridge.ArtifactSmoke
         [STAThread]
         private static int Main(string[] args)
         {
+            bool referencesOnly = args.Contains("--references-only");
+            args = args.Where(a => a != "--references-only").ToArray();
             if (args.Length < 1 || args.Length > 2)
             {
-                Console.Error.WriteLine("Usage: FanaBridge.ArtifactSmoke.exe <merged FanaBridge.dll> [SimHub dir]");
+                Console.Error.WriteLine("Usage: FanaBridge.ArtifactSmoke.exe <merged FanaBridge.dll> [SimHub dir] [--references-only]");
                 return 2;
             }
 
@@ -57,6 +62,11 @@ namespace FanaBridge.ArtifactSmoke
 
             AppDomain.CurrentDomain.AssemblyResolve += Resolve;
 
+            // A release has its own profiles, resources and internal API. Don't
+            // run today's smoke checks against it or invoke any of its code.
+            if (referencesOnly)
+                return CheckReferences(merged);
+
             Check("Merged assembly", () => LoadMerged(merged));
             if (_plugin != null)
             {
@@ -68,6 +78,8 @@ namespace FanaBridge.ArtifactSmoke
                 Check("WPF construction: ScreenSettingsPanel", () => Construct("FanaBridge.UI.Settings.ScreenSettingsPanel"));
                 Check("WPF construction: TuningSettingsPanel", () => Construct("FanaBridge.UI.Settings.TuningSettingsPanel"));
                 Check("WPF construction: LedColorLimitationNotice", ConstructLedNotice);
+                Check("WPF construction: ButtonLightingSection", () => Construct("FanaBridge.UI.Devices.ButtonLightingSection"));
+                Check("WPF construction: ButtonColorsDialog", ConstructButtonColorsDialog);
                 Check("WPF construction: WheelProfileWizardDialog", ConstructWizard);
                 Check("WPF construction: hardware test window", ConstructHardwareTestWindow);
             }
@@ -95,6 +107,78 @@ namespace FanaBridge.ArtifactSmoke
         }
 
         // ── Checks ───────────────────────────────────────────────────────
+
+        // Finds what SimHub removed, renamed or changed the signature of. A
+        // member that only became non-public still resolves, so it is missed.
+        private static int CheckReferences(string merged)
+        {
+            try
+            {
+                _plugin = Assembly.Load(File.ReadAllBytes(merged));
+                if (_plugin.GetName().Name != "FanaBridge")
+                    throw new SmokeFailure("expected FanaBridge.dll");
+
+                var missing = new HashSet<string>();
+                // Loading concrete types checks their interface and abstract slots.
+                try { _plugin.GetTypes(); }
+                catch (ReflectionTypeLoadException ex)
+                {
+                    foreach (var error in ex.LoaderExceptions)
+                        missing.Add(error.Message);
+                }
+
+                Module module = _plugin.ManifestModule;
+                // ECMA-335 TypeRef and MemberRef rows are numbered from 1.
+                int types = ResolveTable(0x01000000, token => module.ModuleHandle.ResolveTypeHandle(token));
+                int open = 0;
+                int members = ResolveTable(0x0a000000, token =>
+                {
+                    // Nullable<T>.Value inside a generic method has no meaning
+                    // without its caller. None of these are SimHub's so far.
+                    try { ResolveMember(module, token); }
+                    catch (BadImageFormatException) { open++; }
+                });
+
+                Console.WriteLine($"FanaBridge {_plugin.GetName().Version}: {types} type and {members - open} member references checked, " +
+                                  $"{open} open generic ones not.");
+                if (types == 0 || members == open)
+                    throw new SmokeFailure("found no references to check");
+                if (missing.Count == 0)
+                    return 0;
+                foreach (string problem in missing)
+                    Console.WriteLine("FAIL  " + problem);
+                Console.WriteLine("Review the missing APIs and release a compatible FanaBridge before users update SimHub.");
+                return 1;
+
+                int ResolveTable(int table, Action<int> resolve)
+                {
+                    for (int row = 1; ; row++)
+                    {
+                        try { resolve(table + row); }
+                        catch (ArgumentOutOfRangeException ex) when (ex.ParamName == "metadataToken") { return row - 1; }
+                        catch (Exception ex) when (ex is MissingMemberException || ex is TypeLoadException || ex is FileNotFoundException)
+                        {
+                            missing.Add(ex.Message);
+                        }
+                    }
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.Error.WriteLine("Could not check references: " + Describe(ex));
+                return 2;
+            }
+        }
+
+        private static void ResolveMember(Module module, int token)
+        {
+            // Module.ResolveMember reports a missing field as an out-of-range
+            // token on net48. Resolve handles directly instead (FIELD = 6).
+            if (module.ResolveSignature(token)[0] == 0x06)
+                module.ModuleHandle.ResolveFieldHandle(token);
+            else
+                module.ModuleHandle.ResolveMethodHandle(token);
+        }
 
         private static string LoadMerged(string merged)
         {
@@ -278,6 +362,22 @@ namespace FanaBridge.ArtifactSmoke
         private static string ConstructSettingsControl() =>
             // The constructor SimHub's settings page uses (GetWPFSettingsControl).
             Construct("FanaBridge.UI.Settings.SettingsControl", PluginWithWheelbase());
+
+        // No installed device logos or connected wheel required.
+        private static BitmapSource TestPhoto() =>
+            new WriteableBitmap(1, 1, 96, 96, PixelFormats.Bgra32, null);
+
+        private static string ConstructButtonColorsDialog()
+        {
+            Type store = RequireType("FanaBridge.Core.Devices.Profiles.WheelProfileStore");
+            object profile = ((IEnumerable)Invoke(store, "GetAll")!).Cast<object>()
+                .First(p => (int)Get(p, "ButtonRgbCount")! > 0);
+            Type dialog = RequireType("FanaBridge.UI.Devices.ButtonColorsDialog");
+            // Internal constructor. Null colors selects the profile defaults.
+            Activator.CreateInstance(dialog, BindingFlags.NonPublic | BindingFlags.Instance,
+                null, new object?[] { TestPhoto(), profile, null }, null);
+            return "constructed";
+        }
 
         // The runner window is compiled in FanaBridge.Lab, whose XAML is loaded
         // by a pack URI naming that assembly. After the merge there is no such

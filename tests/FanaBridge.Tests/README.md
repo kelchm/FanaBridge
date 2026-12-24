@@ -22,6 +22,13 @@ Repo-wide or external-contract subjects, not owned by a single product domain:
 - `XamlClassLayoutTests.cs` — every `x:Class` under `src/` must match project namespace root + relative folder (XAML has no IDE0130).
 - `SimHubEnumSnapshotTests.cs` — reflects `SimHub.FanatecManaged.dll` and compares its public enums to the committed snapshot under `Snapshots/` (fixture folder stays at the test project root).
 
+These run SimHub's own classes, so a SimHub version bump that changes how they behave fails here. Each failure message says which FanaBridge assumption broke. Assert only what FanaBridge depends on, never SimHub's private names, log text or timing:
+
+- `SimHubLedModuleContractTests.cs` — a user's LED profiles and brightness survive loading and saving through SimHub's LED module.
+- `SimHubPluginHostContractTests.cs` — SimHub accepts the device list FanaBridge registers, and keeps settings where FanaBridge reads them.
+- `SimHubVariantHelperContractTests.cs` — Control Mapper asks its variant providers the way `ControlMapperBridge` expects.
+- `RunningSimHub.cs` — the stand-in for a running SimHub these share.
+
 ## TestDoubles/
 
 Shared home for cross-domain test doubles. A double used by tests of **exactly one** domain lives next to that domain (namespace follows path). Genuinely multi-domain doubles stay here under `FanaBridge.Tests.TestDoubles`.
