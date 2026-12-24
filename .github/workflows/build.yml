@@ -68,102 +68,17 @@ jobs:
             Write-Error "Invalid SimHub version '$Version'."
             exit 1
           }
-          # Only a DLL built on the oldest supported SimHub is packaged. SimHub
-          # loads a plugin built against older libraries than it ships, never newer
-          # ones, and a FanaBridge that can't load costs users every brand's devices.
+          # Only a DLL built on the oldest supported SimHub is packaged. SimHub's
+          # configuration lets a plugin ask for an older log4net than it ships, not
+          # a newer one, and a FanaBridge that can't load costs users every brand's
+          # devices.
           $Shippable = $Version -eq (Get-Content .simhub-min-version -Raw).Trim()
           "SIMHUB_VERSION=$Version", "SHIPPABLE=$Shippable" | Out-File -FilePath $env:GITHUB_ENV -Append
           Write-Host "Building against SimHub $Version (packaged: $Shippable)"
 
-      - name: Cache SimHub install directory
-        id: cache-simhub-install
-        uses: actions/cache@v6
+      - uses: ./.github/actions/stage-simhub
         with:
-          path: ${{ runner.temp }}/simhub-install
-          key: ${{ runner.os }}-simhub-install-${{ env.SIMHUB_VERSION }}
-
-      - name: Stage SimHub install directory
-        if: steps.cache-simhub-install.outputs.cache-hit != 'true'
-        shell: pwsh
-        run: |
-          $Version  = $env:SIMHUB_VERSION
-          $Url      = "https://github.com/SHWotever/SimHub/releases/download/$Version/SimHub.$Version.zip"
-          $ZipPath  = "$env:RUNNER_TEMP\SimHub.zip"
-          $SimHubDir  = "$env:RUNNER_TEMP\simhub-install"
-          $TmpDir   = "$env:RUNNER_TEMP\simhub-extract"
-          $LogPath  = "$env:RUNNER_TEMP\simhub-installer.log"
-          $TimeoutSec = 900
-
-          Write-Host "Downloading SimHub $Version from $Url ..."
-          Invoke-WebRequest -Uri $Url -OutFile $ZipPath -UseBasicParsing
-
-          Write-Host "Extracting ZIP ..."
-          Expand-Archive -Path $ZipPath -DestinationPath $TmpDir -Force
-          Remove-Item $ZipPath
-
-          $Installer = Get-ChildItem $TmpDir -Filter 'SimHubSetup*.exe' -Recurse -ErrorAction SilentlyContinue |
-                       Select-Object -First 1
-          if (-not $Installer) {
-            Write-Error "No SimHub setup EXE found in release ZIP."
-            exit 1
-          }
-
-          Write-Host "Installer detected: $($Installer.Name). Running silent install to $SimHubDir ..."
-          Remove-Item $SimHubDir -Recurse -Force -ErrorAction SilentlyContinue
-          New-Item -ItemType Directory -Force $SimHubDir | Out-Null
-
-          # Inno Setup flags chosen for CI safety:
-          # /VERYSILENT hides UI, /SP- suppresses startup prompt,
-          # /SUPPRESSMSGBOXES avoids hidden modal blocks,
-          # /NORESTART prevents reboot prompts, /LOG enables diagnostics.
-          $Args = @(
-            '/VERYSILENT'
-            '/SP-'
-            '/SUPPRESSMSGBOXES'
-            '/NORESTART'
-            "/DIR=$SimHubDir"
-            "/LOG=$LogPath"
-          )
-
-          $Proc = Start-Process -FilePath $Installer.FullName -ArgumentList $Args -PassThru
-          $Sw = [Diagnostics.Stopwatch]::StartNew()
-          while (-not $Proc.HasExited) {
-            if ($Sw.Elapsed.TotalSeconds -ge $TimeoutSec) {
-              try { Stop-Process -Id $Proc.Id -Force } catch {}
-              Write-Error "Installer timed out after $TimeoutSec seconds."
-              if (Test-Path $LogPath) {
-                Write-Host 'Installer log tail:'
-                Get-Content $LogPath -Tail 120
-              }
-              exit 1
-            }
-
-            Write-Host ("Installer running... elapsed {0:n0}s" -f $Sw.Elapsed.TotalSeconds)
-            Start-Sleep -Seconds 15
-            $Proc.Refresh()
-          }
-
-          Write-Host "Installer exited with code $($Proc.ExitCode)"
-          if (Test-Path $LogPath) {
-            Write-Host 'Installer log tail:'
-            Get-Content $LogPath -Tail 80
-          }
-          if ($Proc.ExitCode -ne 0) {
-            Write-Error "Installer exited with code $($Proc.ExitCode)."
-            exit 1
-          }
-
-          Remove-Item $TmpDir -Recurse -Force -ErrorAction SilentlyContinue
-
-          # Verify key plugin assembly exists before caching full install.
-          if (-not (Test-Path (Join-Path $SimHubDir 'SimHub.Plugins.dll'))) {
-            Write-Error "SimHub.Plugins.dll not found under $SimHubDir after install."
-            exit 1
-          }
-
-          $SizeBytes = (Get-ChildItem $SimHubDir -Recurse -File | Measure-Object Length -Sum).Sum
-          $SizeMB = [math]::Round($SizeBytes / 1MB, 2)
-          Write-Host "SimHub full install staged at $SimHubDir ($SizeMB MB)"
+          version: ${{ env.SIMHUB_VERSION }}
 
       - name: Configure SimHub path for build
         shell: pwsh
@@ -375,3 +290,51 @@ jobs:
           name: ${{ steps.package.outputs.artifact-name }}
           path: dist/
           if-no-files-found: error
+
+      - name: Upload artifact check
+        if: env.SHIPPABLE == 'True'
+        uses: actions/upload-artifact@v7
+        with:
+          name: artifact-check-${{ inputs.artifact-label }}
+          path: |
+            tests/FanaBridge.ArtifactSmoke/bin/${{ inputs.configuration }}/*.exe
+            tests/FanaBridge.ArtifactSmoke/bin/${{ inputs.configuration }}/*.config
+          retention-days: 1
+          if-no-files-found: error
+
+  # The packaged DLL, checked above on the oldest SimHub, on the newest one.
+  newest-simhub:
+    needs: build
+    if: needs.build.outputs.artifact-name != ''
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+
+      - name: Read SimHub version
+        id: simhub
+        shell: pwsh
+        run: |
+          $Version = (Get-Content .simhub-version -Raw).Trim()
+          if ($Version -notmatch '^\d+(\.\d+)+$') { throw "Invalid SimHub version '$Version'." }
+          "version=$Version" >> $env:GITHUB_OUTPUT
+
+      - uses: ./.github/actions/stage-simhub
+        with:
+          version: ${{ steps.simhub.outputs.version }}
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: ${{ needs.build.outputs.artifact-name }}
+          path: packaged
+
+      - uses: actions/download-artifact@v8
+        with:
+          name: artifact-check-${{ inputs.artifact-label }}
+          path: artifact-check
+
+      - name: Check packaged DLL
+        shell: pwsh
+        timeout-minutes: 5
+        run: artifact-check\FanaBridge.ArtifactSmoke.exe packaged\FanaBridge.dll "$env:RUNNER_TEMP\simhub-install"

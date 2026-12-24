@@ -8,7 +8,6 @@ using System.Reflection;
 using System.Resources;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
-using System.Xml.Linq;
 
 namespace FanaBridge.ArtifactSmoke
 {
@@ -112,45 +111,51 @@ namespace FanaBridge.ArtifactSmoke
 
         private static string CheckLibraryVersions()
         {
-            var refused = RefusedLibraries(_plugin!).ToList();
-            if (refused.Count > 0)
+            var refused = RefusedLibraries(_plugin!);
+            if (refused.Length > 0)
                 throw new SmokeFailure(string.Join("; ", refused));
             return "SimHub would load every library the artifact asks for";
         }
 
         /// <summary>
-        /// The signed libraries SimHub ships in another version than the plugin was
-        /// compiled against, after the redirects in SimHub's own configuration.
-        /// Windows refuses to load those in SimHub. This process doesn't: it takes
-        /// whatever version the install has (see <see cref="Resolve"/>).
+        /// What SimHub could not load for the plugin. Windows decides, in a domain
+        /// with SimHub's own folder and configuration. This process is more lenient:
+        /// it takes whatever version the install has (see <see cref="Resolve"/>).
         /// </summary>
-        private static IEnumerable<string> RefusedLibraries(Assembly plugin)
+        private static string[] RefusedLibraries(Assembly plugin)
         {
-            XNamespace ns = "urn:schemas-microsoft-com:asm.v1";
-            var redirects = XDocument.Load(Path.Combine(_simHubDir, "SimHubWPF.exe.config"))
-                .Descendants(ns + "dependentAssembly")
-                .Where(d => d.Element(ns + "bindingRedirect") != null)
-                .ToLookup(d => (string)d.Element(ns + "assemblyIdentity").Attribute("name"), d => d.Element(ns + "bindingRedirect"),
-                    StringComparer.OrdinalIgnoreCase);
-
-            foreach (var wanted in plugin.GetReferencedAssemblies())
+            string simHubDir = Path.GetFullPath(_simHubDir);
+            var simHub = AppDomain.CreateDomain("SimHub", null, new AppDomainSetup
             {
-                string path = Path.Combine(_simHubDir, wanted.Name + ".dll");
-                if (wanted.GetPublicKeyToken().Length == 0 || !File.Exists(path))
-                    continue;
+                ApplicationBase = simHubDir,
+                ConfigurationFile = Path.Combine(simHubDir, "SimHubWPF.exe.config"),
+            });
+            try
+            {
+                var loader = (LibraryLoader)simHub.CreateInstanceFromAndUnwrap(
+                    typeof(LibraryLoader).Assembly.Location, typeof(LibraryLoader).FullName);
+                return loader.Refused(plugin.GetReferencedAssemblies().Select(a => a.FullName).ToArray());
+            }
+            finally
+            {
+                AppDomain.Unload(simHub);
+            }
+        }
 
-                Version version = wanted.Version;
-                foreach (var redirect in redirects[wanted.Name])
+        internal sealed class LibraryLoader : MarshalByRefObject
+        {
+            public string[] Refused(string[] assemblies)
+            {
+                var refused = new List<string>();
+                foreach (string assembly in assemblies)
                 {
-                    var range = ((string)redirect.Attribute("oldVersion")).Split('-').Select(Version.Parse).ToList();
-                    if (wanted.Version >= range.First() && wanted.Version <= range.Last())
-                        version = Version.Parse((string)redirect.Attribute("newVersion"));
+                    try { Assembly.Load(assembly); }
+                    catch (Exception ex) when (ex is IOException || ex is BadImageFormatException)
+                    {
+                        refused.Add("SimHub would refuse this build: " + ex.Message);
+                    }
                 }
-
-                Version shipped = AssemblyName.GetAssemblyName(path).Version;
-                if (version != shipped)
-                    yield return $"SimHub would not load {wanted.Name} for this build: it was compiled against " +
-                                 $"{wanted.Version}, this SimHub ships {shipped}";
+                return refused.ToArray();
             }
         }
 

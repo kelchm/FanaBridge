@@ -10,7 +10,7 @@ permissions:
   contents: read
 
 jobs:
-  # Against the newest SimHub, to catch what changed in it. Not packaged.
+  # Against the newest SimHub, to catch what changed in it.
   build:
     uses: ./.github/workflows/build.yml
     with:
