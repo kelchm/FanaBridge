@@ -78,10 +78,24 @@ jobs:
       artifact-label: simhub-${{ needs.check.outputs.candidate }}
       simhub-version: ${{ needs.check.outputs.candidate }}
 
+  # What users would run on the candidate: the DLL as it ships, which is built on
+  # the oldest supported SimHub.
+  shipped:
+    needs: check
+    if: needs.check.outputs.update-needed == 'true'
+    uses: ./.github/workflows/build.yml
+    with:
+      configuration: Release
+      version-suffix: preview
+      artifact-label: simhub-${{ needs.check.outputs.candidate }}-shipped
+      simhub-version-file: .simhub-min-version
+      newest-simhub-version: ${{ needs.check.outputs.candidate }}
+      test-filter: FullyQualifiedName!~SimHubEnumSnapshotTests
+
   # Runs on validation failure too: a failing build (e.g. the enum snapshot
   # test) is exactly the drift signal worth surfacing as a PR.
   propose:
-    needs: [check, validate]
+    needs: [check, validate, shipped]
     if: ${{ !cancelled() && needs.check.outputs.update-needed == 'true' }}
     runs-on: ubuntu-latest
     env:
@@ -108,6 +122,8 @@ jobs:
           current: ${{ needs.check.outputs.current }}
           result: ${{ needs.validate.result }}
           released: ${{ needs.validate.outputs.released-references }}
+          shipped: ${{ needs.shipped.result }}
+          simhub_run: ${{ needs.shipped.outputs.simhub-run }}
         run: |
           set -euo pipefail
           run_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -125,6 +141,8 @@ jobs:
               echo "    \`FanaBridgeVariantProvider.StockWheelSuffixOverrides\` and \`FanatecDeviceTables\`"
               echo "    for new wheel ids, and push the result to this branch."
             fi
+            echo "- The DLL as it ships, checked on $candidate: **$shipped**"
+            echo "- SimHub $candidate itself, run with that DLL: **${simhub_run:-not reached}**"
             echo "- Latest release: ${released:-**not checked**, see the run above. To check it locally: \`FanaBridge.ArtifactSmoke.exe <released FanaBridge.dll> <SimHub dir> --references-only\`.}"
             echo
             echo "> Note: PRs opened by GITHUB_TOKEN don't trigger CI; validation above ran pre-merge"

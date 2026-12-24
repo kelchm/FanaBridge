@@ -88,11 +88,13 @@ finally {
     New-Item $OutputDir -ItemType Directory -Force | Out-Null
     if ($SimHub -and -not $SimHub.HasExited) {
         # Most likely a message box. The picture says which.
-        Add-Type -AssemblyName System.Windows.Forms, System.Drawing
-        $Area = [Windows.Forms.SystemInformation]::VirtualScreen
-        $Shot = [Drawing.Bitmap]::new($Area.Width, $Area.Height)
-        [Drawing.Graphics]::FromImage($Shot).CopyFromScreen($Area.Location, [Drawing.Point]::Empty, $Area.Size)
-        $Shot.Save("$OutputDir\screen.png")
+        try {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            $Area = [Windows.Forms.SystemInformation]::VirtualScreen
+            $Shot = [Drawing.Bitmap]::new($Area.Width, $Area.Height)
+            [Drawing.Graphics]::FromImage($Shot).CopyFromScreen($Area.Location, [Drawing.Point]::Empty, $Area.Size)
+            $Shot.Save("$OutputDir\screen.png")
+        } catch { Write-Host "No screenshot: $_" }
         Stop-Process $SimHub.Id -Force
     }
     if (Test-Path $Log) { Copy-Item $Log $OutputDir }
@@ -102,10 +104,12 @@ finally {
 if ($Failures.Count -eq 0) {
     $Text = Get-Content $Device -Raw
     $Saved = $Text | ConvertFrom-Json
-    $Mine = @($Saved.Settings.buttons.Profiles | Where-Object Name -eq 'My profile')
+    $Buttons = $Saved.Settings.buttons
+    $Effects = ($Buttons.Profiles | Where-Object ProfileId -eq $ProfileId).LedContainers
     $Checks = [ordered]@{
-        'SimHub saved the device on exit'             = $Text -ne $Seeded
-        'the LED profile and its effect are kept'     = $Mine.Count -eq 1 -and @($Mine[0].LedContainers).Count -eq 1
+        'SimHub saved the device'                     = $Text -ne $Seeded
+        'the LED profile and its effect are kept'     = $Buttons.activeProfileId -eq $ProfileId -and
+            (@($Effects | ForEach-Object { "$($_.ContainerType) $($_.Color) x$($_.LedCount)" }) -join ', ') -eq 'StaticColor Lime x2'
         'the brightness is kept'                      = $Saved.Settings.ledModuleSettings.ButtonsBrightness -eq 65
         'settings from a newer FanaBridge are kept'   = $Saved.Settings.fromANewerFanaBridge -eq 'kept'
         'the device is still switched on'             = $Saved.Enabled -eq $true
