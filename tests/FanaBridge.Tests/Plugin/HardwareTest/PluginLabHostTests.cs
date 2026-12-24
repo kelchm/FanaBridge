@@ -139,8 +139,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 Assert.True(entry.Scenario != null, entry.Name + " did not parse: " + entry.Problem);
                 Assert.Empty(host.Capabilities.Missing(entry.Scenario!));
             }
-            // One for now: the Podium DD's own display. Adding another is a deliberate edit here.
-            Assert.Equal(new[] { "probe-podium-dd-base-display.json" }, bundled.Select(e => e.Name).ToArray());
+            // The Podium DD's own display, and the rim's white LED. Adding another is a deliberate edit here.
+            Assert.Equal(new[] { "probe-podium-dd-base-display.json", "probe-rim-white-led.json" }, bundled.Select(e => e.Name).ToArray());
         }
 
         [Fact]
@@ -272,7 +272,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         [Fact]
         public void The_podium_dd_test_is_for_a_podium_dd1_or_dd2_and_nothing_else()
         {
-            var scenario = BundledScenarios.Load().Single(e => e.Name == "probe-podium-dd-base-display.json").Scenario!;
+            var scenario = Bundled("probe-podium-dd-base-display");
 
             Assert.Equal(new[] { "PDD1", "PDD1_PS4", "PDD2" }, scenario.Wheelbases);
             var host = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root, anyBase: false);
@@ -393,9 +393,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         public void Steps_that_run_by_themselves_are_described_in_a_testers_words()
         {
             var words = new PluginLabHost(Bench.WithWheel(Gt3).Plugin, _root, anyBase: false).Wording;
-            var scenario = BundledScenarios.Load().Single().Scenario!;
-
-            foreach (var step in scenario.Steps.Where(s => !s.IsHuman))
+            foreach (var step in BundledScenarios.Load().SelectMany(e => e.Scenario!.Steps).Where(s => !s.IsHuman))
             {
                 string shown = step.Text ?? words.StepProgress(step);
                 string kind = words.StepKind(step.Type);
@@ -475,10 +473,10 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.True(words.CanSkip(OnlyWaiting));
             Assert.Contains("S to skip it", words.FailureText(OnlyWaiting, StepFailureKind.TimedOut, "x"));
 
-            // Every step of the bundled test that can fail is one that sends, and its own instruction agrees.
+            // Every step of the Podium DD test that can fail is one that sends, and its own instruction agrees.
             // The advice is on the start screen, which comes in two versions: one
             // for a person who had ITM on before the test and one for a person who had it off.
-            var scenario = BundledScenarios.Load().Single().Scenario!;
+            var scenario = Bundled("probe-podium-dd-base-display");
             var firstSend = scenario.Steps.FindIndex(st => st.Type == StepType.Set);
             var starts = scenario.Steps.Take(firstSend).Where(st => st.Type == StepType.Instruct && st.Id.StartsWith("start", StringComparison.Ordinal)).ToList();
             Assert.Equal(2, starts.Count);
@@ -487,12 +485,29 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
                 st => Assert.False(words.CanSkip(st)));
         }
 
-        // The test leaves ITM on. A tester who had it off is told before the
+        private static Scenario Bundled(string name) =>
+            BundledScenarios.Load().Single(e => e.Name == name + ".json").Scenario!;
+
+        // The white LED test ends by putting the light back to how the wheel
+        // powers on, whichever way that is, and writes nothing that is saved.
+        [Fact]
+        public void The_white_light_test_ends_with_the_light_as_the_wheel_powers_on()
+        {
+            var steps = Bundled("probe-rim-white-led").Steps;
+            var end = steps.Skip(steps.Count - 2).ToList();
+
+            Assert.All(end, s => Assert.Equal("rest.white", s.When!.Answer));
+            Assert.Equal("01 F8 09 02 01 00 00 00", end.Single(s => s.When!.Is == "On").Hex);
+            Assert.Equal("01 F8 09 02 00 00 00 00", end.Single(s => s.When!.Not == "On").Hex);
+            Assert.DoesNotContain(steps, s => s.AllowPersistent == true);
+        }
+
+        // The Podium DD test leaves ITM on. A tester who had it off is told before the
         // first command and again at the end, with where to turn it off.
         [Fact]
         public void A_tester_who_had_ITM_off_is_told_twice_that_the_test_leaves_it_on()
         {
-            var steps = BundledScenarios.Load().Single().Scenario!.Steps;
+            var steps = Bundled("probe-podium-dd-base-display").Steps;
             var start = steps.Single(s => s.Id == "startWasOff");
             var end = steps.Last();
 

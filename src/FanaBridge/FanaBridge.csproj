@@ -113,7 +113,8 @@
        own files, so there is one copy of each. The rest of that folder is for
        the maintainer's rig, and some of it saves settings to a wheel. -->
   <ItemGroup>
-    <EmbeddedResource Include="..\..\tools\FanaBridge.HardwareLab\Scenarios\probe-podium-dd-base-display.json"
+    <EmbeddedResource Include="..\..\tools\FanaBridge.HardwareLab\Scenarios\probe-podium-dd-base-display.json;
+                               ..\..\tools\FanaBridge.HardwareLab\Scenarios\probe-rim-white-led.json"
                       LogicalName="FanaBridge.HardwareTest.Scenarios.%(Filename)%(Extension)"
                       Link="HardwareTest\Scenarios\%(Filename)%(Extension)" />
   </ItemGroup>

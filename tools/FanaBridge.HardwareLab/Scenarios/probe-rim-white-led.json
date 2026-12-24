@@ -1,110 +1,127 @@
 {
   "id": "probe-rim-white-led",
-  "title": "Rim white LED: can the host control it?",
-  "description": "Tests what 01 F8 09 02 does on whichever wheel is fitted: whether it switches a single white light, whether one command holds without being repeated, whether the light and the rev LEDs leave each other alone, and what the light does by itself at power-on and after the wheel is removed. Run it once per wheel. SimHub and the Fanatec app must be closed.",
+  "title": "Small White Light on Xbox Wheels",
+  "description": "Checks whether FanaBridge can control the small white light found on some wheels, and where that light is. Most useful on Xbox-compatible wheels and hubs, but any wheel can run it.",
   "mode": "standalone",
   "estimatedMinutes": 5,
 
-  "templates": {
-    "on": [
-      { "type": "set", "id": "on", "output": "raw", "ch": "col01", "title": "White light on", "hex": "01 F8 09 02 01 00 00 00" }
-    ],
-    "off": [
-      { "type": "set", "id": "off", "output": "raw", "ch": "col01", "title": "White light off", "hex": "01 F8 09 02 00 00 00 00" }
-    ],
-    "blink": [
-      { "type": "wait", "id": "ready", "ms": 1500 },
-      { "type": "set", "id": "blink", "output": "raw", "ch": "col01", "title": "White light: three slow blinks, ending off",
-        "hex": "01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00" }
-    ],
-    "opposite-of-rest": [
-      { "type": "set", "id": "on", "when": { "answer": "rest.white", "not": "Lit" }, "output": "raw", "ch": "col01", "title": "White light on (it powers on dark)", "hex": "01 F8 09 02 01 00 00 00" },
-      { "type": "set", "id": "off", "when": { "answer": "rest.white", "is": "Lit" }, "output": "raw", "ch": "col01", "title": "White light off (it powers on lit)", "hex": "01 F8 09 02 00 00 00 00" }
-    ],
-    "back-to-rest": [
-      { "type": "set", "id": "on", "when": { "answer": "rest.white", "is": "Lit" }, "output": "raw", "ch": "col01", "title": "White light on, as it powers on", "hex": "01 F8 09 02 01 00 00 00" },
-      { "type": "set", "id": "off", "when": { "answer": "rest.white", "not": "Lit" }, "output": "raw", "ch": "col01", "title": "White light off, as it powers on", "hex": "01 F8 09 02 00 00 00 00" }
-    ],
-    "look": [
-      {
-        "type": "observe", "id": "look", "text": "{{what}}", "detail": "{{detail}}",
-        "questions": [ { "id": "white", "prompt": "The white light", "answers": ["Lit", "Dark"] } ]
-      }
-    ],
-    "power-cycle": [
-      { "type": "instruct", "id": "power", "title": "Power-cycle the base", "text": "Switch the base off, count to five, and switch it back on.", "detail": "Press Done once it has finished starting. The lab reconnects by itself." },
-      { "type": "readIdentity", "id": "id", "timeoutMs": 60000 },
-      { "type": "wait", "id": "settle", "ms": 3000 }
-    ]
-  },
-
   "steps": [
     {
-      "type": "observe", "id": "setup", "text": "Fit the wheel to test and switch the base on.",
-      "detail": "SimHub and the Fanatec app must be closed.",
-      "questions": [ { "id": "revs", "prompt": "Does this wheel (or its button module) have rev LEDs?", "answers": ["Yes", "No"], "allowOther": false } ]
-    },
-    { "type": "readIdentity", "id": "id-start" },
-
-    { "type": "instruct", "id": "find.watch", "text": "Watch the whole wheel. Something may blink three times after you press Done.", "detail": "On some wheels it may be a small light near the Xbox button, but that is a guess: look everywhere. Backspace on the next screen plays it again." },
-    { "type": "use", "template": "blink", "prefix": "find" },
-    {
-      "type": "observe", "id": "found", "text": "What blinked?", "detail": "Note where it is on the wheel (press N).",
-      "questions": [ { "id": "what", "prompt": "Blinked three times", "answers": ["One small white light", "Nothing"] } ]
-    },
-    { "type": "instruct", "id": "nothing", "when": { "answer": "found.what", "is": "Nothing" }, "stop": true, "text": "This wheel shows no response to the command.", "detail": "That is a result too. Press Esc to stop; the answers so far are kept." },
-
-    { "type": "use", "template": "power-cycle", "prefix": "rest" },
-    {
-      "type": "observe", "id": "rest", "text": "Look at the light that blinked. The lab has not switched it since the base came back on.",
-      "questions": [ { "id": "white", "prompt": "The white light", "answers": ["Lit", "Dark"] } ]
-    },
-
-    { "type": "use", "template": "on", "prefix": "hold-on" },
-    { "type": "wait", "id": "hold-on.wait", "ms": 10000 },
-    { "type": "use", "template": "look", "prefix": "hold-on", "with": { "what": "Switched on once, ten seconds ago.", "detail": "If it lit and then went out, choose Dark and add a note." } },
-    { "type": "use", "template": "off", "prefix": "hold-off" },
-    { "type": "wait", "id": "hold-off.wait", "ms": 10000 },
-    { "type": "use", "template": "look", "prefix": "hold-off", "with": { "what": "Switched off once, ten seconds ago.", "detail": "If it went out and then came back, choose Lit and add a note." } },
-
-    { "type": "set", "id": "revs.col03", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "revLeds", "color": "#00FF00", "count": 9 },
-    { "type": "set", "id": "revs.legacy", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "legacyRev", "leds": [true, true, true, true, true, true, true, true, true] },
-    {
-      "type": "observe", "id": "revs-lit", "when": { "answer": "setup.revs", "is": "Yes" }, "text": "Lit the rev LEDs with the white light switched off.", "detail": "A strip on the base may light as well. Answer for the wheel.",
+      "type": "observe",
+      "id": "setup",
+      "text": "Confirm your setup",
+      "detail": "Attach the wheel you want to test and turn the wheelbase on in PC mode.",
       "questions": [
-        { "id": "revs", "prompt": "The wheel's rev LEDs", "answers": ["Lit", "Dark"] },
-        { "id": "white", "prompt": "The white light", "answers": ["Dark", "Lit"] }
+        { "id": "revs", "prompt": "Does your wheel have rev LEDs (a row or strip of lights that follows engine speed)?", "answers": ["Yes", "No"], "allowOther": false }
       ]
     },
-    { "type": "instruct", "id": "revs-watch", "when": { "answer": "setup.revs", "is": "Yes" }, "text": "Watch the rev LEDs. The white light blinks three times after you press Done." },
+    { "type": "readIdentity", "id": "who" },
+    {
+      "type": "instruct",
+      "id": "start",
+      "text": "Ready to start — watch the whole wheel",
+      "detail": "A small white light may blink three times shortly after you press Done. It could be beside the Xbox button, but look everywhere.\n\n• Close the Fanatec App and FanaLab first.\n\n• This test switches lights on and off and changes no tuning settings. You'll be asked to power-cycle the wheelbase twice.\n\n• If you stop early, the white light may be left on or off.\n\n• If a step fails, press Retry once. If it still fails, press Stop (Esc) and send what you have. Photos of the light are always welcome."
+    },
+    { "type": "wait", "id": "find.ready", "ms": 1500 },
+    { "type": "set", "id": "find.blink", "output": "raw", "ch": "col01", "title": "White light: three blinks, ending off",
+      "hex": "01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00" },
+    {
+      "type": "observe",
+      "id": "found",
+      "text": "What blinked?",
+      "detail": "If a light somewhere else blinked, choose Something else and say where it is. To see it again, press Backspace and then Done.",
+      "questions": [
+        { "id": "what", "prompt": "Blinked three times", "answers": ["One white light beside the Xbox button", "Nothing"] }
+      ]
+    },
+    {
+      "type": "instruct",
+      "id": "nothing",
+      "when": { "answer": "found.what", "is": "Nothing" },
+      "stop": true,
+      "text": "Your wheel didn't respond — that's a useful result",
+      "detail": "There's nothing more to test on this wheel. Press Stop (Esc), then save and send your results so we know this wheel doesn't have the light."
+    },
+
+    { "type": "instruct", "id": "rest.power", "text": "Turn the wheelbase off, wait five seconds, then turn it back on", "detail": "Leave the wheel attached. Press Done once the wheelbase has finished starting." },
+    { "type": "readIdentity", "id": "rest.who", "timeoutMs": 60000 },
+    { "type": "wait", "id": "rest.settle", "ms": 3000 },
+    {
+      "type": "observe",
+      "id": "rest",
+      "text": "Look at the light that blinked",
+      "detail": "This test hasn't switched it since the wheelbase came back on.",
+      "questions": [ { "id": "white", "prompt": "The light is now", "answers": ["On", "Off"] } ]
+    },
+
+    { "type": "set", "id": "hold-on.set", "output": "raw", "ch": "col01", "title": "White light on", "hex": "01 F8 09 02 01 00 00 00" },
+    { "type": "wait", "id": "hold-on.wait", "ms": 10000 },
+    {
+      "type": "observe",
+      "id": "hold-on",
+      "text": "Turned the light on ten seconds ago",
+      "questions": [ { "id": "white", "prompt": "The light is now", "answers": ["On", "Off", "Came on, then went off"] } ]
+    },
+    { "type": "set", "id": "hold-off.set", "output": "raw", "ch": "col01", "title": "White light off", "hex": "01 F8 09 02 00 00 00 00" },
+    { "type": "wait", "id": "hold-off.wait", "ms": 10000 },
+    {
+      "type": "observe",
+      "id": "hold-off",
+      "text": "Turned the light off ten seconds ago",
+      "questions": [ { "id": "white", "prompt": "The light is now", "answers": ["Off", "On", "Went off, then came back on"] } ]
+    },
+
+    { "type": "set", "id": "revs-lit.col03", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "revLeds", "color": "#00FF00", "count": 9 },
+    { "type": "set", "id": "revs-lit.col01", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "legacyRev", "leds": [true, true, true, true, true, true, true, true, true] },
+    {
+      "type": "observe",
+      "id": "revs-lit",
+      "when": { "answer": "setup.revs", "is": "Yes" },
+      "text": "Turned on all the rev LEDs",
+      "detail": "Rev LEDs on the wheelbase itself may light up too. Answer for the wheel only.",
+      "questions": [
+        { "id": "revs", "prompt": "The wheel's rev LEDs", "answers": ["On", "Off"] },
+        { "id": "white", "prompt": "The small white light", "answers": ["Off", "On"] }
+      ]
+    },
+    { "type": "instruct", "id": "revs-watch", "when": { "answer": "setup.revs", "is": "Yes" }, "text": "Now watch the wheel's rev LEDs", "detail": "The small white light blinks three times after you press Done, then stays on. We want to know whether the rev LEDs react." },
     { "type": "wait", "id": "revs-blink.ready", "when": { "answer": "setup.revs", "is": "Yes" }, "ms": 1500 },
-    { "type": "set", "id": "revs-blink.blink", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "raw", "ch": "col01", "title": "White light: three slow blinks, ending on",
+    { "type": "set", "id": "revs-blink.blink", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "raw", "ch": "col01", "title": "White light: three blinks, then on",
       "hex": "01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00|wait 700|01 F8 09 02 00 00 00 00|wait 700|01 F8 09 02 01 00 00 00" },
     {
-      "type": "observe", "id": "revs-during", "when": { "answer": "setup.revs", "is": "Yes" }, "text": "What did the rev LEDs do while the white light blinked?",
-      "questions": [ { "id": "revs", "prompt": "The wheel's rev LEDs", "answers": ["No change", "Blinked too", "Went dark and stayed dark"] } ]
+      "type": "observe",
+      "id": "revs-during",
+      "when": { "answer": "setup.revs", "is": "Yes" },
+      "text": "What did the rev LEDs do while the white light blinked?",
+      "questions": [ { "id": "revs", "prompt": "The wheel's rev LEDs", "answers": ["Stayed on", "Blinked too", "Went off and stayed off", "Were already off"] } ]
     },
     { "type": "blank", "id": "revs-off.col03", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "revLeds" },
-    { "type": "blank", "id": "revs-off.legacy", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "legacyRev" },
+    { "type": "blank", "id": "revs-off.col01", "when": { "answer": "setup.revs", "is": "Yes" }, "output": "legacyRev" },
     {
-      "type": "observe", "id": "revs-cleared", "when": { "answer": "setup.revs", "is": "Yes" }, "text": "Turned the rev LEDs off with the white light switched on.",
+      "type": "observe",
+      "id": "revs-cleared",
+      "when": { "answer": "setup.revs", "is": "Yes" },
+      "text": "Turned the rev LEDs off",
       "questions": [
-        { "id": "white", "prompt": "The white light", "answers": ["Lit", "Dark"] },
-        { "id": "revs", "prompt": "The wheel's rev LEDs", "answers": ["Dark", "Lit"] }
+        { "id": "white", "prompt": "The small white light", "answers": ["On", "Off"] },
+        { "id": "revs", "prompt": "The wheel's rev LEDs", "answers": ["Off", "On"] }
       ]
     },
 
-    { "type": "use", "template": "opposite-of-rest", "prefix": "reseat-set" },
-    { "type": "instruct", "id": "reseat", "title": "Remove and refit the wheel", "text": "Pull the wheel off the base, then put it straight back.", "detail": "Leave the base on. Press Done once the wheel is back." },
-    { "type": "readIdentity", "id": "id-reseat" },
-    { "type": "wait", "id": "reseat.settle", "ms": 3000 },
-    { "type": "use", "template": "look", "prefix": "reseat", "with": { "what": "Look at the white light after the refit.", "detail": "Before the wheel came off, the lab set the light to the opposite of how it powers on." } },
+    { "type": "set", "id": "saved.on", "when": { "answer": "rest.white", "not": "On" }, "output": "raw", "ch": "col01", "title": "White light on (it starts up off)", "hex": "01 F8 09 02 01 00 00 00" },
+    { "type": "set", "id": "saved.off", "when": { "answer": "rest.white", "is": "On" }, "output": "raw", "ch": "col01", "title": "White light off (it starts up on)", "hex": "01 F8 09 02 00 00 00 00" },
+    { "type": "instruct", "id": "saved.power", "text": "Turn the wheelbase off and on once more", "detail": "Wait five seconds before turning it back on, and leave the wheel attached. Press Done once the wheelbase has finished starting." },
+    { "type": "readIdentity", "id": "saved.who", "timeoutMs": 60000 },
+    { "type": "wait", "id": "saved.settle", "ms": 3000 },
+    {
+      "type": "observe",
+      "id": "saved",
+      "text": "Look at the small white light again",
+      "detail": "This is the last question. It shows whether the wheel remembers the light's setting.",
+      "questions": [ { "id": "white", "prompt": "The light is now", "answers": ["On", "Off"] } ]
+    },
 
-    { "type": "use", "template": "opposite-of-rest", "prefix": "cycle-set" },
-    { "type": "use", "template": "power-cycle", "prefix": "cycle" },
-    { "type": "use", "template": "look", "prefix": "cycle", "with": { "what": "Look at the white light after the power cycle.", "detail": "Before the base went off, the lab set the light to the opposite of how it powers on." } },
-
-    { "type": "use", "template": "back-to-rest", "prefix": "end" },
-    { "type": "instruct", "id": "end", "text": "That's the session. Press Done to save it.", "detail": "To test another wheel, fit it and run this again." }
+    { "type": "set", "id": "end.on", "when": { "answer": "rest.white", "is": "On" }, "output": "raw", "ch": "col01", "title": "White light back on, as it starts up", "hex": "01 F8 09 02 01 00 00 00" },
+    { "type": "set", "id": "end.off", "when": { "answer": "rest.white", "not": "On" }, "output": "raw", "ch": "col01", "title": "White light back off, as it starts up", "hex": "01 F8 09 02 00 00 00 00" }
   ]
 }
