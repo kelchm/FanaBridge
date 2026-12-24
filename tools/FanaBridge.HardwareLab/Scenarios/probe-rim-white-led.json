@@ -51,7 +51,7 @@
       "id": "rest",
       "text": "Look at the light that blinked",
       "detail": "This test hasn't switched it since the wheelbase came back on.",
-      "questions": [ { "id": "white", "prompt": "The light is now", "answers": ["On", "Off"] } ]
+      "questions": [ { "id": "white", "prompt": "The light is now", "answers": ["On", "Off"], "allowOther": false } ]
     },
 
     { "type": "set", "id": "hold-on.set", "output": "raw", "ch": "col01", "title": "White light on", "hex": "01 F8 09 02 01 00 00 00" },

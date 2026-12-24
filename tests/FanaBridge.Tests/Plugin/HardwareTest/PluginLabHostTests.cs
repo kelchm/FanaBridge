@@ -496,6 +496,8 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             var steps = Bundled("probe-rim-white-led").Steps;
             var end = steps.Skip(steps.Count - 2).ToList();
 
+            // What is sent depends on this answer, so it is one or the other.
+            Assert.Equal(new[] { "On", "Off" }, steps.Single(s => s.Id == "rest").Questions.Single().AllAnswers);
             Assert.All(end, s => Assert.Equal("rest.white", s.When!.Answer));
             Assert.Equal("01 F8 09 02 01 00 00 00", end.Single(s => s.When!.Is == "On").Hex);
             Assert.Equal("01 F8 09 02 00 00 00 00", end.Single(s => s.When!.Not == "On").Hex);
