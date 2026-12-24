@@ -161,14 +161,14 @@
                          txtUpdateTitle.Text would wipe the inline hyperlink.
                          Driven entirely by UpdateUpdateBanner from
                          UpdateService snapshots. -->
-                    <!-- Shown when SimHub is older than this build supports
-                         (UpdateSimHubNotice). Same shape as the update banner
-                         below it. -->
+                    <!-- Shown when SimHub has none of FanaBridge's devices, or is
+                         older than this build supports (UpdateSimHubNotice).
+                         Same shape as the update banner below it. -->
                     <Border x:Name="borderSimHubAlert" Visibility="Collapsed"
                             Background="#1AFFCC00" BorderBrush="#FFCC00" BorderThickness="1"
                             CornerRadius="4" Padding="12,8" Margin="0,2,0,10">
                         <StackPanel>
-                            <TextBlock Text="SimHub update needed" Foreground="#FFEEBB" FontSize="12"
+                            <TextBlock x:Name="txtSimHubAlertTitle" Foreground="#FFEEBB" FontSize="12"
                                        FontWeight="SemiBold" TextWrapping="Wrap" />
                             <TextBlock x:Name="txtSimHubAlertDetail" Foreground="#FFEEBB" Opacity="0.7"
                                        FontSize="11" TextWrapping="Wrap" Margin="0,3,0,0" />

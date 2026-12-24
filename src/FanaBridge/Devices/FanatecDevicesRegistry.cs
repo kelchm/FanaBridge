@@ -2,11 +2,14 @@
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
+using System.Runtime.CompilerServices;
 using FanaBridge.Core.Devices;
 using FanaBridge.Core.Devices.Profiles;
+using FanaBridge.Logging;
 using FanaBridge.Settings;
 using FanaBridge.UI.Devices;
 using FanaBridge.Updater;
+using SimHub.Plugins;
 using SimHub.Plugins.Devices;
 
 namespace FanaBridge.Devices
@@ -43,8 +46,59 @@ namespace FanaBridge.Devices
             string.IsNullOrEmpty(assemblyLocation) ? "" : Path.GetDirectoryName(assemblyLocation) ?? "",
             UpdatePackage.LogosDirName);
 
-        public IEnumerable<DeviceDescriptor> GetDevices() =>
-            GetDevices(() => FanatecPlugin.Instance);
+        /// <summary>Why SimHub has none of FanaBridge's devices, in words for the user, or null when it has them.</summary>
+        internal static string Problem { get; set; }
+
+        /// <summary>
+        /// SimHub collects every brand's devices in one go, and rejects them all
+        /// if one registry throws or two devices share an id. So whatever goes
+        /// wrong here may only cost FanaBridge's own devices. SimHub keeps the
+        /// settings of devices it doesn't know, so nothing is lost for good.
+        /// </summary>
+        public IEnumerable<DeviceDescriptor> GetDevices()
+        {
+            Exception failure = null;
+            try
+            {
+                Problem = null;
+                if (!IsFoundTwice())
+                    return ListDevices();
+                Problem = "SimHub found more than one FanaBridge .dll file in its folder, so your Fanatec devices "
+                    + "aren't listed on SimHub's Devices page. Close SimHub, delete any extra copy (such as "
+                    + "FanaBridge (1).dll) so only FanaBridge.dll remains, and start SimHub again. "
+                    + "Your device settings are kept.";
+            }
+            catch (Exception ex)
+            {
+                failure = ex;
+                Problem = "FanaBridge couldn't build its device list, so your Fanatec devices aren't listed on "
+                    + "SimHub's Devices page. Try updating SimHub and FanaBridge, or check SimHub's log for the "
+                    + "reason and report it using \"Copy Debug Info\" and \"Open a GitHub Issue\". "
+                    + "Your device settings are kept.";
+            }
+
+            LastResortLog.Error("FanatecDevicesRegistry: No devices registered. " + Problem, failure);
+            return new DeviceDescriptor[0];
+        }
+
+        // Out of line so that a library SimHub refuses to load for FanaBridge
+        // fails inside the try above.
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private IEnumerable<DeviceDescriptor> ListDevices() => GetDevices(() => FanatecPlugin.Instance);
+
+        /// <summary>
+        /// Whether a second DLL in SimHub's folder is also FanaBridge, whatever
+        /// its file name. SimHub then loads one of them and lists its types once
+        /// per file, so every device would be registered twice.
+        /// </summary>
+        private static bool IsFoundTwice()
+        {
+            try { return CountCopies() > 1; }
+            catch (Exception) { return false; }
+        }
+
+        [MethodImpl(MethodImplOptions.NoInlining)]
+        private static int CountCopies() => PluginFinder.GetUserPlugins().Count(p => p == typeof(FanatecPlugin));
 
         /// <summary>Test seam: registration against a given plugin generation.</summary>
         internal IEnumerable<DeviceDescriptor> GetDevices(Func<FanatecPlugin> resolvePlugin) =>

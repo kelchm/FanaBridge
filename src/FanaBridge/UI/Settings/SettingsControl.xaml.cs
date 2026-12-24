@@ -214,7 +214,9 @@ namespace FanaBridge.UI.Settings
         {
             if (Plugin == null || txtControlMapperStatus == null) return;
 
-            if (!Plugin.Settings.EnableControlMapperIntegration)
+            // No settings yet if Init failed early. SimHub shows the page anyway,
+            // and it has to get as far as the notice that says what is wrong.
+            if (Plugin.Settings?.EnableControlMapperIntegration != true)
             {
                 txtControlMapperStatus.Visibility = Visibility.Collapsed;
                 return;
@@ -333,15 +335,23 @@ namespace FanaBridge.UI.Settings
 
         private void UpdateSimHubNotice()
         {
-            if (!SimHubHost.IsTooOld)
+            if (FanatecDevicesRegistry.Problem != null)
+            {
+                txtSimHubAlertTitle.Text = "Fanatec devices not loaded";
+                txtSimHubAlertDetail.Text = FanatecDevicesRegistry.Problem;
+            }
+            else if (SimHubHost.IsTooOld)
+            {
+                txtSimHubAlertTitle.Text = "SimHub update needed";
+                txtSimHubAlertDetail.Text = "FanaBridge " + BuildIdentity.Version + " requires SimHub "
+                    + BuildIdentity.MinimumSimHubVersion + " or later — you have " + SimHubHost.Version
+                    + ". Some features won't work until you update SimHub.";
+            }
+            else
             {
                 borderSimHubAlert.Visibility = Visibility.Collapsed;
                 return;
             }
-
-            txtSimHubAlertDetail.Text = "FanaBridge " + BuildIdentity.Version + " requires SimHub "
-                + BuildIdentity.MinimumSimHubVersion + " or later — you have " + SimHubHost.Version
-                + ". Some features won't work until you update SimHub.";
             borderSimHubAlert.Visibility = Visibility.Visible;
         }
 
@@ -851,8 +861,10 @@ namespace FanaBridge.UI.Settings
                 // Not added. Restarting only helps when SimHub doesn't have
                 // this profile's device to add yet, e.g. the first profile for
                 // a wheel, made in the wizard this session. Otherwise the
-                // add-device prompt covers it.
-                string awaiting = DeviceAwaitingRestart(isConnected, snap);
+                // add-device prompt covers it, or the notice that SimHub has no
+                // devices from FanaBridge at all.
+                string awaiting = FanatecDevicesRegistry.Problem == null
+                    ? DeviceAwaitingRestart(isConnected, snap) : null;
                 if (awaiting == null)
                 {
                     txtRestartNotice.Visibility = Visibility.Collapsed;
