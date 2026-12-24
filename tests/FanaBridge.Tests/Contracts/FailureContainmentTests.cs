@@ -109,7 +109,12 @@ namespace FanaBridge.Tests.Contracts
 
         private static T InOwnDomain<T>(Func<HostSide, T> use)
         {
-            var domain = AppDomain.CreateDomain("SimHub", null, new AppDomainSetup { ApplicationBase = BuildFolder });
+            var domain = AppDomain.CreateDomain("SimHub", null, new AppDomainSetup
+            {
+                ApplicationBase = BuildFolder,
+                // Or it gets the test runner's, whose library versions change with the .NET SDK.
+                ConfigurationFile = AppDomain.CurrentDomain.SetupInformation.ConfigurationFile,
+            });
             try
             {
                 return use((HostSide)domain.CreateInstanceAndUnwrap(
