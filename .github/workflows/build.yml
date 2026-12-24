@@ -29,7 +29,7 @@ on:
         default: ''
     outputs:
       released-references:
-        description: 'Latest release reference check for a SimHub update, empty if unavailable'
+        description: 'What the latest release check found, as a sentence for the SimHub update PR. Empty if not checked.'
         value: ${{ jobs.build.outputs.released-references }}
       artifact-name:
         description: 'Name of the uploaded build artifact'
@@ -230,8 +230,10 @@ jobs:
           try {
             $Zip = "$env:RUNNER_TEMP\released.zip"
             $Dll = "$env:RUNNER_TEMP\FanaBridge.dll"
-            gh release download --repo "$env:GITHUB_REPOSITORY" --pattern 'FanaBridge-*.zip' --output $Zip
-            if ($LASTEXITCODE) { throw 'No release or download failed.' }
+            $Tag = gh release view --repo "$env:GITHUB_REPOSITORY" --json tagName --jq .tagName
+            if ($LASTEXITCODE) { throw 'No release found.' }
+            gh release download $Tag --repo "$env:GITHUB_REPOSITORY" --pattern 'FanaBridge-*.zip' --output $Zip
+            if ($LASTEXITCODE) { throw "Could not download $Tag." }
             $Archive = [IO.Compression.ZipFile]::OpenRead($Zip)
             try {
               [IO.Compression.ZipFileExtensions]::ExtractToFile($Archive.GetEntry('FanaBridge.dll'), $Dll)
@@ -240,10 +242,11 @@ jobs:
             & "tests\FanaBridge.ArtifactSmoke\bin\$env:CONFIGURATION\FanaBridge.ArtifactSmoke.exe" `
               $Dll "$env:RUNNER_TEMP\simhub-install" --references-only
             if ($LASTEXITCODE -eq 0) {
-              'result=resolved' >> $env:GITHUB_OUTPUT
+              "result=FanaBridge $Tag still finds the SimHub members it was compiled against." >> $env:GITHUB_OUTPUT
             } elseif ($LASTEXITCODE -eq 1) {
-              'result=missing' >> $env:GITHUB_OUTPUT
-              Write-Host '::warning::Review missing references above and release a compatible FanaBridge before users update SimHub.'
+              $Problem = "FanaBridge $Tag has missing references. Release a compatible build before users update SimHub."
+              "result=**$Problem** The run above lists them." >> $env:GITHUB_OUTPUT
+              Write-Host "::warning::$Problem"
             } else { throw 'Reference check could not complete.' }
           } catch {
             Write-Host "::warning::Released DLL not checked. $_"

@@ -125,11 +125,7 @@ jobs:
               echo "    \`FanaBridgeVariantProvider.StockWheelSuffixOverrides\` and \`FanatecDeviceTables\`"
               echo "    for new wheel ids, and push the result to this branch."
             fi
-            case "$released" in
-              resolved) echo "- Latest FanaBridge release: compiled references resolved against SimHub $candidate." ;;
-              missing) echo "- **Latest FanaBridge release has missing references.** Review the log above and release a compatible build before users update SimHub." ;;
-              *) echo "- Latest FanaBridge release: **not checked**, see the run above. To check it locally: \`FanaBridge.ArtifactSmoke.exe <released FanaBridge.dll> <SimHub dir> --references-only\`." ;;
-            esac
+            echo "- Latest release: ${released:-**not checked**, see the run above. To check it locally: \`FanaBridge.ArtifactSmoke.exe <released FanaBridge.dll> <SimHub dir> --references-only\`.}"
             echo
             echo "> Note: PRs opened by GITHUB_TOKEN don't trigger CI; validation above ran pre-merge"
             echo "> against main. Close and reopen this PR (or push to it) to run normal CI checks."

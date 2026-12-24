@@ -120,8 +120,9 @@ namespace FanaBridge.Tests.Contracts
 
         private static void AssertBothRead(string expected, FanatecPlugin plugin, string source)
         {
-            ReadThroughSimHub(plugin).ProfileOverrides.TryGetValue("CSLSWGT3", out string? simHubs);
+            // Ours first: SimHub might repair a file it had to read from a backup.
             PersistedPluginSettings.ReadProfileOverrides().TryGetValue("CSLSWGT3", out string? direct);
+            ReadThroughSimHub(plugin).ProfileOverrides.TryGetValue("CSLSWGT3", out string? simHubs);
 
             Assert.True(simHubs == expected && direct == expected,
                 $"Reading {source}: expected profile '{expected}', SimHub read '{simHubs}', " +

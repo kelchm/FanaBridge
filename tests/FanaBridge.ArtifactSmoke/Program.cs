@@ -36,8 +36,9 @@ namespace FanaBridge.ArtifactSmoke
         [STAThread]
         private static int Main(string[] args)
         {
-            bool referencesOnly = args.Length == 3 && args[2] == "--references-only";
-            if (args.Length < 1 || (args.Length > 2 && !referencesOnly))
+            bool referencesOnly = args.Contains("--references-only");
+            args = args.Where(a => a != "--references-only").ToArray();
+            if (args.Length < 1 || args.Length > 2)
             {
                 Console.Error.WriteLine("Usage: FanaBridge.ArtifactSmoke.exe <merged FanaBridge.dll> [SimHub dir] [--references-only]");
                 return 2;
