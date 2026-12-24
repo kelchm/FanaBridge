@@ -338,3 +338,23 @@ jobs:
         shell: pwsh
         timeout-minutes: 5
         run: artifact-check\FanaBridge.ArtifactSmoke.exe packaged\FanaBridge.dll "$env:RUNNER_TEMP\simhub-install"
+
+      # The only check that starts SimHub. Its window, timing and first-run
+      # questions are not ours to control, so a failure only warns.
+      - name: Run SimHub with the packaged DLL
+        id: host
+        continue-on-error: true
+        timeout-minutes: 8
+        shell: pwsh
+        run: |
+          ./scripts/smoke-simhub-host.ps1 -SimHubDir "$env:RUNNER_TEMP\simhub-install" `
+            -PluginDll packaged\FanaBridge.dll -OutputDir host-output
+
+      - name: Upload SimHub's log
+        if: steps.host.outcome == 'failure'
+        uses: actions/upload-artifact@v7
+        with:
+          name: simhub-log-${{ inputs.artifact-label }}
+          path: host-output/
+          retention-days: 30
+          if-no-files-found: ignore
