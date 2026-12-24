@@ -5,11 +5,6 @@ on:
     tags:
       - 'v*'
   workflow_dispatch:
-    inputs:
-      dry_run:
-        description: 'Dry run — build and package without creating a GitHub Release'
-        type: boolean
-        default: true
 
 permissions:
   contents: write
@@ -31,45 +26,13 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - name: Download build artifact
+      - name: Download checked release assets
         uses: actions/download-artifact@v8
         with:
-          name: ${{ needs.build.outputs.artifact-name }}
-          path: staging/
+          name: release-assets
+          path: dist/
 
-      - name: Verify tag matches artifact version
-        # Only meaningful on tag-triggered runs; skip on manual workflow_dispatch (no tag available).
-        if: github.event_name != 'workflow_dispatch'
-        run: |
-          artifact_name="${{ needs.build.outputs.artifact-name }}"
-          # Extract version from artifact name: FanaBridge-0.1.0 -> 0.1.0
-          artifact_version="${artifact_name#FanaBridge-}"
-          # Expected version is the tag without the leading 'v'
-          tag_version="${{ github.ref_name }}"
-          tag_version="${tag_version#v}"
-          if [[ "$artifact_version" != "$tag_version" ]]; then
-            echo "::error::Tag '${{ github.ref_name }}' does not match artifact version '$artifact_version'. Update VersionPrefix in Directory.Build.props first."
-            exit 1
-          fi
-          echo "Version check passed: $artifact_version"
-
-      - name: Create release zip
-        run: |
-          artifact_name="${{ needs.build.outputs.artifact-name }}"
-          mkdir -p dist
-          cd staging
-          zip -r "../dist/${artifact_name}.zip" .
-          echo "Created dist/${artifact_name}.zip"
-          ls -lh "../dist/${artifact_name}.zip"
-
-      - name: Write release manifest
-        shell: pwsh
-        env:
-          ARTIFACT_NAME: ${{ needs.build.outputs.artifact-name }}
-        run: ./scripts/write-release-manifest.ps1 -ZipPath "dist/$env:ARTIFACT_NAME.zip"
-
-      - name: Extract release notes
-        id: notes
+      - name: Verify tag and extract release notes
         shell: pwsh
         env:
           ARTIFACT_NAME: ${{ needs.build.outputs.artifact-name }}
@@ -77,29 +40,26 @@ jobs:
           REF_NAME: ${{ github.ref_name }}
           REPOSITORY: ${{ github.repository }}
         run: |
-          $tag = if ($env:EVENT_NAME -eq 'workflow_dispatch') {
-            "v$($env:ARTIFACT_NAME -replace '^FanaBridge-', '')"
-          } else {
-            $env:REF_NAME
+          $tag = "v$($env:ARTIFACT_NAME -replace '^FanaBridge-', '')"
+          if ($env:EVENT_NAME -eq 'push' -and $env:REF_NAME -cne $tag) {
+            throw "Tag '$env:REF_NAME' does not match '$tag'. Update VersionPrefix in Directory.Build.props first."
           }
-          "tag=$tag" >> $env:GITHUB_OUTPUT
           ./scripts/extract-release-notes.ps1 `
             -Tag $tag `
             -OutputPath "dist/release-notes.md" `
             -Repository $env:REPOSITORY
 
       - name: Create GitHub Release
-        if: ${{ !inputs.dry_run }}
+        if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          RELEASE_TAG: ${{ steps.notes.outputs.tag }}
+          RELEASE_TAG: ${{ github.ref_name }}
+          ARTIFACT_NAME: ${{ needs.build.outputs.artifact-name }}
         run: |
           if [[ -s dist/release-notes.md ]]; then
-            gh release create "$RELEASE_TAG" dist/*.zip dist/*.json \
-              --title "FanaBridge $RELEASE_TAG" \
-              --notes-file dist/release-notes.md
+            notes=(--notes-file dist/release-notes.md)
           else
-            gh release create "$RELEASE_TAG" dist/*.zip dist/*.json \
-              --title "FanaBridge $RELEASE_TAG" \
-              --generate-notes
+            notes=(--generate-notes)
           fi
+          gh release create "$RELEASE_TAG" --verify-tag "dist/$ARTIFACT_NAME.zip" "dist/$ARTIFACT_NAME.json" \
+            --title "FanaBridge $RELEASE_TAG" "${notes[@]}"
