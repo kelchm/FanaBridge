@@ -8,6 +8,7 @@ using System.Reflection;
 using System.Resources;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Xml.Linq;
 
 namespace FanaBridge.ArtifactSmoke
 {
@@ -70,6 +71,7 @@ namespace FanaBridge.ArtifactSmoke
             Check("Merged assembly", () => LoadMerged(merged));
             if (_plugin != null)
             {
+                Check("Library versions", CheckLibraryVersions);
                 Check("Plugin entry type", CheckPluginEntry);
                 Check("Control Mapper members", CheckControlMapperMembers);
                 Check("Built-in wheel profiles", CheckProfiles);
@@ -108,6 +110,50 @@ namespace FanaBridge.ArtifactSmoke
 
         // ── Checks ───────────────────────────────────────────────────────
 
+        private static string CheckLibraryVersions()
+        {
+            var refused = RefusedLibraries(_plugin!).ToList();
+            if (refused.Count > 0)
+                throw new SmokeFailure(string.Join("; ", refused));
+            return "SimHub would load every library the artifact asks for";
+        }
+
+        /// <summary>
+        /// The signed libraries SimHub ships in another version than the plugin was
+        /// compiled against, after the redirects in SimHub's own configuration.
+        /// Windows refuses to load those in SimHub. This process doesn't: it takes
+        /// whatever version the install has (see <see cref="Resolve"/>).
+        /// </summary>
+        private static IEnumerable<string> RefusedLibraries(Assembly plugin)
+        {
+            XNamespace ns = "urn:schemas-microsoft-com:asm.v1";
+            var redirects = XDocument.Load(Path.Combine(_simHubDir, "SimHubWPF.exe.config"))
+                .Descendants(ns + "dependentAssembly")
+                .Where(d => d.Element(ns + "bindingRedirect") != null)
+                .ToLookup(d => (string)d.Element(ns + "assemblyIdentity").Attribute("name"), d => d.Element(ns + "bindingRedirect"),
+                    StringComparer.OrdinalIgnoreCase);
+
+            foreach (var wanted in plugin.GetReferencedAssemblies())
+            {
+                string path = Path.Combine(_simHubDir, wanted.Name + ".dll");
+                if (wanted.GetPublicKeyToken().Length == 0 || !File.Exists(path))
+                    continue;
+
+                Version version = wanted.Version;
+                foreach (var redirect in redirects[wanted.Name])
+                {
+                    var range = ((string)redirect.Attribute("oldVersion")).Split('-').Select(Version.Parse).ToList();
+                    if (wanted.Version >= range.First() && wanted.Version <= range.Last())
+                        version = Version.Parse((string)redirect.Attribute("newVersion"));
+                }
+
+                Version shipped = AssemblyName.GetAssemblyName(path).Version;
+                if (version != shipped)
+                    yield return $"SimHub would not load {wanted.Name} for this build: it was compiled against " +
+                                 $"{wanted.Version}, this SimHub ships {shipped}";
+            }
+        }
+
         // Finds what SimHub removed, renamed or changed the signature of. A
         // member that only became non-public still resolves, so it is missed.
         private static int CheckReferences(string merged)
@@ -118,7 +164,7 @@ namespace FanaBridge.ArtifactSmoke
                 if (_plugin.GetName().Name != "FanaBridge")
                     throw new SmokeFailure("expected FanaBridge.dll");
 
-                var missing = new HashSet<string>();
+                var missing = new HashSet<string>(RefusedLibraries(_plugin));
                 // Loading concrete types checks their interface and abstract slots.
                 try { _plugin.GetTypes(); }
                 catch (ReflectionTypeLoadException ex)
@@ -479,8 +525,8 @@ namespace FanaBridge.ArtifactSmoke
                 return null;
             }
 
-            // SimHub's own assemblies, at whatever version the install ships
-            // (SimHub's host config would redirect them the same way).
+            // SimHub's own assemblies, at whatever version the install ships.
+            // SimHub itself is stricter: RefusedLibraries checks that.
             foreach (string ext in new[] { ".dll", ".exe" })
             {
                 string path = Path.Combine(_simHubDir, name + ext);

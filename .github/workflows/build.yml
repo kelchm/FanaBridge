@@ -32,7 +32,7 @@ on:
         description: 'What the latest release check found, as a sentence for the SimHub update PR. Empty if not checked.'
         value: ${{ jobs.build.outputs.released-references }}
       artifact-name:
-        description: 'Name of the uploaded build artifact'
+        description: 'Name of the uploaded build artifact. Empty unless built on the oldest supported SimHub.'
         value: ${{ jobs.build.outputs.artifact-name }}
 
 permissions:
@@ -68,8 +68,12 @@ jobs:
             Write-Error "Invalid SimHub version '$Version'."
             exit 1
           }
-          "SIMHUB_VERSION=$Version" | Out-File -FilePath $env:GITHUB_ENV -Append
-          Write-Host "Building against SimHub $Version"
+          # Only a DLL built on the oldest supported SimHub is packaged. SimHub
+          # loads a plugin built against older libraries than it ships, never newer
+          # ones, and a FanaBridge that can't load costs users every brand's devices.
+          $Shippable = $Version -eq (Get-Content .simhub-min-version -Raw).Trim()
+          "SIMHUB_VERSION=$Version", "SHIPPABLE=$Shippable" | Out-File -FilePath $env:GITHUB_ENV -Append
+          Write-Host "Building against SimHub $Version (packaged: $Shippable)"
 
       - name: Cache SimHub install directory
         id: cache-simhub-install
@@ -319,6 +323,7 @@ jobs:
 
       - name: Package artifact
         id: package
+        if: env.SHIPPABLE == 'True'
         shell: pwsh
         env:
           # Via env, not template expansion — see the Build step.
@@ -364,6 +369,7 @@ jobs:
           Write-Host "Artifact: $ArtifactName"
 
       - name: Upload artifact
+        if: env.SHIPPABLE == 'True'
         uses: actions/upload-artifact@v7
         with:
           name: ${{ steps.package.outputs.artifact-name }}
