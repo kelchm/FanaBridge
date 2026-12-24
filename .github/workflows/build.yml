@@ -257,21 +257,9 @@ jobs:
           # users install exactly one DLL, same as before the Core split.
           Copy-Item "$BinDir\merged\FanaBridge.dll" $Dist
 
-          $ProcessedLogos = 'src\FanaBridge\Resources\DeviceLogos\processed'
-          if (Test-Path $ProcessedLogos) {
-            Get-ChildItem "$ProcessedLogos\*.png" -ErrorAction SilentlyContinue | ForEach-Object {
-              Copy-Item $_.FullName "$Dist\DevicesLogos\$($_.Name)"
-            }
-          }
+          Copy-Item 'src\FanaBridge\Resources\DeviceLogos\processed\*.png' "$Dist\DevicesLogos"
 
-          # ProductVersion (InformationalVersion) may include +<sha> build metadata — strip it
-          # so filenames stay clean: "0.1.0" or "0.1.0-preview", not "0.1.0+abc123...".
           $ArtifactVersion = (Get-Item "$Dist\FanaBridge.dll").VersionInfo.ProductVersion -replace '\+.*$', ''
-          if ([string]::IsNullOrWhiteSpace($ArtifactVersion)) {
-            $ArtifactVersion = (Get-Item "$Dist\FanaBridge.dll").VersionInfo.FileVersion -replace '\+.*$', ''
-          }
-          if ([string]::IsNullOrWhiteSpace($ArtifactVersion)) { $ArtifactVersion = 'dev' }
-
           if ([string]::IsNullOrWhiteSpace($ArtifactLabel)) {
             $ArtifactName = "FanaBridge-$ArtifactVersion"
           }
@@ -279,9 +267,34 @@ jobs:
             $ArtifactName = "FanaBridge-$ArtifactVersion-$ArtifactLabel-$ShortSha"
           }
 
+          New-Item artifacts -ItemType Directory -Force | Out-Null
+          $Zip = "artifacts/FanaBridge-$ArtifactVersion.zip"
+          [IO.Compression.ZipFile]::CreateFromDirectory("$PWD/$Dist", "$PWD/$Zip")
+          ./scripts/write-release-manifest.ps1 -ZipPath $Zip
+
           "artifact-name=$ArtifactName" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           "artifact-version=$ArtifactVersion" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
           Write-Host "Artifact: $ArtifactName"
+
+      - name: Check release package
+        if: env.SHIPPABLE == 'True'
+        # Windows PowerShell runs the updater on .NET Framework.
+        shell: powershell
+        env:
+          CONFIGURATION: ${{ inputs.configuration }}
+          VERSION_SUFFIX: ${{ inputs.version-suffix }}
+          ARTIFACT_VERSION: ${{ steps.package.outputs.artifact-version }}
+        run: |
+          ./scripts/check-release-package.ps1 -ZipPath "artifacts/FanaBridge-$env:ARTIFACT_VERSION.zip" `
+            -Configuration "$env:CONFIGURATION" -VersionSuffix "$env:VERSION_SUFFIX"
+
+      - name: Upload checked release assets
+        if: env.SHIPPABLE == 'True' && inputs.artifact-label == ''
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-assets
+          path: artifacts/
+          if-no-files-found: error
 
       - name: Upload artifact
         if: env.SHIPPABLE == 'True'
