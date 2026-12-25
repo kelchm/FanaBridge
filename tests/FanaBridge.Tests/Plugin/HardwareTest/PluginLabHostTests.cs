@@ -473,34 +473,53 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             Assert.True(words.CanSkip(OnlyWaiting));
             Assert.Contains("S to skip it", words.FailureText(OnlyWaiting, StepFailureKind.TimedOut, "x"));
 
-            // Every step of the Podium DD test that can fail is one that sends, and its own instruction agrees.
-            // The advice is on the start screen, which comes in two versions: one
-            // for a person who had ITM on before the test and one for a person who had it off.
-            var scenario = Bundled("probe-podium-dd-base-display");
-            var firstSend = scenario.Steps.FindIndex(st => st.Type == StepType.Set);
-            var starts = scenario.Steps.Take(firstSend).Where(st => st.Type == StepType.Instruct && st.Id.StartsWith("start", StringComparison.Ordinal)).ToList();
-            Assert.Equal(2, starts.Count);
-            Assert.All(starts, st => Assert.Contains("If a step fails, press Retry once. If it still fails, press Stop (Esc) and send what you have.", st.Detail));
-            Assert.All(scenario.Steps.Where(st => st.Type == StepType.Set || st.Type == StepType.Blank || st.Type == StepType.ReadIdentity),
-                st => Assert.False(words.CanSkip(st)));
+            // Every step of a bundled test that can fail is one that sends, and
+            // the start screen says what to do then, before the first of them.
+            // The Podium DD test has two versions of that screen: for a person
+            // who had ITM on before the test, and for one who had it off.
+            foreach (var entry in BundledScenarios.Load())
+            {
+                var steps = entry.Scenario!.Steps;
+                bool Sends(Step st) => st.Type == StepType.Set || st.Type == StepType.Blank || st.Type == StepType.ReadIdentity;
+                var starts = steps.TakeWhile(st => !Sends(st)).Where(st => st.Type == StepType.Instruct && st.Id.StartsWith("start", StringComparison.Ordinal)).ToList();
+                Assert.Equal(entry.Name == "probe-podium-dd-base-display.json" ? 2 : 1, starts.Count);
+                Assert.All(starts, st => Assert.Contains("If a step fails, press Retry once. If it still fails, press Stop (Esc) and send what you have.", st.Detail));
+                Assert.All(steps.Where(Sends), st => Assert.False(words.CanSkip(st)));
+            }
+        }
+
+        // The waits inside a raw step hold the rig's thread and cannot be
+        // cancelled, and stopping a test waits three seconds for that thread.
+        [Fact]
+        public void No_bundled_step_holds_the_rig_for_long()
+        {
+            foreach (var step in BundledScenarios.Load().SelectMany(e => e.Scenario!.Steps).Where(s => s.Output == "raw"))
+            {
+                int waits = step.Hex!.Split('|').Select(p => p.Trim()).Where(p => p.StartsWith("wait ", StringComparison.Ordinal)).Sum(p => int.Parse(p.Substring(5)));
+                Assert.True(waits <= 1000, step.Id + " waits " + waits + " ms");
+            }
         }
 
         private static Scenario Bundled(string name) =>
             BundledScenarios.Load().Single(e => e.Name == name + ".json").Scenario!;
 
         // The white LED test ends by putting the light back to how the wheel
-        // powers on, whichever way that is, and writes nothing that is saved.
+        // powers on, then on if the tester saw it on before the test: a wheel
+        // that saves the light's state would otherwise have lost it.
         [Fact]
-        public void The_white_light_test_ends_with_the_light_as_the_wheel_powers_on()
+        public void The_white_light_test_puts_the_light_back()
         {
             var steps = Bundled("probe-rim-white-led").Steps;
-            var end = steps.Skip(steps.Count - 2).ToList();
+            string LastSent(string rest, string before) => steps.Skip(steps.FindIndex(s => s.Id == "saved") + 1)
+                .Where(s => s.When == null || (s.When.Is != null) == ((s.When.Is ?? s.When.Not) == (s.When.Answer == "rest.white" ? rest : before)))
+                .Last().Hex!;
 
             // What is sent depends on this answer, so it is one or the other.
             Assert.Equal(new[] { "On", "Off" }, steps.Single(s => s.Id == "rest").Questions.Single().AllAnswers);
-            Assert.All(end, s => Assert.Equal("rest.white", s.When!.Answer));
-            Assert.Equal("01 F8 09 02 01 00 00 00", end.Single(s => s.When!.Is == "On").Hex);
-            Assert.Equal("01 F8 09 02 00 00 00 00", end.Single(s => s.When!.Not == "On").Hex);
+            Assert.Equal("01 F8 09 02 01 00 00 00", LastSent(rest: "On", before: "No"));
+            Assert.Equal("01 F8 09 02 00 00 00 00", LastSent(rest: "Off", before: "No"));
+            Assert.Equal("01 F8 09 02 00 00 00 00", LastSent(rest: "Off", before: "Didn't notice"));
+            Assert.Equal("01 F8 09 02 01 00 00 00", LastSent(rest: "Off", before: "Yes"));
             Assert.DoesNotContain(steps, s => s.AllowPersistent == true);
         }
 
