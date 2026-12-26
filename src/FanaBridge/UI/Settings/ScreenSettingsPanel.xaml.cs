@@ -6,6 +6,7 @@ using FanaBridge.Core.Display.Catalog;
 using FanaBridge.Core.Display.Protocol;
 using FanaBridge.Display;
 using FanaBridge.Settings;
+using FanaBridge.UI.Devices;
 
 namespace FanaBridge.UI.Settings
 {
@@ -45,6 +46,15 @@ namespace FanaBridge.UI.Settings
         private string _itmMode = ModeItm;
         private bool _legacyPage = true;
 
+        // ITM devices: the name of the host the device is attached through, where that doesn't
+        // carry ITM, else null. The basic display is then shown in the ITM mode too. Nothing
+        // stored changes.
+        private Func<string> _readItmHeldBackBy = () => null;
+        private string _itmHeldBackBy;
+
+        private bool ItmHeldBack => _itmHeldBackBy != null;
+        private bool ItmInUse => _itmMode == ModeItm && !ItmHeldBack;
+
         public ScreenSettingsPanel()
         {
             InitializeComponent();
@@ -76,7 +86,9 @@ namespace FanaBridge.UI.Settings
         /// </summary>
         internal void Bind(FanatecDeviceSettings settings, DisplayType displayType = DisplayType.Basic,
             byte itmDeviceId = ItmEncoder.DefaultDeviceId,
-            bool hasLogoScreens = false)
+            bool hasLogoScreens = false,
+            Func<string> itmHeldBackBy = null,
+            Func<FanatecPlugin> pluginResolver = null)
         {
             _settings = settings ?? throw new ArgumentNullException(nameof(settings));
 
@@ -86,7 +98,42 @@ namespace FanaBridge.UI.Settings
             _logoOptions = displayType == DisplayType.Basic && hasLogoScreens;
             _itmDeviceId = itmDeviceId;
 
+            if (_isItm && itmHeldBackBy != null)
+            {
+                _readItmHeldBackBy = itmHeldBackBy;
+                _itmHeldBackBy = itmHeldBackBy();
+                _ = new PluginStateWatcher(this, pluginResolver, RefreshItmHeldBack);
+            }
+
             Show(_settings.Current.Display);
+        }
+
+        private void RefreshItmHeldBack()
+        {
+            string by = _readItmHeldBackBy();
+            if (by == _itmHeldBackBy)
+                return;
+
+            _itmHeldBackBy = by;
+            UpdateItmModeState();
+            UpdateIdleState();
+            UpdateHelp();
+        }
+
+        private void ShowItmHeldBack()
+        {
+            noticeItmHeldBack.Visibility = ItmHeldBack ? Visibility.Visible : Visibility.Collapsed;
+            if (!ItmHeldBack)
+                return;
+
+            string unsupported = "ITM isn't supported through an " + _itmHeldBackBy;
+            if (_itmMode == ModeItm)
+                txtItmHeldBack.Text = unsupported + ", so FanaBridge uses what you pick under Basic (Legacy) below instead. "
+                    + "Your ITM settings are kept for when this wheel is on a Fanatec wheelbase.";
+            else if (_itmMode == ModeBasic)
+                txtItmHeldBack.Text = unsupported + ". Basic (Legacy) works normally.";
+            else
+                txtItmHeldBack.Text = unsupported + ". FanaBridge writes nothing to the display, as chosen.";
         }
 
         // Settings are committed on whichever thread changed them.
@@ -291,11 +338,11 @@ namespace FanaBridge.UI.Settings
             minutes == 1 ? "1 minute" : minutes == 60 ? "1 hour" : minutes + " minutes";
 
         // The no-game list is shown where there is something to pick, and counts except on
-        // an ITM device outside the ITM mode, where it shows the display off. The time limit
+        // an ITM device while ITM is not in use, where it shows the display off. The time limit
         // is beside a screen that stays up.
         private void UpdateIdleState()
         {
-            bool counts = !_isItm || _itmMode == ModeItm;
+            bool counts = !_isItm || ItmInUse;
             bool suppressed = _suppressEvents;
             _suppressEvents = true;
             SelectByTag(cmbIdleDisplayMode, counts ? _idleChoice : DisplaySettings.IdleModeBlank);
@@ -341,15 +388,32 @@ namespace FanaBridge.UI.Settings
 
         private void UpdateItmModeHelp()
         {
+            ShowItmHeldBack();
+            if (ItmHeldBack && _itmMode == ModeItm)
+            {
+                txtDisplayInGameHelp.Text = _legacyPage
+                    ? "Instead of ITM, FanaBridge sends " + Says(_lastMode) + "."
+                    : "FanaBridge writes nothing. Pick gear or speed under Basic (Legacy) to change that.";
+                txtIdleHelp.Text = _legacyPage
+                    ? "Blanks the display when a game ends."
+                    : "FanaBridge writes nothing to the display.";
+                txtLegacyPageHelp.Text = _legacyPage
+                    ? "Used while ITM isn't available, and for the ITM Legacy page."
+                    : "Nothing is written while ITM isn't available, or on the ITM Legacy page.";
+                return;
+            }
+
             const string comesBack = "ITM comes back on the Starting Page when a game starts.";
             bool itm = _itmMode == ModeItm;
             if (_itmMode == DisplaySettings.ModeNone)
-                txtDisplayInGameHelp.Text = "FanaBridge switches ITM off and leaves the display alone, so other software can use it.";
+                txtDisplayInGameHelp.Text = ItmHeldBack
+                    ? "FanaBridge writes nothing during a game, so other software can use the display."
+                    : "FanaBridge switches ITM off and leaves the display alone, so other software can use it.";
             else if (itm)
                 txtDisplayInGameHelp.Text = "Shows live telemetry on the ITM pages. "
                     + "Change page with the wheel's display button or a SimHub control.";
             else
-                txtDisplayInGameHelp.Text = "Switches ITM off and shows " + Says(_lastMode) + ".";
+                txtDisplayInGameHelp.Text = (ItmHeldBack ? "Shows " : "Switches ITM off and shows ") + Says(_lastMode) + ".";
 
             if (_itmMode == DisplaySettings.ModeNone)
                 txtIdleHelp.Text = "FanaBridge writes nothing to the display.";
@@ -468,8 +532,8 @@ namespace FanaBridge.UI.Settings
             bool itm = _itmMode == ModeItm;
             bool basicInUse = _itmMode == ModeBasic || (itm && _legacyPage);
 
-            panelItmOptions.IsEnabled = itm;
-            sectionItmOptions.Title = itm ? "ITM" : "ITM (not in use)";
+            panelItmOptions.IsEnabled = ItmInUse;
+            sectionItmOptions.Title = ItmInUse ? "ITM" : "ITM (not in use)";
             cmbBasicMode.IsEnabled = _itmMode != DisplaySettings.ModeNone;
             sectionBasic.Title = basicInUse ? "Basic (Legacy)" : "Basic (Legacy, not in use)";
 

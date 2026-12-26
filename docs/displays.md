@@ -63,9 +63,30 @@ Each device instance driving an ITM display puts its display on the session of t
 
 A reply names a display id and nothing else. While a wheel is swapped for another whose display has the same id, two displays with that id are on the session for a frame or so: the departing wheel's, whose device has not been stopped yet, and the arriving wheel's. The replies are then handed to one of them only: the one that joined the session last, which is the arriving wheel's. The earlier display is handed none, its own update reads none (they wait for the update of the display they are for), and it goes on with its own queued commands and its own gate-on owed until its device stops it. If the later display stops first, the earlier one is handed that id's replies again. A display joins when it starts, is told to be off, or first asks for replies, and joining again while already on the session changes nothing.
 
-The session reads replies on the update thread of the device that is driving a display, not on the plugin update thread; see [Threading Model](threading.md). When a wheel change is committed, the replies still waiting are discarded first, since they are the previous wheel's. Behind an SRM converter the replies are left unread, as they always have been, so a display there is never confirmed; whether such a connection carries ITM at all is for the host model to say.
+The session reads replies on the update thread of the device that is driving a display, not on the plugin update thread; see [Threading Model](threading.md). When a wheel change is committed, the replies still waiting are discarded first, since they are the previous wheel's. Where the [host doesn't carry ITM](#hosts-that-dont-carry-itm) no display is on the session and the replies are left unread.
 
 `ItmLifecycleController` and `ItmDisplayDriver` can also be built around an `ItmEncoder` alone. That gives one display a session of its own that only sends, for a host that reads the replies and hands them over itself, as the hardware lab does.
+
+### Hosts that don't carry ITM
+
+`WheelbaseSnapshot.Host` (`ConnectionHost`) describes what the PC is talking to: what kind of thing it is (a wheelbase, a converter standing in for one, or not yet known), its name, and whether it carries ITM to the wheel. An [SRM Conversion Kit](reference/srm-conversion-kits.md) doesn't, because [no known kit firmware implements it](https://github.com/kelchm/FanaBridge/issues/74). What a kit carries is decided in one place, `SrmKitCapabilities`, which is given its firmware version and USB identity. Read the host rather than testing for a kit.
+
+`Capabilities` stays what the attachment itself can do. When it has an ITM display and the host doesn't carry ITM (`WheelbaseSnapshot.ItmHeldBack`):
+
+- The device drives it as a basic display. Gear or speed goes out on col01 as it does for the Legacy page, and no ITM command is sent.
+- With ITM on and the Legacy page set to **Nothing**, nothing is written.
+- Device Status and Copy Debug Info say that ITM is not supported, and the **Screen** tab explains why. The stored ITM settings are not changed.
+- No SimHub restart is asked for, since that compares the attachment's own capabilities.
+
+To try kit firmware that does implement ITM, run this in a terminal, then close and reopen SimHub:
+
+```
+setx FANABRIDGE_SRM_ITM 1
+```
+
+The setting lasts until you turn it off, which is the same steps with `setx FANABRIDGE_SRM_ITM 0`. On firmware without ITM, leave it off: with it on, a display set to ITM isn't run as a basic display instead.
+
+With it on, FanaBridge treats a kit as carrying ITM, sends the usual commands, reads the replies, and says so in SimHub's log. It is for development; nothing in the UI mentions it.
 
 ### While a hardware test has the base
 

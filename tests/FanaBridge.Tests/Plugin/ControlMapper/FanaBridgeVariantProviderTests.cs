@@ -110,16 +110,13 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
                 productName: connected ? "ClubSport DD" : null,
                 wheelChangeCount: 1,
                 identityStable: true,
-                baseType: 0x0C,
-                baseCode: "CSDDPlus",
+                host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: wheelCode != null,
                 wheelCode: wheelCode,
                 wheelWireCode: wheelCode != null ? (byte)0x0B : (byte)0,
                 isHub: moduleCode != null,
                 moduleCode: moduleCode,
                 moduleWireCode: moduleCode != null ? (byte)0x02 : (byte)0,
-                isSrmConverter: false,
-                srmKitFirmware: null,
                 capabilities: caps ?? WheelCapabilities.None);
 
         [Fact]

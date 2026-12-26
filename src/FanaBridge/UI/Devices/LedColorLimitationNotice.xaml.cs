@@ -18,10 +18,6 @@ namespace FanaBridge.UI.Devices
     public partial class LedColorLimitationNotice : UserControl
     {
         private readonly Func<WheelCapabilities> _resolveCaps;
-        private readonly Func<FanatecPlugin> _pluginResolver;
-        private FanatecPlugin _subscribedPlugin;
-        private bool _isLoaded;
-        private bool _watchingInstance;
 
         /// <param name="resolveCaps">
         /// Queried on construction, on visibility/load, and whenever the active
@@ -38,110 +34,8 @@ namespace FanaBridge.UI.Devices
             Func<FanatecPlugin> pluginResolver)
         {
             _resolveCaps = resolveCaps ?? throw new ArgumentNullException(nameof(resolveCaps));
-            _pluginResolver = pluginResolver ?? (() => FanatecPlugin.Instance);
             InitializeComponent();
-            Loaded += OnLoaded;
-            Unloaded += OnUnloaded;
-            IsVisibleChanged += OnVisibleChanged;
-            Refresh();
-        }
-
-        private void OnLoaded(object sender, RoutedEventArgs e)
-        {
-            _isLoaded = true;
-            if (!_watchingInstance)
-            {
-                FanatecPlugin.InstanceChanged += OnPluginInstanceChanged;
-                _watchingInstance = true;
-            }
-            SyncSubscription();
-            Refresh();
-        }
-
-        private void OnVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
-        {
-            if ((bool)e.NewValue)
-            {
-                if (_isLoaded)
-                    SyncSubscription();
-                Refresh();
-            }
-        }
-
-        private void OnUnloaded(object sender, RoutedEventArgs e)
-        {
-            _isLoaded = false;
-            if (_watchingInstance)
-            {
-                FanatecPlugin.InstanceChanged -= OnPluginInstanceChanged;
-                _watchingInstance = false;
-            }
-            Unsubscribe();
-        }
-
-        private void SyncSubscription()
-        {
-            FanatecPlugin current;
-            try
-            {
-                current = _pluginResolver();
-            }
-            catch (Exception ex)
-            {
-                SimHub.Logging.Current.Warn("LedColorLimitationNotice: plugin lookup failed: " + ex.Message);
-                return;
-            }
-
-            if (ReferenceEquals(current, _subscribedPlugin))
-                return;
-
-            Unsubscribe();
-            if (current != null)
-            {
-                current.StateChanged += OnPluginStateChanged;
-                _subscribedPlugin = current;
-            }
-        }
-
-        private void Unsubscribe()
-        {
-            if (_subscribedPlugin == null)
-                return;
-
-            _subscribedPlugin.StateChanged -= OnPluginStateChanged;
-            _subscribedPlugin = null;
-        }
-
-        private void OnPluginInstanceChanged()
-        {
-            if (Dispatcher.CheckAccess())
-                ResyncIfLoaded();
-            else
-                Dispatcher.BeginInvoke(new Action(ResyncIfLoaded));
-        }
-
-        private void ResyncIfLoaded()
-        {
-            if (!_isLoaded)
-                return;
-
-            SyncSubscription();
-            Refresh();
-        }
-
-        private void OnPluginStateChanged()
-        {
-            if (Dispatcher.CheckAccess())
-                RefreshIfLoaded();
-            else
-                Dispatcher.BeginInvoke(new Action(RefreshIfLoaded));
-        }
-
-        private void RefreshIfLoaded()
-        {
-            if (!_isLoaded)
-                return;
-
+            _ = new PluginStateWatcher(this, pluginResolver, Refresh);
             Refresh();
         }
 

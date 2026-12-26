@@ -618,6 +618,22 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
             }
         }
 
+        [Fact]
+        public async Task The_connection_line_names_a_converter_and_not_the_product_string_it_borrows()
+        {
+            var bench = Bench.WithWheel(Gt3);
+            bench.Wire.Srm.Enqueue(new byte[] { 0xFF, 0xDD, 0x07, 0x20, 0x0F, 0x0B, 0x00, 0x00 });
+            Assert.True(bench.Wheelbase.UpdateIdentity());
+            var host = new PluginLabHost(bench.Plugin, _root, anyBase: true, scenarios: () => Host(bench, GateOffThenShow).Scenarios());
+            using (var session = Start(host))
+            {
+                await session.Runner.StartAsync();
+                Until(() => session.Host.Status.Ok == true, "the session never saw the kit");
+                Assert.StartsWith("SRM Conversion Kit · ", session.Host.Status.Text);
+                session.Runner.Abort();
+            }
+        }
+
         // The line at the top right, and the log line at the bottom, are read
         // by the tester too.
         [Fact]

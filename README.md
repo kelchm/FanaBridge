@@ -119,6 +119,7 @@ Project documentation lives in [docs/](docs/):
 - [Supported Devices](docs/supported-devices.md) — Complete list of wheels and hub/module combos with built-in profiles
 - [docs/reference/](docs/reference/) — Fanatec hardware and HID protocol reference
   - [Devices](docs/reference/devices.md) — Hardware catalog (wheelbases, wheels, hubs, modules)
+  - [SRM Conversion Kits](docs/reference/srm-conversion-kits.md) — How the kits identify themselves, and what works through one
   - [Protocol](docs/reference/protocol.md) — HID protocol reference (col01, col03, tuning, ITM, LEDs)
 - [Terminology](docs/terminology.md) — Glossary of Fanatec ecosystem concepts
 - [Running alongside Fanatec's software](docs/fanatec-software.md) — Keeping FanatecService closed, or what to set if you keep it running

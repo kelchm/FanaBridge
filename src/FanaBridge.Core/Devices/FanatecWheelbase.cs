@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.Linq;
 using FanaBridge.Core.Devices.Identity;
 using FanaBridge.Core.Devices.Profiles;
+using FanaBridge.Core.Diagnostics;
 using FanaBridge.Core.Display.Session;
 using FanaBridge.Core.Transport;
 
@@ -47,6 +48,9 @@ namespace FanaBridge.Core.Devices
         public FanatecWheelbase()
             : this(new FanatecTransport(), new HidSharpBusEnumerator(), null)
         {
+            ConvertersCarryItm = EnvironmentSwitch.IsOn(ItmBehindConverterVariable);
+            if (ConvertersCarryItm)
+                Log.Info("FanatecWheelbase: " + ItmBehindConverterVariable + " is on — ITM will be used behind an SRM Conversion Kit");
         }
 
         /// <summary>
@@ -114,14 +118,18 @@ namespace FanaBridge.Core.Devices
         /// </summary>
         public ItmSession ItmSession => _itmSession;
 
-        // Behind an SRM converter the firmware's ITM replies are left unread. They
-        // always have been: the identity pass that used to collect them stops once
-        // a converter is identified (#74), so a display there never sees its page
-        // confirmed. That is kept as it is, since reading them would change what is
-        // sent to hardware nobody has tested. This is the one condition to replace
-        // when the host model (#159) says whether a connection carries ITM at all:
-        // a converter then has no session, not a session that reads nothing.
-        private bool ItmRepliesWithheld() => _snapshot.IsSrmConverter;
+        /// <summary>
+        /// Set to 1 before SimHub starts to use ITM behind an SRM Conversion Kit, for trying kit
+        /// firmware that implements it. No known release does (#74), so ITM is otherwise held back
+        /// there. Docs: docs/displays.md.
+        /// </summary>
+        internal const string ItmBehindConverterVariable = "FANABRIDGE_SRM_ITM";
+
+        /// <summary>What <see cref="ItmBehindConverterVariable"/> says. Set before connecting.</summary>
+        internal bool ConvertersCarryItm { get; set; }
+
+        // Where the host doesn't carry ITM no display is driven over it, and nothing reads replies.
+        private bool ItmRepliesWithheld() => !_snapshot.Host.CarriesItm;
 
         // Most recent drained reading; decoded into a new snapshot on commit.
         private SystemReportReader.Reading _lastReading;
@@ -730,7 +738,6 @@ namespace FanaBridge.Core.Devices
             string moduleCode = isHub ? FanatecIdentity.DecodeModule(_lastReading.ModRaw) : null;
             byte moduleWireCode = isHub ? _lastReading.ModRaw : (byte)0;   // 0x1F is only meaningful on a hub
             byte baseType = _lastReading.BaseType;
-            string baseCode = FanatecIdentity.DecodeBaseCode(baseType);
 
             // A kit's own reply said the same before FF 08 spoke up: nothing changed.
             var current = _snapshot;
@@ -757,7 +764,10 @@ namespace FanaBridge.Core.Devices
                 if (!previous.Connected)
                     return previous;
 
-                bool isKit = previous.IsSrmConverter || kit.HasValue;
+                // Once a kit, a kit for the life of the connection.
+                var host = previous.IsSrmConverter ? previous.Host
+                    : kit.HasValue ? KitHost(previous.ProductId, kit.Value)
+                    : ConnectionHost.ForWheelbase(baseType);
                 resolution = ResolveCapabilities(overrides, wheelDetected, wheelCode, moduleCode);
                 return new WheelbaseSnapshot(
                     connected: true,
@@ -765,17 +775,13 @@ namespace FanaBridge.Core.Devices
                     productName: previous.ProductName,
                     wheelChangeCount: previous.WheelChangeCount + 1,
                     identityStable: true,
-                    // A converter's base type is that of the base it emulates.
-                    baseType: isKit ? (byte)0 : baseType,
-                    baseCode: isKit ? null : baseCode,
+                    host: host,
                     wheelDetected: wheelDetected,
                     wheelCode: wheelCode,
                     wheelWireCode: wire,
                     isHub: isHub,
                     moduleCode: moduleCode,
                     moduleWireCode: moduleWireCode,
-                    isSrmConverter: isKit,
-                    srmKitFirmware: previous.SrmKitFirmware ?? kit?.KitFirmware,
                     capabilities: resolution.Capabilities);
             }, out var published))
             {
@@ -797,7 +803,9 @@ namespace FanaBridge.Core.Devices
         private bool CommitSrmHost(SrmConverterIdentity.Result srm)
         {
             if (!PublishSnapshot(
-                    (previous, _) => previous.Connected ? previous.AsSrmConverter(srm.KitFirmware) : previous,
+                    (previous, _) => previous.Connected
+                        ? previous.ThroughConverter(KitHost(previous.ProductId, srm))
+                        : previous,
                     out var published))
                 return false;
 
@@ -805,6 +813,10 @@ namespace FanaBridge.Core.Devices
             WheelChanged?.Invoke();
             return true;
         }
+
+        private ConnectionHost KitHost(int productId, SrmConverterIdentity.Result srm) =>
+            ConnectionHost.ForSrmConverter(srm.KitFirmware, SrmKitCapabilities.CarriesItm(
+                FANATEC_VENDOR_ID, productId, srm.FirmwareMajor, srm.FirmwareMinor, switchedOn: ConvertersCarryItm));
 
         private static void LogKitAnsweringFf08(WheelbaseSnapshot snap) =>
             Log.Info("FanatecWheelbase: SRM Conversion Kit that also answers FF 08 — KitFw=" + snap.SrmKitFirmware);
@@ -838,16 +850,13 @@ namespace FanaBridge.Core.Devices
                     productName: previous.ProductName,
                     wheelChangeCount: previous.WheelChangeCount + 1,
                     identityStable: true,                          // fixed identity — always settled
-                    baseType: 0,
-                    baseCode: null,
+                    host: KitHost(previous.ProductId, srm),
                     wheelDetected: wheelDetected,
                     wheelCode: wheelCode,
                     wheelWireCode: wire,
                     isHub: isHub,
                     moduleCode: moduleCode,
                     moduleWireCode: moduleWireCode,
-                    isSrmConverter: true,
-                    srmKitFirmware: srm.KitFirmware,
                     capabilities: resolution.Capabilities);
             }, out var published))
             {

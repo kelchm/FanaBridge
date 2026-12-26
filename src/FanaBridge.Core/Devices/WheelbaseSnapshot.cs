@@ -38,10 +38,10 @@ namespace FanaBridge.Core.Devices
         public bool IdentityStable { get; }
 
         /// <summary>Raw BaseType byte from the FF 08 report (byte 0x02).</summary>
-        public byte BaseType { get; }
+        public byte BaseType => Host.BaseType;
 
         /// <summary>FanaBridge wheelbase code (e.g. "CSDDPlus"), or null if unrecognized.</summary>
-        public string BaseCode { get; }
+        public string BaseCode => Host.BaseCode;
 
         /// <summary>Whether a wheel or hub is currently attached.</summary>
         public bool WheelDetected { get; }
@@ -69,19 +69,31 @@ namespace FanaBridge.Core.Devices
         public byte ModuleWireCode { get; }
 
         /// <summary>Whether the connected device is an SRM Conversion Kit.</summary>
-        public bool IsSrmConverter { get; }
+        public bool IsSrmConverter => Host.Kind == HostKind.Converter;
 
         /// <summary>SRM Conversion Kit firmware (e.g. "6.12") when <see cref="IsSrmConverter"/>, else null.</summary>
-        public string SrmKitFirmware { get; }
+        public string SrmKitFirmware => Host.ConverterFirmware;
 
-        /// <summary>Resolved capability profile for this attachment (never null).</summary>
+        /// <summary>What the PC is talking to, and what it lets through (never null).</summary>
+        public ConnectionHost Host { get; }
+
+        /// <summary>
+        /// Resolved capability profile for this attachment (never null). What the attachment itself
+        /// can do: what the <see cref="Host"/> holds back is not taken off it.
+        /// </summary>
         public WheelCapabilities Capabilities { get; }
+
+        /// <summary>
+        /// Whether what is attached has an ITM display that the <see cref="Host"/> doesn't carry
+        /// ITM to, so it is driven as a basic display.
+        /// </summary>
+        public bool ItmHeldBack => Capabilities.Display == DisplayType.Itm && !Host.CarriesItm;
 
         /// <summary>Whether a wheel/hub is identified (attached and recognized).</summary>
         public bool WheelIdentified => WheelDetected && !string.IsNullOrEmpty(WheelCode);
 
         /// <summary>Whether the base's identity has been committed since connecting.</summary>
-        public bool HasIdentity => BaseType != 0 || IsSrmConverter;
+        public bool HasIdentity => Host.Kind != HostKind.Unknown;
 
         /// <summary>Friendly wheelbase name (e.g. "ClubSport DD+"), or null if unrecognized.</summary>
         public string BaseFriendlyName => FanatecIdentity.FriendlyBase(BaseCode);
@@ -122,16 +134,13 @@ namespace FanaBridge.Core.Devices
             string productName,
             int wheelChangeCount,
             bool identityStable,
-            byte baseType,
-            string baseCode,
+            ConnectionHost host,
             bool wheelDetected,
             string wheelCode,
             byte wheelWireCode,
             bool isHub,
             string moduleCode,
             byte moduleWireCode,
-            bool isSrmConverter,
-            string srmKitFirmware,
             WheelCapabilities capabilities)
         {
             Connected = connected;
@@ -139,16 +148,13 @@ namespace FanaBridge.Core.Devices
             ProductName = productName;
             WheelChangeCount = wheelChangeCount;
             IdentityStable = identityStable;
-            BaseType = baseType;
-            BaseCode = baseCode;
+            Host = host;
             WheelDetected = wheelDetected;
             WheelCode = wheelCode;
             WheelWireCode = wheelWireCode;
             IsHub = isHub;
             ModuleCode = moduleCode;
             ModuleWireCode = moduleWireCode;
-            IsSrmConverter = isSrmConverter;
-            SrmKitFirmware = srmKitFirmware;
             Capabilities = capabilities ?? WheelCapabilities.None;
         }
 
@@ -159,16 +165,13 @@ namespace FanaBridge.Core.Devices
                 productName: null,
                 wheelChangeCount: wheelChangeCount,
                 identityStable: true,
-                baseType: 0,
-                baseCode: null,
+                host: ConnectionHost.Unknown,
                 wheelDetected: false,
                 wheelCode: null,
                 wheelWireCode: 0,
                 isHub: false,
                 moduleCode: null,
                 moduleWireCode: 0,
-                isSrmConverter: false,
-                srmKitFirmware: null,
                 capabilities: WheelCapabilities.None);
 
         internal static WheelbaseSnapshot CreateConnected(
@@ -182,16 +185,13 @@ namespace FanaBridge.Core.Devices
                 productName: productName,
                 wheelChangeCount: wheelChangeCount,
                 identityStable: identityStable,
-                baseType: 0,
-                baseCode: null,
+                host: ConnectionHost.Unknown,
                 wheelDetected: false,
                 wheelCode: null,
                 wheelWireCode: 0,
                 isHub: false,
                 moduleCode: null,
                 moduleWireCode: 0,
-                isSrmConverter: false,
-                srmKitFirmware: null,
                 capabilities: WheelCapabilities.None);
 
         internal WheelbaseSnapshot WithIdentityStable(bool identityStable)
@@ -205,25 +205,21 @@ namespace FanaBridge.Core.Devices
                 ProductName,
                 WheelChangeCount,
                 identityStable,
-                BaseType,
-                BaseCode,
+                Host,
                 WheelDetected,
                 WheelCode,
                 WheelWireCode,
                 IsHub,
                 ModuleCode,
                 ModuleWireCode,
-                IsSrmConverter,
-                SrmKitFirmware,
                 Capabilities);
         }
 
         /// <summary>
-        /// The same connection, now known to be an SRM Conversion Kit, with nothing settling. The base
-        /// model FF 08 gave is that of the base the kit emulates, so it is dropped; what is attached
-        /// is kept.
+        /// The same connection, now known to be through a converter, with nothing settling. The base
+        /// model FF 08 gave is that of the base it emulates, so it goes; what is attached is kept.
         /// </summary>
-        internal WheelbaseSnapshot AsSrmConverter(string kitFirmware)
+        internal WheelbaseSnapshot ThroughConverter(ConnectionHost converter)
         {
             if (IsSrmConverter)
                 return this;
@@ -234,16 +230,13 @@ namespace FanaBridge.Core.Devices
                 ProductName,
                 WheelChangeCount,
                 identityStable: true,
-                baseType: 0,
-                baseCode: null,
+                host: converter,
                 wheelDetected: WheelDetected,
                 wheelCode: WheelCode,
                 wheelWireCode: WheelWireCode,
                 isHub: IsHub,
                 moduleCode: ModuleCode,
                 moduleWireCode: ModuleWireCode,
-                isSrmConverter: true,
-                srmKitFirmware: kitFirmware,
                 capabilities: Capabilities);
         }
 
@@ -254,16 +247,13 @@ namespace FanaBridge.Core.Devices
                 ProductName,
                 WheelChangeCount,
                 IdentityStable,
-                BaseType,
-                BaseCode,
+                Host,
                 WheelDetected,
                 WheelCode,
                 WheelWireCode,
                 IsHub,
                 ModuleCode,
                 ModuleWireCode,
-                IsSrmConverter,
-                SrmKitFirmware,
                 capabilities);
     }
 }

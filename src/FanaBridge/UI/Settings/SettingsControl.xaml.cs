@@ -152,7 +152,9 @@ namespace FanaBridge.UI.Settings
         {
             SetDot(LinkState.Connected);
             txtBaseName.Text = ChainBaseText(snap);
-            txtBaseCaption.Text = "Wheelbase";
+            txtBaseCaption.Text = snap.Host.Kind == HostKind.Converter
+                ? "Converter · firmware " + (snap.Host.ConverterFirmware ?? "?")
+                : "Wheelbase";
             txtBaseCaption.ToolTip = null;
 
             connBaseWheel.Visibility = nodeWheel.Visibility = Visibility.Visible;
@@ -260,8 +262,7 @@ namespace FanaBridge.UI.Settings
 
         // friendly name → code → raw byte, so an unmapped device still shows.
         private static string ChainBaseText(WheelbaseSnapshot snap)
-            => snap.BaseFriendlyName
-            ?? snap.BaseCode
+            => snap.Host.Name
             ?? (snap.BaseType != 0 ? string.Format("Unknown Base (0x{0:X2})", snap.BaseType) : "Unknown Base");
 
         private static string ChainAttachmentText(WheelbaseSnapshot snap)

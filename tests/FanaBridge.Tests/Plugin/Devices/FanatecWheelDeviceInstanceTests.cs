@@ -52,6 +52,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             public FakeReportStream Identity { get; } = new FakeReportStream();
             public FakeReportStream Itm { get; } = new FakeReportStream();
             public FakeReportStream Tuning { get; } = new FakeReportStream();
+            public FakeReportStream Srm { get; } = new FakeReportStream();
             // Recorded col01/col03 output (copied — the encoders reuse their buffers)
             // so display and ITM tests can assert exactly what reached the wire.
             public List<byte[]> Col01Sent { get; } = new List<byte[]>();
@@ -95,7 +96,7 @@ namespace FanaBridge.Tests.Plugin.Devices
             }
             public IReportStream IdentityReports => Identity;
             public IReportStream ItmReports => Itm;
-            public IReportStream SrmReports => FakeReportStream.Empty;
+            public IReportStream SrmReports => Srm;
             public IReportStream TuningReports => Tuning;
             public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
             public int Col03MaxInputReportLength => 64;
@@ -1432,9 +1433,15 @@ namespace FanaBridge.Tests.Plugin.Devices
         // can be asserted without standing up the real WPF panels.
         private sealed class StubPanelFactory : IDevicePanelFactory
         {
+            public Func<string>? ItmHeldBackBy;
+
             public System.Windows.Controls.Control CreateScreenPanel(
-                FanatecDeviceSettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens)
-                => new System.Windows.Controls.ContentControl();
+                FanatecDeviceSettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens,
+                Func<string> itmHeldBackBy)
+            {
+                ItmHeldBackBy = itmHeldBackBy;
+                return new System.Windows.Controls.ContentControl();
+            }
 
             public System.Windows.Controls.Control CreateTuningPanel(FanatecDeviceSettings settings)
                 => new System.Windows.Controls.ContentControl();
@@ -2273,10 +2280,10 @@ namespace FanaBridge.Tests.Plugin.Devices
 
             var matching = new WheelbaseSnapshot(
                 connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 1,
-                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                identityStable: true, host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
                 isHub: false, moduleCode: null, moduleWireCode: 0,
-                isSrmConverter: false, srmKitFirmware: null, capabilities: liveCaps);
+                capabilities: liveCaps);
 
             Assert.Same(liveCaps, FanatecPlugin.ResolveCapsFor(config, matching));
 
@@ -2285,28 +2292,28 @@ namespace FanaBridge.Tests.Plugin.Devices
             // registration capabilities.
             var matchingEmpty = new WheelbaseSnapshot(
                 connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 1,
-                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                identityStable: true, host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
                 isHub: false, moduleCode: null, moduleWireCode: 0,
-                isSrmConverter: false, srmKitFirmware: null, capabilities: WheelCapabilities.None);
+                capabilities: WheelCapabilities.None);
 
             Assert.Same(WheelCapabilities.None, FanatecPlugin.ResolveCapsFor(config, matchingEmpty));
 
             var disconnected = new WheelbaseSnapshot(
                 connected: false, productId: 0, productName: null, wheelChangeCount: 1,
-                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                identityStable: true, host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
                 isHub: false, moduleCode: null, moduleWireCode: 0,
-                isSrmConverter: false, srmKitFirmware: null, capabilities: liveCaps);
+                capabilities: liveCaps);
 
             Assert.Same(registrationCaps, FanatecPlugin.ResolveCapsFor(config, disconnected));
 
             var otherWheel = new WheelbaseSnapshot(
                 connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 2,
-                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                identityStable: true, host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "GTSWX", wheelWireCode: 0x1A,
                 isHub: false, moduleCode: null, moduleWireCode: 0,
-                isSrmConverter: false, srmKitFirmware: null, capabilities: liveCaps);
+                capabilities: liveCaps);
 
             Assert.Same(registrationCaps, FanatecPlugin.ResolveCapsFor(config, otherWheel));
             Assert.Same(registrationCaps, FanatecPlugin.ResolveCapsFor(config, null));
@@ -2318,10 +2325,10 @@ namespace FanaBridge.Tests.Plugin.Devices
             var config = ConfigFor("PSWBMW");
             var attached = new WheelbaseSnapshot(
                 connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 1,
-                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                identityStable: true, host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
                 isHub: false, moduleCode: null, moduleWireCode: 0,
-                isSrmConverter: false, srmKitFirmware: null, capabilities: WheelCapabilities.None);
+                capabilities: WheelCapabilities.None);
 
             Assert.True(FanatecWheelDeviceInstance.IsAttached(attached, config));
             Assert.False(FanatecWheelDeviceInstance.IsAttached(attached.WithIdentityStable(false), config));
@@ -2820,6 +2827,222 @@ namespace FanaBridge.Tests.Plugin.Devices
 
         private static bool IsItmPageSetTo(byte[] r, byte deviceId, byte page) =>
             r.Length > 4 && r[0] == 0xFF && r[1] == 0x05 && r[2] == 0x04 && r[3] == deviceId && r[4] == page;
+
+        // ── Behind a host that doesn't carry ITM (#159) ───────────────────
+
+        private static byte[] KitReply(string wheelCode) =>
+            new byte[] { 0xFF, 0xDD, 0x06, 0x12, WheelWire(wheelCode), 0x2F, 0x00, 0x00 };
+
+        private static FanatecPlugin PluginBehindAKit(
+            string wheelCode, out FanatecWheelbase wheelbase, out FakeTransport transport, bool carriesItm = false)
+        {
+            var t = new FakeTransport();
+            transport = t;
+            var clock = new Clock();
+            wheelbase = new FanatecWheelbase(t, new FakeBus(), clock.Now) { ConvertersCarryItm = carriesItm };
+            Assert.True(wheelbase.AutoConnect());
+            t.Srm.Enqueue(KitReply(wheelCode));
+            clock.T += 10;
+            Assert.True(wheelbase.UpdateIdentity());
+            Assert.True(wheelbase.IsSrmConverter);
+
+            var plugin = new FanatecPlugin();
+            plugin.InstallWheelbaseForTest(wheelbase, withDisplayEncoder: true);
+            plugin.InstallEncodersForTest();
+            return plugin;
+        }
+
+        private static FanatecWheelDeviceInstance ItmWheelOn(
+            FanatecPlugin plugin, string displayMode = "Gear", IDevicePanelFactory? panels = null)
+        {
+            var profile = WheelProfileStore.FindByWheelType("GTSWX");
+            Assert.NotNull(profile);
+            var inst = new FanatecWheelDeviceInstance(
+                new DeviceConfig { Profile = profile, Capabilities = new WheelCapabilities(profile) },
+                panels, new FakeLedModuleHost());
+            inst.PluginResolver = () => plugin;
+            inst.SetSettings(new JObject
+            {
+                ["wheelType"] = "GTSWX",
+                ["displayMode"] = displayMode,
+                ["itmEnabled"] = true,
+            }, isDefault: false);
+            return inst;
+        }
+
+        private static List<byte[]> ItmWrites(FakeTransport t) =>
+            t.Col03Sent.Where(r => r[0] == 0xFF && (r[1] == 0x02 || r[1] == 0x05)).ToList();
+
+        private static void RunAGame(FanatecWheelDeviceInstance inst)
+        {
+            foreach (var frame in new[] { RunningData("2"), RunningData("3"), RunningData("3"), IdleData(), IdleData(), RunningData("1") })
+            {
+                var data = frame;
+                inst.DataUpdate(null, ref data);
+            }
+        }
+
+        [Fact]
+        public void BehindAKit_AnItmWheel_SendsNoItm_AndTheBasicDisplayGetsWhatItGotBefore()
+        {
+            using var noSettings = NoPersistedSettings();
+            var plugin = PluginBehindAKit("GTSWX", out var wheelbase, out var transport);
+            var inst = ItmWheelOn(plugin);
+            RunAGame(inst);
+
+            Assert.Empty(ItmWrites(transport));
+            Assert.Null(inst.ItmStatusDescription);
+            Assert.Equal("Not supported by converter", plugin.GetItmStatus(true));
+            Assert.Null(plugin.GetItmStatus(false));
+            Assert.Null(plugin.ItmCoDriverWarning);
+
+            // What an ITM display that never answers gets on col01, which is what a kit got
+            // while ITM was still tried behind it.
+            var onABase = PluginWithWheel("GTSWX", out _, out var baseTransport);
+            onABase.InstallEncodersForTest();
+            RunAGame(ItmWheelOn(onABase));
+            Assert.NotEmpty(ItmWrites(baseTransport));
+            Assert.NotEmpty(transport.Col01Sent);
+            Assert.Equal(baseTransport.Col01Sent, transport.Col01Sent);
+
+            // The wheel is still an ITM wheel: nothing asks for a restart.
+            Assert.Equal(DisplayType.Itm, wheelbase.CurrentCapabilities.Display);
+            Assert.Null(wheelbase.CurrentCapabilities.GetRestartReason(inst.Config.Capabilities));
+        }
+
+        [Fact]
+        public void BehindAKit_WithNothingChosenForTheLegacyPage_NothingIsWritten()
+        {
+            using var noSettings = NoPersistedSettings();
+            var plugin = PluginBehindAKit("GTSWX", out _, out var transport);
+            RunAGame(ItmWheelOn(plugin, displayMode: "None"));
+
+            Assert.Empty(ItmWrites(transport));
+            Assert.Empty(DisplayFrames(transport));
+        }
+
+        [Fact]
+        public void AKitRecognisedWhileItmIsRunning_StopsItAndKeepsTheBasicDisplay()
+        {
+            using var noSettings = NoPersistedSettings();
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport);
+            plugin.InstallEncodersForTest();
+            var inst = ItmWheelOn(plugin);
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            Assert.NotNull(inst.ItmStatusDescription);
+
+            transport.Srm.Enqueue(KitReply("GTSWX"));
+            Assert.True(wheelbase.UpdateIdentity());
+            transport.Col03Sent.Clear();
+            transport.Col01Sent.Clear();
+            data = RunningData("4");
+            inst.DataUpdate(null, ref data);
+            inst.DataUpdate(null, ref data);
+
+            Assert.Empty(ItmWrites(transport));
+            Assert.Null(inst.ItmStatusDescription);
+            Assert.NotEmpty(DisplayFrames(transport));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AKitRecognisedWhileItmIsGatedOff_IsNotSentTheGateOn(bool switchedOffBeforeTheNextFrame)
+        {
+            // The gate setting is the wheel's, and a kit never passed the gate-off on to it.
+            using var noSettings = NoPersistedSettings();
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport);
+            plugin.InstallEncodersForTest();
+            transport.DecideCol03 = r => !ItmSwitch(r, on: 1);
+            var inst = ItmWheelOn(plugin);
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            Assert.Contains(transport.Col03Sent, r => ItmSwitch(r, on: 0));
+
+            transport.Srm.Enqueue(KitReply("GTSWX"));
+            Assert.True(wheelbase.UpdateIdentity());
+            transport.Col03Sent.Clear();
+            if (switchedOffBeforeTheNextFrame)
+                inst.Enabled = false;
+            for (int i = 0; i < 5; i++)
+                inst.DataUpdate(null, ref data);
+            inst.BlankOutput();
+            inst.End();
+
+            Assert.Empty(ItmWrites(transport));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void AKitWhoseReaderFailsBeforeTheNextFrame_IsNotSentTheGateOn(bool shutDownFirst)
+        {
+            // A connection whose reader has died says it is not connected and still takes writes.
+            using var noSettings = NoPersistedSettings();
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport);
+            plugin.InstallEncodersForTest();
+            transport.DecideCol03 = r => !ItmSwitch(r, on: 1);
+            var inst = ItmWheelOn(plugin);
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            Assert.Contains(transport.Col03Sent, r => ItmSwitch(r, on: 0));
+
+            transport.Srm.Enqueue(KitReply("GTSWX"));
+            Assert.True(wheelbase.UpdateIdentity());
+            transport.Col03Sent.Clear();
+            transport.Connected = false;
+            if (shutDownFirst)
+                inst.BlankOutput();
+            else
+                inst.DataUpdate(null, ref data);
+
+            Assert.Empty(ItmWrites(transport));
+        }
+
+        [Fact]
+        public void TheScreenTabsAnswer_HoldsWhileTheWheelIsUnsettled()
+        {
+            using var noSettings = NoPersistedSettings();
+            var panels = new StubPanelFactory();
+            var plugin = PluginWithWheel("GTSWX", out var wheelbase, out var transport);
+            var inst = ItmWheelOn(plugin, panels: panels);
+            OnStaThread(() => inst.GetSettingsControls().Count());
+            Assert.NotNull(panels.ItmHeldBackBy);
+            Assert.Null(panels.ItmHeldBackBy!());
+
+            transport.Srm.Enqueue(KitReply("GTSWX"));
+            wheelbase.UpdateIdentity();
+            Assert.Equal("SRM Conversion Kit", panels.ItmHeldBackBy!());
+
+            // A wheel report that may yet settle back to nothing new.
+            transport.Identity.Enqueue(Ff08(0x0C, 0x00));
+            wheelbase.UpdateIdentity();
+            Assert.False(wheelbase.IdentityStable);
+            Assert.Equal("SRM Conversion Kit", panels.ItmHeldBackBy!());
+
+            inst.PluginResolver = () => null;
+            Assert.Null(panels.ItmHeldBackBy!());
+        }
+
+        [Fact]
+        public void BehindAKit_WithTheDeveloperSwitchOn_ItmRunsAsOnABase()
+        {
+            using var noSettings = NoPersistedSettings();
+            var clock = new Clock();
+            var plugin = PluginBehindAKit("GTSWX", out var wheelbase, out var transport, carriesItm: true);
+            wheelbase.ItmSession.UseClockForTest(clock.Now);
+            var inst = ItmWheelOn(plugin);
+            var data = RunningData("2");
+            inst.DataUpdate(null, ref data);
+            Assert.NotEmpty(ItmWrites(transport));
+
+            transport.Itm.Enqueue(ItmLapInfoPushDev3);
+            inst.DataUpdate(null, ref data);
+            clock.T += 50;
+            inst.DataUpdate(null, ref data);
+            Assert.Contains("Synced", inst.ItmStatusDescription);
+        }
 
         [Fact]
         public void PluginItmActions_RouteToConnectedItmDevice_AndLeaveSavedDefaultPageUntouched()

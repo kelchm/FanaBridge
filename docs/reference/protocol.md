@@ -1088,7 +1088,7 @@ For example, a CSL Elite+ (PS4) with a P1 wheel returned `FF 08 05 00 01 C4 02 �
 
 #### Identity codes
 
-Use the [device tables](devices.md#identification-hierarchy) to decode the wheel, hub and module. Preserve unknown codes and continue processing the report. Treat the base code as advisory even when the high byte is zero. An [SRM Conversion Kit](devices.md#srm-conversion-kits) can return the same `SystemConfig` as a Fanatec wheelbase.
+Use the [device tables](devices.md#identification-hierarchy) to decode the wheel, hub and module. Preserve unknown codes and continue processing the report. Treat the base code as advisory even when the high byte is zero. An [SRM Conversion Kit](srm-conversion-kits.md) can return the same `SystemConfig` as a Fanatec wheelbase.
 
 > **Worked example.** `FF 08 0C 00 00 … 0C … 02 …` → BaseType `0x0C`, WheelCode `0x0C`, Module `0x02` = a ClubSport DD+ base with a Podium Hub and a Podium Button Module Rally attached.
 

@@ -16,8 +16,13 @@ namespace FanaBridge.UI.Devices
     /// </summary>
     internal interface IDevicePanelFactory
     {
-        /// <summary>A Screen settings panel bound to the device's settings owner, which it reads and edits.</summary>
-        Control CreateScreenPanel(FanatecDeviceSettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens);
+        /// <summary>
+        /// A Screen settings panel bound to the device's settings owner, which it reads and edits.
+        /// <paramref name="itmHeldBackBy"/> gives the name of the host the device is attached
+        /// through while that doesn't carry ITM to its display, and null otherwise.
+        /// </summary>
+        Control CreateScreenPanel(FanatecDeviceSettings settings, DisplayType display, byte itmDeviceId, bool hasLogoScreens,
+            Func<string> itmHeldBackBy);
 
         /// <summary>A bound Tuning settings panel.</summary>
         Control CreateTuningPanel(FanatecDeviceSettings settings);

@@ -61,22 +61,8 @@ namespace FanaBridge.HardwareTest
             _plugin = plugin ?? throw new ArgumentNullException(nameof(plugin));
             SessionRoot = sessionRoot ?? DefaultSessionRoot;
             _scenarios = scenarios ?? BundledScenarios.Load;
-            _anyBase = anyBase ?? AnyBaseFromEnvironment();
-        }
-
-        // Read once, when the host is built: the variable is the process's
-        // own, set before SimHub started.
-        private static bool AnyBaseFromEnvironment()
-        {
-            try
-            {
-                string? value = Environment.GetEnvironmentVariable(AnyBaseVariable);
-                return value != null && (value.Trim() == "1" || value.Trim().Equals("true", StringComparison.OrdinalIgnoreCase));
-            }
-            catch (System.Security.SecurityException)
-            {
-                return false;
-            }
+            // Read once: the variable is the process's own, set before SimHub started.
+            _anyBase = anyBase ?? FanaBridge.Core.Diagnostics.EnvironmentSwitch.IsOn(AnyBaseVariable);
         }
 
         /// <summary>
@@ -101,13 +87,12 @@ namespace FanaBridge.HardwareTest
 
             if (snap == null || !snap.Connected || !reachable)
                 return forWhich + " No wheelbase detected — power it on and check the USB cable.";
-            if (snap.BaseCode == null)
-                return forWhich + (snap.HasIdentity
-                    ? " FanaBridge doesn't recognize the connected wheelbase."
-                    : " Waiting for the connected wheelbase to report its model.");
-            if (scenario.IsFor(snap.BaseCode)) return null;
-            return forWhich + " Connected: " +
-                   (FanaBridge.Core.Devices.Identity.FanatecIdentity.FriendlyBase(snap.BaseCode) ?? snap.BaseCode) + ".";
+            if (snap.BaseCode != null && scenario.IsFor(snap.BaseCode)) return null;
+            if (snap.Host.Name != null)
+                return forWhich + " Connected: " + snap.Host.Name + ".";
+            return forWhich + (snap.HasIdentity
+                ? " FanaBridge doesn't recognize the connected wheelbase."
+                : " Waiting for the connected wheelbase to report its model.");
         }
 
         /// <summary>True when a session on this base runs on one the scenario is not for, because <see cref="AnyBaseVariable"/> allows it.</summary>
@@ -1198,7 +1183,7 @@ namespace FanaBridge.HardwareTest
                 : !snap.WheelDetected ? "no steering wheel"
                 : (snap.AttachmentFriendlyName ?? snap.WheelCode ?? "unrecognized steering wheel") +
                   (snap.ModuleCode != null ? " + " + (snap.ModuleFriendlyName ?? snap.ModuleCode) : "");
-            return new LabStatus((snap.BaseFriendlyName ?? snap.ProductName ?? "Wheelbase") + " · " + wheel, ok: true);
+            return new LabStatus((snap.Host.Name ?? snap.ProductName ?? "Wheelbase") + " · " + wheel, ok: true);
         }
 
         /// <summary>Whether the plugin's connection is on the base this session started on.</summary>
