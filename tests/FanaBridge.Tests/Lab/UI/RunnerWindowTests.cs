@@ -881,8 +881,7 @@ namespace FanaBridge.Tests.Lab.UI
         {
             InTempRoot(root => OnStaThread(() =>
             {
-                var scenario = FanaBridge.HardwareTest.BundledScenarios.Load().Single().Scenario!;
-                var screens = scenario.Steps.Where(s => s.Type == FanaBridge.Lab.Scenarios.StepType.Observe).ToList();
+                var screens = FanaBridge.HardwareTest.BundledScenarios.Load().SelectMany(e => e.Scenario!.Steps).Where(s => s.Type == FanaBridge.Lab.Scenarios.StepType.Observe).ToList();
                 Assert.NotEmpty(screens);
                 var dense = new FanaBridge.Lab.Scenarios.Step
                 {
