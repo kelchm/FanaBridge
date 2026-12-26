@@ -918,6 +918,9 @@ namespace FanaBridge
         internal string GetItmStatus(bool isDeviceConnected)
         {
             if (!isDeviceConnected) return null;
+            var snap = _wheelbase?.Snapshot;
+            if (snap != null && snap.ItmHeldBack)
+                return "Not supported by converter";
             lock (_deviceInstancesLock)
             {
                 foreach (var inst in _deviceInstances)
@@ -942,10 +945,12 @@ namespace FanaBridge
         /// A warning line when the Fanatec app/service is running alongside FanaBridge
         /// (both write the same display; the protocol has no arbitration and no way to
         /// detect the other writer on the wire). Null when there is nothing to warn
-        /// about. Callers gate on <see cref="ItmStatus"/> themselves where relevance
+        /// about, or the host doesn't carry ITM to the display. Callers gate on
+        /// <see cref="ItmStatus"/> themselves where relevance
         /// requires an ITM display to be in play.
         /// </summary>
-        public string ItmCoDriverWarning => _fanatecSoftware.Warning;
+        public string ItmCoDriverWarning =>
+            _wheelbase?.Snapshot.ItmHeldBack == true ? null : _fanatecSoftware.Warning;
 
         /// <summary>Milliseconds since Fanatec's background service started; null when it
         /// isn't running, long.MaxValue when that can't be told.</summary>
@@ -1091,7 +1096,9 @@ namespace FanaBridge
                 if (wb == null || !wb.IsConnected)
                     return "Not connected";
                 var snap = wb.Snapshot;
-                return snap.Connected ? (snap.BaseCode ?? "Unknown") : "Not connected";
+                if (!snap.Connected)
+                    return "Not connected";
+                return snap.Host.Kind == HostKind.Converter ? snap.Host.Name : snap.BaseCode ?? "Unknown";
             });
             this.AttachDelegate("FanaBridge.WheelName", () => _wheelbase.DisplayName);
             this.AttachDelegate("FanaBridge.ModuleName", () => _wheelbase.ModuleCode ?? "None");
@@ -1567,8 +1574,10 @@ namespace FanaBridge
             if (itmStatus != null)
             {
                 itmSection = "ITM display" + Environment.NewLine
-                    + "  State:     " + itmStatus + Environment.NewLine
-                    + "  Co-driver: " + (ItmCoDriverWarning ?? "none detected (Fanatec app/service not running)");
+                    + "  State:     " + itmStatus;
+                if (snap?.ItmHeldBack != true)
+                    itmSection += Environment.NewLine
+                        + "  Co-driver: " + (ItmCoDriverWarning ?? "none detected (Fanatec app/service not running)");
             }
 
             // The probe sends to the device, which a hardware test has to itself.

@@ -574,6 +574,77 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         }
 
         [Fact]
+        public void ItmHeldBack_SaysSo_ShowsWhatTheBasicDisplayDoes_AndKeepsWhatIsStored()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page();
+                var stored = new DisplaySettings { DisplayMode = "Speed", ItmDefaultPage = 3, IdleDisplayMinutes = 15 };
+                page.Owner.UpdateDisplay(_ => stored);
+                page.Owner.Changed += (_, __) => page.Changed++;
+                string? heldBackBy = "SRM Conversion Kit";
+                page.Panel.Bind(page.Owner, DisplayType.Itm, itmHeldBackBy: () => heldBackBy!, pluginResolver: () => null!);
+
+                Assert.True(page.Shown("noticeItmHeldBack"));
+                Assert.Equal("Itm", Page.Selected(page.Mode));
+                Assert.False(page.Enabled("panelItmOptions"));
+                Assert.Equal("ITM (not in use)", page.Title("sectionItmOptions"));
+                Assert.False(page.NoGameScreen.IsEnabled);
+                Assert.False(page.LimitShown);
+                Assert.Equal("Instead of ITM, FanaBridge sends the current speed.", page.InGameHelp);
+                Assert.Equal("Used while ITM isn't available, and for the ITM Legacy page.", page.BasicHelp);
+                Assert.True(page.Basic.IsEnabled);
+                Assert.Equal("Speed", Page.Selected(page.Basic));
+
+                // What the basic display shows can still be chosen, and ITM stays the stored mode.
+                Page.Pick(page.Basic, "Gear");
+                Assert.Contains("the current gear", page.InGameHelp);
+                Assert.Equal(stored with { DisplayMode = "Gear" }, page.Stored);
+                Page.Pick(page.Basic, "None");
+                Assert.StartsWith("FanaBridge writes nothing.", page.InGameHelp);
+                Assert.Equal("FanaBridge writes nothing to the display.", page.NoGameHelp);
+                Page.Pick(page.Basic, "Speed");
+                Assert.Equal(stored, page.Stored);
+
+                // The notice says what goes to the display in the mode that is picked.
+                Assert.StartsWith("ITM isn't supported through an SRM Conversion Kit, so FanaBridge uses what you pick under Basic (Legacy)",
+                    page.Text("txtItmHeldBack"));
+                Page.Pick(page.Mode, "Basic");
+                Assert.Equal("ITM isn't supported through an SRM Conversion Kit. Basic (Legacy) works normally.", page.Text("txtItmHeldBack"));
+                Assert.Equal("Shows the current speed.", page.InGameHelp);
+                Page.Pick(page.Mode, "None");
+                Assert.Equal("ITM isn't supported through an SRM Conversion Kit. FanaBridge writes nothing to the display, as chosen.",
+                    page.Text("txtItmHeldBack"));
+                Assert.Equal("FanaBridge writes nothing during a game, so other software can use the display.", page.InGameHelp);
+                Page.Pick(page.Mode, "Itm");
+                Assert.Contains("so FanaBridge uses", page.Text("txtItmHeldBack"));
+                Assert.Equal(stored, page.Stored);
+                int changes = page.Changed;
+
+                // The wheel goes onto a Fanatec wheelbase while the page is open, and back.
+                page.Load();
+                heldBackBy = null;
+                FanatecPlugin.NotifyInstanceChanged();
+                Assert.False(page.Shown("noticeItmHeldBack"));
+                Assert.True(page.Enabled("panelItmOptions"));
+                Assert.Equal("ITM", page.Title("sectionItmOptions"));
+                Assert.True(page.NoGameScreen.IsEnabled);
+                Assert.Equal("ItmPage", Page.Selected(page.NoGameScreen));
+                Assert.True(page.LimitShown);
+                Assert.Equal(ItmModeHelp, page.InGameHelp);
+
+                heldBackBy = "SRM Conversion Kit";
+                FanatecPlugin.NotifyInstanceChanged();
+                Assert.True(page.Shown("noticeItmHeldBack"));
+                Assert.False(page.Enabled("panelItmOptions"));
+                page.Unload();
+
+                Assert.Equal(changes, page.Changed);
+                Assert.Equal(stored, page.Stored);
+            });
+        }
+
+        [Fact]
         public void ItmModes_StoreWhatEachOneMeans_AndKeepTheOtherModesSettingsInPlace()
         {
             OnStaThread(() =>

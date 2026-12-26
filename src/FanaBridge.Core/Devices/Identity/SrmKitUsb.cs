@@ -6,7 +6,7 @@ namespace FanaBridge.Core.Devices.Identity
     /// The USB identities SRM Conversion Kits are known to use, and how each takes the
     /// <c>DE FA AD</c> query. The one place to add another. An identity here says only that a kit
     /// may be behind it, since they are also those of genuine bases: the kit's reply decides
-    /// (<see cref="SrmConverterIdentity"/>). See docs/reference/devices.md.
+    /// (<see cref="SrmConverterIdentity"/>). See docs/reference/srm-conversion-kits.md.
     /// </summary>
     internal static class SrmKitUsb
     {

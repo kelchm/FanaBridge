@@ -5,6 +5,21 @@
     <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel Margin="8">
 
+            <!-- ITM devices only: attached through a host that doesn't carry ITM. -->
+            <Border x:Name="noticeItmHeldBack" Visibility="Collapsed"
+                    Background="#1A4488CC" BorderBrush="#4488CC" BorderThickness="1"
+                    CornerRadius="4" Padding="10,8" Margin="0,0,0,8">
+                <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
+                    </Grid.ColumnDefinitions>
+                    <TextBlock Grid.Column="0" Text="&#x2139;" Foreground="#AADDFF"
+                               FontSize="12" Margin="0,0,8,0" VerticalAlignment="Top" />
+                    <TextBlock x:Name="txtItmHeldBack" Grid.Column="1" Foreground="#AADDFF" FontSize="12" TextWrapping="Wrap" />
+                </Grid>
+            </Border>
+
             <!-- What the display does in a game and out of one: a list for each, and a
                  line under each saying what its current choice does. On ITM devices the
                  in-game list picks the mode, whose settings are in the sections below. -->

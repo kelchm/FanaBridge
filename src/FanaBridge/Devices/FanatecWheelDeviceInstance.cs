@@ -521,6 +521,20 @@ namespace FanaBridge.Devices
         }
 
         /// <summary>
+        /// The name of the host this device is attached through, where that doesn't carry ITM to its
+        /// display, else null.
+        /// </summary>
+        private string ItmHeldBackBy()
+        {
+            // Whether or not the identity is settled: one that settles back to what it was is
+            // announced to nobody, so an answer given meanwhile has to be right already.
+            var snap = PluginResolver()?.Wheelbase?.Snapshot;
+            return snap != null && snap.ItmHeldBack
+                && _config.MatchesAttachment(snap.WheelDetected, snap.WheelCode, snap.ModuleCode)
+                ? snap.Host.Name : null;
+        }
+
+        /// <summary>
         /// Produces the persisted document. Complete or throw — SimHub rewrites
         /// the file wholesale, and a throw leaves the existing file alone.
         /// </summary>
@@ -673,9 +687,11 @@ namespace FanaBridge.Devices
                     {
                         // A live transport that no longer has this wheel on it — or is
                         // now a different wheelbase with the same wheel — is where ITM
-                        // must not be switched back on.
+                        // must not be switched back on. Nor is it through a host known
+                        // not to carry ITM, whether or not its transport still lives.
                         bool sameBase = wheelbase == null || _drivenBase?.Compare(wheelbase) != BaseMatch.Different;
-                        StopDrivingHardware(restoreItm: (!transportConnected || IsAttached(snap, _config)) && sameBase);
+                        bool wheelHasIt = snap?.Host.CarriesItm != false && (!transportConnected || IsAttached(snap, _config));
+                        StopDrivingHardware(restoreItm: wheelHasIt && sameBase);
                     }
                     catch (Exception ex)
                     {
@@ -731,7 +747,8 @@ namespace FanaBridge.Devices
             // snapshot — shared by both display and LED paths so a mid-frame
             // profile refresh or wheel swap cannot split them.
             var frameCaps = FanatecPlugin.ResolveCapsFor(_config, snap);
-            var displayType = frameCaps.Display;
+            // An ITM display the host doesn't carry ITM to is driven as a basic one.
+            var displayType = snap.ItmHeldBack ? DisplayType.Basic : frameCaps.Display;
 
             // While the settings page's display test owns the 7-segment display,
             // skip the legacy col01 drive so the test text isn't overwritten each
@@ -954,12 +971,16 @@ namespace FanaBridge.Devices
 
         // A live transport that now carries another wheel, or is another base with
         // the same wheel on it, is the one place ITM must not be switched back on:
-        // the switch there is not the one this device turned.
+        // the switch there is not the one this device turned. Where the host doesn't
+        // carry ITM, this device never turned one.
         private bool ItmSwitchIsStillOurs()
         {
             var wheelbase = _boundPlugin?.Wheelbase;
-            if (wheelbase == null || !wheelbase.IsConnected) return true;
-            return IsAttached(wheelbase.Snapshot, _config)
+            if (wheelbase == null) return true;
+            var snap = wheelbase.Snapshot;
+            if (!snap.Host.CarriesItm) return false;
+            if (!wheelbase.IsConnected) return true;
+            return IsAttached(snap, _config)
                 && _drivenBase?.Compare(wheelbase) != BaseMatch.Different;
         }
 
@@ -1265,7 +1286,7 @@ namespace FanaBridge.Devices
                 var capsNow = PluginResolver()?.ResolveCapsFor(_config) ?? _config.Capabilities;
                 var screenPanel = _panels.CreateScreenPanel(
                     _settings, _config.Capabilities.Display, _config.Capabilities.ItmDeviceId,
-                    capsNow.HasLogoScreens);
+                    capsNow.HasLogoScreens, ItmHeldBackBy);
 
                 yield return new DeviceSettingControl(
                     screenPanel,

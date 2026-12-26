@@ -668,10 +668,10 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             });
             var snap = new WheelbaseSnapshot(
                 connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 1,
-                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                identityStable: true, host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
                 isHub: false, moduleCode: null, moduleWireCode: 0,
-                isSrmConverter: false, srmKitFirmware: null, capabilities: caps);
+                capabilities: caps);
 
             bridge.StampFriendlyNames(snap, deviceName: null, settings: new FanatecPluginSettings());
 
@@ -694,10 +694,10 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
             });
             return new WheelbaseSnapshot(
                 connected: true, productId: 0x0020, productName: "Base", wheelChangeCount: 1,
-                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                identityStable: true, host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "PSWBMW", wheelWireCode: 0x16,
                 isHub: false, moduleCode: null, moduleWireCode: 0,
-                isSrmConverter: false, srmKitFirmware: null, capabilities: caps);
+                capabilities: caps);
         }
 
         /// <summary>A registered bridge and one Control Mapper mapping for the BMW rim.</summary>
@@ -1100,10 +1100,10 @@ namespace FanaBridge.Tests.Plugin.ControlMapper
 
             var snap = new WheelbaseSnapshot(
                 connected: true, productId: 0x0020, productName: "ClubSport DD+", wheelChangeCount: 1,
-                identityStable: true, baseType: 0x0C, baseCode: "CSDDPlus",
+                identityStable: true, host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "PHUB", wheelWireCode: 0x0B,
                 isHub: true, moduleCode: "PBMR", moduleWireCode: 0x02,
-                isSrmConverter: false, srmKitFirmware: null, capabilities: WheelCapabilities.None);
+                capabilities: WheelCapabilities.None);
 
             string report = bridge.DescribeResolution(pm, snap);
 

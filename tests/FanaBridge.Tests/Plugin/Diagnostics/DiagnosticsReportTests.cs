@@ -30,10 +30,10 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
             });
             var snap = new WheelbaseSnapshot(
                 connected: true, productId: 0x0020, productName: "ClubSport DD+", wheelChangeCount: 1,
-                identityStable: false, baseType: 0x0C, baseCode: "CSDDPlus",
+                identityStable: false, host: ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "PHUB", wheelWireCode: 0x0B,
                 isHub: true, moduleCode: "PBMR", moduleWireCode: 0x02,
-                isSrmConverter: false, srmKitFirmware: null, capabilities: caps);
+                capabilities: caps);
 
             var sb = new StringBuilder();
             DiagnosticsReport.AppendSystemReport(
@@ -53,10 +53,10 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
         {
             var snap = new WheelbaseSnapshot(
                 connected: true, productId: 0x0005, productName: "SRM", wheelChangeCount: 1,
-                identityStable: true, baseType: 0, baseCode: null,
+                identityStable: true, host: ConnectionHost.ForSrmConverter("6.12", carriesItm: false),
                 wheelDetected: true, wheelCode: "CSSWFORMV2", wheelWireCode: 0x0A,
                 isHub: false, moduleCode: null, moduleWireCode: 0,
-                isSrmConverter: true, srmKitFirmware: "6.12", capabilities: WheelCapabilities.None);
+                capabilities: WheelCapabilities.None);
 
             var sb = new StringBuilder();
             DiagnosticsReport.AppendSystemReport(sb, snap, raw: null, connected: true, statusDetail: null);
@@ -72,10 +72,10 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
         {
             var snap = new WheelbaseSnapshot(
                 connected: true, productId: 0x0005, productName: "SRM", wheelChangeCount: 1,
-                identityStable: true, baseType: 0, baseCode: null,
+                identityStable: true, host: ConnectionHost.ForSrmConverter("6.12", carriesItm: false),
                 wheelDetected: true, wheelCode: "PHUB", wheelWireCode: 0x0C,
                 isHub: true, moduleCode: "PBMR", moduleWireCode: 0x02,
-                isSrmConverter: true, srmKitFirmware: "6.12", capabilities: WheelCapabilities.None);
+                capabilities: WheelCapabilities.None);
 
             var sb = new StringBuilder();
             DiagnosticsReport.AppendSystemReport(
@@ -97,11 +97,10 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
         {
             var snap = new WheelbaseSnapshot(
                 connected: true, productId: 0x0020, productName: "ClubSport DD+", wheelChangeCount: 1,
-                identityStable: true, baseType: (byte)(conversionKit ? 0 : 0x0C),
-                baseCode: conversionKit ? null : "CSDDPlus",
+                identityStable: true,
+                host: conversionKit ? ConnectionHost.ForSrmConverter("6.12", carriesItm: false) : ConnectionHost.ForWheelbase(0x0C),
                 wheelDetected: true, wheelCode: "CSUHV2", wheelWireCode: 0x15,
                 isHub: true, moduleCode: FanatecIdentity.DecodeModule(0x03), moduleWireCode: 0x03,
-                isSrmConverter: conversionKit, srmKitFirmware: conversionKit ? "6.12" : null,
                 capabilities: WheelCapabilities.None);
 
             var sb = new StringBuilder();

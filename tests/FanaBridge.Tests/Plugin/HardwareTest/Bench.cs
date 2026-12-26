@@ -37,6 +37,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
         public volatile bool Connected = true;
         public readonly FakeReportStream Identity = new FakeReportStream();
         public readonly FakeReportStream Itm = new FakeReportStream();
+        public readonly FakeReportStream Srm = new FakeReportStream();
         public int Batches;
 
         /// <summary>Runs on the sending thread before a report is recorded, so a test can hold a send in flight.</summary>
@@ -88,7 +89,7 @@ namespace FanaBridge.Tests.Plugin.HardwareTest
 
         public IReportStream IdentityReports => Identity;
         public IReportStream ItmReports => Itm;
-        public IReportStream SrmReports => FakeReportStream.Empty;
+        public IReportStream SrmReports => Srm;
         public IReportStream TuningReports => FakeReportStream.Empty;
         public int Col03MaxInputReportLength => 64;
         public int ReadCol01(byte[] buffer, int timeoutMs) => -1;

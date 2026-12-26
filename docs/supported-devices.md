@@ -8,7 +8,7 @@ Using a hub? See [which device to add in SimHub](#choosing-a-hub-or-button-modul
 
 - **7-segment LED** displays use three physical digits for gear or speed.
 - **Basic OLED** displays draw gear or speed using pixels. FanaBridge also offers built-in logo options.
-- **ITM OLED** and **ITM LCD** displays have live telemetry pages. Selecting the [Legacy page](displays.md#page-switching-and-the-legacy-page) keeps ITM on.
+- **ITM OLED** and **ITM LCD** displays have live telemetry pages. Selecting the [Legacy page](displays.md#page-switching-and-the-legacy-page) keeps ITM on. Behind an [SRM Conversion Kit](#srm-conversion-kits), FanaBridge drives them as basic displays (gear or speed only), though this still needs hardware testing on the Podium Bentley GT3.
 
 See [Displays](displays.md) for the settings available on each type.
 
@@ -75,6 +75,14 @@ Check which name FanaBridge detects before creating a profile. These two possibl
 
 - **ClubSport Universal Hub V2 for Xbox** may appear as **ClubSport Universal Hub V2**.
 - **CSL Universal Hub V2** may appear as **CSL Universal Hub**.
+
+## SRM Conversion Kits
+
+FanaBridge also works with a wheel or hub connected through an [SRM Conversion Kit](reference/srm-conversion-kits.md) instead of a Fanatec wheelbase. Device Status shows the kit and its firmware version.
+
+- **ITM displays** show gear or speed only. See [Hosts that don't carry ITM](displays.md#hosts-that-dont-carry-itm).
+- **Firmware that uses SRM's own USB vendor ID** (`0x35F9`) isn't detected. FanaBridge only opens devices with Fanatec's (`0x0EB7`).
+- **Wheel code `0x17`** from a kit is taken to be the CSL Elite WRC, which is [unverified on hardware](reference/srm-conversion-kits.md#wheel-code-0x17).
 
 ## If your device is missing
 

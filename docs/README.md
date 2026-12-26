@@ -10,6 +10,7 @@ Vendor-neutral Fanatec protocol and hardware documentation, independent of FanaB
 |----------|-------------|
 | [Terminology](terminology.md) | Glossary of all key concepts — hardware categories, display types, protocol terms, color encodings, SDK concepts |
 | [Devices](reference/devices.md) | Wheelbases, wheels, hubs, button modules — identification, capabilities, and the compositional model |
+| [SRM Conversion Kits](reference/srm-conversion-kits.md) | Third-party boards that pose as a Fanatec wheelbase — USB identities, the identity query, and what works through one |
 | [Protocol](reference/protocol.md) | HID transport, LED control, 7-segment display, ITM display, tuning menu, clutch bite point |
 
 ## FanaBridge

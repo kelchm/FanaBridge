@@ -1184,11 +1184,66 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
+        public void Host_SaysWhatThePcIsTalkingTo_AndWhetherItCarriesItm()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+            Assert.Null(wb.Snapshot.Host.Name);
+            Assert.Equal(HostKind.Unknown, wb.Snapshot.Host.Kind);
+            Assert.True(wb.Snapshot.Host.CarriesItm);
+
+            CommitIdentity(wb, t, clock, Ff08(0x05, WheelWire("GTSWX")));
+            var genuine = wb.Snapshot;
+            Assert.Equal("CSL Elite+ (PS4)", genuine.Host.Name);
+            Assert.Equal(HostKind.Wheelbase, genuine.Host.Kind);
+            Assert.True(genuine.Host.CarriesItm);
+            Assert.False(genuine.ItmHeldBack);
+
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 10;
+            wb.UpdateIdentity();
+            var kit = wb.Snapshot;
+            Assert.Equal("SRM Conversion Kit", kit.Host.Name);
+            Assert.Equal(HostKind.Converter, kit.Host.Kind);
+            Assert.False(kit.Host.CarriesItm);
+            Assert.True(kit.ItmHeldBack);
+
+            // Only an ITM display is held back, and the wheel's own capabilities stay as they are.
+            Assert.Same(genuine.Capabilities, kit.Capabilities);
+            CommitIdentity(wb, t, clock, Ff08(0x05, WheelWire("PSWBMW")));
+            Assert.False(wb.Snapshot.Host.CarriesItm);
+            Assert.False(wb.Snapshot.ItmHeldBack);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void ConvertersCarryItm_HoldsHoweverTheKitWasRecognised(bool answersFf08)
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            wb.ConvertersCarryItm = true;
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+            if (answersFf08)
+                CommitIdentity(wb, t, clock, KitFf08());
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 10;
+            wb.UpdateIdentity();
+            Assert.True(wb.IsSrmConverter && wb.Snapshot.Host.CarriesItm);
+
+            wb.RefreshCapabilities();
+            Assert.True(wb.Snapshot.Host.CarriesItm);
+
+            t.Itm.Enqueue(new byte[] { 0xFF, 0x05, 0x01, 0x22 });
+            var drained = new List<byte[]>();
+            wb.DrainItmReports(drained.Add);
+            Assert.Single(drained);
+        }
+
+        [Fact]
         public void BehindAnSrmConverter_ItmRepliesAreLeftUnread()
         {
-            // Replies behind a converter have never been collected (#74), so a display
-            // there never sees a push. Kept that way until the host model says what a
-            // converter carries: reading them would change what is sent to it.
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
             Assert.True(wb.AutoConnect());

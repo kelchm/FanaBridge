@@ -130,41 +130,7 @@ The [Linux `hid-fanatecff` driver](https://github.com/gotzl/hid-fanatecff/blob/2
 
 #### SRM Conversion Kits
 
-> **[No known SRM Conversion Kit firmware supports ITM](https://github.com/kelchm/FanaBridge/issues/74).** Even on an ITM-capable wheel, display output through the kit is limited to basic functions such as gear and speed.
-
-An SRM Conversion Kit emulates a Fanatec wheelbase for both the attached wheel and the PC. That includes reporting a Fanatec USB product ID to the PC. The following combinations were observed on individual kits.
-
-| Kit firmware | USB product ID | USB product string | System report observed |
-|---|---|---|---|
-| 5.25 | `0x0005` | `FANATEC CSL Elite Wheel Base` | None |
-| 6.10 | `0x0005` | `FANATEC CSL Elite Wheel Base` | None |
-| 6.12 | `0x0005` | `FANATEC CSL Elite Wheel Base` | One of two captures, BaseType 5 |
-| 7.06 | `0x0020` | `Fanatec Wheel` | None |
-| [7.20](https://github.com/kelchm/FanaBridge/issues/120) | `0x0020` | `FANATEC Wheel` | None |
-
-Neither the USB descriptor nor the system report tells a kit from a Fanatec wheelbase. The 7.20 kit had the same product ID, product string, manufacturer and USB device version as a [Podium DD](https://github.com/kelchm/FanaBridge/issues/37), and the 6.12 system report began with `FF 08 05 00`, the same prefix as the CSL Elite+ (PS4). The USB device version is not the kit's firmware version: the 6.12 kit reported 7.05.
-
-The reply to the SRM wheel identity query on col03 (`FF 00 DE FA AD`) does. The 6.12, 7.06 and 7.20 kits all answered it. We have no result for the 5.25 and 6.10 kits. A GT DD PRO, ClubSport DD, ClubSport DD+, Podium DD and Podium DD1 did not answer. The other wheelbases with col03 have not been tried: CSL DD, CSL Elite+ (PS4), ClubSport V2.5, Podium DD1 (PS4), Podium DD2 and Podium DD+.
-
-FanaBridge reads the system report first, then sends the query in two cases:
-
-- **No system report arrived.** It asks every second, on any product ID, until a kit names a wheel or a system report arrives.
-- **A system report arrived, on a product ID kits are known to use** (`0x0005`, `0x0020` or `0x0E03`). It asks up to three times per connection. A reply marks the host as a kit whatever the system report says. On any other product ID, the system report is taken at its word.
-
-The wheel and module come from the system report where the kit sends one, and otherwise from the reply.
-
-FanaBridge only opens devices with Fanatec's USB vendor ID (`0x0EB7`). A kit on firmware that uses SRM's own vendor ID (`0x35F9`) is not detected. We have no capture of a kit on 8.x firmware.
-
-The first six bytes starting at `0xDD` identify the kit and attached hardware.
-
-| Offset | Field |
-|---|---|
-| 0 | `0xDD` reply signature |
-| 1 | Kit firmware major version, never `0x00` |
-| 2 | Kit firmware minor version in binary-coded decimal (`06 12` in bytes 1–2 means version 6.12) |
-| 3 | Wheel or hub ID. For `0x17`, FanaBridge uses CSL Elite WRC on SRM kits (unverified on hardware). The [Fanatec code](#known-wheels) identifies the BMW M4 GT3. |
-| 4 | Wheel firmware version |
-| 5 | [Button module code](#module-types) (`0x00` if absent) |
+An SRM Conversion Kit connects a wheel to a PC without a Fanatec wheelbase, and poses as one. Kits have been seen on `0x0005` and `0x0020`, so those product IDs alone don't prove that a wheelbase is connected. See [SRM Conversion Kits](srm-conversion-kits.md) for their firmware versions and how to recognise one.
 
 ### Base ITM Display
 
