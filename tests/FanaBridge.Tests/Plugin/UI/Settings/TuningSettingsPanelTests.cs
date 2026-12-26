@@ -1,9 +1,11 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Runtime.ExceptionServices;
 using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
 using FanaBridge.Core.Devices.Profiles;
 using FanaBridge.Core.Tuning;
 using FanaBridge.Settings;
@@ -14,8 +16,9 @@ using Xunit;
 namespace FanaBridge.Tests.Plugin.UI.Settings
 {
     /// <summary>
-    /// The Tuning tab shows what the base holds, says so when it cannot read or
-    /// change it, and never saves a mode the base did not report.
+    /// The Tuning tab shows what the setup in use holds and follows the base's
+    /// changes, says so when it cannot read or change it, and never saves a
+    /// mode the base did not report.
     /// </summary>
     public class TuningSettingsPanelTests
     {
@@ -55,12 +58,33 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
             public string? Saved => Settings.Current.EncoderMode;
             public string? Selected => (string?)((ComboBoxItem?)Combo.SelectedItem)?.Tag;
+            public string Setup => Find<TextBlock>("txtSetup").Text;
             public string Source => Find<TextBlock>("txtSource").Text;
             public string? Problem => Shown("panelProblem") ? Find<TextBlock>("txtProblem").Text : null;
             public bool AutoSetupNote => Shown("txtAutoSetup");
+            public Slider ForceFeedback => Find<Slider>("sldForceFeedback");
+
+            public List<Button> SetupButtons =>
+                Find<WrapPanel>("panelSetupButtons").Children.OfType<Button>().ToList();
+
+            public List<TuningSettingsPanel.FieldRow> Rows =>
+                (Find<ItemsControl>("lstFields").ItemsSource as IEnumerable<TuningSettingsPanel.FieldRow>)?.ToList()
+                ?? new List<TuningSettingsPanel.FieldRow>();
+
+            public TuningSettingsPanel.FieldRow Row(string name) => Rows.Single(r => r.Name == name);
 
             public void Pick(EncoderMode mode) =>
                 Combo.SelectedItem = Combo.Items.OfType<ComboBoxItem>().Single(i => (string)i.Tag == mode.ToString());
+
+            public void Click(string setupName) =>
+                SetupButtons.Single(b => (string)b.Content == setupName)
+                    .RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+
+            public void SetForceFeedback(int percent)
+            {
+                ForceFeedback.Value = percent;
+                Panel.CommitForceFeedback();
+            }
 
             private ComboBox Combo => Find<ComboBox>("cmbEncoderMode");
             private bool Shown(string name) =>
@@ -68,26 +92,51 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             private T Find<T>(string name) => Assert.IsType<T>(Panel.FindName(name));
         }
 
-        private static FakeTuningBase BaseOn(byte setup, EncoderMode mode) =>
-            new FakeTuningBase { State = FakeTuningBase.Report(setup, (byte)mode) };
+        private static FakeTuningBase BaseOn(byte setup, EncoderMode mode, byte forceFeedback = 100)
+        {
+            var state = FakeTuningBase.Report(setup, (byte)mode);
+            state[TuningField.ForceFeedback.Offset + 2] = forceFeedback;
+            return new FakeTuningBase { State = state };
+        }
+
+        // ── Reading ──────────────────────────────────────────────────────
 
         [Theory]
-        [InlineData(0x02)]
-        [InlineData(0x03)]
-        [InlineData(0x81)]
-        [InlineData(0x82)]
-        public void Refresh_ShowsAndSavesTheModeTheBaseReports_OnAnySetup(byte setup)
+        [InlineData(0x02, "Advanced menu, Setup 1")]
+        [InlineData(0x03, "Advanced menu, Setup 2")]
+        [InlineData(0x81, "Standard menu, Auto Setup")]
+        [InlineData(0x82, "Standard menu, Custom")]
+        public void Refresh_ShowsTheSetupTheBaseIsUsing_AndItsValues(byte setup, string described)
         {
             OnStaThread(() =>
             {
-                var page = new Page(BaseOn(setup, EncoderMode.Constant));
+                var page = new Page(BaseOn(setup, EncoderMode.Constant, forceFeedback: 80));
 
                 page.Panel.Refresh();
 
+                Assert.Equal(described, page.Setup);
                 Assert.Equal("Constant", page.Selected);
                 Assert.Equal("Constant", page.Saved);
+                Assert.Equal(80, page.ForceFeedback.Value);
                 Assert.Null(page.Problem);
-                Assert.Contains("0x" + setup.ToString("X2"), page.Source);
+                Assert.Equal(TuningField.All.Count, page.Rows.Count);
+                Assert.Equal("80%", page.Row("FF").Value);
+                Assert.Equal("Constant", page.Row("MPS").Value);
+            });
+        }
+
+        [Fact]
+        public void TheValueTable_MarksFieldsWhoseMeaningIsUnconfirmed()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder));
+
+                page.Panel.Refresh();
+
+                Assert.Equal("", page.Row("FF").Note);
+                Assert.Equal("unconfirmed", page.Row("BRF").Note);
+                Assert.StartsWith("0x", page.Row("BRF").Raw);
             });
         }
 
@@ -104,24 +153,11 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Assert.Contains("connected but didn't return a complete tuning report", page.Problem);
                 Assert.DoesNotContain("isn't connected", page.Problem);
-                // Still the earlier mode, and labelled as not read.
-                Assert.Equal("Pulse", page.Selected);
-                Assert.StartsWith("Not read from the base", page.Source);
-            });
-        }
-
-        [Fact]
-        public void Refresh_SelectsNothing_WhenNothingWasEverRead()
-        {
-            OnStaThread(() =>
-            {
-                var page = new Page(new FakeTuningBase());
-
-                page.Panel.Refresh();
-
+                Assert.Equal("Setup not known", page.Setup);
                 Assert.Null(page.Selected);
-                Assert.Null(page.Saved);
-                Assert.NotNull(page.Problem);
+                Assert.Empty(page.Rows);
+                Assert.Empty(page.SetupButtons);
+                Assert.False(page.ForceFeedback.IsEnabled);
             });
         }
 
@@ -175,7 +211,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         }
 
         [Fact]
-        public void Refresh_FlagsAModeItDoesNotKnow_WithoutSavingIt()
+        public void Refresh_ShowsAModeItDoesNotKnow_RawAndUnsaved()
         {
             OnStaThread(() =>
             {
@@ -185,9 +221,48 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Assert.Null(page.Selected);
                 Assert.Null(page.Saved);
-                Assert.Contains("0x7E", page.Problem);
+                Assert.Equal("0x7E", page.Row("MPS").Raw);
             });
         }
+
+        // ── Following the base ───────────────────────────────────────────
+
+        [Fact]
+        public void AReportTheBasePushes_ShowsWithoutARefresh()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                // A change made at the wheel: Setup 2, with its own values.
+                var pushed = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                pushed[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.Tuning.Enqueue(pushed);
+
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal("Auto", page.Selected);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Empty(page.Base.Writes);
+            });
+        }
+
+        [Fact]
+        public void PushedReports_AreIgnored_OnceThePanelStopsFollowing()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder));
+                page.Panel.Refresh();
+
+                page.Panel.StopLive();
+                page.Base.Tuning.Enqueue(FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto));
+
+                Assert.Equal("Advanced menu, Setup 1", page.Setup);
+            });
+        }
+
+        // ── Encoder mode ─────────────────────────────────────────────────
 
         [Theory]
         [InlineData(0x02)]
@@ -221,7 +296,6 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 page.Pick(EncoderMode.Pulse);
 
                 Assert.Equal("Encoder", page.Saved);
-                Assert.Equal("Encoder", page.Selected);
                 Assert.Contains("Nothing was changed", page.Problem);
                 Assert.DoesNotContain("isn't connected", page.Problem);
                 Assert.Empty(page.Base.Writes);
@@ -242,7 +316,6 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal("Encoder", page.Saved);
                 Assert.Equal("Encoder", page.Selected);
                 Assert.Contains("didn't take the change", page.Problem);
-                Assert.Contains("Encoder (Relative)", page.Problem);
             });
         }
 
@@ -260,7 +333,6 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Single(page.Base.Writes);
                 Assert.Equal("Encoder", page.Saved);
                 Assert.Contains("no complete tuning report", page.Problem);
-                Assert.StartsWith("Not read from the base", page.Source);
             });
         }
 
@@ -279,9 +351,230 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     page.Pick(EncoderMode.Pulse);
 
                 Assert.Contains("setup changed", page.Problem);
-                Assert.Contains("0x82", page.Source);
+                Assert.Equal("Standard menu, Custom", page.Setup);
                 Assert.Equal("Pulse", page.Selected);
                 Assert.Equal("Encoder", page.Saved);
+            });
+        }
+
+        // ── Force feedback ───────────────────────────────────────────────
+
+        [Fact]
+        public void ForceFeedback_IsWrittenToTheSetupInUse()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x03, EncoderMode.Encoder, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                page.SetForceFeedback(75);
+
+                var write = Assert.Single(page.Base.Writes);
+                Assert.Equal(0x03, write[FanatecTuningController.WRITE_SETUP_OFFSET]);
+                Assert.Equal(75, write[TuningField.ForceFeedback.Offset + 3]);
+                Assert.Equal("75%", page.Row("FF").Value);
+                Assert.Null(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedback_ShowsTheNewSetupWithoutClaimingTheChangeFailed()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder));
+                page.Panel.Refresh();
+                page.Base.IgnoresWrites = true;
+                var other = BaseOn(0x03, EncoderMode.Auto, forceFeedback: 80);
+                using (page.Base.Tuning.Tap(_ => page.Base.State = other.State))
+                    page.SetForceFeedback(70);
+
+                Assert.Contains("setup changed", page.Problem);
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(80, page.ForceFeedback.Value);
+                Assert.Equal("Encoder", page.Saved);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedback_IsNotWritten_WhenUnchanged()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 90));
+                page.Panel.Refresh();
+
+                page.SetForceFeedback(90);
+
+                Assert.Empty(page.Base.Writes);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedback_GoesBackToTheBasesValue_WhenTheBaseDoesNotTakeIt()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 90));
+                page.Panel.Refresh();
+                page.Base.IgnoresWrites = true;
+
+                page.SetForceFeedback(50);
+
+                Assert.Equal(90, page.ForceFeedback.Value);
+                Assert.Contains("didn't take the change", page.Problem);
+            });
+        }
+
+        [Fact]
+        public void PendingForceFeedback_IsDropped_WhenASetupButtonSwitchesSetups()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 100));
+                var setup2 = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                setup2[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.OtherSetups[0x03] = setup2;
+                page.Panel.Refresh();
+
+                // Nudge the slider on Setup 1 (starts the 400 ms delay), then
+                // switch to Setup 2 before the delay fires.
+                page.ForceFeedback.Value = 40;
+                page.Click("Setup 2");
+                page.Panel.CommitForceFeedback();
+
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Empty(page.Base.Writes);
+            });
+        }
+
+        [Fact]
+        public void PendingForceFeedback_IsDropped_WhenTheWheelSwitchesSetups()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                page.ForceFeedback.Value = 40;
+
+                var setup2 = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                setup2[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.State = setup2;
+                page.Base.Tuning.Enqueue(setup2);
+                page.Panel.CommitForceFeedback();
+
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Empty(page.Base.Writes);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedbackDrag_IsDropped_WhenTheWheelSwitchesSetupsMidDrag()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                page.ForceFeedback.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                page.ForceFeedback.Value = 40;
+
+                // Wheel switches to Setup 2 while the thumb is still held.
+                var setup2 = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                setup2[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.State = setup2;
+                page.Base.Tuning.Enqueue(setup2);
+
+                Assert.Equal(60, page.ForceFeedback.Value);
+
+                // Even if the thumb moves slightly before release, releasing
+                // must not write onto Setup 2 and must snap back to Setup 2's value.
+                page.ForceFeedback.Value = 35;
+                page.ForceFeedback.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Empty(page.Base.Writes);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedbackDrag_SurvivesASameSetupPush_AndWritesOnRelease()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                page.ForceFeedback.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                page.ForceFeedback.Value = 55;
+
+                // Another field changes on the same setup while dragging.
+                var sameSetup = FakeTuningBase.Report(0x02, (byte)EncoderMode.Pulse);
+                sameSetup[TuningField.ForceFeedback.Offset + 2] = 100;
+                page.Base.State = sameSetup;
+                page.Base.Tuning.Enqueue(sameSetup);
+
+                Assert.Equal(55, page.ForceFeedback.Value);
+
+                page.ForceFeedback.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+
+                var write = Assert.Single(page.Base.Writes);
+                Assert.Equal(0x02, write[FanatecTuningController.WRITE_SETUP_OFFSET]);
+                Assert.Equal(55, write[TuningField.ForceFeedback.Offset + 3]);
+            });
+        }
+
+        // ── Setups ───────────────────────────────────────────────────────
+
+        [Fact]
+        public void TheAdvancedMenu_OffersAutoSetupAndFiveSetups()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x03, EncoderMode.Encoder));
+                page.Panel.Refresh();
+
+                Assert.Equal(
+                    new[] { "Auto Setup", "Setup 1", "Setup 2", "Setup 3", "Setup 4", "Setup 5" },
+                    page.SetupButtons.Select(b => (string)b.Content));
+                Assert.Equal("Setup 2", (string)page.SetupButtons.Single(b => !b.IsEnabled).Content);
+            });
+        }
+
+        [Fact]
+        public void TheStandardMenu_OffersOnlyAutoSetupAndCustom()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x82, EncoderMode.Encoder));
+                page.Panel.Refresh();
+
+                Assert.Equal(new[] { "Auto Setup", "Custom" }, page.SetupButtons.Select(b => (string)b.Content));
+            });
+        }
+
+        [Fact]
+        public void ASetupButton_SwitchesTheBase_AndShowsThatSetupsValues()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 100));
+                var setup2 = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                setup2[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.OtherSetups[0x03] = setup2;
+                page.Panel.Refresh();
+
+                page.Click("Setup 2");
+
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal("Auto", page.Selected);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Null(page.Problem);
+                Assert.Empty(page.Base.Writes);
             });
         }
 
@@ -321,24 +614,178 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         }
 
         [Fact]
-        public void HardwareTestActive_RefusesReadsAndWritesWithoutSaving()
+        public void HardwareTestActive_RefusesReadsAndWrites_AndRefreshesWhenTestEnds()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 90));
+                page.Panel.Refresh();
+                page.Base.SentCol03Reports.Clear();
+
+                bool testActive = true;
+                page.Panel.HardwareTestActiveSource = () => testActive;
+
+                page.Panel.Refresh();
+                Assert.Empty(page.Base.SentCol03Reports);
+                Assert.Contains("hardware test is running", page.Problem);
+                Assert.Null(page.Selected);
+                Assert.False(page.ForceFeedback.IsEnabled);
+
+                // Pushed reports while the test owns the base are ignored.
+                page.Base.Tuning.Enqueue(FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto));
+                Assert.Equal("Setup not known", page.Setup);
+
+                page.Pick(EncoderMode.Pulse);
+                Assert.Empty(page.Base.SentCol03Reports);
+                Assert.Equal("Encoder", page.Saved);
+                Assert.Contains("hardware test is running", page.Problem);
+
+                // Once the test finishes, the connection check reads the base again.
+                testActive = false;
+                page.Panel.CheckConnection();
+                Assert.Equal("Advanced menu, Setup 1", page.Setup);
+                Assert.Equal("Encoder", page.Selected);
+                Assert.Equal(90, page.ForceFeedback.Value);
+                Assert.Null(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedback_DoesNotWrite_WhenTheBaseSwitchedSetupsBeforeItsPushReachedThePanel()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 100));
+                page.Panel.Refresh();
+
+                // Base switches to Setup 2 without pushing a live report first.
+                var setup2 = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                setup2[TuningField.ForceFeedback.Offset + 2] = 60;
+                page.Base.State = setup2;
+
+                page.SetForceFeedback(40);
+
+                Assert.Empty(page.Base.Writes);
+                Assert.Contains("switched to a different setup", page.Problem);
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(60, page.ForceFeedback.Value);
+                Assert.Equal("Encoder", page.Saved);
+            });
+        }
+
+        [Fact]
+        public void Picking_DoesNotWrite_WhenTheBaseSwitchedSetupsBeforeItsPushReachedThePanel()
         {
             OnStaThread(() =>
             {
                 var page = new Page(BaseOn(0x02, EncoderMode.Encoder));
                 page.Panel.Refresh();
-                page.Base.SentCol03Reports.Clear();
-                page.Panel.HardwareTestActiveSource = () => true;
 
-                page.Panel.Refresh();
-                Assert.Empty(page.Base.SentCol03Reports);
-                Assert.Contains("hardware test is running", page.Problem);
+                page.Base.State = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
 
                 page.Pick(EncoderMode.Pulse);
-                Assert.Empty(page.Base.SentCol03Reports);
+
+                Assert.Empty(page.Base.Writes);
+                Assert.Contains("switched to a different setup", page.Problem);
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal("Auto", page.Selected);
                 Assert.Equal("Encoder", page.Saved);
-                Assert.Equal("Encoder", page.Selected);
-                Assert.Contains("hardware test is running", page.Problem);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedbackDrag_DoesNotWrite_WhenCanceled()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 80));
+                page.Panel.Refresh();
+
+                page.ForceFeedback.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                page.ForceFeedback.Value = 35;
+                page.ForceFeedback.RaiseEvent(new DragCompletedEventArgs(0, 0, canceled: true) { RoutedEvent = Thumb.DragCompletedEvent });
+
+                Assert.Empty(page.Base.Writes);
+                Assert.Equal(80, page.ForceFeedback.Value);
+            });
+        }
+
+        [Fact]
+        public void ForceFeedback_StillCommitsAfterMidDragDisconnectAndReconnect()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 80));
+                page.Panel.Refresh();
+
+                // Start dragging, then disconnect without WPF firing DragCompleted.
+                page.ForceFeedback.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                page.Base.IsConnected = false;
+                page.Panel.CheckConnection();
+
+                // Reconnect and nudge the slider via keyboard/value change.
+                page.Base.IsConnected = true;
+                page.Panel.CheckConnection();
+                page.SetForceFeedback(65);
+
+                var write = Assert.Single(page.Base.Writes);
+                Assert.Equal(65, write[TuningField.ForceFeedback.Offset + 3]);
+            });
+        }
+
+        [Fact]
+        public void QueuedTapCallback_DoesNotRestoreStaleState_AfterUnconfirmedWrite()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 90));
+                page.Panel.Refresh();
+
+                // Enqueue a live report from a worker thread so it queues via Dispatcher.BeginInvoke,
+                // then complete an unconfirmed write on the UI thread before pumping the dispatcher.
+                var stale = FakeTuningBase.Report(0x02, (byte)EncoderMode.Encoder);
+                stale[TuningField.ForceFeedback.Offset + 2] = 90;
+                var worker = new Thread(() => page.Base.Tuning.Enqueue(stale));
+                worker.Start();
+                worker.Join();
+
+                page.Base.ReadsAnswered = 1;
+                page.Pick(EncoderMode.Pulse);
+
+                Assert.Equal("Setup not known", page.Setup);
+                Assert.False(page.ForceFeedback.IsEnabled);
+
+                // Pump the queued BeginInvoke callback; it belongs to the superseded tap and must be ignored.
+                var frame = new System.Windows.Threading.DispatcherFrame();
+                page.Panel.Dispatcher.BeginInvoke(
+                    System.Windows.Threading.DispatcherPriority.Background,
+                    new Action(() => frame.Continue = false));
+                System.Windows.Threading.Dispatcher.PushFrame(frame);
+
+                Assert.Equal("Setup not known", page.Setup);
+                Assert.False(page.ForceFeedback.IsEnabled);
+                Assert.Contains("no complete tuning report", page.Problem);
+            });
+        }
+
+        [Fact]
+        public void LiveReport_ClearsPreviousProblemBanner()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Encoder, forceFeedback: 90));
+                page.Panel.Refresh();
+                page.Base.IgnoresWrites = true;
+                page.Pick(EncoderMode.Pulse);
+                Assert.NotNull(page.Problem);
+
+                var live = FakeTuningBase.Report(0x03, (byte)EncoderMode.Auto);
+                live[TuningField.ForceFeedback.Offset + 2] = 70;
+                page.Base.Tuning.Enqueue(live);
+
+                Assert.Null(page.Problem);
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
+                Assert.Equal(70, page.ForceFeedback.Value);
             });
         }
     }

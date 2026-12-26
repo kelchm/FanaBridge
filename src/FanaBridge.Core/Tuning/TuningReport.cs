@@ -6,9 +6,19 @@ namespace FanaBridge.Core.Tuning
     /// </summary>
     public static class TuningReport
     {
+        /// <summary>Set on the setup byte while the base is in the Standard tuning menu.</summary>
+        internal const byte STANDARD_MENU_BIT = 0x80;
+
         /// <summary>Names the tuning setup the report describes.</summary>
         public static byte SetupByte(byte[] report) =>
             report[FanatecTuningController.READ_SETUP_OFFSET];
+
+        /// <summary>The setup without the menu bit: 1 is Auto Setup, 2 to 6 are Setup 1 to 5.</summary>
+        public static byte SetupNumber(byte[] report) =>
+            (byte)(SetupByte(report) & ~STANDARD_MENU_BIT);
+
+        public static bool IsStandardMenu(byte[] report) =>
+            (SetupByte(report) & STANDARD_MENU_BIT) != 0;
 
         /// <summary>The raw encoder mode byte, whether or not it is a known mode.</summary>
         public static byte EncoderModeByte(byte[] report) =>
@@ -26,7 +36,21 @@ namespace FanaBridge.Core.Tuning
         /// values: 0x01 in the Advanced menu and 0x81 in the Standard menu,
         /// both observed on hardware.
         /// </summary>
-        public static bool IsAutoSetup(byte[] report) =>
-            (SetupByte(report) & 0x7F) == 0x01;
+        public static bool IsAutoSetup(byte[] report) => SetupNumber(report) == 0x01;
+
+        /// <summary>Names a setup as the wheel's tuning menu does.</summary>
+        public static string SetupName(bool standardMenu, byte setupNumber)
+        {
+            if (setupNumber == 0x01) return "Auto Setup";
+            if (standardMenu) return setupNumber == 0x02 ? "Custom" : "Setup 0x" + setupNumber.ToString("X2");
+            return setupNumber >= 0x02 && setupNumber <= 0x06
+                ? "Setup " + (setupNumber - 1)
+                : "Setup 0x" + setupNumber.ToString("X2");
+        }
+
+        /// <summary>For example "Advanced menu, Setup 2".</summary>
+        public static string Describe(byte[] report) =>
+            (IsStandardMenu(report) ? "Standard menu, " : "Advanced menu, ")
+            + SetupName(IsStandardMenu(report), SetupNumber(report));
     }
 }
