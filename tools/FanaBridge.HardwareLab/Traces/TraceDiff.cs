@@ -452,7 +452,7 @@ namespace FanaBridge.HardwareLab.Traces
         /// failed or refused ones are compared apart, so a keep-alive that
         /// started failing is a difference. A keep-alive that stopped
         /// altogether is a difference; the SRM query only when it runs away,
-        /// because a connect whose first identity read misses sends one query.
+        /// because each connect sends a few.
         /// </summary>
         private void ComparePeriodic()
         {

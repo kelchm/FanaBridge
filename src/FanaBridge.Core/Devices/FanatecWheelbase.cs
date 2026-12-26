@@ -84,11 +84,16 @@ namespace FanaBridge.Core.Devices
 
         private readonly SystemReportReader _reportReader = new SystemReportReader();
         private readonly SrmConverterIdentity _srmReader = new SrmConverterIdentity();
-        // Converter identity: while unidentified we ping the SRM DE FA channel (harmless — a genuine
-        // base does not answer). Its 0xDD reply arrives on the transport's SRM stream into _ingestSrm.
-        private const int SrmQueryMs = 1000;              // re-ping cadence while unidentified
+        // Converter identity: a connection FF 08 is silent on is asked over the SRM DE FA channel
+        // whether it is a kit, and so is one FF 08 answers for on a USB identity kits are known to use
+        // (SrmKitUsb), because a kit can answer FF 08 as the base it emulates. Only a kit replies; its
+        // 0xDD reply arrives on the transport's SRM stream into _ingestSrm. The reply settles what the
+        // HOST is. What is attached comes from FF 08 where that answers, else from the reply.
+        private const int SrmQueryMs = 1000;              // between queries
+        private const int SrmQueryTries = 3;              // per connection, once FF 08 has identified a base
         private long _lastSrmQueryMs;
-        private SrmConverterIdentity.Result? _pendingSrm;  // a 0xDD reply seen in the drain, committed after it
+        private int _srmQueriesSent;                      // since connecting
+        private SrmConverterIdentity.Result? _pendingSrm;  // a 0xDD reply not yet committed; waits out an FF 08 settle
         private readonly IdentitySettler _settler = new IdentitySettler(IdentitySettleMs);
         private readonly Action<SystemReportReader.Reading> _ingest;
         private readonly Action<byte[]> _ingestSrm;
@@ -211,8 +216,8 @@ namespace FanaBridge.Core.Devices
 
         /// <summary>
         /// Whether the connected device is an SRM Conversion Kit (a wheel-side base impersonator),
-        /// identified via its <c>DE FA</c> channel rather than <c>FF 08</c>. Its wheel is hard-wired,
-        /// so this identity is fixed for the connection. False for a genuine Fanatec base.
+        /// identified via its <c>DE FA</c> channel whether or not it also answers <c>FF 08</c>.
+        /// False for a genuine Fanatec base.
         /// </summary>
         public bool IsSrmConverter => _snapshot.IsSrmConverter;
 
@@ -422,12 +427,17 @@ namespace FanaBridge.Core.Devices
             {
                 long connectNow = _nowMs();
                 _lastEnableMs = connectNow;
-                _lastSrmQueryMs = connectNow - SrmQueryMs;   // allow an immediate SRM ping if FF 08 is silent
+                _lastSrmQueryMs = connectNow - SrmQueryMs;   // due at once
                 _pendingSrm = null;
-                if (_reportReader.ReadInitial(_transport, out var reading))
-                    IngestReading(reading, connectNow);
-                // If FF 08 was silent this might be an SRM kit (or a slow genuine base). No probe here:
-                // UpdateIdentity keeps reading FF 08 and pings DE FA while unidentified; whichever wins.
+                _srmQueriesSent = 0;
+                bool answered = _reportReader.ReadInitial(_transport, out var reading);
+                // Timed from here, not from before the read, so a kit has the whole settle window to
+                // reply in and is announced as one from the start.
+                long readNow = _nowMs();
+                if (answered)
+                    IngestReading(reading, readNow);
+                if (!Ff08Answers || IsKnownKitUsb(productId))
+                    QuerySrm(productId, readNow);
             }
             catch (Exception ex)
             {
@@ -512,9 +522,9 @@ namespace FanaBridge.Core.Devices
             if (!IsConnected)
                 return false;
 
-            // An SRM converter's identity is a fixed one-shot — nothing to drain or re-settle once
-            // committed. Genuine bases fall through to the unchanged FF 08 path.
-            if (IsSrmConverter)
+            // A converter that named its wheel itself, FF 08 being silent, is identified for the
+            // life of the connection.
+            if (IsSrmConverter && _snapshot.WheelDetected && !Ff08Answers)
                 return false;
 
             long now = _nowMs();
@@ -531,53 +541,69 @@ namespace FanaBridge.Core.Devices
             // routes frames by signature). Lock-free: the wheelbase is the single
             // owner of both, and reads never touch the write lock. ITM replies are
             // not read here: the ITM session reads them.
+            // FF 08 second: a report that came in ahead of a kit's reply is then never left
+            // behind by it, and FF 08 keeps the say over what is attached.
             _drainNow = now;
-            _reportReader.DrainIdentity(_transport, _ingest);
             DrainFamily(Transport.SrmReports, _ingestSrm);
+            _reportReader.DrainIdentity(_transport, _ingest);
 
-            // Commit a converter identity the drain routed to us — outside the drain,
-            // so WheelChanged isn't raised mid-drain.
-            if (_pendingSrm.HasValue)
-            {
-                var srm = _pendingSrm.Value;
+            // First, so nothing announced below shows the identity a new reading put in doubt as stable.
+            if (!_settler.IsStable)
+                PublishSettleStarted();
+
+            // Where FF 08 answers, a reply only corrects the host, and only where a kit is known to
+            // pass for a base.
+            if (Ff08Answers && !IsKnownKitUsb(_snapshot.ProductId))
                 _pendingSrm = null;
-                CommitSrmIdentity(srm);
-            }
 
+            // Commit outside the drain, so WheelChanged isn't raised mid-drain. A kit's reply waits
+            // while an FF 08 reading settles, so that the kit and what is attached to it are
+            // announced together, whether or not the reading turns out to be a change.
             bool changed = false;
-            if (!_snapshot.IsSrmConverter)
+            if (_settler.Tick(now, out _, out _))
             {
-                bool settledChanged = _settler.Tick(now, out _, out _);
-                if (!_settler.IsStable)
-                {
-                    PublishSettleStarted();
-                }
-                else if (settledChanged)
-                {
-                    changed = CommitIdentity();
-                }
-                else if (!_snapshot.IdentityStable)
-                {
+                changed = CommitIdentity(TakePendingSrm());
+            }
+            else if (_settler.IsStable)
+            {
+                if (TakePendingSrm() is SrmConverterIdentity.Result srm)
+                    changed = Ff08Answers ? CommitSrmHost(srm) : CommitSrmIdentity(srm);
+                if (!_snapshot.IdentityStable)
                     PublishSettleEndedUnchanged();
-                }
             }
 
-            // Still unidentified and idle? Ping the DE FA channel (harmless to a genuine base). Any 0xDD
-            // reply is picked up by the next drain. Gated on the CONNECTION being unidentified
-            // (!HasIdentity), not on the wheel: once FF 08 has answered, the base has proven it is
-            // not a converter kit for the life of this connection — a later rim pull makes
-            // WheelDetected false again, but must NOT re-arm the ping loop. (Besides being
-            // pointless, the query's report-id-0x00 frame is rejected by some bases' HID driver,
-            // so re-armed pings logged a write warning every second until a wheel came back.)
+            // Ask again until something has said what is attached, and a few times where FF 08 has
+            // answered as a base a kit may be posing as. Those are counted per CONNECTION, so a later
+            // wheel pull does not start the queries again.
             var snap = _snapshot;
-            if (!snap.WheelDetected && !snap.HasIdentity && snap.IdentityStable && now - _lastSrmQueryMs >= SrmQueryMs)
-            {
-                _lastSrmQueryMs = now;
-                try { _srmReader.SendQuery(_transport); }
-                catch { /* transient */ }
-            }
+            bool ask = Ff08Answers
+                ? !snap.IsSrmConverter && !_pendingSrm.HasValue
+                    && _srmQueriesSent < SrmQueryTries && IsKnownKitUsb(snap.ProductId)
+                : !snap.WheelDetected;
+            if (ask && now - _lastSrmQueryMs >= SrmQueryMs)
+                QuerySrm(snap.ProductId, now);
 
             return changed;
+        }
+
+        // Whether an FF 08 report has been read since connecting.
+        private bool Ff08Answers => LastRawReport != null;
+
+        private static bool IsKnownKitUsb(int productId) => SrmKitUsb.IsKnown(FANATEC_VENDOR_ID, productId);
+
+        private SrmConverterIdentity.Result? TakePendingSrm()
+        {
+            var srm = _pendingSrm;
+            _pendingSrm = null;
+            return srm;
+        }
+
+        private void QuerySrm(int productId, long now)
+        {
+            _lastSrmQueryMs = now;
+            _srmQueriesSent++;
+            try { _srmReader.SendQuery(_transport, SrmKitUsb.ReportId(FANATEC_VENDOR_ID, productId)); }
+            catch { /* transient */ }
         }
 
         // Bounded, non-blocking drain of one raw-frame stream (SRM). Each
@@ -608,18 +634,14 @@ namespace FanaBridge.Core.Devices
         private void OnDrainReading(SystemReportReader.Reading r) => IngestReading(r, _drainNow);
 
         // Drain callback for a 0xDD frame: decode + stash; UpdateIdentity commits it after the drain.
-        // The guards keep "FF 08 wins if it answered" true even for 0xDD replies we didn't
-        // elicit — the diagnostics probe sends DE FA on demand, and its reply must not
-        // overwrite an identity the FF 08 path already committed (a read-only diagnostics run
-        // must never mutate runtime identity). HasIdentity (not just WheelDetected) closes the
-        // rim-pulled window: an identified base with no wheel attached is still a genuine base,
-        // and a diagnostics run in that state must not convert it into an SRM kit.
+        // It counts whoever asked for it: the diagnostics probe sends the same query. The first reply that names a wheel stands; one that names
+        // none gives way to it, and is no news from a kit already known to have none.
         private void OnDrainSrm(byte[] frame)
         {
-            var snap = _snapshot;
-            if (snap.WheelDetected || snap.HasIdentity || _pendingSrm.HasValue)
+            if (_pendingSrm.HasValue && _pendingSrm.Value.WheelId != 0)
                 return;
-            if (SrmConverterIdentity.TryDecodeFrame(frame, frame.Length, out var srm))
+            if (SrmConverterIdentity.TryDecodeFrame(frame, frame.Length, out var srm)
+                && (srm.WheelId != 0 || !_snapshot.IsSrmConverter))
                 _pendingSrm = srm;
         }
 
@@ -677,7 +699,7 @@ namespace FanaBridge.Core.Devices
                 return;
 
             PublishSnapshot(
-                (previous, _) => (!previous.Connected || previous.IsSrmConverter || !previous.IdentityStable)
+                (previous, _) => (!previous.Connected || !previous.IdentityStable)
                     ? previous
                     : previous.WithIdentityStable(false),
                 out _);
@@ -690,15 +712,16 @@ namespace FanaBridge.Core.Devices
         private void PublishSettleEndedUnchanged()
         {
             PublishSnapshot(
-                (previous, _) => (!previous.Connected || previous.IsSrmConverter || previous.IdentityStable)
+                (previous, _) => (!previous.Connected || previous.IdentityStable)
                     ? previous
                     : previous.WithIdentityStable(true),
                 out _);
         }
 
         // Commit the latest (settled) reading together with its resolved capabilities
-        // in one immutable snapshot under _stateLock.
-        private bool CommitIdentity()
+        // in one immutable snapshot under _stateLock. kit is a reply that came while it
+        // settled, if one did: the reading then says what is attached, not what the host is.
+        private bool CommitIdentity(SrmConverterIdentity.Result? kit)
         {
             byte wire = _lastReading.Wire;
             bool isHub = FanatecIdentity.IsHub(wire);
@@ -708,6 +731,14 @@ namespace FanaBridge.Core.Devices
             byte moduleWireCode = isHub ? _lastReading.ModRaw : (byte)0;   // 0x1F is only meaningful on a hub
             byte baseType = _lastReading.BaseType;
             string baseCode = FanatecIdentity.DecodeBaseCode(baseType);
+
+            // A kit's own reply said the same before FF 08 spoke up: nothing changed.
+            var current = _snapshot;
+            if (current.IsSrmConverter && current.WheelWireCode == wire && current.ModuleWireCode == moduleWireCode)
+            {
+                PublishSettleEndedUnchanged();
+                return false;
+            }
 
             // Ensure profiles are loaded before taking the leaf state lock so
             // resolution under _stateLock is pure in-memory.
@@ -726,6 +757,7 @@ namespace FanaBridge.Core.Devices
                 if (!previous.Connected)
                     return previous;
 
+                bool isKit = previous.IsSrmConverter || kit.HasValue;
                 resolution = ResolveCapabilities(overrides, wheelDetected, wheelCode, moduleCode);
                 return new WheelbaseSnapshot(
                     connected: true,
@@ -733,16 +765,17 @@ namespace FanaBridge.Core.Devices
                     productName: previous.ProductName,
                     wheelChangeCount: previous.WheelChangeCount + 1,
                     identityStable: true,
-                    baseType: baseType,
-                    baseCode: baseCode,
+                    // A converter's base type is that of the base it emulates.
+                    baseType: isKit ? (byte)0 : baseType,
+                    baseCode: isKit ? null : baseCode,
                     wheelDetected: wheelDetected,
                     wheelCode: wheelCode,
                     wheelWireCode: wire,
                     isHub: isHub,
                     moduleCode: moduleCode,
                     moduleWireCode: moduleWireCode,
-                    isSrmConverter: false,
-                    srmKitFirmware: null,
+                    isSrmConverter: isKit,
+                    srmKitFirmware: previous.SrmKitFirmware ?? kit?.KitFirmware,
                     capabilities: resolution.Capabilities);
             }, out var published))
             {
@@ -750,6 +783,8 @@ namespace FanaBridge.Core.Devices
             }
 
             LogIgnoredOverride(resolution);
+            if (kit.HasValue && !current.IsSrmConverter)
+                LogKitAnsweringFf08(published);
             if (published.WheelDetected)
                 LogCapabilities("Wheel changed", published, resolution.OverrideId);
 
@@ -757,9 +792,26 @@ namespace FanaBridge.Core.Devices
             return true;
         }
 
-        // Commit a fixed SRM converter identity from the DE FA channel (a one-shot — no settler). Rim +
-        // module come from DE FA, not FF 08; BaseType stays 0 (the emulated base is not a real model).
-        private void CommitSrmIdentity(SrmConverterIdentity.Result srm)
+        // A kit that also answers FF 08, with nothing settling: only the host is news. The wheel and
+        // module stay with FF 08, which goes on following wheel swaps, so this is not a wheel change.
+        private bool CommitSrmHost(SrmConverterIdentity.Result srm)
+        {
+            if (!PublishSnapshot(
+                    (previous, _) => previous.Connected ? previous.AsSrmConverter(srm.KitFirmware) : previous,
+                    out var published))
+                return false;
+
+            LogKitAnsweringFf08(published);
+            WheelChanged?.Invoke();
+            return true;
+        }
+
+        private static void LogKitAnsweringFf08(WheelbaseSnapshot snap) =>
+            Log.Info("FanatecWheelbase: SRM Conversion Kit that also answers FF 08 — KitFw=" + snap.SrmKitFirmware);
+
+        // Commit an SRM converter identity from the DE FA channel (no settler). Rim + module come from
+        // DE FA, FF 08 being silent; BaseType is 0 (the emulated base is not a real model).
+        private bool CommitSrmIdentity(SrmConverterIdentity.Result srm)
         {
             byte wire = srm.WheelId;
             bool isHub = FanatecIdentity.IsHub(wire);
@@ -799,7 +851,7 @@ namespace FanaBridge.Core.Devices
                     capabilities: resolution.Capabilities);
             }, out var published))
             {
-                return;
+                return false;
             }
 
             LogIgnoredOverride(resolution);
@@ -810,6 +862,7 @@ namespace FanaBridge.Core.Devices
             Log.Info(string.Format(
                 "FanatecWheelbase: SRM Conversion Kit — Wheel={0} (id 0x{1:X2}), Module={2}, KitFw={3}",
                 published.WheelCode ?? "unknown", wire, published.ModuleCode ?? "(none)", published.SrmKitFirmware ?? "?"));
+            return true;
         }
 
         /// <summary>

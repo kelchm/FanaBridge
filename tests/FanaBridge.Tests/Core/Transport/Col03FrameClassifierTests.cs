@@ -67,7 +67,26 @@ namespace FanaBridge.Tests.Core.Transport
         {
             var frame = new byte[16];
             frame[offset] = 0xDD;
+            frame[offset + 1] = 0x06;
+            frame[offset + 2] = 0x12;
             Assert.Equal(Col03Family.Srm, Classify(frame));
+        }
+
+        [Theory]
+        [InlineData(0xFF, 0x05, 0x25, true)]
+        [InlineData(0x00, 0x07, 0x06, true)]
+        [InlineData(0xFF, 0x01, 0x00, true)]    // no lowest version is assumed
+        [InlineData(0xFF, 0x0A, 0x99, true)]
+        [InlineData(0x01, 0x06, 0x12, false)]   // not a report id of col03
+        [InlineData(0xFF, 0x00, 0x12, false)]   // no major version
+        [InlineData(0xFF, 0x06, 0x1A, false)]   // not binary-coded decimal
+        [InlineData(0xFF, 0x06, 0xA1, false)]
+        public void Dd_IsSrm_OnlyBehindACol03ReportId_AndWithAFirmwareVersion(
+            byte reportId, byte major, byte minor, bool isSrm)
+        {
+            var frame = Frame(64, reportId, 0xDD, major, minor, 0x0A, 0x2F, 0x00, 0x01, 0x02);   // more than is known after it
+            Assert.Equal(isSrm, Col03FrameClassifier.IsSrm(frame, frame.Length, out int sig));
+            Assert.Equal(isSrm ? 1 : -1, sig);
         }
 
         [Fact]
@@ -81,7 +100,7 @@ namespace FanaBridge.Tests.Core.Transport
         public void Dd_WithTruncatedPayload_IsNotSrm()
         {
             // 0xDD at offset 1 needs len >= 7; 6 is one short.
-            var frame = Frame(6, 0x00, 0xDD);
+            var frame = Frame(6, 0x00, 0xDD, 0x06, 0x12);
             Assert.False(Col03FrameClassifier.TryClassify(frame, frame.Length, out _));
         }
 
@@ -89,7 +108,7 @@ namespace FanaBridge.Tests.Core.Transport
         public void Dd_MinimalReply_LengthBoundaryHolds()
         {
             // 0xDD at offset 0 with exactly the 6-byte reply is valid.
-            var frame = Frame(6, 0xDD);
+            var frame = Frame(6, 0xDD, 0x06, 0x12);
             Assert.Equal(Col03Family.Srm, Classify(frame));
         }
 

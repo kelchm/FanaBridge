@@ -82,6 +82,7 @@ namespace FanaBridge.Tests.Tools.HardwareLab.Traces
         [InlineData("col03", "FF050200", "itm.mode", "off")]
         [InlineData("col03", "FF0801FF", "identity.enable", null)]
         [InlineData("col03", "0000DEFAAD", "srm.query", null)]
+        [InlineData("col03", "FF00DEFAAD", "srm.query", null)]
         [InlineData("col01", "01F8090102000000", "display.7seg", "blank")]
         [InlineData("col01", "01F8090118020000", "display.ownership", null)]
         [InlineData("col01", "01F8090800000000", "legacy.rev", "blank")]

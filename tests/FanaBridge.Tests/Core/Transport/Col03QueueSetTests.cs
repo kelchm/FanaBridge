@@ -22,7 +22,7 @@ namespace FanaBridge.Tests.Core.Transport
         private static byte[] SrmFrame(byte marker = 0)
         {
             var b = new byte[16];
-            b[0] = 0xDD; b[1] = marker;
+            b[0] = 0xDD; b[1] = 0x06; b[2] = 0x12; b[3] = marker;
             return b;
         }
 
@@ -82,7 +82,7 @@ namespace FanaBridge.Tests.Core.Transport
 
             // SRM kept the NEWEST 16 (markers 4..19) — oldest dropped.
             Assert.Equal(16, set.Get(Col03Family.Srm).TryRead(dest, 0));
-            Assert.Equal(4, dest[1]);
+            Assert.Equal(4, dest[3]);
 
             // The identity frame was not disturbed by the SRM overflow.
             Assert.Equal(64, set.Get(Col03Family.Identity).TryRead(dest, 0));

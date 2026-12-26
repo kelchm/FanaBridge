@@ -51,15 +51,27 @@ namespace FanaBridge.Tests.Core.Devices
                 Connected ? FanatecTransport.TransportConnectStatus.Connected
                           : FanatecTransport.TransportConnectStatus.NoDeviceForPid;
 
-            // When set, each sent frame's replies are enqueued onto the Identity
-            // stream — models the device responding to the connect-time
+            // When set, the replies to an FF 08 frame are enqueued onto the
+            // Identity stream — models the device responding to the connect-time
             // enable/trigger elicit (ReadInitial flushes the stream first, so
             // pre-seeding cannot reach that path).
             public Queue<byte[]> RespondOnSend { get; } = new Queue<byte[]>();
 
+            // What a conversion kit answers each DE FA query with; null for a
+            // genuine base, which does not answer.
+            public byte[]? KitReply;
+
+            public Action? OnFf08Sent;
+
             public bool SendCol03(byte[] data)
             {
                 Sent.Add((byte[])data.Clone());
+                if (ContainsDeFa(data))
+                {
+                    if (KitReply != null) Srm.Enqueue(KitReply);
+                    return true;
+                }
+                OnFf08Sent?.Invoke();
                 while (RespondOnSend.Count > 0)
                     Identity.Enqueue(RespondOnSend.Dequeue());
                 return true;
@@ -309,24 +321,125 @@ namespace FanaBridge.Tests.Core.Devices
 
         // ── SRM converter identity ────────────────────────────────────────
 
+        // What a kit on firmware 6.12 sent as its FF 08 system report: a CSL
+        // Elite+ (PS4), base type 5, with the wheel its 0xDD reply also names.
+        private static byte[] KitFf08()
+        {
+            var b = Ff08(0x05, WheelWire("CSSWFORMV2"));
+            b[4] = 0x01; b[5] = 0xB5; b[6] = 0x02;
+            return b;
+        }
+
+        // The same kit's reply with nothing attached to it.
+        private static byte[] SrmReplyNoWheel() =>
+            new byte[] { 0xFF, 0xDD, 0x06, 0x12, 0x00, 0x00, 0x00, 0x00 };
+
+        [Theory]
+        [InlineData(0x0005, 0xFF)]
+        [InlineData(0x0020, 0xFF)]
+        [InlineData(0x0E03, 0x00)]   // older kits: unnumbered reports
+        public void Srm_WhereAKitMayBe_IsAskedAfterTheFf08Read(int productId, byte reportId)
+        {
+            var wb = Make(out var t, out var bus, out _);
+            bus.Devices.Add(new HidDeviceInfo(productId, 64, 64, "Base"));
+            t.RespondOnSend.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            Assert.True(wb.AutoConnect());
+
+            Assert.True(t.Sent[0][0] == 0xFF && t.Sent[0][1] == 0x08);
+            Assert.Equal(new byte[] { reportId, 0x00, 0xDE, 0xFA, 0xAD }, t.Sent.Last().Take(5));
+            Assert.Single(t.Sent, ContainsDeFa);
+        }
+
+        [Theory]
+        [InlineData(0x0004)]
+        [InlineData(0x0006)]
+        [InlineData(0x0007)]
+        public void Srm_WhereNoKitIsKnown_IsNeitherAskedNorBelieved_OnceFf08Answers(int productId)
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(productId, 64, 64, "Base"));
+            t.RespondOnSend.Enqueue(Ff08(0x06, WheelWire("PSWBMW")));
+            Assert.True(wb.AutoConnect());
+            for (int i = 0; i < 10; i++)
+            {
+                t.Srm.Enqueue(SrmReply());
+                clock.T += 1_000;
+                wb.UpdateIdentity();
+            }
+
+            Assert.DoesNotContain(t.Sent, ContainsDeFa);
+            Assert.False(wb.IsSrmConverter);
+            Assert.Equal(0x06, wb.BaseType);
+            Assert.Equal("PSWBMW", wb.WheelCode);
+        }
+
         [Fact]
-        public void Srm_PingsOnlyWhileUnidentified()
+        public void Srm_WhereNoKitIsKnown_IsAskedAndBelieved_WhileFf08IsSilent()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0006, 64, 64, "Base"));
+            Assert.True(wb.AutoConnect());
+            clock.T += 1_000;
+            wb.UpdateIdentity();
+            Assert.Equal(2, t.Sent.Count(ContainsDeFa));
+
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 10;
+            Assert.True(wb.UpdateIdentity());
+            Assert.True(wb.IsSrmConverter);
+            Assert.Equal("CSSWFORMV2", wb.WheelCode);
+        }
+
+        [Fact]
+        public void Srm_KeepsAskingWhileUnidentified()
         {
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
             Assert.True(wb.AutoConnect());
             t.Sent.Clear();
 
-            clock.T += 1_100;                    // past the 1 s ping cadence
-            wb.UpdateIdentity();
-            Assert.Contains(t.Sent, ContainsDeFa);   // unidentified → DE FA ping
+            for (int i = 0; i < 10; i++)
+            {
+                clock.T += 1_000;
+                wb.UpdateIdentity();
+            }
 
+            Assert.Equal(10, t.Sent.Count(ContainsDeFa));
+        }
+
+        [Fact]
+        public void Srm_ABaseFf08Identified_IsAskedThreeTimesPerConnection()
+        {
+            // A genuine base never answers. Pulling its wheel must not start the
+            // queries again; reconnecting does.
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+
+            void RunFor(int seconds)
+            {
+                for (int i = 0; i < seconds; i++)
+                {
+                    clock.T += 1_000;
+                    wb.UpdateIdentity();
+                }
+            }
+
+            Assert.True(wb.AutoConnect());
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
-            t.Sent.Clear();
+            RunFor(10);
+            Assert.Equal(3, t.Sent.Count(ContainsDeFa));
 
-            clock.T += 5_000;
-            wb.UpdateIdentity();
-            Assert.DoesNotContain(t.Sent, ContainsDeFa);  // identified → never pings again
+            CommitIdentity(wb, t, clock, Ff08(0x0C, 0x00));   // wheel pulled
+            Assert.False(wb.WheelDetected);
+            RunFor(10);
+            Assert.Equal(3, t.Sent.Count(ContainsDeFa));
+            Assert.False(wb.IsSrmConverter);
+            Assert.Equal(0x0C, wb.BaseType);
+
+            Assert.True(wb.AutoConnect());
+            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
+            RunFor(10);
+            Assert.Equal(6, t.Sent.Count(ContainsDeFa));
         }
 
         [Fact]
@@ -354,26 +467,292 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
-        public void Srm_ElicitedReply_MustNotOverwriteCommittedFf08Identity()
+        public void Srm_KitThatAnswersFf08OnConnect_IsNeverTakenForTheBaseItEmulates()
         {
-            // A read-only diagnostics run sends DE FA on demand; its 0xDD reply
-            // must never mutate an identity the FF 08 path already committed.
             var wb = Make(out var t, out var bus, out var clock);
-            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            t.RespondOnSend.Enqueue(KitFf08());
+            t.KitReply = SrmReply();
+
+            var seen = new List<WheelbaseSnapshot>();
+            wb.WheelChanged += () => seen.Add(wb.Snapshot);
+
             Assert.True(wb.AutoConnect());
-            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
+            for (int i = 0; i < 100; i++)        // well past the FF 08 settle window
+            {
+                clock.T += 16;
+                wb.UpdateIdentity();
+            }
 
-            t.Srm.Enqueue(SrmReply());
-            clock.T += 10;
-            wb.UpdateIdentity();
-
-            Assert.False(wb.IsSrmConverter);
-            Assert.Equal("PSWBMW", wb.WheelCode);
-            Assert.Null(wb.SrmKitFirmware);
+            // One announcement: the kit and its wheel together.
+            var announced = Assert.Single(seen);
+            Assert.True(announced.IsSrmConverter && announced.BaseCode == null);
+            Assert.True(announced.IdentityStable && announced.WheelDetected);
+            Assert.Equal("6.12", wb.SrmKitFirmware);
+            Assert.Equal("CSSWFORMV2", wb.WheelCode);
+            Assert.True(wb.IdentityStable);
+            Assert.Equal(1, wb.WheelChangeCount);
+            Assert.Single(t.Sent, ContainsDeFa);
         }
 
         [Fact]
-        public void Srm_OnceCommitted_IsFixedForTheConnection()
+        public void Srm_KitThatAnswersFf08_StillFollowsWheelSwaps()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            t.KitReply = SrmReply();
+            Assert.True(wb.AutoConnect());
+            CommitIdentity(wb, t, clock, KitFf08());
+            Assert.True(wb.IsSrmConverter);
+            Assert.Equal("CSSWFORMV2", wb.WheelCode);
+
+            CommitIdentity(wb, t, clock, Ff08(0x05, 0x00));
+            Assert.False(wb.WheelDetected);
+            CommitIdentity(wb, t, clock, Ff08(0x05, WheelWire("PSWBMW")));
+            Assert.Equal("PSWBMW", wb.WheelCode);
+
+            Assert.True(wb.IsSrmConverter);
+            Assert.Equal("6.12", wb.SrmKitFirmware);
+            Assert.Null(wb.BaseCode);
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void Srm_LateReply_CorrectsTheHostAndKeepsTheWheel(bool wheelPulled)
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+            CommitIdentity(wb, t, clock, KitFf08());
+            if (wheelPulled)
+                CommitIdentity(wb, t, clock, Ff08(0x05, 0x00));
+            Assert.Equal("CSLEPS4", wb.BaseCode);
+            var before = wb.Snapshot;
+
+            int wheelChanged = 0;
+            wb.WheelChanged += () => wheelChanged++;
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 10;
+            Assert.True(wb.UpdateIdentity());
+
+            Assert.True(wb.IsSrmConverter);
+            Assert.Equal("6.12", wb.SrmKitFirmware);
+            Assert.Null(wb.BaseCode);
+            Assert.True(wb.HasIdentity);
+            Assert.True(wb.IdentityStable);
+            Assert.Equal(before.WheelCode, wb.WheelCode);
+            Assert.Same(before.Capabilities, wb.CurrentCapabilities);
+            Assert.Equal(before.WheelChangeCount, wb.WheelChangeCount);
+            Assert.Equal(1, wheelChanged);       // readers are told, displays are not restarted
+
+            // And once: the same reply again is no news.
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 10;
+            Assert.False(wb.UpdateIdentity());
+            Assert.Equal(1, wheelChanged);
+        }
+
+        [Fact]
+        public void Srm_KitWithNothingAttached_IsAskedUntilItNamesAWheel()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            t.KitReply = SrmReplyNoWheel();
+            int wheelChanged = 0;
+            wb.WheelChanged += () => wheelChanged++;
+
+            Assert.True(wb.AutoConnect());
+            for (int i = 0; i < 10; i++)
+            {
+                clock.T += 1_000;
+                wb.UpdateIdentity();
+            }
+            Assert.True(wb.IsSrmConverter);
+            Assert.False(wb.WheelDetected);
+            Assert.Equal(1, wheelChanged);       // the same answer again is no change
+            Assert.Equal(11, t.Sent.Count(ContainsDeFa));
+
+            t.KitReply = SrmReply();
+            clock.T += 1_000;
+            Assert.False(wb.UpdateIdentity());   // asks
+            Assert.True(wb.UpdateIdentity());    // reads the reply
+            Assert.True(wb.WheelDetected);
+            Assert.Equal("CSSWFORMV2", wb.WheelCode);
+            Assert.Equal(2, wheelChanged);
+
+            t.Sent.Clear();
+            clock.T += 5_000;
+            wb.UpdateIdentity();
+            Assert.DoesNotContain(t.Sent, ContainsDeFa);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void Srm_OfTwoRepliesReadTogether_TheOneNamingAWheelStands(bool wheelFirst)
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+
+            t.Srm.Enqueue(wheelFirst ? SrmReply() : SrmReplyNoWheel());
+            t.Srm.Enqueue(wheelFirst ? SrmReplyNoWheel() : SrmReply());
+            clock.T += 10;
+            Assert.True(wb.UpdateIdentity());
+
+            Assert.True(wb.IsSrmConverter);
+            Assert.Equal("CSSWFORMV2", wb.WheelCode);
+        }
+
+        [Fact]
+        public void Srm_ReplyReadWithAWheelRemoval_IsAnnouncedWithIt()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+            CommitIdentity(wb, t, clock, KitFf08());
+
+            var seen = new List<WheelbaseSnapshot>();
+            wb.WheelChanged += () => seen.Add(wb.Snapshot);
+            t.Identity.Enqueue(Ff08(0x05, 0x00));
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 10;
+            Assert.False(wb.UpdateIdentity());
+            Assert.False(wb.IdentityStable);
+            Assert.Empty(seen);
+
+            clock.T += 250;
+            Assert.True(wb.UpdateIdentity());
+            Assert.Same(wb.Snapshot, Assert.Single(seen));
+            Assert.True(wb.IdentityStable);
+            Assert.False(wb.WheelDetected);
+            Assert.True(wb.IsSrmConverter);
+        }
+
+        [Fact]
+        public void Srm_ReplyReadWithAReadingThatSettlesBack_StillNamesTheHost()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+            CommitIdentity(wb, t, clock, KitFf08());
+            var before = wb.Snapshot;
+            Assert.False(before.IsSrmConverter);
+
+            var seen = new List<WheelbaseSnapshot>();
+            wb.WheelChanged += () => seen.Add(wb.Snapshot);
+            t.Identity.Enqueue(Ff08(0x05, 0x00));   // a flap: gone,
+            t.Identity.Enqueue(KitFf08());          // and back
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 10;
+            Assert.False(wb.UpdateIdentity());
+            Assert.False(wb.IsSrmConverter);
+            clock.T += 250;
+            Assert.True(wb.UpdateIdentity());
+
+            var after = Assert.Single(seen);
+            Assert.True(after.IsSrmConverter && after.IdentityStable && after.BaseCode == null);
+            Assert.Equal("6.12", after.SrmKitFirmware);
+            Assert.Equal("CSSWFORMV2", after.WheelCode);
+            Assert.Equal(before.WheelChangeCount, after.WheelChangeCount);
+        }
+
+        [Fact]
+        public void Srm_ASlowConnectRead_LeavesAKitTheWholeSettleWindowToReplyIn()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            t.RespondOnSend.Enqueue(KitFf08());
+            t.OnFf08Sent = () => clock.T += 200;    // each of the read's two sends
+            var seen = new List<WheelbaseSnapshot>();
+            wb.WheelChanged += () => seen.Add(wb.Snapshot);
+
+            Assert.True(wb.AutoConnect());
+            clock.T += 199;
+            Assert.False(wb.UpdateIdentity());      // the reply is not in yet
+            Assert.Empty(seen);
+            t.Srm.Enqueue(SrmReply());
+            clock.T += 1;
+            Assert.True(wb.UpdateIdentity());
+            Assert.True(Assert.Single(seen).IsSrmConverter);
+        }
+
+        [Fact]
+        public void Srm_Ff08ThatCameInAheadOfTheReply_IsNotLeftBehind()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+
+            // Both come in while the streams are being read, after the first of them.
+            t.Identity.OnEmptyRead = t.Srm.OnEmptyRead = () =>
+            {
+                t.Identity.OnEmptyRead = t.Srm.OnEmptyRead = null;
+                t.Identity.Enqueue(KitFf08());
+                t.Srm.Enqueue(SrmReply());
+            };
+            for (int i = 0; i < 20; i++)
+            {
+                clock.T += 16;
+                wb.UpdateIdentity();
+            }
+            Assert.True(wb.IsSrmConverter);
+            Assert.Equal("CSSWFORMV2", wb.WheelCode);
+
+            CommitIdentity(wb, t, clock, Ff08(0x05, WheelWire("PSWBMW")));
+            Assert.Equal("PSWBMW", wb.WheelCode);
+        }
+
+        [Fact]
+        public void Srm_NoWheelFromBothChannels_IsOneChange_AndFf08TakesOver()
+        {
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+            t.Srm.Enqueue(SrmReplyNoWheel());
+            clock.T += 10;
+            Assert.True(wb.UpdateIdentity());
+            Assert.Equal(1, wb.WheelChangeCount);
+
+            int wheelChanged = 0;
+            wb.WheelChanged += () => wheelChanged++;
+            t.Identity.Enqueue(Ff08(0x05, 0x00));
+            clock.T += 10;
+            Assert.False(wb.UpdateIdentity());
+            clock.T += 250;
+            Assert.False(wb.UpdateIdentity());
+            Assert.Equal(1, wb.WheelChangeCount);
+            Assert.Equal(0, wheelChanged);
+            Assert.True(wb.IdentityStable);
+
+            CommitIdentity(wb, t, clock, KitFf08());
+            Assert.Equal("CSSWFORMV2", wb.WheelCode);
+            Assert.True(wb.IsSrmConverter);
+        }
+
+        [Fact]
+        public void Srm_IsStillAsked_WhileFf08KeepsChanging()
+        {
+            // Reports closer together than the settle window hold FF 08's own
+            // identity back; they must not hold back the question.
+            var wb = Make(out var t, out var bus, out var clock);
+            bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
+            Assert.True(wb.AutoConnect());
+
+            for (int i = 0; i < 30; i++)
+            {
+                t.Identity.Enqueue(Ff08(0x05, WheelWire(i % 2 == 0 ? "CSSWFORMV2" : "PSWBMW")));
+                clock.T += 100;
+                wb.UpdateIdentity();
+            }
+
+            Assert.False(wb.IdentityStable);
+            Assert.Equal(3, t.Sent.Count(ContainsDeFa));   // all three tries, on time
+        }
+
+        [Fact]
+        public void Srm_WithFf08Silent_IsFixedOnceItHasNamedAWheel()
         {
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
@@ -384,63 +763,23 @@ namespace FanaBridge.Tests.Core.Devices
             wb.UpdateIdentity();
             Assert.True(wb.IsSrmConverter);
 
-            // Later FF 08 frames (impossible from a real kit, but defensive) and
-            // further ticks change nothing: the converter identity is a one-shot.
-            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            // Later FF 08 frames, replies and ticks change nothing.
+            t.Identity.Enqueue(Ff08(0x05, WheelWire("PSWBMW")));
+            t.Srm.Enqueue(SrmReplyNoWheel());
+            clock.T += 500;
+            Assert.False(wb.UpdateIdentity());
             clock.T += 500;
             Assert.False(wb.UpdateIdentity());
             Assert.True(wb.IsSrmConverter);
             Assert.Equal("CSSWFORMV2", wb.WheelCode);
-        }
 
-        [Fact]
-        public void Srm_NeverPingsAgain_AfterRimPull()
-        {
-            // Regression: pulling the wheel mid-operation made WheelDetected false
-            // again, which re-armed the DE FA ping loop on a base FF 08 had
-            // already identified — and since the query's report-id-0x00 frame is
-            // rejected by some bases' HID driver, the transport logged a write
-            // warning every second until a wheel came back. Once ANY identity has
-            // committed, the connection must never ping again.
-            var wb = Make(out var t, out var bus, out var clock);
-            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
+            // The next connection starts from nothing.
+            t.Srm.Flush();
+            t.Identity.Flush();
             Assert.True(wb.AutoConnect());
             CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
-
-            CommitIdentity(wb, t, clock, Ff08(0x0C, 0x00));   // rim pulled
-            Assert.False(wb.WheelDetected);
-            Assert.True(wb.HasIdentity);                      // base still identified
-            t.Sent.Clear();
-
-            for (int i = 0; i < 10; i++)
-            {
-                clock.T += 1_100;                             // well past the ping cadence
-                wb.UpdateIdentity();
-            }
-
-            Assert.DoesNotContain(t.Sent, ContainsDeFa);
-        }
-
-        [Fact]
-        public void Srm_ElicitedReply_WithRimPulled_DoesNotConvertTheBase()
-        {
-            // A diagnostics run sends DE FA on demand; with the rim pulled the
-            // WheelDetected guard alone no longer protects the committed base
-            // identity — the 0xDD reply must still be ignored, or a read-only
-            // diagnostics capture would turn a genuine base into an SRM kit.
-            var wb = Make(out var t, out var bus, out var clock);
-            bus.Devices.Add(new HidDeviceInfo(0x0020, 64, 64, "Base"));
-            Assert.True(wb.AutoConnect());
-            CommitIdentity(wb, t, clock, Ff08(0x0C, WheelWire("PSWBMW")));
-            CommitIdentity(wb, t, clock, Ff08(0x0C, 0x00));   // rim pulled
-
-            t.Srm.Enqueue(SrmReply());
-            clock.T += 10;
-            wb.UpdateIdentity();
-
             Assert.False(wb.IsSrmConverter);
-            Assert.Equal(0x0C, wb.BaseType);                  // base identity intact
-            Assert.Null(wb.SrmKitFirmware);
+            Assert.Equal("CSDDPlus", wb.BaseCode);
         }
 
         // ── Disconnect: the full state reset ─────────────────────────────
@@ -1017,23 +1356,25 @@ namespace FanaBridge.Tests.Core.Devices
         }
 
         [Fact]
-        public void SrmCommit_WithPendingFf08InSameDrain_KeepsIdentityStableTrue()
+        public void SrmReply_WithFf08InTheSameDrain_WaitsForFf08ToSettle()
         {
             var wb = Make(out var t, out var bus, out var clock);
             bus.Devices.Add(new HidDeviceInfo(0x0005, 64, 64, "CSL Elite"));
             Assert.True(wb.AutoConnect());
 
-            // Both an FF 08 reading (starting the settler) and an SRM 0xDD reply
-            // arrive in the same drain: SRM commits with IdentityStable=true and
-            // must not be flipped back to false by the FF 08 settler.
-            t.Identity.Enqueue(Ff08(0x0C, WheelWire("PSWBMW")));
+            t.Identity.Enqueue(KitFf08());
             t.Srm.Enqueue(SrmReply());
             clock.T += 10;
             Assert.False(wb.UpdateIdentity());
+            Assert.False(wb.Snapshot.IsSrmConverter);
+            Assert.False(wb.Snapshot.IdentityStable);
 
+            clock.T += 250;
+            Assert.True(wb.UpdateIdentity());
             var snap = wb.Snapshot;
             Assert.True(snap.IsSrmConverter);
             Assert.True(snap.IdentityStable);
+            Assert.Equal(1, snap.WheelChangeCount);
             Assert.Equal("CSSWFORMV2", snap.WheelCode);
             Assert.Equal("CSSWFORMV2", snap.Capabilities.Profile?.Match?.WheelType);
         }

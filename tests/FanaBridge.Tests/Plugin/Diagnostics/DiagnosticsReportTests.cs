@@ -67,6 +67,29 @@ namespace FanaBridge.Tests.Plugin.Diagnostics
             Assert.Contains("6.12", text);
         }
 
+        [Fact]
+        public void AppendSystemReport_ForAKitThatAlsoSentFf08_DoesNotNameTheBaseItEmulates()
+        {
+            var snap = new WheelbaseSnapshot(
+                connected: true, productId: 0x0005, productName: "SRM", wheelChangeCount: 1,
+                identityStable: true, baseType: 0, baseCode: null,
+                wheelDetected: true, wheelCode: "PHUB", wheelWireCode: 0x0C,
+                isHub: true, moduleCode: "PBMR", moduleWireCode: 0x02,
+                isSrmConverter: true, srmKitFirmware: "6.12", capabilities: WheelCapabilities.None);
+
+            var sb = new StringBuilder();
+            DiagnosticsReport.AppendSystemReport(
+                sb, snap, RawFf08(0x05, 0x0C, 0x02), connected: true, statusDetail: null);
+            string text = sb.ToString();
+
+            Assert.Contains("SRM Conversion Kit", text);
+            Assert.Contains("6.12", text);
+            Assert.Contains("FF 08 05", text);          // the raw report is still there to read
+            Assert.DoesNotContain("Wheelbase:", text);
+            Assert.Contains("PBMR", text);
+            Assert.DoesNotContain("UNVALIDATED", text); // the module came from FF 08, not the kit's reply
+        }
+
         [Theory]
         [InlineData(false)]
         [InlineData(true)]
