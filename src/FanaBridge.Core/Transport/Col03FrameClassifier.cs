@@ -46,20 +46,27 @@ namespace FanaBridge.Core.Transport
 
         /// <summary>
         /// True for an SRM DE FA <c>0xDD</c> identity reply: 0xDD at offset 0 (raw)
-        /// or 1 (behind a report-id) — NOT deeper, so an FF 08 / FF 05 frame is
-        /// never mistaken for one — with the 6-byte reply payload present.
+        /// or 1 (behind a report id, 0xFF or 0x00) — NOT deeper, so an FF 08 / FF 05
+        /// frame is never mistaken for one — with the 6-byte reply payload present and
+        /// a firmware version in it: a major that isn't 0 and a binary-coded decimal
+        /// minor. Nothing is asked of what follows the payload, so that firmware can add
+        /// to it.
         /// </summary>
         public static bool IsSrm(byte[] buf, int len, out int sig)
         {
-            for (int i = 0; i <= 1 && i < len; i++)
-                if (buf[i] == 0xDD)
+            for (int i = 0; i <= 1 && i + 6 <= len; i++)
+                if (buf[i] == 0xDD
+                    && (i == 0 || buf[0] == 0xFF || buf[0] == 0x00)
+                    && buf[i + 1] != 0 && IsBcd(buf[i + 2]))
                 {
                     sig = i;
-                    return len >= i + 6;
+                    return true;
                 }
             sig = -1;
             return false;
         }
+
+        private static bool IsBcd(byte b) => (b >> 4) <= 9 && (b & 0x0F) <= 9;
 
         /// <summary>
         /// Locates the FF 05 ITM signature (offsets 0..2, same report-id

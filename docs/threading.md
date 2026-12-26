@@ -32,7 +32,7 @@ Observed with SimHub 9.13.7 (see `.simhub-version` for the version the build cur
 
 `FanatecWheelbase` publishes connection state, USB product ID/name, `WheelChangeCount`, `IdentityStable`, base/wheel/module/SRM identity, and resolved `WheelCapabilities` together in one immutable `WheelbaseSnapshot`, exposed via a single `volatile WheelbaseSnapshot _snapshot`.
 
-- **Single publish path (`PublishSnapshot`):** Every transition (`Adopt`, `Disconnect`, settle start, unchanged settle end, `CommitIdentity`, `CommitSrmIdentity`, `RefreshCapabilities`) runs under the leaf `_stateLock`. Because the previous snapshot and the immutable override map are read under the same lock that stores the new snapshot, an identity commit on the plugin update thread and `RefreshCapabilities()` on the UI thread cannot interleave or overwrite each other with stale capabilities.
+- **Single publish path (`PublishSnapshot`):** Every transition (`Adopt`, `Disconnect`, settle start, unchanged settle end, `CommitIdentity`, `CommitSrmIdentity`, `CommitSrmHost`, `RefreshCapabilities`) runs under the leaf `_stateLock`. Because the previous snapshot and the immutable override map are read under the same lock that stores the new snapshot, an identity commit on the plugin update thread and `RefreshCapabilities()` on the UI thread cannot interleave or overwrite each other with stale capabilities.
 - **Pure in-memory resolution:** `ResolveCapabilities` is `static` and runs in memory under `_stateLock` with no disk I/O, logging, or callbacks. Callers ensure the catalog is loaded (`WheelProfileStore.EnsureLoaded()`) outside the lock. `WheelProfileStore` itself uses immutable snapshot-and-swap on `Reload()`.
 - **Copy-on-write overrides:** `SetProfileOverrides` copies the caller's map into a private case-insensitive dictionary outside `_stateLock` and swaps the reference under it. UI helpers (`ProfileOverrideRules`) always produce new dictionaries rather than mutating in place.
 - **Events outside locks:** `WheelChanged` carries no state (`event Action`) and is raised after `_stateLock` is released; handlers read `Snapshot`. An unchanged settle restores `IdentityStable` without re-resolving capabilities, bumping `WheelChangeCount`, discarding ITM replies, or raising `WheelChanged`.
@@ -78,7 +78,7 @@ Observed with SimHub 9.13.7 (see `.simhub-version` for the version the build cur
 
 ## Lending the base to a hardware test
 
-A [hardware test](hardware-testing.md#running-a-scenario-from-the-plugin) borrows the connection the plugin holds. Between its first report and its last, nothing of FanaBridge's own may reach the base, and FanaBridge may not read the ITM replies the test reads. The connection itself stays the plugin's: `ConnectionMonitor` and `UpdateIdentity()` keep running on the plugin update thread, and their upkeep (the identity enable, the connect sequence, and the SRM query while a connection is unidentified) is the only other traffic.
+A [hardware test](hardware-testing.md#running-a-scenario-from-the-plugin) borrows the connection the plugin holds. Between its first report and its last, nothing of FanaBridge's own may reach the base, and FanaBridge may not read the ITM replies the test reads. The connection itself stays the plugin's: `ConnectionMonitor` and `UpdateIdentity()` keep running on the plugin update thread, and their upkeep (the identity enable, the connect sequence, and the SRM query just after a connect, or while a connection is unidentified or a kit has not named a wheel) is the only other traffic.
 
 **The pause** has two layers:
 

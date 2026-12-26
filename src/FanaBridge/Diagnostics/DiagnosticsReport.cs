@@ -430,24 +430,28 @@ namespace FanaBridge.Diagnostics
             if (!string.IsNullOrEmpty(statusDetail))
                 sb.AppendLine(Kv("Detail", statusDetail));
 
+            // A converter is identified over the DE FA channel. Any FF 08 report it also sent describes
+            // the base it emulates, so it is shown raw and not decoded as one.
+            if (snap != null && snap.IsSrmConverter)
+            {
+                bool hasRaw = raw != null && raw.Length > 0;
+                sb.AppendLine(Kv("Identity source", "SRM Conversion Kit (DE FA channel — "
+                    + (hasRaw ? "FF 08 also received" : "no FF 08") + ")"));
+                sb.AppendLine(Kv("Steering wheel", snap.WheelDetected
+                    ? (snap.WheelCode ?? string.Format("Unknown (id 0x{0:X2})", snap.WheelWireCode))
+                        + (snap.IsHub ? " [hub]" : "")
+                    : "(nothing attached)"));
+                if (snap.IsHub)
+                    sb.AppendLine(Kv("Button module", (snap.ModuleCode ?? "(none)")
+                        + (snap.ModuleWireCode != 0 && !hasRaw ? "   [converter-module decode UNVALIDATED — please report]" : "")));
+                sb.AppendLine(Kv("Kit firmware", snap.SrmKitFirmware ?? "?"));
+                if (hasRaw)
+                    sb.AppendLine(Kv("Raw FF 08", BytesToHex(raw)));
+                return;
+            }
+
             if (!connected || snap == null || raw == null || raw.Length == 0)
             {
-                // A committed SRM converter identity has no FF 08 frame (it came from the DE FA
-                // channel) — surface it so the report doesn't read as "unidentified".
-                if (snap != null && snap.IsSrmConverter)
-                {
-                    sb.AppendLine(Kv("Identity source", "SRM Conversion Kit (DE FA channel — no FF 08)"));
-                    sb.AppendLine(Kv("Steering wheel", snap.WheelDetected
-                        ? (snap.WheelCode ?? string.Format("Unknown (id 0x{0:X2})", snap.WheelWireCode))
-                            + (snap.IsHub ? " [hub]" : "")
-                        : "(nothing attached)"));
-                    if (snap.IsHub)
-                        sb.AppendLine(Kv("Button module", (snap.ModuleCode ?? "(none)")
-                            + (snap.ModuleWireCode != 0 ? "   [converter-module decode UNVALIDATED — please report]" : "")));
-                    sb.AppendLine(Kv("Kit firmware", snap.SrmKitFirmware ?? "?"));
-                    return;
-                }
-
                 sb.AppendLine("  (no FF 08 captured — not connected, no col03 interface, or no wheel");
                 sb.AppendLine("   attached. If a wheel IS attached, a full USB capture may be needed —");
                 sb.AppendLine("   see the Fanatec-RE capture-fanatec-usb.ps1 workflow.)");

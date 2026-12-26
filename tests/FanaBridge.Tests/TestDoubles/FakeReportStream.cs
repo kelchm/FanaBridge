@@ -19,6 +19,9 @@ namespace FanaBridge.Tests.TestDoubles
         public int FlushCount;
         public int ReadCount;
 
+        /// <summary>Runs when a read finds nothing waiting, before it returns: what arrives just too late for it.</summary>
+        public Action? OnEmptyRead;
+
         /// <summary>A shared always-empty stream for fakes that never script reads.</summary>
         public static readonly FakeReportStream Empty = new FakeReportStream();
 
@@ -37,7 +40,11 @@ namespace FanaBridge.Tests.TestDoubles
         {
             ReadCount++;
             readAtMs = 0;
-            if (_frames.Count == 0) return -1;
+            if (_frames.Count == 0)
+            {
+                OnEmptyRead?.Invoke();
+                return -1;
+            }
             var entry = _frames.Dequeue();
             var frame = entry.Key;
             readAtMs = entry.Value;

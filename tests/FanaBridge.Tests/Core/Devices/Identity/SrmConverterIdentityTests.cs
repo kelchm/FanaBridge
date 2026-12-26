@@ -19,6 +19,7 @@ namespace FanaBridge.Tests.Core.Devices.Identity
             Assert.Equal(0x0A, r.WheelId);
             Assert.Equal("CSSWFORMV2", r.WheelCode);
             Assert.Equal("6.12", r.KitFirmware);
+            Assert.Equal((6, 12), (r.FirmwareMajor, r.FirmwareMinor));
             Assert.Equal(0, r.ModuleRaw);
             Assert.Null(r.ModuleCode);
         }

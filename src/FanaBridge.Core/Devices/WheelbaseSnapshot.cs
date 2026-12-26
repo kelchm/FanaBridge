@@ -218,6 +218,35 @@ namespace FanaBridge.Core.Devices
                 Capabilities);
         }
 
+        /// <summary>
+        /// The same connection, now known to be an SRM Conversion Kit, with nothing settling. The base
+        /// model FF 08 gave is that of the base the kit emulates, so it is dropped; what is attached
+        /// is kept.
+        /// </summary>
+        internal WheelbaseSnapshot AsSrmConverter(string kitFirmware)
+        {
+            if (IsSrmConverter)
+                return this;
+
+            return new WheelbaseSnapshot(
+                Connected,
+                ProductId,
+                ProductName,
+                WheelChangeCount,
+                identityStable: true,
+                baseType: 0,
+                baseCode: null,
+                wheelDetected: WheelDetected,
+                wheelCode: WheelCode,
+                wheelWireCode: WheelWireCode,
+                isHub: IsHub,
+                moduleCode: ModuleCode,
+                moduleWireCode: ModuleWireCode,
+                isSrmConverter: true,
+                srmKitFirmware: kitFirmware,
+                capabilities: Capabilities);
+        }
+
         internal WheelbaseSnapshot WithCapabilities(WheelCapabilities capabilities) =>
             new WheelbaseSnapshot(
                 Connected,
