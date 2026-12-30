@@ -1104,6 +1104,11 @@ namespace FanaBridge
                 this.AddAction("Ffb" + setting.Name + "Decrease", (a, b) => _forceFeedback.Adjust(setting, -1));
             }
 
+            // The only range too wide to cross by its smallest step.
+            var sensitivity = ForceFeedbackSetting.Sensitivity;
+            this.AddAction("FfbSENIncreaseFine", (a, b) => _forceFeedback.Adjust(sensitivity, 1, fine: true));
+            this.AddAction("FfbSENDecreaseFine", (a, b) => _forceFeedback.Adjust(sensitivity, -1, fine: true));
+
             this.AddAction("FfbNextSetup", (a, b) => _forceFeedback.StepSetup(1));
             this.AddAction("FfbPreviousSetup", (a, b) => _forceFeedback.StepSetup(-1));
             this.AddAction("FfbSetupAuto", (a, b) => _forceFeedback.SelectSetup(0x01));

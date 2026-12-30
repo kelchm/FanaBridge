@@ -206,6 +206,33 @@ namespace FanaBridge.Tests.Core.Tuning
         }
 
         [Fact]
+        public void FineAndCoarsePresses_AddUp_InOneWrite()
+        {
+            var rig = new Rig();
+            int start = ForceFeedbackSetting.Sensitivity.Read(rig.Base.State!)!.Value;
+            int wanted = ForceFeedbackSetting.Sensitivity.Next(start, -1) - 20;
+            rig.Controls.Adjust(ForceFeedbackSetting.Sensitivity, -1);
+            rig.Controls.Adjust(ForceFeedbackSetting.Sensitivity, -1, fine: true);
+            rig.Controls.Adjust(ForceFeedbackSetting.Sensitivity, -1, fine: true);
+            rig.Run();
+            Assert.Single(rig.Base.Writes);
+            Assert.Equal(wanted + "°", rig.Text(ForceFeedbackSetting.Sensitivity));
+        }
+
+        [Fact]
+        public void AFinePressAfterASetupSwitch_IsStillFine()
+        {
+            var rig = new Rig();
+            rig.Controls.Adjust(ForceFeedbackSetting.Sensitivity, 1);
+            rig.Run();
+            int before = ForceFeedbackSetting.Sensitivity.Read(rig.Base.State!)!.Value;
+            rig.Controls.SelectSetup(0x02); // already there, but the press waits behind it
+            rig.Controls.Adjust(ForceFeedbackSetting.Sensitivity, -1, fine: true);
+            rig.Run();
+            Assert.Equal(before - 10 + "°", rig.Text(ForceFeedbackSetting.Sensitivity));
+        }
+
+        [Fact]
         public void SelectSetting_WrapsBothWays()
         {
             var rig = new Rig();

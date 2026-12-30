@@ -112,10 +112,12 @@ namespace FanaBridge.Core.Tuning
 
         /// <summary>
         /// The value one press up (+1) or down (-1) from <paramref name="value"/>:
-        /// the next multiple of <see cref="Step"/>, held at the ends of the range.
+        /// the next multiple of <see cref="Step"/>, or of <see cref="FineStep"/>
+        /// for a <paramref name="fine"/> press, held at the ends of the range.
         /// </summary>
-        public int Next(int value, int direction)
+        public int Next(int value, int direction, bool fine = false)
         {
+            int step = fine ? FineStep : Step;
             int max = Maximum;
             if (this == Sensitivity)
             {
@@ -124,8 +126,8 @@ namespace FanaBridge.Core.Tuning
             }
 
             int next = direction > 0
-                ? (value / Step + 1) * Step
-                : (value + Step - 1) / Step * Step - Step;
+                ? (value / step + 1) * step
+                : (value + step - 1) / step * step - step;
             return Math.Max(Minimum, Math.Min(max, next));
         }
 

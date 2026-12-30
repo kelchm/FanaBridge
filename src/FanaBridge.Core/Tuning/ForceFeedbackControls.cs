@@ -253,8 +253,11 @@ namespace FanaBridge.Core.Tuning
         /// <summary>Steps the selected setting up (+1) or down (-1).</summary>
         public void AdjustSelected(int direction) => Adjust(Selected, direction);
 
-        /// <summary>Selects a setting and steps it up (+1) or down (-1).</summary>
-        public void Adjust(ForceFeedbackSetting setting, int direction)
+        /// <summary>
+        /// Selects a setting and steps it up (+1) or down (-1), by its smallest
+        /// step for a <paramref name="fine"/> press.
+        /// </summary>
+        public void Adjust(ForceFeedbackSetting setting, int direction, bool fine = false)
         {
             if (!_available()) return;
             bool waits;
@@ -270,13 +273,13 @@ namespace FanaBridge.Core.Tuning
             {
                 lock (_lock)
                     if (failures != _failures) return;
-                AdjustNow(setting, direction, session);
+                AdjustNow(setting, direction, fine, session);
             });
-            else AdjustNow(setting, direction, null);
+            else AdjustNow(setting, direction, fine, null);
         }
 
         // session: the one it was pressed in, when it had to wait. Null: now.
-        private void AdjustNow(ForceFeedbackSetting setting, int direction, object session)
+        private void AdjustNow(ForceFeedbackSetting setting, int direction, bool fine, object session)
         {
             bool adjustable = IsAdjustable(setting);
             bool known;
@@ -305,7 +308,7 @@ namespace FanaBridge.Core.Tuning
                     }
 
                     _message = "";
-                    _targets[setting] = setting.Next(value.Value, direction);
+                    _targets[setting] = setting.Next(value.Value, direction, fine);
                     _lastPressMs = ClockMs();
                     if (_flushQueued) return;
                     _flushQueued = true;

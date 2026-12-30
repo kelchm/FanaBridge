@@ -97,5 +97,14 @@ namespace FanaBridge.Tests.Core.Tuning
         {
             Assert.Equal(known, ForceFeedbackSetting.IsSensitivityScaleKnown(baseCode));
         }
+
+        [Theory]
+        [InlineData(810, 1, 820)]
+        [InlineData(810, -1, 800)]
+        [InlineData(90, -1, 90)]
+        [InlineData(2520, 1, 2520)] // never into Auto
+        [InlineData(ForceFeedbackSetting.SensitivityAuto, -1, 900)]
+        public void AFineSensitivityPress_MovesTenDegrees_WithinTheRange(int from, int direction, int expected) =>
+            Assert.Equal(expected, ForceFeedbackSetting.Sensitivity.Next(from, direction, fine: true));
     }
 }
