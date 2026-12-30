@@ -318,6 +318,37 @@ namespace FanaBridge.Tests.Core.Tuning
         }
 
         [Fact]
+        public void PressesAfterASwitchThatFailed_DoNotGoToTheOldSetup()
+        {
+            var rig = new Rig(0x82); // the Standard menu has no Setup 3
+            rig.Controls.SelectSetup(0x04);
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            Assert.Empty(rig.Base.Writes);
+            Assert.Contains("Standard", rig.Controls.Message);
+
+            rig.Controls.AdjustSelected(1); // pressed knowing where it is
+            rig.Run();
+            Assert.Equal(85, Assert.Single(rig.Base.Writes)[5]);
+        }
+
+        [Fact]
+        public void PressesAfterAnUndoThatFailed_AreDropped()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            rig.Base.SentCol03Reports.Clear();
+            rig.Base.IgnoresWrites = true;
+            rig.Controls.Undo();
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            Assert.Equal(80, Assert.Single(rig.Base.Writes)[5]);
+            Assert.Contains("didn't take", rig.Controls.Message);
+        }
+
+        [Fact]
         public void NothingReachesABase_ConnectedSinceThePress()
         {
             var rig = new Rig();
