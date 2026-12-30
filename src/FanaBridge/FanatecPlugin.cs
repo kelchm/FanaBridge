@@ -85,6 +85,7 @@ namespace FanaBridge
         private PausableTransport _output;
         private ConnectionMonitor _connectionMonitor;
         private FanatecTuningController _tuning;
+        private ForceFeedbackControls _forceFeedback;
         private LedEncoder _leds;
         private LegacyLedEncoder _legacyLeds;
         private DisplayEncoder _display;
@@ -1064,6 +1065,55 @@ namespace FanaBridge
         /// <summary>Shared tuning controller — used by TuningSettingsPanel for encoder config.</summary>
         public FanatecTuningController Tuning => _tuning;
 
+        /// <summary>
+        /// Whether the connected base's sensitivity (SEN) scale is known, so
+        /// an angle can be set on it. False while no base is identified.
+        /// </summary>
+        internal bool IsSensitivityScaleKnown =>
+            ForceFeedbackSetting.IsSensitivityScaleKnown(_wheelbase?.BaseCode);
+
+        /// <summary>The force feedback controls behind the Ffb actions. Null until Init.</summary>
+        internal ForceFeedbackControls ForceFeedback => _forceFeedback;
+
+        // The force feedback controls keep off the base unless tuning is
+        // turned on, and while the wizard or a hardware test has it.
+        private bool ForceFeedbackAvailable =>
+            Settings?.EnableTuning == true && !WizardActive && !HardwareTestActive
+            && _wheelbase?.IsConnected == true;
+
+        // Names bound in people's SimHub settings: don't rename them.
+        private void RegisterForceFeedback()
+        {
+            this.AttachDelegate("FanaBridge.Ffb.Setup", () => _forceFeedback.SetupName);
+            this.AttachDelegate("FanaBridge.Ffb.SelectedSetting", () => _forceFeedback.Selected.Name);
+            this.AttachDelegate("FanaBridge.Ffb.SelectedLabel", () => _forceFeedback.Selected.Label);
+            this.AttachDelegate("FanaBridge.Ffb.SelectedValue", () => _forceFeedback.ValueText(_forceFeedback.Selected));
+            this.AttachDelegate("FanaBridge.Ffb.Message", () => _forceFeedback.Message);
+
+            this.AddAction("FfbNextSetting", (a, b) => _forceFeedback.SelectSetting(1));
+            this.AddAction("FfbPreviousSetting", (a, b) => _forceFeedback.SelectSetting(-1));
+            this.AddAction("FfbIncrease", (a, b) => _forceFeedback.AdjustSelected(1));
+            this.AddAction("FfbDecrease", (a, b) => _forceFeedback.AdjustSelected(-1));
+            this.AddAction("FfbUndo", (a, b) => _forceFeedback.Undo());
+
+            foreach (var entry in ForceFeedbackSetting.All)
+            {
+                var setting = entry;
+                this.AttachDelegate("FanaBridge.Ffb." + setting.Name, () => _forceFeedback.ValueText(setting));
+                this.AddAction("Ffb" + setting.Name + "Increase", (a, b) => _forceFeedback.Adjust(setting, 1));
+                this.AddAction("Ffb" + setting.Name + "Decrease", (a, b) => _forceFeedback.Adjust(setting, -1));
+            }
+
+            this.AddAction("FfbNextSetup", (a, b) => _forceFeedback.StepSetup(1));
+            this.AddAction("FfbPreviousSetup", (a, b) => _forceFeedback.StepSetup(-1));
+            this.AddAction("FfbSetupAuto", (a, b) => _forceFeedback.SelectSetup(0x01));
+            for (int n = 1; n <= 5; n++)
+            {
+                byte setup = (byte)(n + 1);
+                this.AddAction("FfbSetup" + n, (a, b) => _forceFeedback.SelectSetup(setup));
+            }
+        }
+
         public PluginManager PluginManager { get; set; }
 
         public ImageSource PictureIcon => new BitmapImage(new Uri(
@@ -1135,6 +1185,7 @@ namespace FanaBridge
                 var page = entry.Value;
                 this.AddAction(entry.Key, (a, b) => RequestItmPage(page));
             }
+            RegisterForceFeedback();
 
             SimHub.Logging.Current.Info(
                 $"FanaBridge: Init complete, connected={_connectionMonitor.IsConnected}");
@@ -1200,6 +1251,11 @@ namespace FanaBridge
                 transport,
                 msg => SimHub.Logging.Current.Warn(msg),
                 msg => SimHub.Logging.Current.Info(msg));
+            _forceFeedback = new ForceFeedbackControls(
+                _tuning,
+                () => ForceFeedbackAvailable,
+                () => IsSensitivityScaleKnown,
+                msg => SimHub.Logging.Current.Warn(msg));
 
             // Hand the wheelbase an immutable copy of the stored profile overrides.
             _wheelbase.SetProfileOverrides(Settings.ProfileOverrides);
@@ -1211,12 +1267,16 @@ namespace FanaBridge
 
             _connectionMonitor.Connected += () =>
             {
+                // A reconnect can fall between two frames, and what was
+                // being followed ended with the old connection.
+                _forceFeedback.Reset();
                 this.TriggerEvent("DeviceConnected");
                 StateChanged?.Invoke();
             };
 
             _connectionMonitor.Disconnected += () =>
             {
+                _forceFeedback.Reset();
                 this.TriggerEvent("DeviceDisconnected");
                 StateChanged?.Invoke();
             };
@@ -1338,7 +1398,9 @@ namespace FanaBridge
             // a running game), so it sits ahead of the early returns below.
             UpdateControlMapperIntegration();
 
-            if (!_connectionMonitor.Update())
+            bool connected = _connectionMonitor.Update();
+            _forceFeedback.Tick();
+            if (!connected)
                 return;
 
             if (!data.GameRunning || data.NewData == null)

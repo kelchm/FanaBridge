@@ -788,5 +788,112 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(70, page.ForceFeedback.Value);
             });
         }
+
+        // ── Undo ─────────────────────────────────────────────────────────
+
+        [Fact]
+        public void Undo_PutsBackWhatTheSetupHeld_InOneWrite()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                var controls = new ForceFeedbackControls(
+                    page.Panel.TuningSource(), () => true, () => true) { RunInBackground = job => job() };
+                controls.Tick();
+                page.Panel.UndoSource = controls.UndoFor;
+                page.Panel.Refresh();
+                var before = (byte[])page.Base.State!.Clone();
+                var undo = (Button)page.Panel.FindName("btnUndo");
+                Assert.False(undo.IsEnabled);
+
+                SliderFor(page, "NDP").Value = 60;
+                page.Panel.Sliders.CommitPending();
+                SliderFor(page, "SEN").Value = 90;
+                page.Panel.Sliders.CommitPending();
+                Assert.True(undo.IsEnabled);
+                page.Base.SentCol03Reports.Clear();
+
+                SliderFor(page, "NFR").Value = 77; // not sent yet, and must not be
+                page.Panel.BtnUndo_Click(undo, new RoutedEventArgs());
+                page.Panel.Sliders.CommitPending();
+
+                Assert.Single(page.Base.Writes);
+                Assert.Equal(before, page.Base.State);
+                Assert.Equal(20, SliderFor(page, "NDP").Value);
+                Assert.False(undo.IsEnabled);
+                Assert.Null(page.Problem);
+            });
+        }
+
+        // ── The other force feedback sliders ─────────────────────────────
+
+        private static Slider SliderFor(Page page, string name) =>
+            ((StackPanel)page.Panel.FindName("panelForceFeedbackSettings")).Children
+                .OfType<StackPanel>().SelectMany(r => r.Children.OfType<Slider>())
+                .Single(s => (string)s.Tag == name);
+
+        private static Page PageWithDamperAt20(byte setup = 0x02)
+        {
+            var page = new Page(BaseOn(setup, EncoderMode.Encoder));
+            page.Panel.SensitivityKnownSource = () => true;
+            page.Base.State![0x0D] = 20;
+            page.Panel.Refresh();
+            return page;
+        }
+
+        [Fact]
+        public void ASettingSlider_WritesItsOwnByte_OnceItRests()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                var expected = FanatecTuningController.BuildWriteBuffer(page.Base.State!);
+                expected[0x0E] = 25;
+                var slider = SliderFor(page, "NDP");
+                Assert.Equal(20, slider.Value);
+
+                slider.Value = 25;
+                Assert.Empty(page.Base.Writes);
+                page.Panel.Sliders.CommitPending();
+
+                Assert.Equal(expected, Assert.Single(page.Base.Writes));
+                Assert.Null(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void ASettingSlider_IsNotWritten_AfterTheSetupChanged()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                SliderFor(page, "NDP").Value = 25;
+
+                // Changed at the base, and not yet reported when the slider is let go.
+                page.Base.State![FanatecTuningController.READ_SETUP_OFFSET] = 0x04;
+                page.Panel.Sliders.CommitPending();
+
+                Assert.Empty(page.Base.Writes);
+                Assert.Equal(20, SliderFor(page, "NDP").Value);
+            });
+        }
+
+        [Fact]
+        public void TheSensitivitySlider_IsOff_WhereItsScaleIsNotKnown()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                page.Base.State![0x03] = 0xB7;
+                page.Panel.Refresh();
+                Assert.True(SliderFor(page, "SEN").IsEnabled);
+                Assert.Equal(540, SliderFor(page, "SEN").Value);
+
+                page.Panel.SensitivityKnownSource = () => false;
+                page.Panel.Refresh();
+                Assert.False(SliderFor(page, "SEN").IsEnabled);
+                Assert.True(SliderFor(page, "NDP").IsEnabled);
+            });
+        }
     }
 }

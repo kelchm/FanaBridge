@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -31,12 +32,24 @@ namespace FanaBridge.UI.Settings
         private bool _draggingForceFeedback;
         private byte? _pendingForceFeedbackSetup;
         private readonly DispatcherTimer _forceFeedbackDelay;
+        private readonly ForceFeedbackSliders _sliders;
 
         /// <summary>Where the panel gets the tuning controller. Replaced in tests.</summary>
         internal Func<FanatecTuningController> TuningSource = () => FanatecPlugin.Instance?.Tuning;
 
         /// <summary>Whether a hardware test has the base. Replaced in tests.</summary>
         internal Func<bool> HardwareTestActiveSource = () => FanatecPlugin.Instance?.HardwareTestActive == true;
+
+        /// <summary>Whether the base's sensitivity scale is known. Replaced in tests.</summary>
+        internal Func<bool> SensitivityKnownSource = () => FanatecPlugin.Instance?.IsSensitivityScaleKnown == true;
+
+        /// <summary>What would undo the changes to a report's setup. Replaced in tests.</summary>
+        internal Func<byte[], IReadOnlyList<KeyValuePair<TuningField, byte>>> UndoSource =
+            state => FanatecPlugin.Instance?.ForceFeedback?.UndoFor(state)
+                ?? new KeyValuePair<TuningField, byte>[0];
+
+        /// <summary>The sliders for every force feedback setting but strength, which has its own.</summary>
+        internal ForceFeedbackSliders Sliders => _sliders;
 
         public TuningSettingsPanel()
         {
@@ -75,6 +88,12 @@ namespace FanaBridge.UI.Settings
                     CommitForceFeedback();
                 }));
 
+            _sliders = new ForceFeedbackSliders(
+                panelForceFeedbackSettings,
+                ForceFeedbackSetting.All.Where(s => s != ForceFeedbackSetting.Strength),
+                (setting, value, setup) => Run(t => t.WriteFields(
+                    new[] { new KeyValuePair<TuningField, byte>(setting.Field, setting.Encode(value)) }, setup)));
+
             Show(null);
         }
 
@@ -86,6 +105,19 @@ namespace FanaBridge.UI.Settings
         {
             _settings = settings;
             UpdateEnabledState();
+        }
+
+        /// <summary>
+        /// For a page that shows the base's settings with no device to go with
+        /// them: leaves out the encoder mode, which is saved with a device, and
+        /// this panel's own scrolling, which would catch the page's mouse wheel.
+        /// </summary>
+        internal void UseWithoutDevice()
+        {
+            secEncoderMode.Visibility = Visibility.Collapsed;
+            var content = scroller.Content;
+            scroller.Content = null;
+            Content = content;
         }
 
         private void OnVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
@@ -245,6 +277,7 @@ namespace FanaBridge.UI.Settings
 
         private void CancelPendingForceFeedback()
         {
+            _sliders.Cancel();
             _forceFeedbackDelay.Stop();
             _draggingForceFeedback = false;
             _pendingForceFeedbackSetup = null;
@@ -428,6 +461,13 @@ namespace FanaBridge.UI.Settings
                     sldForceFeedback.Value = known ? TuningField.ForceFeedback.Raw(state) : 0;
                 txtForceFeedback.Text = known ? (int)Math.Round(sldForceFeedback.Value) + "%" : "";
 
+                bool sensitivityKnown = SensitivityKnownSource();
+                _sliders.Show(state, sensitivityKnown);
+                txtSensitivityUnknown.Visibility = known && !sensitivityKnown
+                    ? Visibility.Visible : Visibility.Collapsed;
+
+                btnUndo.IsEnabled = known && UndoSource(state).Count > 0;
+
                 cmbEncoderMode.IsEnabled = known;
                 cmbEncoderMode.SelectedItem = ItemFor(modeTag);
 
@@ -516,6 +556,19 @@ namespace FanaBridge.UI.Settings
         private void BtnRefresh_Click(object sender, RoutedEventArgs e)
         {
             Refresh();
+        }
+
+        internal void BtnUndo_Click(object sender, RoutedEventArgs e)
+        {
+            // A slider change still waiting to be sent would land after the undo.
+            CancelPendingForceFeedback();
+            var state = _state;
+            if (state == null) return;
+            var changes = UndoSource(state);
+            if (changes.Count > 0)
+                Run(t => t.WriteFields(changes, TuningReport.SetupByte(state)));
+            else
+                Show(state, saveMode: false);
         }
 
         private void SldForceFeedback_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Threading;
 using FanaBridge.Core.Transport;
 
@@ -28,6 +30,8 @@ namespace FanaBridge.Core.Tuning
         // the report it takes left the base no earlier than one transit delay
         // before the request.
         internal const int STALE_GRACE_MS = 50;
+        internal const int READ_BACK_ATTEMPTS = 3;
+        internal const int READ_BACK_DELAY_MS = 120;
 
         // A payload field at offset n is byte n+2 of a READ reply and byte n+3
         // of a WRITE. Byte 2 of a reply names the setup it describes; each
@@ -144,38 +148,53 @@ namespace FanaBridge.Core.Tuning
         /// tuning state, changes only that byte, writes it back, then reads
         /// again to learn whether the base took it.
         /// </summary>
-        private TuningWriteResult WriteField(TuningField field, byte value, byte? expectedSetup)
+        private TuningWriteResult WriteField(TuningField field, byte value, byte? expectedSetup) =>
+            WriteFields(new[] { new KeyValuePair<TuningField, byte>(field, value) }, expectedSetup);
+
+        /// <summary>
+        /// Changes several fields of the setup the base is using in one write,
+        /// leaving every other byte as the base reported it. When
+        /// <paramref name="expectedSetup"/> is set and the base is now on
+        /// another setup, returns <see cref="TuningWriteStatus.SetupChanged"/>
+        /// without writing.
+        /// </summary>
+        public TuningWriteResult WriteFields(
+            IReadOnlyList<KeyValuePair<TuningField, byte>> changes, byte? expectedSetup)
         {
+            if (changes == null || changes.Count == 0)
+                throw new ArgumentException("No fields to change", nameof(changes));
             if (!_transport.IsConnected)
                 return new TuningWriteResult(TuningWriteStatus.NotConnected, null);
 
-            int readOffset = field.Offset + READ_SETUP_OFFSET;
+            string names = string.Join(", ", changes.Select(c => c.Key.Name));
             using (BeginHostOperation())
             using (_transport.BeginBatch())
             {
-                _logInfo("FanatecTuning: Setting " + field.Name + " to 0x" + value.ToString("X2"));
+                _logInfo("FanatecTuning: Setting " + string.Join(", ",
+                    changes.Select(c => c.Key.Name + " to 0x" + c.Value.ToString("X2"))));
 
                 var before = ReadTuningState();
                 if (before == null)
                 {
-                    _logWarn("FanatecTuning: Cannot set " + field.Name + " — failed to read current tuning state");
+                    _logWarn("FanatecTuning: Cannot set " + names + " — failed to read current tuning state");
                     return new TuningWriteResult(TuningWriteStatus.ReadFailed, null);
                 }
 
                 if (expectedSetup != null && TuningReport.SetupByte(before) != expectedSetup.Value)
                 {
-                    _logWarn("FanatecTuning: Not setting " + field.Name
+                    _logWarn("FanatecTuning: Not setting " + names
                         + " — base switched setup from 0x" + expectedSetup.Value.ToString("X2")
                         + " to 0x" + TuningReport.SetupByte(before).ToString("X2"));
                     return new TuningWriteResult(TuningWriteStatus.SetupChanged, before);
                 }
 
                 _logInfo("FanatecTuning: Current tuning state read OK (setup=0x"
-                    + before[READ_SETUP_OFFSET].ToString("X2") + ", " + field.Name + "=0x"
-                    + before[readOffset].ToString("X2") + ")");
+                    + before[READ_SETUP_OFFSET].ToString("X2") + ", " + string.Join(", ",
+                        changes.Select(c => c.Key.Name + "=0x" + c.Key.Raw(before).ToString("X2"))) + ")");
 
                 var writeBuf = BuildWriteBuffer(before);
-                writeBuf[readOffset + 1] = value;
+                foreach (var change in changes)
+                    writeBuf[change.Key.Offset + WRITE_SETUP_OFFSET] = change.Value;
 
                 if (!_transport.SendCol03(writeBuf))
                 {
@@ -185,16 +204,17 @@ namespace FanaBridge.Core.Tuning
 
                 bool acked = SendAckBurst();
                 if (!acked)
-                    _logWarn("FanatecTuning: Ack burst failed (" + field.Name + " may still have been set)");
+                    _logWarn("FanatecTuning: Ack burst failed (" + names + " may still have been set)");
 
                 // The send succeeding only means the report left the host. The
                 // read back is what says the base holds the new value.
-                var after = ReadTuningState();
+                var after = ReadUntil(
+                    before[READ_SETUP_OFFSET], r => changes.All(c => c.Key.Raw(r) == c.Value));
                 // Even when the acknowledgement failed, a reply for another
                 // setup must not be treated as confirmation for this one.
                 if (after != null && TuningReport.SetupByte(after) != TuningReport.SetupByte(before))
                 {
-                    _logWarn("FanatecTuning: Cannot confirm " + field.Name + " because the tuning setup changed");
+                    _logWarn("FanatecTuning: Cannot confirm " + names + " because the tuning setup changed");
                     return new TuningWriteResult(TuningWriteStatus.NotConfirmed, after);
                 }
 
@@ -203,14 +223,14 @@ namespace FanaBridge.Core.Tuning
 
                 if (after == null)
                 {
-                    _logWarn("FanatecTuning: " + field.Name + " written, but the read back failed");
+                    _logWarn("FanatecTuning: " + names + " written, but the read back failed");
                     return new TuningWriteResult(TuningWriteStatus.NotConfirmed, null);
                 }
 
-                if (after[readOffset] != value)
+                if (!changes.All(c => c.Key.Raw(after) == c.Value))
                 {
-                    _logWarn("FanatecTuning: " + field.Name + " written, but the base still reports 0x"
-                        + after[readOffset].ToString("X2"));
+                    _logWarn("FanatecTuning: " + names + " written, but the base still reports 0x"
+                        + string.Join(", 0x", changes.Select(c => c.Key.Raw(after).ToString("X2"))));
                     return new TuningWriteResult(TuningWriteStatus.NotApplied, after);
                 }
 
@@ -252,11 +272,11 @@ namespace FanaBridge.Core.Tuning
                 if (!_transport.SendCol03(request))
                     return new TuningWriteResult(TuningWriteStatus.SendFailed, before);
 
-                var after = ReadTuningState();
+                byte expectedSetup = (byte)((TuningReport.SetupByte(before) & 0x80) | setupNumber);
+                var after = ReadUntil(before[READ_SETUP_OFFSET], r => TuningReport.SetupByte(r) == expectedSetup);
                 if (after == null)
                     return new TuningWriteResult(TuningWriteStatus.NotConfirmed, null);
 
-                byte expectedSetup = (byte)((TuningReport.SetupByte(before) & 0x80) | setupNumber);
                 return new TuningWriteResult(
                     TuningReport.SetupByte(after) == expectedSetup
                         ? TuningWriteStatus.Applied
@@ -335,6 +355,25 @@ namespace FanaBridge.Core.Tuning
             writeBuf[2] = SUBCMD_WRITE;
             Array.Copy(readBuf, 2, writeBuf, 3, REPORT_LENGTH - 3);
             return writeBuf;
+        }
+
+        /// <summary>
+        /// Reads back after a change, asking again while the base still gives
+        /// what it held before: a Podium DD1 can take a moment to report a
+        /// change it has accepted. Stops at once when the base says nothing or
+        /// has moved off <paramref name="setupBefore"/>.
+        /// </summary>
+        private byte[] ReadUntil(byte setupBefore, Func<byte[], bool> settled)
+        {
+            var report = ReadTuningState();
+            for (int i = 1; i < READ_BACK_ATTEMPTS; i++)
+            {
+                if (report == null || settled(report) || TuningReport.SetupByte(report) != setupBefore)
+                    break;
+                Thread.Sleep(READ_BACK_DELAY_MS);
+                report = ReadTuningState() ?? report;
+            }
+            return report;
         }
 
         /// <summary>

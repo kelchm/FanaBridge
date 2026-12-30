@@ -1,0 +1,301 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using FanaBridge.Core.Tuning;
+using FanaBridge.Tests.TestDoubles;
+using Xunit;
+
+namespace FanaBridge.Tests.Core.Tuning
+{
+    /// <summary>Adjusting force feedback by button: what is written, when, and what is refused.</summary>
+    public class ForceFeedbackControlsTests
+    {
+        private sealed class Rig
+        {
+            public readonly FakeTuningBase Base;
+            public readonly ForceFeedbackControls Controls;
+            public bool Available = true;
+            public bool SensitivityKnown = true;
+            public long Now;
+            private readonly Queue<Action> _jobs = new Queue<Action>();
+
+            public Rig(byte setup = 0x02, bool load = true)
+            {
+                Base = new FakeTuningBase { State = Report(setup) };
+                Controls = new ForceFeedbackControls(
+                    new FanatecTuningController(Base), () => Available, () => SensitivityKnown)
+                {
+                    RunInBackground = _jobs.Enqueue,
+                    ClockMs = () => Now,
+                };
+                Controls.Sleep = ms => Now += ms;
+                if (!load) return;
+                Controls.Tick();
+                Run();
+                Base.SentCol03Reports.Clear();
+            }
+
+            public int JobsWaiting => _jobs.Count;
+
+            public void Run()
+            {
+                while (_jobs.Count > 0) _jobs.Dequeue()();
+            }
+
+            public string Text(ForceFeedbackSetting setting) => Controls.ValueText(setting);
+        }
+
+        // Setup 1 of a Podium DD1, with a marker in a byte nothing here knows.
+        private static byte[] Report(byte setup)
+        {
+            var r = new byte[]
+            {
+                0xFF, 0x03, setup, 0xB7, 0x50, 0x0A, 0x65, 0x00, 0x00, 0x00, 0x0A, 0x0A, 0x0A,
+                0x14, 0x05, 0x32, 0x32, 0x32, 0x03, 0x01, 0x02, 0x0A,
+            };
+            Array.Resize(ref r, 64);
+            r[0x20] = 0x5A;
+            return r;
+        }
+
+        [Fact]
+        public void PressesCloseTogether_AreOneWrite_ThatChangesOnlyThoseBytes()
+        {
+            var rig = new Rig();
+            var expected = FanatecTuningController.BuildWriteBuffer(rig.Base.State!);
+            expected[5] = 90;
+            expected[14] = 15;
+
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.Adjust(ForceFeedbackSetting.NaturalDamper, -1);
+            Assert.Empty(rig.Base.SentCol03Reports);
+            Assert.Equal("90%", rig.Text(ForceFeedbackSetting.Strength)); // shown before it is written
+            rig.Run();
+
+            Assert.Equal(expected, Assert.Single(rig.Base.Writes));
+            Assert.Equal("90%", rig.Text(ForceFeedbackSetting.Strength));
+            Assert.Equal("15", rig.Text(ForceFeedbackSetting.NaturalDamper));
+            Assert.Equal("", rig.Controls.Message);
+        }
+
+        [Fact]
+        public void APressDuringTheWrite_IsWrittenAfterIt()
+        {
+            var rig = new Rig();
+            bool pressed = false;
+            rig.Controls.AdjustSelected(1);
+            using (rig.Base.Tuning.Tap(_ =>
+            {
+                if (pressed) return;
+                pressed = true;
+                rig.Controls.AdjustSelected(1);
+            }))
+                rig.Run();
+
+            Assert.Equal(new byte[] { 85, 90 }, rig.Base.Writes.Select(w => w[5]));
+            Assert.Equal("90%", rig.Text(ForceFeedbackSetting.Strength));
+        }
+
+        [Fact]
+        public void UpAndBackDown_WritesNothing()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.AdjustSelected(-1);
+            rig.Run();
+            Assert.Empty(rig.Base.SentCol03Reports);
+        }
+
+        [Theory]
+        [InlineData(0x01)]
+        [InlineData(0x81)]
+        public void OnAutoSetup_NothingIsWritten(byte setup)
+        {
+            var rig = new Rig(setup);
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.Undo();
+            rig.Run();
+            Assert.Empty(rig.Base.Writes);
+            Assert.Contains("Auto Setup", rig.Controls.Message);
+        }
+
+        [Theory]
+        [InlineData(true)]
+        [InlineData(false)]
+        public void AValue_IsNeverCarriedToAnotherSetup(bool baseTellsUs)
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Base.State = Report(0x04);
+            if (baseTellsUs) rig.Base.Tuning.Enqueue(Report(0x04));
+
+            rig.Run();
+
+            Assert.Empty(rig.Base.Writes);
+            Assert.Equal("Setup 3", rig.Controls.SetupName);
+            Assert.Equal("80%", rig.Text(ForceFeedbackSetting.Strength));
+        }
+
+        [Fact]
+        public void WhenTheBaseKeepsItsValue_ThatIsWhatIsShown()
+        {
+            var rig = new Rig();
+            rig.Base.IgnoresWrites = true;
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            Assert.Equal("80%", rig.Text(ForceFeedbackSetting.Strength));
+            Assert.Contains("didn't take", rig.Controls.Message);
+        }
+
+        [Fact]
+        public void Undo_RestoresTheSetupAsFirstSeen_AndLeavesOtherBytes()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.Adjust(ForceFeedbackSetting.Sensitivity, 1);
+            rig.Run();
+            rig.Base.State![FanatecTuningController.READ_ENCODER_MODE_OFFSET] = 0x01; // not ours to undo
+            rig.Base.SentCol03Reports.Clear();
+
+            rig.Controls.Undo();
+            rig.Run();
+
+            var write = Assert.Single(rig.Base.Writes);
+            Assert.Equal(80, write[5]);
+            Assert.Equal(0xB7, write[4]);
+            Assert.Equal(0x01, write[FanatecTuningController.WRITE_ENCODER_MODE_OFFSET]);
+        }
+
+        [Fact]
+        public void SwitchingSetup_WritesWhatWasChosenFirst()
+        {
+            var rig = new Rig();
+            rig.Base.OtherSetups[0x03] = Report(0x03);
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.StepSetup(1);
+            rig.Run();
+
+            Assert.Equal(0x02, Assert.Single(rig.Base.Writes)[3]);
+            Assert.Equal("Setup 2", rig.Controls.SetupName);
+            Assert.Equal("80%", rig.Text(ForceFeedbackSetting.Strength));
+        }
+
+        [Theory]
+        [InlineData(0x06, 1)]
+        [InlineData(0x02, -1)] // stops short of Auto Setup
+        [InlineData(0x82, 1)]
+        public void StepSetup_StopsAtTheEnds(byte setup, int direction)
+        {
+            var rig = new Rig(setup);
+            rig.Controls.StepSetup(direction);
+            rig.Run();
+            Assert.Empty(rig.Base.SentCol03Reports);
+        }
+
+        [Fact]
+        public void Sensitivity_IsLeftAlone_WhereItsScaleIsNotKnown()
+        {
+            var rig = new Rig { SensitivityKnown = false };
+            rig.Controls.Adjust(ForceFeedbackSetting.Sensitivity, 1);
+            rig.Run();
+            Assert.Empty(rig.Base.Writes);
+            Assert.Equal("", rig.Text(ForceFeedbackSetting.Sensitivity));
+            rig.Controls.SelectSetting(1);
+            Assert.Same(ForceFeedbackSetting.Scaling, rig.Controls.Selected);
+        }
+
+        [Fact]
+        public void SelectSetting_WrapsBothWays()
+        {
+            var rig = new Rig();
+            rig.Controls.SelectSetting(-1);
+            Assert.Same(ForceFeedbackSetting.DamperEffect, rig.Controls.Selected);
+            rig.Controls.SelectSetting(1);
+            Assert.Same(ForceFeedbackSetting.Strength, rig.Controls.Selected);
+        }
+
+        [Fact]
+        public void WhenNotAvailable_NothingTouchesTheBase()
+        {
+            var rig = new Rig(load: false) { Available = false };
+            rig.Controls.Tick();
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.StepSetup(1);
+            rig.Controls.Undo();
+            Assert.Equal(0, rig.JobsWaiting);
+            Assert.Empty(rig.Base.SentCol03Reports);
+        }
+
+        [Fact]
+        public void TheFirstPress_OnlyReads_WhenTheValueIsNotKnown()
+        {
+            var rig = new Rig(load: false);
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            Assert.Empty(rig.Base.Writes);
+            Assert.Equal("80%", rig.Text(ForceFeedbackSetting.Strength));
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            Assert.Equal(85, Assert.Single(rig.Base.Writes)[5]);
+        }
+
+        [Fact]
+        public void ABaseThatNeverAnswers_IsAskedAFewTimesOnly()
+        {
+            var rig = new Rig(load: false);
+            rig.Base.State = null;
+            for (int i = 0; i < 20; i++)
+            {
+                rig.Controls.Tick();
+                rig.Run();
+                rig.Now += ForceFeedbackControls.LOAD_RETRY_MS;
+            }
+            Assert.Equal(ForceFeedbackControls.LOAD_ATTEMPTS, rig.Base.SentCol03Reports.Count);
+        }
+
+        [Fact]
+        public void AReconnect_DropsUnsentChanges_AndTheControlsStillWork()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.Reset();
+            rig.Controls.Tick();
+            rig.Run();
+            Assert.Empty(rig.Base.Writes);
+
+            rig.Controls.Tick();
+            rig.Run();
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            Assert.Equal(85, Assert.Single(rig.Base.Writes)[5]);
+        }
+
+        [Fact]
+        public void ChangesMadeAtTheWheel_AreFollowed_UntilReset()
+        {
+            var rig = new Rig();
+            var atWheel = Report(0x02);
+            atWheel[4] = 42;
+            rig.Base.Tuning.Enqueue(atWheel);
+            Assert.Equal("42%", rig.Text(ForceFeedbackSetting.Strength));
+
+            rig.Controls.Reset();
+            rig.Base.Tuning.Enqueue(atWheel);
+            Assert.Equal("", rig.Text(ForceFeedbackSetting.Strength));
+        }
+
+        [Fact]
+        public void ASlowBase_IsReadAgainBeforeTheChangeIsCalledLost()
+        {
+            var slow = new FakeTuningBase { State = Report(0x02), IgnoresWrites = true };
+            int replies = 0;
+            using (slow.Tuning.Tap(_ => { if (++replies == 2) slow.State![4] = 70; }))
+            {
+                var result = new FanatecTuningController(slow).SetForceFeedback(70);
+                Assert.Equal(TuningWriteStatus.Applied, result.Status);
+                Assert.Single(slow.Writes);
+            }
+        }
+    }
+}

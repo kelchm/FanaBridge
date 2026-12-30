@@ -195,6 +195,16 @@ namespace FanaBridge.Tests.Core.Tuning
             Assert.Equal(expected, TuningField.Sensitivity.Format(report));
         }
 
+        // MPS and ACP on a ClubSport DD+; the rest also written and read back on a Podium DD1.
+        [Fact]
+        public void TheFieldTable_MarksWhatHardwareHasConfirmed()
+        {
+            var confirmed = new List<string>();
+            foreach (var field in TuningField.All)
+                if (field.Confirmed) confirmed.Add(field.Name);
+            Assert.Equal(new[] { "SEN", "FF", "FFS", "NDP", "NFR", "FEI", "MPS", "ACP", "INT", "NIN" }, confirmed);
+        }
+
         [Fact]
         public void TheFieldTable_CoversEveryPayloadOffsetAfterTheSetupByte_Once()
         {

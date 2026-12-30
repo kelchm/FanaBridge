@@ -2,6 +2,7 @@
              xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:styles="clr-namespace:SimHub.Plugins.Styles;assembly=SimHub.Plugins"
+             xmlns:settings="clr-namespace:FanaBridge.UI.Settings"
              xmlns:ui="clr-namespace:SimHub.Plugins.UI;assembly=SimHub.Plugins"
              xmlns:mc="http://schemas.openxmlformats.org/markup-compatibility/2006"
              xmlns:d="http://schemas.microsoft.com/expression/blend/2008"
@@ -338,15 +339,24 @@
                 </StackPanel>
             </styles:SHSection>
 
-            <!-- Experimental Features (last section — no trailing separator) -->
-            <styles:SHSection Title="EXPERIMENTAL FEATURES" ShowSeparator="False">
+            <!-- Experimental Features (separator only while Force Feedback follows) -->
+            <styles:SHSection x:Name="secExperimental" Title="EXPERIMENTAL FEATURES" ShowSeparator="False">
                 <StackPanel>
                     <CheckBox x:Name="chkEnableTuning"
-                              Content="Enable tuning features (encoder mode, etc.)"
+                              Content="Enable tuning features (force feedback, encoder mode, etc.)"
                               IsChecked="{Binding EnableTuning}"
                               Checked="ChkEnableTuning_Changed" Unchecked="ChkEnableTuning_Changed" />
                     <TextBlock Text="Tuning writes directly to device firmware settings via USB HID. Disabled by default."
                                TextWrapping="Wrap" Margin="20,4,0,0" Opacity="0.6" FontSize="11" />
+
+                    <CheckBox x:Name="chkShowForceFeedback"
+                              Margin="20,8,0,0"
+                              Content="Force Feedback"
+                              IsEnabled="{Binding IsChecked, ElementName=chkEnableTuning}"
+                              IsChecked="{Binding ShowForceFeedback}"
+                              Checked="ChkEnableTuning_Changed" Unchecked="ChkEnableTuning_Changed" />
+                    <TextBlock Text="Shows the force feedback settings at the bottom of this page. Buttons you have bound to them work either way."
+                               TextWrapping="Wrap" Margin="40,4,0,0" Opacity="0.6" FontSize="11" />
 
                     <CheckBox x:Name="chkEnableControlMapperIntegration"
                               Margin="0,12,0,0"
@@ -360,6 +370,11 @@
                                TextWrapping="Wrap" Margin="20,4,0,0" FontSize="11"
                                Visibility="Collapsed" />
                 </StackPanel>
+            </styles:SHSection>
+
+            <!-- The wheelbase's own settings; shown while tuning is enabled. -->
+            <styles:SHSection x:Name="secForceFeedback" Title="FORCE FEEDBACK" ShowSeparator="False" Visibility="Collapsed">
+                <settings:TuningSettingsPanel x:Name="tuningPanel" />
             </styles:SHSection>
 
         </StackPanel>

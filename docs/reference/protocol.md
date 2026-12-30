@@ -737,7 +737,7 @@ A notification can arrive before the first trigger pair finishes. Whether the tr
 
 #### Tuning Payload Structure
 
-**Read** and **Write** give zero-based byte positions in the complete report. Each field occupies one unsigned byte unless marked otherwise. Hardware tests covered the setup byte, SEN, FF, MPS and two ACP values. Treat the remaining ranges and labels as provisional.
+**Read** and **Write** give zero-based byte positions in the complete report. Each field occupies one unsigned byte unless marked otherwise. Hardware tests covered the setup byte, SEN, FF, FFS, NDP, NFR, NIN, INT, FEI, MPS and two ACP values. Treat the remaining ranges and labels as provisional.
 
 | Payload | Read | Write | Field | Meaning and encoding |
 |---:|---:|---:|---|---|
@@ -787,6 +787,7 @@ The captured sweep moved in 90° steps from 2520° to 1080°, then in 10° steps
 - **Scaling.** At 100%, SHO, FOR, SPR and DPR were `0x0A` (10). FF and FEI were `0x64` (100).
 - **MPS** is stored per setup. Setup 1 retained Constant while Setup 2 used Auto.
 - **BRF and BRG** both read `0x32` (50) throughout the test. These reports cannot distinguish brake force from brake gain.
+- **Podium DD1.** SEN, FF, LIN/FFS, NDP, NFR, NIN, INT and FEI were each written and read back at these offsets, and the values stayed with their setup after switching away. SEN uses the scale above, `0x7E` for Auto included. A read straight after a WRITE or SELECT SETUP can be too early; the tools used waited 120–300 ms.
 - **Offsets 23–25** have appeared as `01 01 01` in writes from Fanatec's software and `03 03 03` in replies. Their meaning is unknown.
 
 #### CBP in Tuning Context

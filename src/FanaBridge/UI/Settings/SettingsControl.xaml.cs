@@ -57,6 +57,8 @@ namespace FanaBridge.UI.Settings
         {
             Plugin = plugin;
             DataContext = plugin.Settings;
+            tuningPanel.UseWithoutDevice();
+            ShowForceFeedback();
             SetAboutInfo();
 
             // Subscribe/unsubscribe symmetrically so tab switches don't lose the handler
@@ -1222,7 +1224,24 @@ namespace FanaBridge.UI.Settings
 
         private void ChkEnableTuning_Changed(object sender, RoutedEventArgs e)
         {
-            Plugin?.SaveSettings();
+            // The checkbox can say so before its binding has set the option.
+            Dispatcher.BeginInvoke(new Action(() =>
+            {
+                ShowForceFeedback();
+                Plugin?.SaveSettings();
+            }), System.Windows.Threading.DispatcherPriority.Background);
+        }
+
+        // These settings are the wheelbase's, so they are here whatever wheel is
+        // on it. A device's Tuning tab is not always there: a wheel without
+        // encoders has none, and a bare hub may not be a SimHub device at all.
+        // The panel reads the base when it becomes visible.
+        private void ShowForceFeedback()
+        {
+            var settings = Plugin?.Settings;
+            bool shown = settings != null && settings.EnableTuning && settings.ShowForceFeedback;
+            secForceFeedback.Visibility = shown ? Visibility.Visible : Visibility.Collapsed;
+            secExperimental.ShowSeparator = shown;
         }
 
         private void ChkEnableUpdateCheck_Changed(object sender, RoutedEventArgs e)
