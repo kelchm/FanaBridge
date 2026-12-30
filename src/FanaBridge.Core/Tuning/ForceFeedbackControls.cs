@@ -38,11 +38,13 @@ namespace FanaBridge.Core.Tuning
         // Everything below is under _lock, which is a leaf: nothing is sent,
         // read, tapped or logged while holding it.
         private readonly object _lock = new object();
-        private readonly Queue<Action> _jobs = new Queue<Action>();
+        private readonly Queue<(Action<object> Job, object Session)> _jobs = new Queue<(Action<object>, object)>();
         private readonly Dictionary<ForceFeedbackSetting, int> _targets = new Dictionary<ForceFeedbackSetting, int>();
         private readonly Dictionary<byte, byte[]> _originals = new Dictionary<byte, byte[]>();
         private bool _jobRunning;
         private bool _flushQueued;
+        // A read that only finds out what the base holds is waiting or running.
+        private bool _loadQueued;
         private long _firstPressMs;
         private long _lastPressMs;
         private byte[] _state;
@@ -150,7 +152,7 @@ namespace FanaBridge.Core.Tuning
                 _loadAttempts++;
                 _nextLoadMs = now + LOAD_RETRY_MS;
             }
-            Enqueue(Load);
+            EnqueueLoad();
         }
 
         /// <summary>
@@ -175,10 +177,31 @@ namespace FanaBridge.Core.Tuning
                 _inOrder = 0;
                 _message = "";
                 _loadAttempts = 0;
-                // The queued job belongs to the session that just ended.
+                // The queued jobs belong to the session that just ended.
                 _flushQueued = false;
+                _loadQueued = false;
             }
             observation?.Dispose();
+        }
+
+        // Presses while nothing is known share one read: each unanswered one
+        // holds the transport for up to a second.
+        private void EnqueueLoad()
+        {
+            lock (_lock)
+            {
+                if (_loadQueued) return;
+                _loadQueued = true;
+            }
+            Enqueue(session =>
+            {
+                try { CurrentOrLoad(session); }
+                finally
+                {
+                    lock (_lock)
+                        if (ReferenceEquals(session, _session)) _loadQueued = false;
+                }
+            });
         }
 
         private void Load(object session)
@@ -318,7 +341,7 @@ namespace FanaBridge.Core.Tuning
 
             // Nothing known yet: this press only finds out where the setting is.
             if (known) Enqueue(FlushOnceRested);
-            else Enqueue(Load);
+            else EnqueueLoad();
         }
 
         /// <summary>
@@ -345,7 +368,7 @@ namespace FanaBridge.Core.Tuning
                 var state = CurrentOrLoad(session);
                 if (state == null)
                 {
-                    DropWaiting();
+                    DropWaiting(session);
                     return;
                 }
 
@@ -357,7 +380,7 @@ namespace FanaBridge.Core.Tuning
                 }
                 var result = _controller.SelectSetup(setup, ConnectionOf(session));
                 Finish(result, session);
-                if (result.Status != TuningWriteStatus.Applied) DropWaiting();
+                if (result.Status != TuningWriteStatus.Applied) DropWaiting(session);
             });
         }
 
@@ -367,18 +390,31 @@ namespace FanaBridge.Core.Tuning
         /// made before it don't outlast it; those made after it do.
         /// </summary>
         /// <param name="expectedSetup">Only undo while this setup is in use. Null: whichever is.</param>
+        /// <param name="expectedConnection">
+        /// Only undo on this <see cref="FanatecTuningController.Connection"/>; on another, nothing is
+        /// changed and the result is <see cref="TuningWriteStatus.NotConnected"/>. Null: whichever is in use.
+        /// </param>
         /// <param name="done">Told how it went if anything had to be done, on the background job's thread.</param>
-        public void Undo(byte? expectedSetup = null, Action<TuningWriteResult> done = null)
+        public void Undo(
+            byte? expectedSetup = null, object expectedConnection = null, Action<TuningWriteResult> done = null)
         {
             if (!_available()) return;
             EnqueueInOrder(session =>
             {
+                var state = CurrentOrLoad(session);
+                var connection = ConnectionOf(session);
+                // Asked for looking at another connection's values, so this one's are left alone.
+                if (expectedConnection != null && !ReferenceEquals(expectedConnection, connection))
+                {
+                    DropWaiting(session);
+                    done?.Invoke(new TuningWriteResult(TuningWriteStatus.NotConnected, null));
+                    return;
+                }
                 lock (_lock)
                     if (ReferenceEquals(session, _session)) _targets.Clear();
-                var state = CurrentOrLoad(session);
                 if (state == null)
                 {
-                    DropWaiting();
+                    DropWaiting(session);
                     return;
                 }
                 if (TuningReport.IsAutoSetup(state))
@@ -396,9 +432,9 @@ namespace FanaBridge.Core.Tuning
                 byte setup = TuningReport.SetupByte(state);
                 var result = expectedSetup != null && expectedSetup != setup
                     ? new TuningWriteResult(TuningWriteStatus.SetupChanged, state)
-                    : _controller.WriteFields(changes, setup, ConnectionOf(session));
+                    : _controller.WriteFields(changes, setup, connection);
                 Finish(result, session);
-                if (result.Status != TuningWriteStatus.Applied) DropWaiting();
+                if (result.Status != TuningWriteStatus.Applied) DropWaiting(session);
                 done?.Invoke(result);
             });
         }
@@ -522,9 +558,11 @@ namespace FanaBridge.Core.Tuning
             }
         }
 
-        private void DropWaiting()
+        // Work left over from an ended session has no say over presses made since.
+        private void DropWaiting(object session)
         {
-            lock (_lock) _failures++;
+            lock (_lock)
+                if (ReferenceEquals(session, _session)) _failures++;
         }
 
         // For what has to happen in the order it was asked for.
@@ -545,7 +583,7 @@ namespace FanaBridge.Core.Tuning
                 // Counted in the session it is queued for: a reset starts the count again.
                 var session = _session;
                 if (inOrder) _inOrder++;
-                _jobs.Enqueue(() => job(session));
+                _jobs.Enqueue((job, session));
                 if (_jobRunning) return;
                 _jobRunning = true;
             }
@@ -556,7 +594,8 @@ namespace FanaBridge.Core.Tuning
         {
             while (true)
             {
-                Action job;
+                Action<object> job;
+                object session;
                 lock (_lock)
                 {
                     if (_jobs.Count == 0)
@@ -564,16 +603,19 @@ namespace FanaBridge.Core.Tuning
                         _jobRunning = false;
                         return;
                     }
-                    job = _jobs.Dequeue();
+                    (job, session) = _jobs.Dequeue();
                 }
-                try { job(); }
+                try { job(session); }
                 catch (Exception ex)
                 {
                     lock (_lock)
                     {
-                        _targets.Clear();
-                        _failures++;
-                        _message = "The change failed.";
+                        if (ReferenceEquals(session, _session))
+                        {
+                            _targets.Clear();
+                            _failures++;
+                            _message = "The change failed.";
+                        }
                     }
                     _logWarn("FanatecTuning: force feedback control failed: " + ex.Message);
                 }

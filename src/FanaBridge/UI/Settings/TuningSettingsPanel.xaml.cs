@@ -50,10 +50,15 @@ namespace FanaBridge.UI.Settings
 
         /// <summary>
         /// Undoes the changes to a setup in turn with the Ffb actions, then says
-        /// how it went, on any thread. Replaced in tests.
+        /// how it went, on any thread. Given the setup and the connection it is
+        /// for. Replaced in tests.
         /// </summary>
-        internal Action<byte, Action<TuningWriteResult>> UndoRunner =
-            (setup, done) => FanatecPlugin.Instance?.ForceFeedback?.Undo(setup, done);
+        internal Action<byte, object, Action<TuningWriteResult>> UndoRunner =
+            (setup, connection, done) => FanatecPlugin.Instance?.ForceFeedback?.Undo(setup, connection, done);
+
+        // The undo whose outcome is still to be shown. Null: there is none, or
+        // something newer has replaced what the page shows.
+        private object _undoRequest;
 
         // The connection the shown values were read on.
         private object _connection;
@@ -88,13 +93,13 @@ namespace FanaBridge.UI.Settings
             sldForceFeedback.AddHandler(Thumb.DragCompletedEvent,
                 new DragCompletedEventHandler((s, e) =>
                 {
+                    _draggingForceFeedback = false;
                     if (e.Canceled)
                     {
                         CancelPendingForceFeedback();
                         SyncForceFeedbackFromState();
                         return;
                     }
-                    _draggingForceFeedback = false;
                     CommitForceFeedback();
                 }));
 
@@ -102,7 +107,7 @@ namespace FanaBridge.UI.Settings
                 panelForceFeedbackSettings,
                 ForceFeedbackSetting.All.Where(s => s != ForceFeedbackSetting.Strength),
                 (setting, value, setup) => Run(t => t.WriteFields(
-                    new[] { new KeyValuePair<TuningField, byte>(setting.Field, setting.Encode(value)) }, setup)));
+                    new[] { new KeyValuePair<TuningField, byte>(setting.Field, setting.Encode(value)) }, setup, _connection)));
 
             Show(null);
         }
@@ -178,6 +183,7 @@ namespace FanaBridge.UI.Settings
         /// <summary>Reads the tuning state from the base, shows it, and follows its changes.</summary>
         internal void Refresh()
         {
+            _undoRequest = null;
             CancelPendingForceFeedback();
             if (HardwareTestActiveSource())
             {
@@ -231,6 +237,7 @@ namespace FanaBridge.UI.Settings
         private void ShowHardwareTestActive()
         {
             _wasHardwareTestActive = true;
+            _undoRequest = null;
             CancelPendingForceFeedback();
             StopObserving();
             ShowProblem(HardwareTestActiveText);
@@ -287,15 +294,17 @@ namespace FanaBridge.UI.Settings
         internal void StopLive()
         {
             _connectionTimer.Stop();
+            _undoRequest = null;
             StopObserving();
             CancelPendingForceFeedback();
         }
 
+        // A thumb still held stays a drag until it is let go, but with no setup
+        // to go with it nothing comes of it.
         private void CancelPendingForceFeedback()
         {
             _sliders.Cancel();
             _forceFeedbackDelay.Stop();
-            _draggingForceFeedback = false;
             _pendingForceFeedbackSetup = null;
         }
 
@@ -322,6 +331,7 @@ namespace FanaBridge.UI.Settings
         /// <summary>Runs one change against the base, then shows what it holds.</summary>
         private void Run(Func<FanatecTuningController, TuningWriteResult> change)
         {
+            _undoRequest = null;
             if (HardwareTestActiveSource())
             {
                 ShowHardwareTestActive();
@@ -350,6 +360,11 @@ namespace FanaBridge.UI.Settings
                     ShowNotConnected();
                     return;
                 }
+                if (RefusedByNewConnection(result, tuning))
+                {
+                    Refresh();
+                    return;
+                }
 
                 // Re-tap so BeginInvoke callbacks queued during the write (such as the
                 // initial READ) cannot overwrite the authoritative result below.
@@ -370,6 +385,10 @@ namespace FanaBridge.UI.Settings
                 Show(null);
             }
         }
+
+        // Refused because the connection it was for has ended, yet the base is there.
+        private static bool RefusedByNewConnection(TuningWriteResult result, FanatecTuningController tuning) =>
+            result.Status == TuningWriteStatus.NotConnected && tuning != null && tuning.IsConnected;
 
         private static string ProblemFor(TuningWriteResult result)
         {
@@ -418,7 +437,7 @@ namespace FanaBridge.UI.Settings
             int percent = (int)Math.Round(sldForceFeedback.Value);
             if (percent == TuningField.ForceFeedback.Raw(_state)) return;
 
-            Run(t => t.SetForceFeedback(percent, expectedSetup));
+            Run(t => t.SetForceFeedback(percent, expectedSetup, _connection));
         }
 
         private void SyncForceFeedbackFromState()
@@ -480,6 +499,8 @@ namespace FanaBridge.UI.Settings
                 }
 
                 sldForceFeedback.IsEnabled = known;
+                // WPF takes the mouse from a disabled thumb, which ends its drag.
+                if (!known) _draggingForceFeedback = false;
                 if (_pendingForceFeedbackSetup == null)
                     sldForceFeedback.Value = known ? TuningField.ForceFeedback.Raw(state) : 0;
                 txtForceFeedback.Text = known ? (int)Math.Round(sldForceFeedback.Value) + "%" : "";
@@ -529,7 +550,7 @@ namespace FanaBridge.UI.Settings
                 button.Click += (s, e) =>
                 {
                     CancelPendingForceFeedback();
-                    Run(t => t.SelectSetup(setup));
+                    Run(t => t.SelectSetup(setup, _connection));
                 };
                 panelSetupButtons.Children.Add(button);
             }
@@ -594,18 +615,26 @@ namespace FanaBridge.UI.Settings
                 return;
             }
             // Through the actions' queue, so a button press on its way can't land after it.
-            UndoRunner(TuningReport.SetupByte(state), result =>
+            var request = new object();
+            _undoRequest = request;
+            UndoRunner(TuningReport.SetupByte(state), _connection, result =>
             {
-                if (Dispatcher.CheckAccess()) OnUndone(result);
-                else Dispatcher.BeginInvoke(new Action(() => OnUndone(result)));
+                if (Dispatcher.CheckAccess()) OnUndone(result, request);
+                else Dispatcher.BeginInvoke(new Action(() => OnUndone(result, request)));
             });
         }
 
         // What the base reported on the way was shown as it came in, so only
         // the outcome is missing.
-        private void OnUndone(TuningWriteResult result)
+        private void OnUndone(TuningWriteResult result, object request)
         {
-            if (_observation == null) return;
+            if (!ReferenceEquals(request, _undoRequest)) return;
+            _undoRequest = null;
+            if (RefusedByNewConnection(result, TuningSource()))
+            {
+                Refresh();
+                return;
+            }
             if (result.State == null) Show(null);
             ShowProblem(ProblemFor(result));
         }
@@ -631,7 +660,7 @@ namespace FanaBridge.UI.Settings
             if (!Enum.TryParse((string)selected.Tag, true, out EncoderMode mode)) return;
 
             byte? expectedSetup = _state != null ? (byte?)TuningReport.SetupByte(_state) : null;
-            Run(t => t.SetEncoderMode(mode, expectedSetup));
+            Run(t => t.SetEncoderMode(mode, expectedSetup, _connection));
         }
     }
 }

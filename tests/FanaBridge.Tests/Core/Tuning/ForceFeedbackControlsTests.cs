@@ -410,6 +410,111 @@ namespace FanaBridge.Tests.Core.Tuning
         }
 
         [Fact]
+        public void PressesWhileNothingIsKnown_ShareOneRead()
+        {
+            var rig = new Rig(load: false);
+            rig.Base.State = null;
+            for (int i = 0; i < 20; i++) rig.Controls.AdjustSelected(1);
+            rig.Run();
+            Assert.Single(rig.Base.SentCol03Reports);
+
+            rig.Base.State = Report(0x02);
+            rig.Controls.AdjustSelected(1); // asks again, now that the last one is over
+            rig.Run();
+            Assert.Equal(2, rig.Base.SentCol03Reports.Count);
+            Assert.Equal("80%", rig.Text(ForceFeedbackSetting.Strength));
+        }
+
+        [Fact]
+        public void AReconnectWhileAReadWaits_DoesNotKeepTheNextOneFromRunning()
+        {
+            var rig = new Rig(load: false);
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.Reset();
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            Assert.Equal("80%", rig.Text(ForceFeedbackSetting.Strength));
+        }
+
+        [Theory]
+        [InlineData(false)]
+        [InlineData(true)]
+        public void WorkLeftFromBeforeAReconnect_DoesNotDropLaterPresses(bool undo)
+        {
+            var rig = new Rig();
+            rig.Base.OtherSetups[0x03] = Report(0x03);
+            if (undo) rig.Controls.Undo();
+            else rig.Controls.SelectSetup(0x04);
+            rig.Controls.Reset();
+            rig.Controls.SelectSetup(0x03);
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+
+            var write = Assert.Single(rig.Base.Writes);
+            Assert.Equal(0x03, write[3]);
+            Assert.Equal(85, write[5]);
+        }
+
+        [Fact]
+        public void AJobThatThrows_AfterItsSessionEnded_DoesNotDropLaterPresses()
+        {
+            var rig = new Rig();
+            rig.Base.OtherSetups[0x03] = Report(0x03);
+            rig.Controls.SelectSetup(0x04);
+            rig.Base.OnNextBatch = () =>
+            {
+                rig.Controls.Reset();
+                rig.Controls.SelectSetup(0x03);
+                rig.Controls.AdjustSelected(1);
+                throw new InvalidOperationException("gone");
+            };
+            rig.Run();
+
+            Assert.Equal(85, Assert.Single(rig.Base.Writes)[5]);
+            Assert.Equal("", rig.Controls.Message);
+        }
+
+        [Fact]
+        public void AnUndoMeantForAnotherConnection_ChangesNothing()
+        {
+            var rig = new Rig();
+            var before = rig.Base.Connection;
+            rig.Base.Connection = new object();
+            rig.Controls.Reset();
+            rig.Controls.Tick();
+            rig.Run();
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            rig.Base.SentCol03Reports.Clear();
+
+            TuningWriteResult? result = null;
+            rig.Controls.AdjustSelected(1); // not written yet, and still wanted
+            rig.Controls.Undo(0x02, before, r => result = r);
+            rig.Run();
+
+            Assert.Equal(TuningWriteStatus.NotConnected, result!.Status);
+            Assert.Equal(90, Assert.Single(rig.Base.Writes)[5]);
+
+            rig.Controls.Undo(0x02, rig.Base.Connection, r => result = r);
+            rig.Run();
+            Assert.Equal(TuningWriteStatus.Applied, result.Status);
+            Assert.Equal("80%", rig.Text(ForceFeedbackSetting.Strength));
+        }
+
+        [Fact]
+        public void ASingleFieldWrite_IsRefused_OnAnotherConnection()
+        {
+            var other = new FakeTuningBase { State = Report(0x02) };
+            var controller = new FanatecTuningController(other);
+            var before = other.Connection;
+            other.OnNextBatch = () => other.Connection = new object();
+            Assert.Equal(TuningWriteStatus.NotConnected, controller.SetForceFeedback(70, 0x02, before).Status);
+            Assert.Equal(TuningWriteStatus.NotConnected,
+                controller.SetEncoderMode(EncoderMode.Pulse, 0x02, before).Status);
+            Assert.Empty(other.SentCol03Reports);
+        }
+
+        [Fact]
         public void WhenALaterReadBackFails_TheValueIsNotKnown()
         {
             var silent = new FakeTuningBase { State = Report(0x02), IgnoresWrites = true, ReadsAnswered = 2 };

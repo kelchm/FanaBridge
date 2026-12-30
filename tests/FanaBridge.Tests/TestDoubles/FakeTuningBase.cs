@@ -37,6 +37,9 @@ namespace FanaBridge.Tests.TestDoubles
         /// <summary>The host cannot send the post-write trigger.</summary>
         public bool FailsAck;
 
+        /// <summary>Runs once, as the next batch begins.</summary>
+        public Action? OnNextBatch;
+
         public bool IsConnected { get; set; } = true;
 
         /// <summary>Replace it to stand for a reconnect.</summary>
@@ -129,7 +132,13 @@ namespace FanaBridge.Tests.TestDoubles
             return !FailsAck;
         }
 
-        public IDisposable BeginBatch() => new NoOp();
+        public IDisposable BeginBatch()
+        {
+            var action = OnNextBatch;
+            OnNextBatch = null;
+            action?.Invoke();
+            return new NoOp();
+        }
 
         private static bool IsTuning(byte[] data, byte subcommand) =>
             data.Length > 2 && data[0] == 0xFF &&

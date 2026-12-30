@@ -21,7 +21,8 @@ namespace FanaBridge.UI.Settings
             public Slider Slider;
             public TextBlock Text;
             public bool Dragging;
-            // The setup the drag began on. Null: the base has left it since, so the drag no longer counts.
+            // The setup the drag began on. Null: the base has left it since, or the drag was
+            // cancelled, so it no longer counts. It still lasts until the thumb is let go.
             public byte? DragSetup;
             // The setup an unsent change was made on. Null: there is none.
             public byte? PendingSetup;
@@ -31,6 +32,7 @@ namespace FanaBridge.UI.Settings
         private readonly List<Row> _rows = new List<Row>();
         private readonly DispatcherTimer _delay;
         private byte[] _state;
+        private bool _sensitivityKnown;
         private bool _showing;
 
         public ForceFeedbackSliders(
@@ -76,7 +78,7 @@ namespace FanaBridge.UI.Settings
                 if (e.Canceled || row.DragSetup == null)
                 {
                     row.PendingSetup = null;
-                    ShowRow(row, sensitivityKnown: true);
+                    ShowRow(row);
                 }
                 else CommitPending();
             }));
@@ -123,13 +125,16 @@ namespace FanaBridge.UI.Settings
             }
         }
 
-        /// <summary>Drops changes that haven't been handed on.</summary>
+        /// <summary>
+        /// Drops changes that haven't been handed on. A thumb still held stays
+        /// a drag, and how it moves from here on doesn't count.
+        /// </summary>
         public void Cancel()
         {
             _delay.Stop();
             foreach (var row in _rows)
             {
-                row.Dragging = false;
+                row.DragSetup = null;
                 row.PendingSetup = null;
             }
         }
@@ -141,24 +146,27 @@ namespace FanaBridge.UI.Settings
         public void Show(byte[] state, bool sensitivityKnown)
         {
             _state = state;
+            _sensitivityKnown = sensitivityKnown;
             foreach (var row in _rows)
             {
                 if (state == null || row.DragSetup != TuningReport.SetupByte(state))
                     row.DragSetup = null;
                 if (state == null || (row.PendingSetup != null && row.PendingSetup != TuningReport.SetupByte(state)))
                     row.PendingSetup = null;
-                if (row.PendingSetup == null) ShowRow(row, sensitivityKnown);
+                if (row.PendingSetup == null) ShowRow(row);
             }
         }
 
-        private void ShowRow(Row row, bool sensitivityKnown)
+        private void ShowRow(Row row)
         {
-            bool usable = sensitivityKnown || row.Setting != ForceFeedbackSetting.Sensitivity;
+            bool usable = _sensitivityKnown || row.Setting != ForceFeedbackSetting.Sensitivity;
             int? value = _state != null && usable ? row.Setting.Read(_state) : null;
             _showing = true;
             try
             {
                 row.Slider.IsEnabled = value != null;
+                // WPF takes the mouse from a disabled thumb, which ends its drag.
+                if (value == null) row.Dragging = false;
                 row.Slider.Value = value ?? row.Setting.Minimum;
                 row.Text.Text = value != null ? row.Setting.Format(value.Value) : _state != null ? "Unknown" : "";
             }

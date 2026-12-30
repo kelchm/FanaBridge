@@ -140,22 +140,26 @@ namespace FanaBridge.Core.Tuning
         /// Sets the encoder operating mode on the connected button module, on
         /// the tuning setup the base is using. When <paramref name="expectedSetup"/>
         /// is set and the base is now on another setup, returns
-        /// <see cref="TuningWriteStatus.SetupChanged"/> without writing.
+        /// <see cref="TuningWriteStatus.SetupChanged"/> without writing. Nothing
+        /// is sent when <paramref name="expectedConnection"/> is set and has ended.
         /// </summary>
-        public TuningWriteResult SetEncoderMode(EncoderMode mode, byte? expectedSetup = null) =>
-            WriteField(TuningField.EncoderMode, (byte)mode, expectedSetup);
+        public TuningWriteResult SetEncoderMode(
+            EncoderMode mode, byte? expectedSetup = null, object expectedConnection = null) =>
+            WriteField(TuningField.EncoderMode, (byte)mode, expectedSetup, expectedConnection);
 
         /// <summary>
         /// Sets force feedback strength, 0 to 100%, on the setup the base is using.
         /// When <paramref name="expectedSetup"/> is set and the base is now on
         /// another setup, returns <see cref="TuningWriteStatus.SetupChanged"/>
-        /// without writing.
+        /// without writing. Nothing is sent when
+        /// <paramref name="expectedConnection"/> is set and has ended.
         /// </summary>
-        public TuningWriteResult SetForceFeedback(int percent, byte? expectedSetup = null)
+        public TuningWriteResult SetForceFeedback(
+            int percent, byte? expectedSetup = null, object expectedConnection = null)
         {
             if (percent < 0 || percent > 100)
                 throw new ArgumentOutOfRangeException(nameof(percent));
-            return WriteField(TuningField.ForceFeedback, (byte)percent, expectedSetup);
+            return WriteField(TuningField.ForceFeedback, (byte)percent, expectedSetup, expectedConnection);
         }
 
         /// <summary>
@@ -163,8 +167,10 @@ namespace FanaBridge.Core.Tuning
         /// tuning state, changes only that byte, writes it back, then reads
         /// again to learn whether the base took it.
         /// </summary>
-        private TuningWriteResult WriteField(TuningField field, byte value, byte? expectedSetup) =>
-            WriteFields(new[] { new KeyValuePair<TuningField, byte>(field, value) }, expectedSetup);
+        private TuningWriteResult WriteField(
+            TuningField field, byte value, byte? expectedSetup, object expectedConnection) =>
+            WriteFields(
+                new[] { new KeyValuePair<TuningField, byte>(field, value) }, expectedSetup, expectedConnection);
 
         /// <summary>
         /// Changes several fields of the setup the base is using in one write,

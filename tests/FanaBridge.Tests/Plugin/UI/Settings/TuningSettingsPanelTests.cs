@@ -801,7 +801,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     page.Panel.TuningSource(), () => true, () => true) { RunInBackground = job => job() };
                 controls.Tick();
                 page.Panel.UndoSource = controls.UndoFor;
-                page.Panel.UndoRunner = (setup, done) => controls.Undo(setup, done);
+                page.Panel.UndoRunner = (setup, connection, done) => controls.Undo(setup, connection, done);
                 page.Panel.Refresh();
                 var before = (byte[])page.Base.State!.Clone();
                 var undo = (Button)page.Panel.FindName("btnUndo");
@@ -839,7 +839,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 controls.Tick();
                 RunJobs();
                 page.Panel.UndoSource = controls.UndoFor;
-                page.Panel.UndoRunner = (setup, done) => controls.Undo(setup, done);
+                page.Panel.UndoRunner = (setup, connection, done) => controls.Undo(setup, connection, done);
                 page.Panel.Refresh();
                 SliderFor(page, "NDP").Value = 60;
                 page.Panel.Sliders.CommitPending();
@@ -897,6 +897,125 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 Assert.Empty(page.Base.Writes);
                 Assert.Equal(20, slider.Value);
+            });
+        }
+
+        [Theory]
+        [InlineData("NDP")]
+        [InlineData("FF")]
+        public void AHeldDrag_WritesNothing_AfterAReconnect(string name)
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                var slider = name == "FF" ? page.ForceFeedback : SliderFor(page, name);
+                double reported = slider.Value;
+                void Commit()
+                {
+                    page.Panel.Sliders.CommitPending();
+                    page.Panel.CommitForceFeedback();
+                }
+
+                slider.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                slider.Value = 40;
+                page.Base.Connection = new object();
+                page.Panel.CheckConnection();
+                slider.Value = 50; // still held
+                Commit();
+                Assert.Empty(page.Base.Writes);
+
+                slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                Commit();
+                Assert.Empty(page.Base.Writes);
+                Assert.Equal(reported, slider.Value);
+
+                slider.Value = 60; // let go, so this is a change of its own
+                Commit();
+                Assert.Single(page.Base.Writes);
+            });
+        }
+
+        [Fact]
+        public void AChange_IsNotWritten_WhenTheBaseReconnectsJustBeforeIt()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                var changes = new Action[]
+                {
+                    () => page.SetForceFeedback(55),
+                    () => page.Pick(EncoderMode.Pulse),
+                    () => page.Click("Setup 2"),
+                    () =>
+                    {
+                        SliderFor(page, "NDP").Value = 60;
+                        page.Panel.Sliders.CommitPending();
+                    },
+                };
+                foreach (var change in changes)
+                {
+                    // After the page's own check, as the write takes the base.
+                    page.Base.OnNextBatch = () => page.Base.Connection = new object();
+                    change();
+                    Assert.Null(page.Base.OnNextBatch);
+                    Assert.DoesNotContain(page.Base.SentCol03Reports,
+                        r => r[2] != FanatecTuningController.SUBCMD_READ);
+                    Assert.Null(page.Problem);
+                    Assert.Equal("Advanced menu, Setup 1", page.Setup);
+                    Assert.Equal(20, SliderFor(page, "NDP").Value);
+                }
+            });
+        }
+
+        [Fact]
+        public void Undo_IsForTheConnectionShown_AndReadsTheNewOneInstead()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                var controls = new ForceFeedbackControls(
+                    page.Panel.TuningSource(), () => true, () => true) { RunInBackground = job => job() };
+                page.Panel.UndoSource = controls.UndoFor;
+                page.Panel.UndoRunner = (setup, connection, done) => controls.Undo(setup, connection, done);
+
+                page.Base.Connection = new object(); // not noticed by the page yet
+                controls.Tick();
+                controls.Adjust(ForceFeedbackSetting.NaturalDamper, 1);
+                int adjusted = ForceFeedbackSetting.NaturalDamper.Read(page.Base.State!)!.Value;
+                Assert.NotEqual(20, adjusted);
+                page.Base.SentCol03Reports.Clear();
+
+                page.Panel.BtnUndo_Click(page.Panel, new RoutedEventArgs());
+
+                Assert.Empty(page.Base.Writes);
+                Assert.Equal(adjusted, SliderFor(page, "NDP").Value);
+                Assert.Null(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void AnUndoOutcome_IsIgnored_OnceSomethingNewerIsShown()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                Action<TuningWriteResult>? finish = null;
+                page.Panel.UndoRunner = (setup, connection, done) => finish = done;
+                var lost = new TuningWriteResult(TuningWriteStatus.NotConfirmed, null);
+
+                foreach (var newer in new Action[] { page.Panel.Refresh, () => page.SetForceFeedback(45) })
+                {
+                    page.Panel.BtnUndo_Click(page.Panel, new RoutedEventArgs());
+                    newer();
+                    finish!(lost);
+                    Assert.Equal("Advanced menu, Setup 1", page.Setup);
+                    Assert.Null(page.Problem);
+                }
+
+                page.Panel.BtnUndo_Click(page.Panel, new RoutedEventArgs());
+                finish!(lost);
+                Assert.Equal("Setup not known", page.Setup);
+                Assert.NotNull(page.Problem);
             });
         }
 
