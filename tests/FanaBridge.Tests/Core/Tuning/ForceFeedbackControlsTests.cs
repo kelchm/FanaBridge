@@ -286,6 +286,81 @@ namespace FanaBridge.Tests.Core.Tuning
         }
 
         [Fact]
+        public void PressesAfterUndo_CountFromTheUndoneValue()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            rig.Base.SentCol03Reports.Clear();
+
+            rig.Controls.Undo();
+            rig.Controls.AdjustSelected(-1);
+            rig.Run();
+
+            Assert.Equal(new byte[] { 80, 75 }, rig.Base.Writes.Select(w => w[5]));
+        }
+
+        [Fact]
+        public void PressesAfterASetupSwitch_GoToTheNewSetup()
+        {
+            var rig = new Rig();
+            var next = Report(0x03);
+            next[4] = 40;
+            rig.Base.OtherSetups[0x03] = next;
+
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.StepSetup(1);
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+
+            Assert.Equal(new[] { (0x02, 85), (0x03, 50) }, rig.Base.Writes.Select(w => ((int)w[3], (int)w[5])));
+        }
+
+        [Fact]
+        public void NothingReachesABase_ConnectedSinceThePress()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.StepSetup(1);
+            rig.Base.Connection = new object(); // and no Reset yet
+            rig.Run();
+
+            Assert.Empty(rig.Base.SentCol03Reports.Where(r => r[2] != FanatecTuningController.SUBCMD_READ));
+        }
+
+        [Fact]
+        public void AHardwareTest_DoesNotCostTheUndo_ButAReconnectDoes()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            rig.Available = false;
+            rig.Controls.Tick();
+            rig.Available = true;
+            rig.Controls.Tick();
+            rig.Run();
+            Assert.NotEmpty(rig.Controls.UndoFor(rig.Base.State!));
+            rig.Controls.Undo();
+            rig.Run();
+            Assert.Equal("80%", rig.Text(ForceFeedbackSetting.Strength));
+
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            rig.Controls.Reset();
+            Assert.Empty(rig.Controls.UndoFor(rig.Base.State!));
+        }
+
+        [Fact]
+        public void WhenALaterReadBackFails_TheValueIsNotKnown()
+        {
+            var silent = new FakeTuningBase { State = Report(0x02), IgnoresWrites = true, ReadsAnswered = 2 };
+            var result = new FanatecTuningController(silent).SetForceFeedback(70);
+            Assert.Equal(TuningWriteStatus.NotConfirmed, result.Status);
+            Assert.Null(result.State);
+        }
+
+        [Fact]
         public void ASlowBase_IsReadAgainBeforeTheChangeIsCalledLost()
         {
             var slow = new FakeTuningBase { State = Report(0x02), IgnoresWrites = true };

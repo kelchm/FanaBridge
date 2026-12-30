@@ -79,6 +79,21 @@ namespace FanaBridge.Core.Tuning
         // checks and is the lone encoder/controller exposing transport state).
         public bool IsConnected => _transport.IsConnected;
 
+        // Never equal to a real connection, so a change made while there was
+        // none is not sent to the next one.
+        private static readonly object NoConnection = new object();
+
+        /// <summary>
+        /// Stands for the current connection, never null. Give it to a change
+        /// so that it can't reach a base connected later.
+        /// </summary>
+        public object Connection =>
+            _transport is IConnectionIdentity identity ? identity.Connection ?? NoConnection : _transport;
+
+        // Only means something inside a batch, where the connection can't be swapped.
+        private bool IsStill(object expectedConnection) =>
+            expectedConnection == null || ReferenceEquals(expectedConnection, Connection);
+
         /// <summary>
         /// True while this controller is running a tuning read/write, or within
         /// <see cref="HOST_OP_GRACE_MS"/> after one finished. Lock-free so col03
@@ -156,10 +171,12 @@ namespace FanaBridge.Core.Tuning
         /// leaving every other byte as the base reported it. When
         /// <paramref name="expectedSetup"/> is set and the base is now on
         /// another setup, returns <see cref="TuningWriteStatus.SetupChanged"/>
-        /// without writing.
+        /// without writing. When <paramref name="expectedConnection"/> is set and
+        /// is no longer <see cref="Connection"/>, nothing is sent and the result
+        /// is <see cref="TuningWriteStatus.NotConnected"/>.
         /// </summary>
         public TuningWriteResult WriteFields(
-            IReadOnlyList<KeyValuePair<TuningField, byte>> changes, byte? expectedSetup)
+            IReadOnlyList<KeyValuePair<TuningField, byte>> changes, byte? expectedSetup, object expectedConnection = null)
         {
             if (changes == null || changes.Count == 0)
                 throw new ArgumentException("No fields to change", nameof(changes));
@@ -170,6 +187,9 @@ namespace FanaBridge.Core.Tuning
             using (BeginHostOperation())
             using (_transport.BeginBatch())
             {
+                if (!IsStill(expectedConnection))
+                    return new TuningWriteResult(TuningWriteStatus.NotConnected, null);
+
                 _logInfo("FanatecTuning: Setting " + string.Join(", ",
                     changes.Select(c => c.Key.Name + " to 0x" + c.Value.ToString("X2"))));
 
@@ -241,9 +261,10 @@ namespace FanaBridge.Core.Tuning
         /// <summary>
         /// Switches the base to another setup in the tuning menu it is in:
         /// 1 is Auto Setup, 2 to 6 are Setup 1 to 5. In the Standard menu only
-        /// 1 and 2 are offered, matching the wheel's own menu.
+        /// 1 and 2 are offered, matching the wheel's own menu. Nothing is sent
+        /// when <paramref name="expectedConnection"/> is set and has ended.
         /// </summary>
-        public TuningWriteResult SelectSetup(byte setupNumber)
+        public TuningWriteResult SelectSetup(byte setupNumber, object expectedConnection = null)
         {
             if (setupNumber < 0x01 || setupNumber > 0x06)
                 throw new ArgumentOutOfRangeException(nameof(setupNumber));
@@ -253,6 +274,9 @@ namespace FanaBridge.Core.Tuning
             using (BeginHostOperation())
             using (_transport.BeginBatch())
             {
+                if (!IsStill(expectedConnection))
+                    return new TuningWriteResult(TuningWriteStatus.NotConnected, null);
+
                 var before = ReadTuningState();
                 if (before == null)
                     return new TuningWriteResult(TuningWriteStatus.ReadFailed, null);
@@ -371,7 +395,8 @@ namespace FanaBridge.Core.Tuning
                 if (report == null || settled(report) || TuningReport.SetupByte(report) != setupBefore)
                     break;
                 Thread.Sleep(READ_BACK_DELAY_MS);
-                report = ReadTuningState() ?? report;
+                // No answer means not known: the earlier report may be out of date.
+                report = ReadTuningState();
             }
             return report;
         }

@@ -21,6 +21,8 @@ namespace FanaBridge.UI.Settings
             public Slider Slider;
             public TextBlock Text;
             public bool Dragging;
+            // The setup the drag began on. Null: the base has left it since, so the drag no longer counts.
+            public byte? DragSetup;
             // The setup an unsent change was made on. Null: there is none.
             public byte? PendingSetup;
         }
@@ -63,11 +65,15 @@ namespace FanaBridge.UI.Settings
                 Text = new TextBlock { Width = 60, Margin = new Thickness(10, 0, 0, 0), VerticalAlignment = VerticalAlignment.Center },
             };
             row.Slider.ValueChanged += (s, e) => OnValueChanged(row);
-            row.Slider.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((s, e) => row.Dragging = true));
+            row.Slider.AddHandler(Thumb.DragStartedEvent, new DragStartedEventHandler((s, e) =>
+            {
+                row.Dragging = true;
+                row.DragSetup = _state != null ? (byte?)TuningReport.SetupByte(_state) : null;
+            }));
             row.Slider.AddHandler(Thumb.DragCompletedEvent, new DragCompletedEventHandler((s, e) =>
             {
                 row.Dragging = false;
-                if (e.Canceled)
+                if (e.Canceled || row.DragSetup == null)
                 {
                     row.PendingSetup = null;
                     ShowRow(row, sensitivityKnown: true);
@@ -94,7 +100,7 @@ namespace FanaBridge.UI.Settings
 
         private void OnValueChanged(Row row)
         {
-            if (_showing || _state == null) return;
+            if (_showing || _state == null || (row.Dragging && row.DragSetup == null)) return;
             row.Text.Text = row.Setting.Format(ValueOf(row));
             // Kept from the first movement: the base may switch setups mid-drag.
             row.PendingSetup = row.PendingSetup ?? TuningReport.SetupByte(_state);
@@ -137,6 +143,8 @@ namespace FanaBridge.UI.Settings
             _state = state;
             foreach (var row in _rows)
             {
+                if (state == null || row.DragSetup != TuningReport.SetupByte(state))
+                    row.DragSetup = null;
                 if (state == null || (row.PendingSetup != null && row.PendingSetup != TuningReport.SetupByte(state)))
                     row.PendingSetup = null;
                 if (row.PendingSetup == null) ShowRow(row, sensitivityKnown);

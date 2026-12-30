@@ -64,7 +64,7 @@
                         <styles:SHButtonPrimary x:Name="btnUndo" Click="BtnUndo_Click" IsEnabled="False"
                                                 HorizontalAlignment="Left" Margin="0,4,0,6" Content="Undo changes"
                                                 ToolTipService.ShowOnDisabled="True"
-                                                ToolTip="Puts every force feedback setting of this setup back to what it was when FanaBridge connected to the base." />
+                                                ToolTip="Puts every force feedback setting of this setup back to what it was when FanaBridge first read it since connecting to the base." />
                         <TextBlock Text="Changes are sent to the base when you release a slider or pause after adjusting it. To adjust from the wheel, bind the Ffb actions in SimHub's Controls and Events."
                                    TextWrapping="Wrap" Margin="0,6,0,0" Opacity="0.7" />
                     </StackPanel>

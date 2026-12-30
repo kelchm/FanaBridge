@@ -48,6 +48,16 @@ namespace FanaBridge.UI.Settings
             state => FanatecPlugin.Instance?.ForceFeedback?.UndoFor(state)
                 ?? new KeyValuePair<TuningField, byte>[0];
 
+        /// <summary>
+        /// Undoes the changes to a setup in turn with the Ffb actions, then says
+        /// how it went, on any thread. Replaced in tests.
+        /// </summary>
+        internal Action<byte, Action<TuningWriteResult>> UndoRunner =
+            (setup, done) => FanatecPlugin.Instance?.ForceFeedback?.Undo(setup, done);
+
+        // The connection the shown values were read on.
+        private object _connection;
+
         /// <summary>The sliders for every force feedback setting but strength, which has its own.</summary>
         internal ForceFeedbackSliders Sliders => _sliders;
 
@@ -184,6 +194,7 @@ namespace FanaBridge.UI.Settings
             }
 
             _wasConnected = true;
+            _connection = tuning.Connection;
             StartObserving(tuning);
 
             var state = tuning.ReadTuningStateRaw();
@@ -210,6 +221,7 @@ namespace FanaBridge.UI.Settings
         private void ShowNotConnected()
         {
             _wasConnected = false;
+            _connection = null;
             CancelPendingForceFeedback();
             StopObserving();
             ShowProblem(NotConnectedText);
@@ -242,11 +254,15 @@ namespace FanaBridge.UI.Settings
 
             var tuning = TuningSource();
             bool connected = tuning != null && tuning.IsConnected;
-            if (connected != _wasConnected)
+            // A reconnect can fall between two checks, with reports missed meanwhile.
+            if (connected != _wasConnected || (connected && ConnectionReplaced(tuning)))
                 Refresh();
             else if (connected)
                 StartObserving(tuning);
         }
+
+        private bool ConnectionReplaced(FanatecTuningController tuning) =>
+            _connection != null && !ReferenceEquals(_connection, tuning.Connection);
 
         private void StartObserving(FanatecTuningController tuning)
         {
@@ -316,6 +332,13 @@ namespace FanaBridge.UI.Settings
             if (tuning == null || !tuning.IsConnected)
             {
                 ShowNotConnected();
+                return;
+            }
+
+            // The change was made looking at another connection's values.
+            if (ConnectionReplaced(tuning))
+            {
+                Refresh();
                 return;
             }
 
@@ -564,11 +587,27 @@ namespace FanaBridge.UI.Settings
             CancelPendingForceFeedback();
             var state = _state;
             if (state == null) return;
-            var changes = UndoSource(state);
-            if (changes.Count > 0)
-                Run(t => t.WriteFields(changes, TuningReport.SetupByte(state)));
-            else
-                Show(state, saveMode: false);
+            Show(state, saveMode: false);
+            if (HardwareTestActiveSource())
+            {
+                ShowHardwareTestActive();
+                return;
+            }
+            // Through the actions' queue, so a button press on its way can't land after it.
+            UndoRunner(TuningReport.SetupByte(state), result =>
+            {
+                if (Dispatcher.CheckAccess()) OnUndone(result);
+                else Dispatcher.BeginInvoke(new Action(() => OnUndone(result)));
+            });
+        }
+
+        // What the base reported on the way was shown as it came in, so only
+        // the outcome is missing.
+        private void OnUndone(TuningWriteResult result)
+        {
+            if (_observation == null) return;
+            if (result.State == null) Show(null);
+            ShowProblem(ProblemFor(result));
         }
 
         private void SldForceFeedback_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

@@ -801,6 +801,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                     page.Panel.TuningSource(), () => true, () => true) { RunInBackground = job => job() };
                 controls.Tick();
                 page.Panel.UndoSource = controls.UndoFor;
+                page.Panel.UndoRunner = (setup, done) => controls.Undo(setup, done);
                 page.Panel.Refresh();
                 var before = (byte[])page.Base.State!.Clone();
                 var undo = (Button)page.Panel.FindName("btnUndo");
@@ -822,6 +823,80 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Equal(20, SliderFor(page, "NDP").Value);
                 Assert.False(undo.IsEnabled);
                 Assert.Null(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void Undo_LandsAfterAButtonPressAlreadyOnItsWay()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                var jobs = new Queue<Action>();
+                void RunJobs() { while (jobs.Count > 0) jobs.Dequeue()(); }
+                var controls = new ForceFeedbackControls(
+                    page.Panel.TuningSource(), () => true, () => true) { RunInBackground = jobs.Enqueue };
+                controls.Tick();
+                RunJobs();
+                page.Panel.UndoSource = controls.UndoFor;
+                page.Panel.UndoRunner = (setup, done) => controls.Undo(setup, done);
+                page.Panel.Refresh();
+                SliderFor(page, "NDP").Value = 60;
+                page.Panel.Sliders.CommitPending();
+
+                controls.Adjust(ForceFeedbackSetting.NaturalDamper, 1);
+                page.Panel.BtnUndo_Click(page.Panel, new RoutedEventArgs());
+                RunJobs();
+
+                Assert.Equal(20, ForceFeedbackSetting.NaturalDamper.Read(page.Base.State!));
+                Assert.Equal(20, SliderFor(page, "NDP").Value);
+                Assert.Null(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void AReconnectBetweenChecks_IsReadAgain()
+        {
+            OnStaThread(() =>
+            {
+                var page = new Page(BaseOn(0x02, EncoderMode.Constant, forceFeedback: 80));
+                page.Panel.Refresh();
+                page.Base.State![TuningField.ForceFeedback.Offset + 2] = 35;
+                page.Panel.CheckConnection();
+                Assert.Equal(80, page.ForceFeedback.Value); // same connection: nothing to catch up on
+
+                page.Base.Connection = new object();
+                page.Panel.CheckConnection();
+                Assert.Equal(35, page.ForceFeedback.Value);
+
+                page.Base.Connection = new object();
+                page.SetForceFeedback(90);
+                Assert.Empty(page.Base.Writes); // chosen for the base before
+                Assert.Equal(35, page.ForceFeedback.Value);
+            });
+        }
+
+        [Fact]
+        public void ASettingSliderDrag_IsDropped_WhenTheSetupChangesMidDrag()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                page.Panel.Refresh();
+                var slider = SliderFor(page, "NDP");
+                slider.RaiseEvent(new DragStartedEventArgs(0, 0) { RoutedEvent = Thumb.DragStartedEvent });
+                slider.Value = 40;
+
+                var other = (byte[])page.Base.State!.Clone();
+                other[FanatecTuningController.READ_SETUP_OFFSET] = 0x03;
+                page.Base.State = other;
+                page.Base.Tuning.Enqueue((byte[])other.Clone());
+                slider.Value = 70;
+                slider.RaiseEvent(new DragCompletedEventArgs(0, 0, false) { RoutedEvent = Thumb.DragCompletedEvent });
+                page.Panel.Sliders.CommitPending();
+
+                Assert.Empty(page.Base.Writes);
+                Assert.Equal(20, slider.Value);
             });
         }
 

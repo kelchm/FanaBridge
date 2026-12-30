@@ -15,7 +15,7 @@ namespace FanaBridge.Core.Transport
     /// <see cref="IDeviceTransport"/> interface used by protocol encoders
     /// (LEDs, display, tuning).
     /// </summary>
-    public class FanatecTransport : IDisposable, IDeviceTransport, IConnectableTransport, IDeviceLocation, FanatecTransport.ICol01Sink
+    public class FanatecTransport : IDisposable, IDeviceTransport, IConnectableTransport, IDeviceLocation, IConnectionIdentity, FanatecTransport.ICol01Sink
     {
         private const int DISPLAY_REPORT_LENGTH = 8;
 
@@ -520,6 +520,9 @@ namespace FanaBridge.Core.Transport
         IReportStream IDeviceTransport.ItmReports => _itmReports;
         IReportStream IDeviceTransport.SrmReports => _srmReports;
         IReportStream IDeviceTransport.TuningReports => _tuningReports;
+
+        // One queue set per connection, let go of only under _writeLock.
+        object IConnectionIdentity.Connection => _col03Queues;
 
         // Stable per-family facade: delegates to the current session's queue,
         // or behaves as an empty closed stream while disconnected. Reads are

@@ -52,6 +52,11 @@ namespace FanaBridge.Core.Tuning
         // Replaced on every reset, so work started for an earlier connection
         // can tell that its result no longer counts.
         private object _session = new object();
+        // The connection _state came from. Changes go to that one only.
+        private object _connection;
+        // Setup switches and undos not finished yet, and the presses made
+        // since. While there are any, a press waits its turn behind them.
+        private int _inOrder;
         private bool _active;
         private int _loadAttempts;
         private long _nextLoadMs;
@@ -127,7 +132,9 @@ namespace FanaBridge.Core.Tuning
             {
                 bool wasActive;
                 lock (_lock) wasActive = _active;
-                if (wasActive) Reset();
+                // The same base may be back in a moment, after a hardware test
+                // say, so what undo goes back to is kept.
+                if (wasActive) LetGo(forgetOriginals: false);
                 return;
             }
 
@@ -147,7 +154,9 @@ namespace FanaBridge.Core.Tuning
         /// Forgets everything known about the base. For a connection that came
         /// or went: what follows may be another base.
         /// </summary>
-        public void Reset()
+        public void Reset() => LetGo(forgetOriginals: true);
+
+        private void LetGo(bool forgetOriginals)
         {
             IDisposable observation;
             lock (_lock)
@@ -158,7 +167,9 @@ namespace FanaBridge.Core.Tuning
                 _active = false;
                 _state = null;
                 _targets.Clear();
-                _originals.Clear();
+                if (forgetOriginals) _originals.Clear();
+                _connection = null;
+                _inOrder = 0;
                 _message = "";
                 _loadAttempts = 0;
                 // The queued job belongs to the session that just ended.
@@ -173,12 +184,18 @@ namespace FanaBridge.Core.Tuning
             lock (_lock) observing = _observation != null;
             if (!observing)
             {
+                // Taken first: if the connection changes in between, changes are refused.
+                var connection = _controller.Connection;
                 var observation = _controller.Observe(report => Accept(report, session));
                 bool stale;
                 lock (_lock)
                 {
                     stale = !ReferenceEquals(session, _session);
-                    if (!stale) _observation = observation;
+                    if (!stale)
+                    {
+                        _observation = observation;
+                        _connection = connection;
+                    }
                 }
                 if (stale)
                 {
@@ -237,10 +254,25 @@ namespace FanaBridge.Core.Tuning
         public void Adjust(ForceFeedbackSetting setting, int direction)
         {
             if (!_available()) return;
+            bool waits;
+            lock (_lock)
+            {
+                waits = _inOrder > 0;
+                if (waits) _selected = setting;
+            }
+            // It belongs after the switch or undo asked for before it.
+            if (waits) EnqueueInOrder(session => AdjustNow(setting, direction, session));
+            else AdjustNow(setting, direction, null);
+        }
+
+        // session: the one it was pressed in, when it had to wait. Null: now.
+        private void AdjustNow(ForceFeedbackSetting setting, int direction, object session)
+        {
             bool adjustable = IsAdjustable(setting);
             bool known;
             lock (_lock)
             {
+                if (session != null && !ReferenceEquals(session, _session)) return;
                 known = _state != null;
                 if (known)
                 {
@@ -293,7 +325,7 @@ namespace FanaBridge.Core.Tuning
         private void SwitchSetup(Func<byte[], byte> choose)
         {
             if (!_available()) return;
-            Enqueue(session =>
+            EnqueueInOrder(session =>
             {
                 // What was chosen on this setup belongs to it, so it goes first.
                 Flush(session);
@@ -306,18 +338,21 @@ namespace FanaBridge.Core.Tuning
                     Say("", session);
                     return;
                 }
-                Finish(_controller.SelectSetup(setup), session);
+                Finish(_controller.SelectSetup(setup, ConnectionOf(session)), session);
             });
         }
 
         /// <summary>
         /// Puts the force feedback settings of the setup in use back to what
-        /// they were when FanaBridge first saw it on this connection.
+        /// they were when FanaBridge first saw it on this connection. Presses
+        /// made before it don't outlast it; those made after it do.
         /// </summary>
-        public void Undo()
+        /// <param name="expectedSetup">Only undo while this setup is in use. Null: whichever is.</param>
+        /// <param name="done">Told how it went if anything had to be done, on the background job's thread.</param>
+        public void Undo(byte? expectedSetup = null, Action<TuningWriteResult> done = null)
         {
             if (!_available()) return;
-            Enqueue(session =>
+            EnqueueInOrder(session =>
             {
                 lock (_lock)
                     if (ReferenceEquals(session, _session)) _targets.Clear();
@@ -330,8 +365,17 @@ namespace FanaBridge.Core.Tuning
                 }
 
                 var changes = UndoFor(state);
-                if (changes.Count == 0) Say("Nothing to undo.", session);
-                else Finish(_controller.WriteFields(changes, TuningReport.SetupByte(state)), session);
+                if (changes.Count == 0)
+                {
+                    Say("Nothing to undo.", session);
+                    return;
+                }
+                byte setup = TuningReport.SetupByte(state);
+                var result = expectedSetup != null && expectedSetup != setup
+                    ? new TuningWriteResult(TuningWriteStatus.SetupChanged, state)
+                    : _controller.WriteFields(changes, setup, ConnectionOf(session));
+                Finish(result, session);
+                done?.Invoke(result);
             });
         }
 
@@ -359,6 +403,12 @@ namespace FanaBridge.Core.Tuning
             setting != ForceFeedbackSetting.Sensitivity || _sensitivityKnown();
 
         // ── Talking to the base (background job only) ────────────────────
+
+        // For a session that has ended this is an object no connection matches.
+        private object ConnectionOf(object session)
+        {
+            lock (_lock) return ReferenceEquals(session, _session) ? _connection : session;
+        }
 
         private byte[] CurrentOrLoad(object session)
         {
@@ -406,7 +456,7 @@ namespace FanaBridge.Core.Tuning
             var changes = sent
                 .Select(t => new KeyValuePair<TuningField, byte>(t.Key.Field, t.Key.Encode(t.Value)))
                 .ToList();
-            Finish(_controller.WriteFields(changes, setup), session, sent);
+            Finish(_controller.WriteFields(changes, setup, ConnectionOf(session)), session, sent);
         }
 
         private void Finish(
@@ -446,6 +496,21 @@ namespace FanaBridge.Core.Tuning
                 case TuningWriteStatus.NotApplied: return "The base didn't take the change.";
                 default: return "The change couldn't be confirmed.";
             }
+        }
+
+        // For what has to happen in the order it was asked for.
+        private void EnqueueInOrder(Action<object> job)
+        {
+            lock (_lock) _inOrder++;
+            Enqueue(session =>
+            {
+                try { job(session); }
+                finally
+                {
+                    lock (_lock)
+                        if (ReferenceEquals(session, _session)) _inOrder--;
+                }
+            });
         }
 
         private void Enqueue(Action<object> job)

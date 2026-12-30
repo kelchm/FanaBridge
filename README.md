@@ -75,13 +75,13 @@ These actions change the page shown now without modifying the saved **Starting P
 
 ### SimHub controls for force feedback (experimental)
 
-Turn on **Enable tuning features** in the FanaBridge settings to adjust the wheelbase's own force feedback settings, either with the sliders under **Force Feedback** on the same page or with buttons bound under **Controls and Events**. This helps most on wheels without a tuning menu. **Undo changes** puts the current setup back to what it was when FanaBridge connected to the base. Untick **Force Feedback** under Experimental Features to hide the sliders; the buttons keep working.
+Turn on **Enable tuning features** in the FanaBridge settings to adjust the wheelbase's own force feedback settings, either with the sliders under **Force Feedback** on the same page or with buttons bound under **Controls and Events**. This helps most on wheels without a tuning menu. **Undo changes** puts the current setup back to what it was when FanaBridge first read it, with tuning features on, since connecting to the base. Untick **Force Feedback** under Experimental Features to hide the sliders; the buttons keep working.
 
 - `FanatecPlugin.FfbNextSetting` / `FanatecPlugin.FfbPreviousSetting` — choose a setting
 - `FanatecPlugin.FfbIncrease` / `FanatecPlugin.FfbDecrease` — change the chosen setting
 - `FanatecPlugin.Ffb<setting>Increase` / `FanatecPlugin.Ffb<setting>Decrease` — change one setting directly, where `<setting>` is `FF`, `SEN`, `FFS`, `NDP`, `NFR`, `NIN`, `INT`, `FEI`, `FOR`, `SPR` or `DPR`
 - `FanatecPlugin.FfbNextSetup` / `FanatecPlugin.FfbPreviousSetup`, `FanatecPlugin.FfbSetup1` to `FfbSetup5`, `FanatecPlugin.FfbSetupAuto` — switch setups
-- `FanatecPlugin.FfbUndo` — put the current setup's force feedback settings back to what they were when FanaBridge connected to the base
+- `FanatecPlugin.FfbUndo` — put the current setup's force feedback settings back to what they were when FanaBridge first read that setup since connecting to the base
 
 To see what you are changing, show these properties on a dashboard or overlay: `FanaBridge.Ffb.Setup`, `FanaBridge.Ffb.SelectedSetting`, `FanaBridge.Ffb.SelectedLabel`, `FanaBridge.Ffb.SelectedValue`, `FanaBridge.Ffb.Message` (why a press changed nothing) and one per setting, such as `FanaBridge.Ffb.NDP`.
 

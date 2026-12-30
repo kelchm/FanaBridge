@@ -11,7 +11,7 @@ namespace FanaBridge.Tests.TestDoubles
     /// delivered when the request is SENT, after the elicit's stale-frame flush,
     /// as a real reply would be.
     /// </summary>
-    internal sealed class FakeTuningBase : IDeviceTransport
+    internal sealed class FakeTuningBase : IDeviceTransport, IConnectionIdentity
     {
         /// <summary>The report for the setup the base is using. Null: it never answers.</summary>
         public byte[]? State;
@@ -38,6 +38,9 @@ namespace FanaBridge.Tests.TestDoubles
         public bool FailsAck;
 
         public bool IsConnected { get; set; } = true;
+
+        /// <summary>Replace it to stand for a reconnect.</summary>
+        public object Connection { get; set; } = new object();
         public int Col03MaxInputReportLength { get; set; } = 64;
         public int Col01MaxInputReportLength => 34;
         public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
