@@ -27,6 +27,21 @@ namespace FanaBridge.Core.Transport
     }
 
     /// <summary>
+    /// A transport that can tell one connection from the next, for work that
+    /// must only reach the base it was meant for. Optional: a transport
+    /// without it is taken to have a single connection.
+    /// </summary>
+    public interface IConnectionIdentity
+    {
+        /// <summary>
+        /// An object that stands for the current connection and is replaced
+        /// with it, or null while there is none. Inside a batch it can't change
+        /// from one connection to another.
+        /// </summary>
+        object Connection { get; }
+    }
+
+    /// <summary>
     /// A transport that can say where on this PC its device is plugged in.
     /// Optional: a transport without it is taken to have no location to give.
     /// </summary>

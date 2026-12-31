@@ -73,6 +73,21 @@ On wheels and modules with an ITM display, FanaBridge registers SimHub actions u
 
 These actions change the page shown now without modifying the saved **Starting Page** in the device's Screen settings, and do nothing while ITM is off, unavailable, recovering, or no ITM wheel is attached. When a game starts, the display still returns to the Starting Page, unless a page change is in progress at that moment.
 
+### SimHub controls for force feedback (experimental)
+
+Turn on **Enable tuning features** in the FanaBridge settings to adjust the wheelbase's own force feedback settings, either with the sliders under **Force Feedback** on the same page or with buttons bound under **Controls and Events**. This helps most on wheels without a tuning menu. **Undo changes** puts the current setup back to what it was when FanaBridge first read it, with tuning features on, since connecting to the base. Untick **Force Feedback** under Experimental Features to hide the sliders; the buttons keep working.
+
+- `FanatecPlugin.FfbNextSetting` / `FanatecPlugin.FfbPreviousSetting` — choose a setting
+- `FanatecPlugin.FfbIncrease` / `FanatecPlugin.FfbDecrease` — change the chosen setting
+- `FanatecPlugin.Ffb<setting>Increase` / `FanatecPlugin.Ffb<setting>Decrease` — change one setting directly, where `<setting>` is `FF`, `SEN`, `FFS`, `NDP`, `NFR`, `NIN`, `INT`, `FEI`, `FOR`, `SPR` or `DPR`
+- `FanatecPlugin.FfbNextSetup` / `FanatecPlugin.FfbPreviousSetup`, `FanatecPlugin.FfbSetup1` to `FfbSetup5`, `FanatecPlugin.FfbSetupAuto` — switch setups
+- `FanatecPlugin.FfbUndo` — put the current setup's force feedback settings back to what they were when FanaBridge first read that setup since connecting to the base
+- `FanatecPlugin.FfbSave` — save the settings to the base
+
+To see what you are changing, show these properties on a dashboard or overlay: `FanaBridge.Ffb.Setup`, `FanaBridge.Ffb.SelectedSetting`, `FanaBridge.Ffb.SelectedLabel`, `FanaBridge.Ffb.SelectedValue`, `FanaBridge.Ffb.Message` (why a press changed nothing, or that the settings were saved) and one per setting, such as `FanaBridge.Ffb.NDP`.
+
+The wheelbase keeps the changes after it is switched off with its power button, but an emergency stop can lose them. Press **Save to base** next to the sliders, or a button bound to `FfbSave`, once you like how it feels. This has been tested on a Podium DD1. The buttons change nothing on Auto Setup, where the game sets the values. Sensitivity (SEN) can be changed on the Podium DD1 and ClubSport DD+ only, because its scale hasn't been checked on other bases.
+
 ### Adding an unsupported wheel
 
 If FanaBridge recognizes your wheel or hub but has no matching profile, you can create one. If it shows **Unrecognized**, [report the device code](docs/supported-devices.md#if-your-device-is-missing) first.

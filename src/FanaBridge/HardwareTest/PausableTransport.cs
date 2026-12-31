@@ -36,7 +36,7 @@ namespace FanaBridge.HardwareTest
     /// they name the command, and what follows them can be what a game or a
     /// person put there.
     /// </summary>
-    internal sealed class PausableTransport : IDeviceTransport
+    internal sealed class PausableTransport : IDeviceTransport, IConnectionIdentity
     {
         /// <summary>The reason recorded with each send refused while paused.</summary>
         internal const string RefusedReason = "paused: a hardware test has the base";
@@ -178,6 +178,8 @@ namespace FanaBridge.HardwareTest
         }
 
         public bool IsConnected => _inner.IsConnected;
+
+        public object Connection => (_inner as IConnectionIdentity)?.Connection;
 
         public bool SendCol03(byte[] data)
         {

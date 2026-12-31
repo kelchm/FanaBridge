@@ -62,6 +62,13 @@ namespace FanaBridge.Settings
         public bool EnableTuning { get; set; } = false;
 
         /// <summary>
+        /// Show the Force Feedback section on the settings page while
+        /// <see cref="EnableTuning"/> is on. Only hides the section: the Ffb
+        /// actions and properties work either way.
+        /// </summary>
+        public bool ShowForceFeedback { get; set; } = true;
+
+        /// <summary>
         /// Experimental Control Mapper integration: feeds FanaBridge's FF 08 wheel
         /// identity into SimHub's Control Mapper so it can tell Fanatec rims apart —
         /// including wheels/bases its built-in support can't recognize (Podium DD, newer

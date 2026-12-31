@@ -11,10 +11,13 @@ namespace FanaBridge.Tests.TestDoubles
     /// delivered when the request is SENT, after the elicit's stale-frame flush,
     /// as a real reply would be.
     /// </summary>
-    internal sealed class FakeTuningBase : IDeviceTransport
+    internal sealed class FakeTuningBase : IDeviceTransport, IConnectionIdentity
     {
-        /// <summary>The report the base holds. Null: it never answers.</summary>
+        /// <summary>The report for the setup the base is using. Null: it never answers.</summary>
         public byte[]? State;
+
+        /// <summary>The other setups' reports, by setup byte, kept while another is in use.</summary>
+        public Dictionary<byte, byte[]> OtherSetups { get; } = new Dictionary<byte, byte[]>();
 
         /// <summary>How many READs the base answers before going silent.</summary>
         public int ReadsAnswered = int.MaxValue;
@@ -31,10 +34,22 @@ namespace FanaBridge.Tests.TestDoubles
         /// <summary>Sending a WRITE fails at the host.</summary>
         public bool FailsWrites;
 
+        /// <summary>What the base held when last asked to SAVE. Null: it wasn't.</summary>
+        public byte[]? Stored;
+
+        /// <summary>Sending a SAVE fails at the host.</summary>
+        public bool FailsSaves;
+
         /// <summary>The host cannot send the post-write trigger.</summary>
         public bool FailsAck;
 
+        /// <summary>Runs once, as the next batch begins.</summary>
+        public Action? OnNextBatch;
+
         public bool IsConnected { get; set; } = true;
+
+        /// <summary>Replace it to stand for a reconnect.</summary>
+        public object Connection { get; set; } = new object();
         public int Col03MaxInputReportLength { get; set; } = 64;
         public int Col01MaxInputReportLength => 34;
         public int ReadCol01(byte[] buffer, int timeoutMs) => -1;
@@ -73,6 +88,8 @@ namespace FanaBridge.Tests.TestDoubles
         {
             if (IsTuning(data, FanatecTuningController.SUBCMD_WRITE) && FailsWrites)
                 return false;
+            if (IsTuning(data, FanatecTuningController.SUBCMD_SAVE) && FailsSaves)
+                return false;
 
             SentCol03Reports.Add((byte[])data.Clone());
 
@@ -92,6 +109,25 @@ namespace FanaBridge.Tests.TestDoubles
                     Tuning.Enqueue((byte[])State.Clone());
                 }
             }
+            else if (IsTuning(data, FanatecTuningController.SUBCMD_SELECT_SETUP))
+            {
+                // Selecting keeps the menu bit, and always reports the new setup.
+                byte from = State[FanatecTuningController.READ_SETUP_OFFSET];
+                byte to = (byte)((from & 0x80) | data[3]);
+                OtherSetups[from] = State;
+                if (!OtherSetups.TryGetValue(to, out var next))
+                {
+                    next = (byte[])State.Clone();
+                    next[FanatecTuningController.READ_SETUP_OFFSET] = to;
+                }
+                OtherSetups.Remove(to);
+                State = next;
+                Tuning.Enqueue((byte[])State.Clone());
+            }
+            else if (IsTuning(data, FanatecTuningController.SUBCMD_SAVE))
+            {
+                Stored = (byte[])State.Clone();
+            }
             else if (IsTuning(data, FanatecTuningController.SUBCMD_WRITE))
             {
                 if (!IgnoresWrites)
@@ -108,7 +144,13 @@ namespace FanaBridge.Tests.TestDoubles
             return !FailsAck;
         }
 
-        public IDisposable BeginBatch() => new NoOp();
+        public IDisposable BeginBatch()
+        {
+            var action = OnNextBatch;
+            OnNextBatch = null;
+            action?.Invoke();
+            return new NoOp();
+        }
 
         private static bool IsTuning(byte[] data, byte subcommand) =>
             data.Length > 2 && data[0] == 0xFF &&
