@@ -56,13 +56,30 @@ namespace FanaBridge.UI.Settings
         internal Action<byte, object, Action<TuningWriteResult>> UndoRunner =
             (setup, connection, done) => FanatecPlugin.Instance?.ForceFeedback?.Undo(setup, connection, done);
 
+        /// <summary>
+        /// Writes values in turn with the Ffb actions. Given the setup and the
+        /// connection they are for. Replaced in tests.
+        /// </summary>
+        internal Action<IReadOnlyList<KeyValuePair<TuningField, byte>>, byte?, object, Action<TuningWriteResult>> WriteRunner =
+            (changes, setup, connection, done) =>
+                FanatecPlugin.Instance?.ForceFeedback?.Write(changes, setup, connection, done);
+
+        /// <summary>Switches setups in turn with the Ffb actions. Replaced in tests.</summary>
+        internal Action<byte, object, Action<TuningWriteResult>> SetupRunner =
+            (setup, connection, done) => FanatecPlugin.Instance?.ForceFeedback?.SelectSetup(setup, connection, done);
+
         /// <summary>Saves a setup in turn with the Ffb actions, as <see cref="UndoRunner"/> undoes one. Replaced in tests.</summary>
         internal Action<byte, object, Action<TuningWriteResult>> SaveRunner =
             (setup, connection, done) => FanatecPlugin.Instance?.ForceFeedback?.Save(setup, connection, done);
 
-        // The undo or save whose outcome is still to be shown. Null: there is
-        // none, or something newer has replaced what the page shows.
+        // The change, undo or save whose outcome is still to be shown. Null:
+        // there is none, or something newer has replaced what the page shows.
         private object _awaited;
+
+        // While a change is on its way, reports are kept back: the first ones
+        // still hold the old value, which would make its slider jump back.
+        private bool _holdReports;
+        private byte[] _heldReport;
 
         // What the base held when it was last saved from here.
         private byte[] _saved;
@@ -116,8 +133,8 @@ namespace FanaBridge.UI.Settings
             _sliders = new ForceFeedbackSliders(
                 panelForceFeedbackSettings,
                 ForceFeedbackSetting.All.Where(s => s != ForceFeedbackSetting.Strength),
-                (setting, value, setup) => Run(t => t.WriteFields(
-                    new[] { new KeyValuePair<TuningField, byte>(setting.Field, setting.Encode(value)) }, setup, _connection)));
+                (setting, value, setup) => StartWrite(setting.Field, setting.Encode(value), setup),
+                () => _holdReports);
 
             Show(null);
         }
@@ -193,7 +210,7 @@ namespace FanaBridge.UI.Settings
         /// <summary>Reads the tuning state from the base, shows it, and follows its changes.</summary>
         internal void Refresh()
         {
-            _awaited = null;
+            StopAwaiting();
             CancelPendingForceFeedback();
             if (HardwareTestActiveSource())
             {
@@ -238,6 +255,7 @@ namespace FanaBridge.UI.Settings
         private void ShowNotConnected()
         {
             _wasConnected = false;
+            StopAwaiting();
             _connection = null;
             _saved = null;
             CancelPendingForceFeedback();
@@ -249,7 +267,7 @@ namespace FanaBridge.UI.Settings
         private void ShowHardwareTestActive()
         {
             _wasHardwareTestActive = true;
-            _awaited = null;
+            StopAwaiting();
             CancelPendingForceFeedback();
             StopObserving();
             ShowProblem(HardwareTestActiveText);
@@ -306,7 +324,7 @@ namespace FanaBridge.UI.Settings
         internal void StopLive()
         {
             _connectionTimer.Stop();
-            _awaited = null;
+            StopAwaiting();
             StopObserving();
             CancelPendingForceFeedback();
         }
@@ -332,6 +350,11 @@ namespace FanaBridge.UI.Settings
         private void ShowLive(byte[] report, object token)
         {
             if (!ReferenceEquals(token, _observationToken)) return;
+            if (_holdReports)
+            {
+                _heldReport = report;
+                return;
+            }
             // The tap also sees replies to our own writes. Only the write
             // result can tell whether a reply confirmed the original setup.
             ShowProblem(null);
@@ -340,65 +363,83 @@ namespace FanaBridge.UI.Settings
 
         // ── Writing ──────────────────────────────────────────────────────
 
-        /// <summary>Runs one change against the base, then shows what it holds.</summary>
-        private void Run(Func<FanatecTuningController, TuningWriteResult> change)
+        /// <summary>
+        /// Sends one change in turn with the Ffb actions. The page keeps showing
+        /// what was chosen until it is known what the base holds.
+        /// </summary>
+        private void Start(Action<Action<TuningWriteResult>> send)
         {
-            _awaited = null;
-            bool failedBefore = _changeFailed;
-            _changeFailed = true; // unless it gets all the way through
-            if (HardwareTestActiveSource())
+            var tuning = TuningSource();
+            bool testActive = HardwareTestActiveSource();
+            if (testActive || tuning == null || !tuning.IsConnected || ConnectionReplaced(tuning))
             {
-                ShowHardwareTestActive();
+                _changeFailed = true;
+                if (testActive) ShowHardwareTestActive();
+                else if (tuning == null || !tuning.IsConnected) ShowNotConnected();
+                else Refresh(); // The change was made looking at another connection's values.
                 return;
             }
 
+            var request = Await(holdReports: true);
+            send(result => OnUiThread(() => OnChanged(result, request)));
+        }
+
+        private void StartWrite(TuningField field, byte value, byte? expectedSetup) => Start(done => WriteRunner(
+            new[] { new KeyValuePair<TuningField, byte>(field, value) }, expectedSetup, _connection, done));
+
+        private void OnChanged(TuningWriteResult result, object request)
+        {
+            if (result.Status != TuningWriteStatus.Applied) _changeFailed = true;
+            if (!ReferenceEquals(request, _awaited)) return;
+            // Any report the base sent after the result's own is newer than it.
+            var state = result.State == null ? null : _heldReport ?? result.State;
+            StopAwaiting();
+
             var tuning = TuningSource();
-            if (tuning == null || !tuning.IsConnected)
+            bool connected = tuning != null && tuning.IsConnected;
+            if (result.Status == TuningWriteStatus.ReadFailed && !connected)
             {
                 ShowNotConnected();
                 return;
             }
-
-            // The change was made looking at another connection's values.
-            if (ConnectionReplaced(tuning))
+            if (RefusedByNewConnection(result, tuning))
             {
                 Refresh();
                 return;
             }
 
-            try
-            {
-                var result = change(tuning);
-                if (result.Status == TuningWriteStatus.ReadFailed && !tuning.IsConnected)
-                {
-                    ShowNotConnected();
-                    return;
-                }
-                if (RefusedByNewConnection(result, tuning))
-                {
-                    Refresh();
-                    return;
-                }
+            // Reports still on their way are from before the base went quiet.
+            if (state == null && _observation != null && connected)
+                StartObserving(tuning);
 
-                // Re-tap so BeginInvoke callbacks queued during the write (such as the
-                // initial READ) cannot overwrite the authoritative result below.
-                if (_observation != null && tuning.IsConnected)
-                    StartObserving(tuning);
+            ShowProblem(ProblemFor(result));
+            Show(state, saveMode: state != null && TuningReport.SameValues(state, result.State)
+                && result.Status != TuningWriteStatus.NotConfirmed
+                && result.Status != TuningWriteStatus.SetupChanged);
+        }
 
-                ShowProblem(ProblemFor(result));
-                bool saveMode = result.Status != TuningWriteStatus.NotConfirmed
-                    && result.Status != TuningWriteStatus.SetupChanged;
-                Show(result.State, saveMode: saveMode);
-                if (result.Status == TuningWriteStatus.Applied) _changeFailed = failedBefore;
-            }
-            catch (Exception ex)
-            {
-                if (_observation != null && tuning.IsConnected)
-                    StartObserving(tuning);
-                SimHub.Logging.Current.Warn("TuningSettingsPanel: Tuning change failed: " + ex.Message);
-                ShowProblem("The change failed: " + ex.Message);
-                Show(null);
-            }
+        /// <summary>Starts waiting for an outcome in place of any other, and returns what stands for it.</summary>
+        private object Await(bool holdReports)
+        {
+            var held = holdReports ? null : _heldReport;
+            _holdReports = holdReports;
+            if (!holdReports) _heldReport = null;
+            var request = _awaited = new object();
+            if (held != null) Show(held, saveMode: false);
+            return request;
+        }
+
+        private void StopAwaiting()
+        {
+            _awaited = null;
+            _holdReports = false;
+            _heldReport = null;
+        }
+
+        private void OnUiThread(Action action)
+        {
+            if (Dispatcher.CheckAccess()) action();
+            else Dispatcher.BeginInvoke(action);
         }
 
         // Refused because the connection it was for has ended, yet the base is there.
@@ -450,9 +491,10 @@ namespace FanaBridge.UI.Settings
             }
 
             int percent = (int)Math.Round(sldForceFeedback.Value);
-            if (percent == TuningField.ForceFeedback.Raw(_state)) return;
+            // With a change on its way, what the base holds may not be what is shown.
+            if (!_holdReports && percent == TuningField.ForceFeedback.Raw(_state)) return;
 
-            Run(t => t.SetForceFeedback(percent, expectedSetup, _connection));
+            StartWrite(TuningField.ForceFeedback, (byte)percent, expectedSetup);
         }
 
         private void SyncForceFeedbackFromState()
@@ -568,7 +610,7 @@ namespace FanaBridge.UI.Settings
                 button.Click += (s, e) =>
                 {
                     CancelPendingForceFeedback();
-                    Run(t => t.SelectSetup(setup, _connection));
+                    Start(done => SetupRunner(setup, _connection, done));
                 };
                 panelSetupButtons.Children.Add(button);
             }
@@ -624,22 +666,18 @@ namespace FanaBridge.UI.Settings
         {
             // A slider change still waiting to be sent would land after the undo.
             CancelPendingForceFeedback();
-            var state = _state;
-            if (state == null) return;
-            Show(state, saveMode: false);
+            if (_state == null) return;
             if (HardwareTestActiveSource())
             {
                 ShowHardwareTestActive();
                 return;
             }
             // Through the actions' queue, so a button press on its way can't land after it.
-            var request = new object();
-            _awaited = request;
-            UndoRunner(TuningReport.SetupByte(state), _connection, result =>
-            {
-                if (Dispatcher.CheckAccess()) OnUndone(result, request);
-                else Dispatcher.BeginInvoke(new Action(() => OnUndone(result, request)));
-            });
+            byte setup = TuningReport.SetupByte(_state);
+            var request = Await(holdReports: false);
+            Show(_state, saveMode: false);
+            UndoRunner(setup, _connection,
+                result => OnUiThread(() => OnUndone(result, request)));
         }
 
         // What the base reported on the way was shown as it came in, so only
@@ -647,7 +685,7 @@ namespace FanaBridge.UI.Settings
         private void OnUndone(TuningWriteResult result, object request)
         {
             if (!ReferenceEquals(request, _awaited)) return;
-            _awaited = null;
+            StopAwaiting();
             if (RefusedByNewConnection(result, TuningSource()))
             {
                 Refresh();
@@ -671,26 +709,24 @@ namespace FanaBridge.UI.Settings
             _sliders.CommitPending();
             if (_changeFailed || _state == null) return;
 
-            var request = new object();
-            _awaited = request;
-            SaveRunner(TuningReport.SetupByte(_state), _connection, result =>
-            {
-                if (Dispatcher.CheckAccess()) OnSaved(result, request);
-                else Dispatcher.BeginInvoke(new Action(() => OnSaved(result, request)));
-            });
+            byte setup = TuningReport.SetupByte(_state);
+            var request = Await(holdReports: false);
+            SaveRunner(setup, _connection,
+                result => OnUiThread(() => OnSaved(result, request)));
         }
 
         private void OnSaved(TuningWriteResult result, object request)
         {
             if (!ReferenceEquals(request, _awaited)) return;
-            _awaited = null;
+            StopAwaiting();
             if (RefusedByNewConnection(result, TuningSource()))
             {
                 Refresh();
                 return;
             }
             _saved = result.Status == TuningWriteStatus.Applied ? result.State : null;
-            Show(result.State, saveMode: false);
+            // Reports were shown as they came in, and the last may be newer than the save's own.
+            Show(result.State == null ? null : _state ?? result.State, saveMode: false);
             ShowProblem(SaveProblemFor(result.Status));
         }
 
@@ -734,7 +770,7 @@ namespace FanaBridge.UI.Settings
             if (!Enum.TryParse((string)selected.Tag, true, out EncoderMode mode)) return;
 
             byte? expectedSetup = _state != null ? (byte?)TuningReport.SetupByte(_state) : null;
-            Run(t => t.SetEncoderMode(mode, expectedSetup, _connection));
+            StartWrite(TuningField.EncoderMode, (byte)mode, expectedSetup);
         }
     }
 }

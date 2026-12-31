@@ -401,6 +401,88 @@ namespace FanaBridge.Tests.Core.Tuning
             Assert.Contains("couldn't be confirmed", rig.Controls.Message);
         }
 
+        [Fact]
+        public void PressesQueuedBehindAReadWithoutAnswer_DoNotReadAgain()
+        {
+            var rig = new Rig(load: false);
+            rig.Base.State = null;
+            for (int i = 0; i < 5; i++) rig.Controls.StepSetup(1);
+            rig.Controls.Undo();
+            rig.Controls.Save();
+            rig.Run();
+            Assert.Single(rig.Base.SentCol03Reports);
+
+            rig.Base.State = Report(0x02);
+            rig.Controls.StepSetup(1); // pressed since, so it asks again
+            rig.Run();
+            Assert.Equal("Setup 2", rig.Controls.SetupName);
+        }
+
+        [Fact]
+        public void AWriteLeftFromBeforeAReconnect_DoesNotHoldBackALaterSave()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Base.IgnoresWrites = true;
+            bool reconnected = false;
+            // The connection goes while the old write is under way, and the
+            // save is pressed on the new one before that write is given up.
+            using (rig.Base.Tuning.Tap(_ =>
+            {
+                if (reconnected || rig.Base.Writes.Count == 0) return;
+                reconnected = true;
+                rig.Controls.Reset();
+                rig.Controls.Save();
+            }))
+                rig.Run();
+
+            Assert.True(reconnected);
+            Assert.NotNull(rig.Base.Stored);
+        }
+
+        [Fact]
+        public void APageChange_GoesAfterOlderPresses_AndBeforeLaterOnes()
+        {
+            var rig = new Rig();
+            TuningWriteResult? told = null;
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.Write(
+                new[] { new KeyValuePair<TuningField, byte>(TuningField.ForceFeedback, 40) },
+                0x02, rig.Base.Connection, r => told = r);
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+
+            Assert.Equal(new byte[] { 85, 40, 45 }, rig.Base.Writes.Select(w => w[5]));
+            Assert.Equal(TuningWriteStatus.Applied, told!.Status);
+        }
+
+        [Fact]
+        public void APageChange_IsAlwaysAnswered_AndAFailedOneHoldsBackTheSave()
+        {
+            var rig = new Rig();
+            var told = new List<TuningWriteStatus>();
+            void Change() => rig.Controls.Write(
+                new[] { new KeyValuePair<TuningField, byte>(TuningField.ForceFeedback, 40) },
+                0x02, rig.Base.Connection, r => told.Add(r.Status));
+
+            rig.Base.IgnoresWrites = true;
+            Change();
+            rig.Controls.Save();
+            rig.Run();
+            Assert.Null(rig.Base.Stored);
+
+            rig.Base.OnNextBatch = () => throw new InvalidOperationException();
+            Change();
+            rig.Run();
+            rig.Available = false;
+            Change();
+
+            Assert.Equal(new[]
+            {
+                TuningWriteStatus.NotApplied, TuningWriteStatus.SendFailed, TuningWriteStatus.NotConnected,
+            }, told);
+        }
+
         [Theory]
         [InlineData(0x01)]
         [InlineData(0x81)]

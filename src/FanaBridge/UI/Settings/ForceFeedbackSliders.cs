@@ -29,16 +29,21 @@ namespace FanaBridge.UI.Settings
         }
 
         private readonly Action<ForceFeedbackSetting, int, byte> _commit;
+        private readonly Func<bool> _changing;
         private readonly List<Row> _rows = new List<Row>();
         private readonly DispatcherTimer _delay;
         private byte[] _state;
         private bool _sensitivityKnown;
         private bool _showing;
 
+        /// <param name="commit">Sends a setting's new value to the setup it was chosen on.</param>
+        /// <param name="changing">Whether a change is on its way, so that the values last shown may not hold.</param>
         public ForceFeedbackSliders(
-            Panel host, IEnumerable<ForceFeedbackSetting> settings, Action<ForceFeedbackSetting, int, byte> commit)
+            Panel host, IEnumerable<ForceFeedbackSetting> settings, Action<ForceFeedbackSetting, int, byte> commit,
+            Func<bool> changing)
         {
             _commit = commit;
+            _changing = changing;
             // Keyboard and track clicks have no drag to end.
             _delay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(400) };
             _delay.Tick += (s, e) => CommitPending();
@@ -120,7 +125,7 @@ namespace FanaBridge.UI.Settings
                 byte setup = row.PendingSetup.Value;
                 int value = ValueOf(row);
                 row.PendingSetup = null;
-                if (_state != null && row.Setting.Read(_state) != value)
+                if (_state != null && (_changing() || row.Setting.Read(_state) != value))
                     _commit(row.Setting, value, setup);
             }
         }

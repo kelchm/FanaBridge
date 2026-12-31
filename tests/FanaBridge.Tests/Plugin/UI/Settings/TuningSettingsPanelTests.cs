@@ -41,6 +41,7 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             public readonly TuningSettingsPanel Panel = new TuningSettingsPanel();
             public readonly FanatecDeviceSettings Settings;
             public readonly FakeTuningBase Base;
+            public readonly ForceFeedbackControls Controls;
 
             public Page(FakeTuningBase @base)
             {
@@ -53,6 +54,11 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
 
                 var controller = new FanatecTuningController(@base);
                 Panel.TuningSource = () => controller;
+                // At once, unless a test queues the jobs to run them later.
+                Controls = new ForceFeedbackControls(controller, () => true, () => true) { RunInBackground = job => job() };
+                Panel.WriteRunner = Controls.Write;
+                Panel.SetupRunner = Controls.SelectSetup;
+                Panel.SaveRunner = (setup, connection, done) => Controls.Save(setup, connection, done);
                 Panel.Bind(Settings);
             }
 
@@ -1024,12 +1030,17 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
         private static Page PageThatSaves(byte setup = 0x02)
         {
             var page = PageWithDamperAt20(setup);
-            var controls = new ForceFeedbackControls(
-                page.Panel.TuningSource(), () => true, () => true) { RunInBackground = job => job() };
-            controls.Tick();
-            page.Panel.SaveRunner = (s, connection, done) => controls.Save(s, connection, done);
+            page.Controls.Tick();
             page.Panel.Refresh();
             return page;
+        }
+
+        // From here on the page's changes wait until the returned action runs them.
+        private static Action QueueJobs(Page page)
+        {
+            var jobs = new Queue<Action>();
+            page.Controls.RunInBackground = jobs.Enqueue;
+            return () => { while (jobs.Count > 0) jobs.Dequeue()(); };
         }
 
         private static bool ShowsSaved(Page page) =>
@@ -1070,6 +1081,66 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 Assert.Null(page.Base.Stored);
                 Assert.False(ShowsSaved(page));
                 Assert.NotNull(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void ASliderChange_LandsAfterAnOlderButtonPress_AndIsWhatGetsSaved()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageThatSaves();
+                var run = QueueJobs(page);
+                page.Controls.Adjust(ForceFeedbackSetting.NaturalDamper, 1); // still resting
+                SliderFor(page, "NDP").Value = 60;
+                page.Panel.BtnSave_Click(page.Panel, new RoutedEventArgs());
+                Assert.Empty(page.Base.Writes);
+                run();
+
+                Assert.Equal(60, page.Base.Writes.Last()[0x0E]);
+                Assert.Equal(60, ForceFeedbackSetting.NaturalDamper.Read(page.Base.Stored!));
+                Assert.Equal(60, SliderFor(page, "NDP").Value);
+                Assert.True(ShowsSaved(page));
+            });
+        }
+
+        [Fact]
+        public void Save_IsRefused_WhenASliderChangeStillWaitingFails()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageThatSaves();
+                var run = QueueJobs(page);
+                page.Base.IgnoresWrites = true;
+                SliderFor(page, "NDP").Value = 60;
+                page.Panel.BtnSave_Click(page.Panel, new RoutedEventArgs());
+                run();
+
+                Assert.Null(page.Base.Stored);
+                Assert.False(ShowsSaved(page));
+                Assert.Contains("Nothing was saved", page.Problem);
+                Assert.Equal(20, SliderFor(page, "NDP").Value);
+            });
+        }
+
+        [Fact]
+        public void ASaveOutcome_DoesNotReplaceANewerReport()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageThatSaves();
+                Action<TuningWriteResult>? finish = null;
+                page.Panel.SaveRunner = (setup, connection, done) => finish = done;
+                page.Panel.BtnSave_Click(page.Panel, new RoutedEventArgs());
+                var saved = (byte[])page.Base.State!.Clone();
+
+                page.Base.State[0x0D] = 45; // turned at the wheel meanwhile
+                page.Base.Tuning.Enqueue((byte[])page.Base.State.Clone());
+                finish!(new TuningWriteResult(TuningWriteStatus.Applied, saved));
+
+                Assert.Equal(45, SliderFor(page, "NDP").Value);
+                Assert.False(ShowsSaved(page));
+                Assert.Null(page.Problem);
             });
         }
 
@@ -1130,6 +1201,79 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
                 page.Panel.Sliders.CommitPending();
 
                 Assert.Equal(expected, Assert.Single(page.Base.Writes));
+                Assert.Null(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void ASlider_StaysWhereItWasPut_WhileItsChangeIsOnItsWay()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                Action<TuningWriteResult>? finish = null;
+                page.Panel.WriteRunner = (changes, setup, connection, done) => finish = done;
+                SliderFor(page, "NDP").Value = 60;
+                page.Panel.Sliders.CommitPending();
+
+                var report = (byte[])page.Base.State!.Clone();
+                page.Base.Tuning.Enqueue((byte[])report.Clone()); // read before the write
+                Assert.Equal(60, SliderFor(page, "NDP").Value);
+
+                var written = (byte[])report.Clone();
+                written[0x0D] = 60;
+                var newer = (byte[])written.Clone();
+                newer[0x0E] = 77; // friction, turned at the wheel after the read back
+                page.Base.Tuning.Enqueue((byte[])written.Clone());
+                page.Base.Tuning.Enqueue((byte[])newer.Clone());
+                finish!(new TuningWriteResult(TuningWriteStatus.Applied, written));
+
+                Assert.Equal(60, SliderFor(page, "NDP").Value);
+                Assert.Equal(77, SliderFor(page, "NFR").Value);
+                Assert.Null(page.Problem);
+            });
+        }
+
+        [Theory]
+        [InlineData("NDP")]
+        [InlineData("FF")]
+        public void ASliderPutBack_WhileItsChangeIsOnItsWay_IsWrittenToo(string name)
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                var slider = name == "FF" ? page.ForceFeedback : SliderFor(page, name);
+                double before = slider.Value;
+                var run = QueueJobs(page);
+                foreach (double value in new[] { 60, before })
+                {
+                    slider.Value = value;
+                    page.Panel.CommitForceFeedback();
+                    page.Panel.Sliders.CommitPending();
+                }
+                run();
+
+                Assert.Equal(2, page.Base.Writes.Count);
+                Assert.Equal(before, slider.Value);
+                Assert.Equal(before, page.Base.State![name == "FF" ? 0x04 : 0x0D]);
+            });
+        }
+
+        [Fact]
+        public void ASetupButton_WaitsForTheSliderChangeBeforeIt()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageWithDamperAt20();
+                var run = QueueJobs(page);
+                page.SetForceFeedback(45);
+                page.Click("Setup 2");
+                run();
+
+                var write = Assert.Single(page.Base.Writes);
+                Assert.Equal(0x02, write[FanatecTuningController.WRITE_SETUP_OFFSET]);
+                Assert.Equal(45, page.Base.OtherSetups[0x02][0x04]);
+                Assert.Equal("Advanced menu, Setup 2", page.Setup);
                 Assert.Null(page.Problem);
             });
         }

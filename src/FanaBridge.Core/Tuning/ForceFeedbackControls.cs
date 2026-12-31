@@ -66,6 +66,9 @@ namespace FanaBridge.Core.Tuning
         private int _failures;
         // Counts the writes that failed. A save waiting behind one is dropped too.
         private int _writeFailures;
+        // Counts the reads the base didn't answer. What was waiting behind one
+        // gives up too, as each read holds the transport for up to a second.
+        private int _unanswered;
         private bool _active;
         private int _loadAttempts;
         private long _nextLoadMs;
@@ -235,8 +238,14 @@ namespace FanaBridge.Core.Tuning
             }
 
             var state = _controller.ReadTuningStateRaw();
-            if (state != null) Accept(state, session);
-            else Say(NoReplyText, session);
+            if (state != null)
+            {
+                Accept(state, session);
+                return;
+            }
+            Say(NoReplyText, session);
+            lock (_lock)
+                if (ReferenceEquals(session, _session)) _unanswered++;
         }
 
         // Runs on the transport's reader thread for reports the base pushes.
@@ -368,11 +377,12 @@ namespace FanaBridge.Core.Tuning
         private void SwitchSetup(Func<byte[], byte> choose)
         {
             if (!_available()) return;
+            int unanswered = Unanswered;
             EnqueueInOrder(session =>
             {
                 // What was chosen on this setup belongs to it, so it goes first.
                 Flush(session);
-                var state = CurrentOrLoad(session);
+                var state = CurrentOrLoad(session, unanswered);
                 if (state == null)
                 {
                     DropWaiting(session);
@@ -392,6 +402,60 @@ namespace FanaBridge.Core.Tuning
         }
 
         /// <summary>
+        /// Switches to a setup in turn with the presses, for the settings page.
+        /// Nothing is sent when <paramref name="expectedConnection"/> has ended.
+        /// </summary>
+        /// <param name="done">Always told how it went, on any thread.</param>
+        public void SelectSetup(byte setupNumber, object expectedConnection, Action<TuningWriteResult> done) =>
+            Send(() => _controller.SelectSetup(setupNumber, expectedConnection), done);
+
+        /// <summary>
+        /// Writes values in turn with the presses, for the settings page:
+        /// presses made before it are written first, so an older one can't
+        /// replace it. The setup and connection expected work as in
+        /// <see cref="FanatecTuningController.WriteFields"/>.
+        /// </summary>
+        /// <param name="done">Always told how it went, on any thread.</param>
+        public void Write(
+            IReadOnlyList<KeyValuePair<TuningField, byte>> changes, byte? expectedSetup, object expectedConnection,
+            Action<TuningWriteResult> done) =>
+            Send(() => _controller.WriteFields(changes, expectedSetup, expectedConnection), done);
+
+        private void Send(Func<TuningWriteResult> send, Action<TuningWriteResult> done)
+        {
+            if (!_available())
+            {
+                done(new TuningWriteResult(TuningWriteStatus.NotConnected, null));
+                return;
+            }
+            EnqueueInOrder(session =>
+            {
+                TuningWriteResult result;
+                try
+                {
+                    Flush(session);
+                    result = send();
+                }
+                catch
+                {
+                    done(new TuningWriteResult(TuningWriteStatus.SendFailed, null));
+                    throw;
+                }
+
+                // Not connected may only mean the page was behind: what is known
+                // here then belongs to the new connection.
+                if (result.Status != TuningWriteStatus.NotConnected)
+                {
+                    bool following;
+                    lock (_lock) following = _observation != null;
+                    if (following) Finish(result, session);
+                    if (result.Status != TuningWriteStatus.Applied) DropWaiting(session);
+                }
+                done(result);
+            });
+        }
+
+        /// <summary>
         /// Puts the force feedback settings of the setup in use back to what
         /// they were when FanaBridge first saw it on this connection. Presses
         /// made before it don't outlast it; those made after it do.
@@ -406,9 +470,10 @@ namespace FanaBridge.Core.Tuning
             byte? expectedSetup = null, object expectedConnection = null, Action<TuningWriteResult> done = null)
         {
             if (!_available()) return;
+            int unanswered = Unanswered;
             EnqueueInOrder(session =>
             {
-                var state = CurrentOrLoad(session);
+                var state = CurrentOrLoad(session, unanswered);
                 var connection = ConnectionOf(session);
                 // Asked for looking at another connection's values, so this one's are left alone.
                 if (expectedConnection != null && !ReferenceEquals(expectedConnection, connection))
@@ -459,7 +524,7 @@ namespace FanaBridge.Core.Tuning
             byte? expectedSetup = null, object expectedConnection = null, Action<TuningWriteResult> done = null)
         {
             if (!_available()) return;
-            int failures, writeFailures;
+            int failures, writeFailures, unanswered = Unanswered;
             lock (_lock)
             {
                 failures = _failures;
@@ -467,7 +532,7 @@ namespace FanaBridge.Core.Tuning
             }
             EnqueueInOrder(session =>
             {
-                var state = CurrentOrLoad(session);
+                var state = CurrentOrLoad(session, unanswered);
                 var connection = ConnectionOf(session);
                 if (expectedConnection != null && !ReferenceEquals(expectedConnection, connection))
                 {
@@ -553,12 +618,17 @@ namespace FanaBridge.Core.Tuning
             lock (_lock) return ReferenceEquals(session, _session) ? _connection : session;
         }
 
-        private byte[] CurrentOrLoad(object session)
+        private int Unanswered { get { lock (_lock) return _unanswered; } }
+
+        // unanswered: the count when it was asked for. The base isn't read
+        // again when a read since then went without an answer.
+        private byte[] CurrentOrLoad(object session, int? unanswered = null)
         {
             lock (_lock)
             {
                 if (!ReferenceEquals(session, _session)) return null;
                 if (_state != null) return _state;
+                if (unanswered != null && unanswered != _unanswered) return null;
             }
             Load(session);
             lock (_lock) return ReferenceEquals(session, _session) ? _state : null;
@@ -602,7 +672,8 @@ namespace FanaBridge.Core.Tuning
             var result = _controller.WriteFields(changes, setup, ConnectionOf(session));
             Finish(result, session, sent);
             if (result.Status != TuningWriteStatus.Applied)
-                lock (_lock) _writeFailures++;
+                lock (_lock)
+                    if (ReferenceEquals(session, _session)) _writeFailures++;
         }
 
         private void Finish(
