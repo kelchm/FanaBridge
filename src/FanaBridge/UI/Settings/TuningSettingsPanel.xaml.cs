@@ -56,9 +56,19 @@ namespace FanaBridge.UI.Settings
         internal Action<byte, object, Action<TuningWriteResult>> UndoRunner =
             (setup, connection, done) => FanatecPlugin.Instance?.ForceFeedback?.Undo(setup, connection, done);
 
-        // The undo whose outcome is still to be shown. Null: there is none, or
-        // something newer has replaced what the page shows.
-        private object _undoRequest;
+        /// <summary>Saves a setup in turn with the Ffb actions, as <see cref="UndoRunner"/> undoes one. Replaced in tests.</summary>
+        internal Action<byte, object, Action<TuningWriteResult>> SaveRunner =
+            (setup, connection, done) => FanatecPlugin.Instance?.ForceFeedback?.Save(setup, connection, done);
+
+        // The undo or save whose outcome is still to be shown. Null: there is
+        // none, or something newer has replaced what the page shows.
+        private object _awaited;
+
+        // What the base held when it was last saved from here.
+        private byte[] _saved;
+
+        // Set by any change the base didn't confirm.
+        private bool _changeFailed;
 
         // The connection the shown values were read on.
         private object _connection;
@@ -183,7 +193,7 @@ namespace FanaBridge.UI.Settings
         /// <summary>Reads the tuning state from the base, shows it, and follows its changes.</summary>
         internal void Refresh()
         {
-            _undoRequest = null;
+            _awaited = null;
             CancelPendingForceFeedback();
             if (HardwareTestActiveSource())
             {
@@ -200,6 +210,7 @@ namespace FanaBridge.UI.Settings
             }
 
             _wasConnected = true;
+            if (ConnectionReplaced(tuning)) _saved = null;
             _connection = tuning.Connection;
             StartObserving(tuning);
 
@@ -228,6 +239,7 @@ namespace FanaBridge.UI.Settings
         {
             _wasConnected = false;
             _connection = null;
+            _saved = null;
             CancelPendingForceFeedback();
             StopObserving();
             ShowProblem(NotConnectedText);
@@ -237,7 +249,7 @@ namespace FanaBridge.UI.Settings
         private void ShowHardwareTestActive()
         {
             _wasHardwareTestActive = true;
-            _undoRequest = null;
+            _awaited = null;
             CancelPendingForceFeedback();
             StopObserving();
             ShowProblem(HardwareTestActiveText);
@@ -294,7 +306,7 @@ namespace FanaBridge.UI.Settings
         internal void StopLive()
         {
             _connectionTimer.Stop();
-            _undoRequest = null;
+            _awaited = null;
             StopObserving();
             CancelPendingForceFeedback();
         }
@@ -331,7 +343,9 @@ namespace FanaBridge.UI.Settings
         /// <summary>Runs one change against the base, then shows what it holds.</summary>
         private void Run(Func<FanatecTuningController, TuningWriteResult> change)
         {
-            _undoRequest = null;
+            _awaited = null;
+            bool failedBefore = _changeFailed;
+            _changeFailed = true; // unless it gets all the way through
             if (HardwareTestActiveSource())
             {
                 ShowHardwareTestActive();
@@ -375,6 +389,7 @@ namespace FanaBridge.UI.Settings
                 bool saveMode = result.Status != TuningWriteStatus.NotConfirmed
                     && result.Status != TuningWriteStatus.SetupChanged;
                 Show(result.State, saveMode: saveMode);
+                if (result.Status == TuningWriteStatus.Applied) _changeFailed = failedBefore;
             }
             catch (Exception ex)
             {
@@ -511,6 +526,9 @@ namespace FanaBridge.UI.Settings
                     ? Visibility.Visible : Visibility.Collapsed;
 
                 btnUndo.IsEnabled = known && UndoSource(state).Count > 0;
+                btnSave.IsEnabled = known && !TuningReport.IsAutoSetup(state);
+                txtSaved.Visibility = known && _saved != null && TuningReport.SameValues(state, _saved)
+                    ? Visibility.Visible : Visibility.Collapsed;
 
                 cmbEncoderMode.IsEnabled = known;
                 cmbEncoderMode.SelectedItem = ItemFor(modeTag);
@@ -616,7 +634,7 @@ namespace FanaBridge.UI.Settings
             }
             // Through the actions' queue, so a button press on its way can't land after it.
             var request = new object();
-            _undoRequest = request;
+            _awaited = request;
             UndoRunner(TuningReport.SetupByte(state), _connection, result =>
             {
                 if (Dispatcher.CheckAccess()) OnUndone(result, request);
@@ -628,8 +646,8 @@ namespace FanaBridge.UI.Settings
         // the outcome is missing.
         private void OnUndone(TuningWriteResult result, object request)
         {
-            if (!ReferenceEquals(request, _undoRequest)) return;
-            _undoRequest = null;
+            if (!ReferenceEquals(request, _awaited)) return;
+            _awaited = null;
             if (RefusedByNewConnection(result, TuningSource()))
             {
                 Refresh();
@@ -637,6 +655,62 @@ namespace FanaBridge.UI.Settings
             }
             if (result.State == null) Show(null);
             ShowProblem(ProblemFor(result));
+        }
+
+        internal void BtnSave_Click(object sender, RoutedEventArgs e)
+        {
+            if (_state == null) return;
+            if (HardwareTestActiveSource())
+            {
+                ShowHardwareTestActive();
+                return;
+            }
+            // What the sliders show is what gets saved, so a change still waiting goes first.
+            _changeFailed = false;
+            CommitForceFeedback();
+            _sliders.CommitPending();
+            if (_changeFailed || _state == null) return;
+
+            var request = new object();
+            _awaited = request;
+            SaveRunner(TuningReport.SetupByte(_state), _connection, result =>
+            {
+                if (Dispatcher.CheckAccess()) OnSaved(result, request);
+                else Dispatcher.BeginInvoke(new Action(() => OnSaved(result, request)));
+            });
+        }
+
+        private void OnSaved(TuningWriteResult result, object request)
+        {
+            if (!ReferenceEquals(request, _awaited)) return;
+            _awaited = null;
+            if (RefusedByNewConnection(result, TuningSource()))
+            {
+                Refresh();
+                return;
+            }
+            _saved = result.Status == TuningWriteStatus.Applied ? result.State : null;
+            Show(result.State, saveMode: false);
+            ShowProblem(SaveProblemFor(result.Status));
+        }
+
+        private static string SaveProblemFor(TuningWriteStatus status)
+        {
+            switch (status)
+            {
+                case TuningWriteStatus.Applied:
+                    return null;
+                case TuningWriteStatus.NotConnected:
+                    return NotConnectedText;
+                case TuningWriteStatus.ReadFailed:
+                    return "Nothing was saved. The base is connected but didn't return a complete tuning report.";
+                case TuningWriteStatus.SetupChanged:
+                    return "Nothing was saved. The base switched to a different setup first.";
+                case TuningWriteStatus.Refused:
+                    return "Nothing was saved, because a change made just before it didn't go through.";
+                default:
+                    return "The save couldn't be confirmed. Press Refresh from device to check the values, then save again.";
+            }
         }
 
         private void SldForceFeedback_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)

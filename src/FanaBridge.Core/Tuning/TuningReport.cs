@@ -1,3 +1,5 @@
+using System.Linq;
+
 namespace FanaBridge.Core.Tuning
 {
     /// <summary>
@@ -37,6 +39,13 @@ namespace FanaBridge.Core.Tuning
         /// both observed on hardware.
         /// </summary>
         public static bool IsAutoSetup(byte[] report) => SetupNumber(report) == 0x01;
+
+        /// <summary>
+        /// Whether two reports describe the same setup with the same values.
+        /// Bytes that belong to no known field are left out, as some vary by themselves.
+        /// </summary>
+        public static bool SameValues(byte[] a, byte[] b) =>
+            SetupByte(a) == SetupByte(b) && TuningField.All.All(f => f.Raw(a) == f.Raw(b));
 
         /// <summary>Names a setup as the wheel's tuning menu does.</summary>
         public static string SetupName(bool standardMenu, byte setupNumber)

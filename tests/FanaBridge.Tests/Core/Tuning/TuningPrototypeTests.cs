@@ -133,6 +133,51 @@ namespace FanaBridge.Tests.Core.Tuning
             Assert.DoesNotContain(transport.SentCol03Reports, r => r[2] == FanatecTuningController.SUBCMD_SELECT_SETUP);
         }
 
+        // ── Saving ───────────────────────────────────────────────────────
+
+        [Fact]
+        public void Save_SendsOnlyTheSaveRequest_AndReadsBack()
+        {
+            var transport = BaseOn(0x04);
+
+            var result = new FanatecTuningController(transport).Save(expectedSetup: 0x04);
+
+            Assert.Equal(TuningWriteStatus.Applied, result.Status);
+            Assert.Equal(transport.State, result.State);
+            var expected = new byte[64];
+            expected[0] = 0xFF;
+            expected[1] = 0x03;
+            expected[2] = 0x03;
+            Assert.Equal(expected, Assert.Single(transport.SentCol03Reports, r => r[2] != FanatecTuningController.SUBCMD_READ));
+            Assert.Empty(transport.SentCol01Reports);
+        }
+
+        [Fact]
+        public void Save_SendsNothing_OnAnotherSetupOrConnection_OrWithoutAReply()
+        {
+            var transport = BaseOn(0x02);
+            var controller = new FanatecTuningController(transport);
+
+            Assert.Equal(TuningWriteStatus.SetupChanged, controller.Save(expectedSetup: 0x03).Status);
+            Assert.Equal(TuningWriteStatus.NotConnected, controller.Save(expectedConnection: new object()).Status);
+            transport.ReadsAnswered = 0;
+            Assert.Equal(TuningWriteStatus.ReadFailed, controller.Save().Status);
+            Assert.Null(transport.Stored);
+        }
+
+        [Fact]
+        public void Save_IsNotCalledDone_WhenItCouldNotBeSentOrConfirmed()
+        {
+            var transport = BaseOn(0x02);
+            var controller = new FanatecTuningController(transport);
+            transport.FailsSaves = true;
+            Assert.Equal(TuningWriteStatus.SendFailed, controller.Save().Status);
+
+            transport.FailsSaves = false;
+            transport.ReadsAnswered = 1; // the one before the save
+            Assert.Equal(TuningWriteStatus.NotConfirmed, controller.Save().Status);
+        }
+
         // ── Following the base ───────────────────────────────────────────
 
         [Fact]

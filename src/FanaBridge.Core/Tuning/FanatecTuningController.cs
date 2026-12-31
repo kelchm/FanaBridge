@@ -23,6 +23,7 @@ namespace FanaBridge.Core.Tuning
         internal const byte SUBCMD_WRITE = 0x00;
         internal const byte SUBCMD_SELECT_SETUP = 0x01;
         internal const byte SUBCMD_READ = 0x02;
+        internal const byte SUBCMD_SAVE = 0x03;
         internal const int READ_TIMEOUT_MS = 1000;
         // Replies carry no correlation id, and the base also sends tuning reports
         // nobody asked for. A read waits for the stream to stay quiet this long,
@@ -312,6 +313,57 @@ namespace FanaBridge.Core.Tuning
                         ? TuningWriteStatus.Applied
                         : TuningWriteStatus.NotApplied,
                     after);
+            }
+        }
+
+        /// <summary>
+        /// Has the base store its tuning settings, so that an emergency stop
+        /// doesn't lose them. The base doesn't say whether it did:
+        /// <see cref="TuningWriteStatus.Applied"/> means the request was sent and
+        /// the base still reports the same values. The setup and connection
+        /// expected work as in <see cref="WriteFields"/>. Only call this when the
+        /// user asks for it, as every save may wear the base's memory.
+        /// </summary>
+        public TuningWriteResult Save(byte? expectedSetup = null, object expectedConnection = null)
+        {
+            if (!_transport.IsConnected)
+                return new TuningWriteResult(TuningWriteStatus.NotConnected, null);
+
+            using (BeginHostOperation())
+            using (_transport.BeginBatch())
+            {
+                if (!IsStill(expectedConnection))
+                    return new TuningWriteResult(TuningWriteStatus.NotConnected, null);
+
+                var before = ReadTuningState();
+                if (before == null)
+                    return new TuningWriteResult(TuningWriteStatus.ReadFailed, null);
+                if (expectedSetup != null && TuningReport.SetupByte(before) != expectedSetup.Value)
+                    return new TuningWriteResult(TuningWriteStatus.SetupChanged, before);
+
+                _logInfo("FanatecTuning: Saving the tuning settings to the base (setup=0x"
+                    + TuningReport.SetupByte(before).ToString("X2") + ")");
+
+                var request = new byte[REPORT_LENGTH];
+                request[0] = 0xFF;
+                request[1] = CMD_CLASS;
+                request[2] = SUBCMD_SAVE;
+                if (!_transport.SendCol03(request))
+                {
+                    _logWarn("FanatecTuning: Failed to send the save request");
+                    return new TuningWriteResult(TuningWriteStatus.SendFailed, before);
+                }
+
+                // The base may be busy storing, so it gets a second chance to answer.
+                Thread.Sleep(READ_BACK_DELAY_MS);
+                var after = ReadTuningState() ?? ReadTuningState();
+                if (after == null || !TuningReport.SameValues(before, after))
+                {
+                    _logWarn("FanatecTuning: Save sent, but " + (after == null
+                        ? "the read back failed" : "the base now reports other values"));
+                    return new TuningWriteResult(TuningWriteStatus.NotConfirmed, after);
+                }
+                return new TuningWriteResult(TuningWriteStatus.Applied, after);
             }
         }
 

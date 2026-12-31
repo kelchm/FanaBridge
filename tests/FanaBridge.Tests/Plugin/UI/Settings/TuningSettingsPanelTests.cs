@@ -1019,6 +1019,85 @@ namespace FanaBridge.Tests.Plugin.UI.Settings
             });
         }
 
+        // ── Saving ───────────────────────────────────────────────────────
+
+        private static Page PageThatSaves(byte setup = 0x02)
+        {
+            var page = PageWithDamperAt20(setup);
+            var controls = new ForceFeedbackControls(
+                page.Panel.TuningSource(), () => true, () => true) { RunInBackground = job => job() };
+            controls.Tick();
+            page.Panel.SaveRunner = (s, connection, done) => controls.Save(s, connection, done);
+            page.Panel.Refresh();
+            return page;
+        }
+
+        private static bool ShowsSaved(Page page) =>
+            ((TextBlock)page.Panel.FindName("txtSaved")).Visibility == Visibility.Visible;
+
+        [Fact]
+        public void Save_StoresWhatTheSlidersShow_AndSaysSoUntilItChanges()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageThatSaves();
+                Assert.False(ShowsSaved(page));
+
+                SliderFor(page, "NDP").Value = 60; // not sent yet
+                page.Panel.BtnSave_Click(page.Panel, new RoutedEventArgs());
+
+                Assert.Equal(60, ForceFeedbackSetting.NaturalDamper.Read(page.Base.Stored!));
+                Assert.True(ShowsSaved(page));
+                Assert.Null(page.Problem);
+
+                SliderFor(page, "NDP").Value = 30;
+                page.Panel.Sliders.CommitPending();
+                Assert.False(ShowsSaved(page));
+            });
+        }
+
+        [Fact]
+        public void Save_IsSkipped_WhenASliderChangeBeforeItFails()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageThatSaves();
+                page.Base.IgnoresWrites = true;
+                SliderFor(page, "NDP").Value = 60;
+                SliderFor(page, "NFR").Value = SliderFor(page, "NFR").Value; // no change
+                page.Panel.BtnSave_Click(page.Panel, new RoutedEventArgs());
+
+                Assert.Null(page.Base.Stored);
+                Assert.False(ShowsSaved(page));
+                Assert.NotNull(page.Problem);
+            });
+        }
+
+        [Fact]
+        public void AFailedSave_IsShownAsAProblem()
+        {
+            OnStaThread(() =>
+            {
+                var page = PageThatSaves();
+                page.Base.FailsSaves = true;
+                page.Panel.BtnSave_Click(page.Panel, new RoutedEventArgs());
+                Assert.False(ShowsSaved(page));
+                Assert.Contains("couldn't be confirmed", page.Problem);
+            });
+        }
+
+        [Theory]
+        [InlineData(0x02, true)]
+        [InlineData(0x01, false)]
+        public void Save_IsOffered_ExceptOnAutoSetup(byte setup, bool offered)
+        {
+            OnStaThread(() =>
+            {
+                var page = PageThatSaves(setup);
+                Assert.Equal(offered, ((Button)page.Panel.FindName("btnSave")).IsEnabled);
+            });
+        }
+
         // ── The other force feedback sliders ─────────────────────────────
 
         private static Slider SliderFor(Page page, string name) =>

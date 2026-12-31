@@ -727,7 +727,11 @@ A notification can arrive before the first trigger pair finishes. Whether the tr
 
 #### 0x03 — SAVE
 
-`FF 03 03` is believed to save the current tuning state to flash. Its effect has not been verified separately from WRITE.
+`FF 03 03` stores the current tuning state, so that it survives losing power without a normal shutdown.
+
+On a Podium DD1, Setup 3 values changed with a WRITE were gone after an emergency stop, which brought back the values from before. After the same WRITE followed by one SAVE, they survived an emergency stop less than a minute later. That is one trial. Setups 1, 2, 4 and 5 kept their values. In another trial, a change made without a SAVE survived switching the base off with its power button.
+
+Whether SAVE stores only the setup in use or all of them is unknown. So is how many saves the memory can take, so send it when the user asks rather than after every WRITE.
 
 #### 0x04 — RESET
 

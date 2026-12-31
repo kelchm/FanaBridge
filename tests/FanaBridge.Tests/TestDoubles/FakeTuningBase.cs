@@ -34,6 +34,12 @@ namespace FanaBridge.Tests.TestDoubles
         /// <summary>Sending a WRITE fails at the host.</summary>
         public bool FailsWrites;
 
+        /// <summary>What the base held when last asked to SAVE. Null: it wasn't.</summary>
+        public byte[]? Stored;
+
+        /// <summary>Sending a SAVE fails at the host.</summary>
+        public bool FailsSaves;
+
         /// <summary>The host cannot send the post-write trigger.</summary>
         public bool FailsAck;
 
@@ -82,6 +88,8 @@ namespace FanaBridge.Tests.TestDoubles
         {
             if (IsTuning(data, FanatecTuningController.SUBCMD_WRITE) && FailsWrites)
                 return false;
+            if (IsTuning(data, FanatecTuningController.SUBCMD_SAVE) && FailsSaves)
+                return false;
 
             SentCol03Reports.Add((byte[])data.Clone());
 
@@ -115,6 +123,10 @@ namespace FanaBridge.Tests.TestDoubles
                 OtherSetups.Remove(to);
                 State = next;
                 Tuning.Enqueue((byte[])State.Clone());
+            }
+            else if (IsTuning(data, FanatecTuningController.SUBCMD_SAVE))
+            {
+                Stored = (byte[])State.Clone();
             }
             else if (IsTuning(data, FanatecTuningController.SUBCMD_WRITE))
             {

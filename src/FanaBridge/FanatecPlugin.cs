@@ -1095,6 +1095,7 @@ namespace FanaBridge
             this.AddAction("FfbIncrease", (a, b) => _forceFeedback.AdjustSelected(1));
             this.AddAction("FfbDecrease", (a, b) => _forceFeedback.AdjustSelected(-1));
             this.AddAction("FfbUndo", (a, b) => _forceFeedback.Undo());
+            this.AddAction("FfbSave", (a, b) => _forceFeedback.Save());
 
             foreach (var entry in ForceFeedbackSetting.All)
             {

@@ -82,10 +82,11 @@ Turn on **Enable tuning features** in the FanaBridge settings to adjust the whee
 - `FanatecPlugin.Ffb<setting>Increase` / `FanatecPlugin.Ffb<setting>Decrease` — change one setting directly, where `<setting>` is `FF`, `SEN`, `FFS`, `NDP`, `NFR`, `NIN`, `INT`, `FEI`, `FOR`, `SPR` or `DPR`
 - `FanatecPlugin.FfbNextSetup` / `FanatecPlugin.FfbPreviousSetup`, `FanatecPlugin.FfbSetup1` to `FfbSetup5`, `FanatecPlugin.FfbSetupAuto` — switch setups
 - `FanatecPlugin.FfbUndo` — put the current setup's force feedback settings back to what they were when FanaBridge first read that setup since connecting to the base
+- `FanatecPlugin.FfbSave` — save the settings to the base
 
-To see what you are changing, show these properties on a dashboard or overlay: `FanaBridge.Ffb.Setup`, `FanaBridge.Ffb.SelectedSetting`, `FanaBridge.Ffb.SelectedLabel`, `FanaBridge.Ffb.SelectedValue`, `FanaBridge.Ffb.Message` (why a press changed nothing) and one per setting, such as `FanaBridge.Ffb.NDP`.
+To see what you are changing, show these properties on a dashboard or overlay: `FanaBridge.Ffb.Setup`, `FanaBridge.Ffb.SelectedSetting`, `FanaBridge.Ffb.SelectedLabel`, `FanaBridge.Ffb.SelectedValue`, `FanaBridge.Ffb.Message` (why a press changed nothing, or that the settings were saved) and one per setting, such as `FanaBridge.Ffb.NDP`.
 
-The wheelbase keeps the changes after it is switched off. The buttons change nothing on Auto Setup, where the game sets the values. Sensitivity (SEN) can be changed on the Podium DD1 and ClubSport DD+ only, because its scale hasn't been checked on other bases.
+The wheelbase keeps the changes after it is switched off with its power button, but an emergency stop can lose them. Press **Save to base** next to the sliders, or a button bound to `FfbSave`, once you like how it feels. This has been tested on a Podium DD1. The buttons change nothing on Auto Setup, where the game sets the values. Sensitivity (SEN) can be changed on the Podium DD1 and ClubSport DD+ only, because its scale hasn't been checked on other bases.
 
 ### Adding an unsupported wheel
 

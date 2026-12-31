@@ -28,6 +28,8 @@ namespace FanaBridge.Core.Tuning
         internal const int LOAD_RETRY_MS = 5000;
 
         private const string AutoSetupText = "Auto Setup can't be changed. Pick another setup first.";
+        private const string AutoSetupNotSavedText = "Auto Setup can't be saved. Pick another setup first.";
+        private const string SavedText = "Saved to the base.";
         private const string NoReplyText = "The base didn't return its tuning settings.";
 
         private readonly FanatecTuningController _controller;
@@ -62,6 +64,8 @@ namespace FanaBridge.Core.Tuning
         // Counts the switches and undos that failed. A press waiting behind one
         // is dropped: it was meant for what should have come of it.
         private int _failures;
+        // Counts the writes that failed. A save waiting behind one is dropped too.
+        private int _writeFailures;
         private bool _active;
         private int _loadAttempts;
         private long _nextLoadMs;
@@ -92,7 +96,7 @@ namespace FanaBridge.Core.Tuning
         /// <summary>The setting the up and down controls act on.</summary>
         public ForceFeedbackSetting Selected { get { lock (_lock) return _selected; } }
 
-        /// <summary>Why the last press changed nothing, or empty.</summary>
+        /// <summary>Why the last press changed nothing, or that the settings were saved, or empty.</summary>
         public string Message { get { lock (_lock) return _message; } }
 
         /// <summary>The setup in use, as the wheel's menu names it, or empty when not known.</summary>
@@ -245,6 +249,9 @@ namespace FanaBridge.Core.Tuning
                 if (_state != null && TuningReport.SetupByte(_state) != setup)
                     _targets.Clear();
                 if (_state == null && _message == NoReplyText)
+                    _message = "";
+                // What was saved is no longer what the base is using.
+                if (_message == SavedText && _state != null && !TuningReport.SameValues(_state, report))
                     _message = "";
                 _state = report;
                 _loadAttempts = 0;
@@ -440,6 +447,82 @@ namespace FanaBridge.Core.Tuning
         }
 
         /// <summary>
+        /// Has the base store its tuning settings, so that an emergency stop
+        /// doesn't lose them. Presses made before it are written first. If one of
+        /// those fails, or on Auto Setup, nothing is saved and the result is
+        /// <see cref="TuningWriteStatus.Refused"/>.
+        /// </summary>
+        /// <param name="expectedSetup">Only save while this setup is in use. Null: whichever is.</param>
+        /// <param name="expectedConnection">Only save on this connection, as in <see cref="Undo"/>.</param>
+        /// <param name="done">Told how it went, on the background job's thread.</param>
+        public void Save(
+            byte? expectedSetup = null, object expectedConnection = null, Action<TuningWriteResult> done = null)
+        {
+            if (!_available()) return;
+            int failures, writeFailures;
+            lock (_lock)
+            {
+                failures = _failures;
+                writeFailures = _writeFailures;
+            }
+            EnqueueInOrder(session =>
+            {
+                var state = CurrentOrLoad(session);
+                var connection = ConnectionOf(session);
+                if (expectedConnection != null && !ReferenceEquals(expectedConnection, connection))
+                {
+                    done?.Invoke(new TuningWriteResult(TuningWriteStatus.NotConnected, null));
+                    return;
+                }
+                if (state == null)
+                {
+                    done?.Invoke(new TuningWriteResult(TuningWriteStatus.ReadFailed, null));
+                    return;
+                }
+                byte setup = TuningReport.SetupByte(state);
+                if (TuningReport.IsAutoSetup(state))
+                {
+                    Say(AutoSetupNotSavedText, session);
+                    done?.Invoke(new TuningWriteResult(
+                        expectedSetup != null && expectedSetup != setup
+                            ? TuningWriteStatus.SetupChanged : TuningWriteStatus.Refused, state));
+                    return;
+                }
+
+                Flush(session);
+                // The message already says what went wrong.
+                bool lost;
+                lock (_lock)
+                {
+                    lost = failures != _failures || writeFailures != _writeFailures;
+                    if (lost && ReferenceEquals(session, _session)) state = _state;
+                }
+                if (lost)
+                {
+                    done?.Invoke(new TuningWriteResult(TuningWriteStatus.Refused, state));
+                    return;
+                }
+
+                var result = _controller.Save(expectedSetup ?? setup, connection);
+                Finish(result, session);
+                Say(SaveMessageFor(result.Status), session);
+                done?.Invoke(result);
+            });
+        }
+
+        private static string SaveMessageFor(TuningWriteStatus status)
+        {
+            switch (status)
+            {
+                case TuningWriteStatus.Applied: return SavedText;
+                case TuningWriteStatus.SetupChanged: return "Nothing was saved: the setup changed first.";
+                case TuningWriteStatus.NotConnected:
+                case TuningWriteStatus.ReadFailed: return MessageFor(status);
+                default: return "The save couldn't be confirmed.";
+            }
+        }
+
+        /// <summary>
         /// What would put the force feedback settings in <paramref name="state"/>
         /// back to what its setup held when FanaBridge first saw it on this
         /// connection. Empty when they are the same, and on Auto Setup.
@@ -516,7 +599,10 @@ namespace FanaBridge.Core.Tuning
             var changes = sent
                 .Select(t => new KeyValuePair<TuningField, byte>(t.Key.Field, t.Key.Encode(t.Value)))
                 .ToList();
-            Finish(_controller.WriteFields(changes, setup, ConnectionOf(session)), session, sent);
+            var result = _controller.WriteFields(changes, setup, ConnectionOf(session));
+            Finish(result, session, sent);
+            if (result.Status != TuningWriteStatus.Applied)
+                lock (_lock) _writeFailures++;
         }
 
         private void Finish(

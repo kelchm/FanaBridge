@@ -61,11 +61,19 @@
                         <TextBlock x:Name="txtSensitivityUnknown" Visibility="Collapsed"
                                    Text="SEN can't be changed on this base yet: its angle scale has only been checked on the Podium DD1 and ClubSport DD+."
                                    TextWrapping="Wrap" Margin="0,0,0,6" Opacity="0.7" />
-                        <styles:SHButtonPrimary x:Name="btnUndo" Click="BtnUndo_Click" IsEnabled="False"
-                                                HorizontalAlignment="Left" Margin="0,4,0,6" Content="Undo changes"
-                                                ToolTipService.ShowOnDisabled="True"
-                                                ToolTip="Puts every force feedback setting of this setup back to what it was when FanaBridge first read it since connecting to the base." />
-                        <TextBlock Text="Changes are sent to the base when you release a slider or pause after adjusting it. To adjust from the wheel, bind the Ffb actions in SimHub's Controls and Events."
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,6">
+                            <styles:SHButtonPrimary x:Name="btnUndo" Click="BtnUndo_Click" IsEnabled="False"
+                                                    Margin="0" Content="Undo changes"
+                                                    ToolTipService.ShowOnDisabled="True"
+                                                    ToolTip="Puts every force feedback setting of this setup back to what it was when FanaBridge first read it since connecting to the base." />
+                            <styles:SHButtonPrimary x:Name="btnSave" Click="BtnSave_Click" IsEnabled="False"
+                                                    Margin="8,0,0,0" Content="Save to base"
+                                                    ToolTipService.ShowOnDisabled="True"
+                                                    ToolTip="Asks the base to store these values, so an emergency stop doesn't lose them. Auto Setup can't be saved." />
+                            <TextBlock x:Name="txtSaved" Visibility="Collapsed" Text="Saved to the base."
+                                       VerticalAlignment="Center" Margin="12,0,0,0" Opacity="0.7" />
+                        </StackPanel>
+                        <TextBlock Text="Changes are sent to the base when you release a slider or pause after adjusting it. An emergency stop can lose them, so press Save to base once you like how it feels. To adjust from the wheel, bind the Ffb actions in SimHub's Controls and Events."
                                    TextWrapping="Wrap" Margin="0,6,0,0" Opacity="0.7" />
                     </StackPanel>
                 </styles:SHSubSection>

@@ -328,6 +328,102 @@ namespace FanaBridge.Tests.Core.Tuning
         }
 
         [Fact]
+        public void Save_StoresWhatWasPressedBeforeIt_AndNotWhatCameAfter()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.Save();
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+
+            Assert.Equal(85, rig.Base.Stored![4]);
+            Assert.Equal(90, rig.Base.State![4]);
+            Assert.Equal("", rig.Controls.Message);
+        }
+
+        [Fact]
+        public void Save_SaysSo_UntilAValueChanges()
+        {
+            var rig = new Rig();
+            rig.Controls.Save();
+            rig.Run();
+            Assert.Contains("Saved", rig.Controls.Message);
+
+            rig.Base.Tuning.Enqueue((byte[])rig.Base.State!.Clone()); // nothing new
+            Assert.Contains("Saved", rig.Controls.Message);
+
+            var turned = (byte[])rig.Base.State!.Clone();
+            turned[4] = 40;
+            rig.Base.Tuning.Enqueue(turned);
+            Assert.Equal("", rig.Controls.Message);
+        }
+
+        [Fact]
+        public void NothingIsSaved_WhenTheChangeBeforeItFailed()
+        {
+            var rig = new Rig();
+            rig.Base.IgnoresWrites = true;
+            TuningWriteResult? told = null;
+            rig.Controls.AdjustSelected(1);
+            rig.Controls.Save(done: r => told = r);
+            rig.Run();
+
+            Assert.Null(rig.Base.Stored);
+            Assert.Equal(TuningWriteStatus.Refused, told!.Status);
+            Assert.Contains("didn't take", rig.Controls.Message);
+
+            rig.Base.IgnoresWrites = false; // the next one isn't held back by it
+            rig.Controls.Save();
+            rig.Run();
+            Assert.NotNull(rig.Base.Stored);
+        }
+
+        [Fact]
+        public void NothingIsSaved_WhenTheUndoBeforeItFailed()
+        {
+            var rig = new Rig();
+            rig.Controls.AdjustSelected(1);
+            rig.Run();
+            rig.Base.IgnoresWrites = true;
+            rig.Controls.Undo();
+            rig.Controls.Save();
+            rig.Run();
+            Assert.Null(rig.Base.Stored);
+        }
+
+        [Fact]
+        public void AFailedSave_IsNotCalledSaved()
+        {
+            var rig = new Rig();
+            rig.Base.FailsSaves = true;
+            rig.Controls.Save();
+            rig.Run();
+            Assert.Contains("couldn't be confirmed", rig.Controls.Message);
+        }
+
+        [Theory]
+        [InlineData(0x01)]
+        [InlineData(0x81)]
+        public void AutoSetup_IsNotSaved(byte setup)
+        {
+            var rig = new Rig(setup);
+            rig.Controls.Save();
+            rig.Run();
+            Assert.Null(rig.Base.Stored);
+            Assert.Contains("Auto Setup", rig.Controls.Message);
+        }
+
+        [Fact]
+        public void ASave_DoesNotReachABaseConnectedSinceThePress()
+        {
+            var rig = new Rig();
+            rig.Controls.Save();
+            rig.Base.Connection = new object();
+            rig.Run();
+            Assert.Null(rig.Base.Stored);
+        }
+
+        [Fact]
         public void PressesAfterASetupSwitch_GoToTheNewSetup()
         {
             var rig = new Rig();
