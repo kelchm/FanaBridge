@@ -116,6 +116,9 @@
     <EmbeddedResource Include="..\..\tools\FanaBridge.HardwareLab\Scenarios\probe-podium-dd-base-display.json"
                       LogicalName="FanaBridge.HardwareTest.Scenarios.%(Filename)%(Extension)"
                       Link="HardwareTest\Scenarios\%(Filename)%(Extension)" />
+    <EmbeddedResource Include="..\..\tools\FanaBridge.HardwareLab\Scenarios\probe-rim-white-led.json"
+                      LogicalName="FanaBridge.HardwareTest.Scenarios.%(Filename)%(Extension)"
+                      Link="HardwareTest\Scenarios\%(Filename)%(Extension)" />
   </ItemGroup>
 
   <!-- ── Device logo processing ──────────────────────────────────────
